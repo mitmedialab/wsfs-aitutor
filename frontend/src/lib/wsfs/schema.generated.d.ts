@@ -609,6 +609,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/sent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Sent Again
+         * @description What one read that went with a question gave the tutor
+         *     (`Turn.sent`), made again at the snapshot it was asked at, as the
+         *     tutor's own tool made it: for the panel to show exactly what the tutor
+         *     was given (`screen.read_sent_again`).
+         *
+         *     ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+         *     is answered as no such question.
+         */
+        get: operations["read_sent_again_wsfs_workspaces__workspace_id__chat__message_id__sent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Tool Again
+         * @description What one of the tutor's own reads gave it, while answering the
+         *     question `message_id`: made again, as the tool made it, when it was kept
+         *     by reference (`kept.py`) -- a file at the question's snapshot, one of the
+         *     tutor's other files at the version it read, the runs it read -- and as it
+         *     was kept otherwise. For the panel to show exactly what the tutor saw.
+         *
+         *     ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+         *     is answered as no such question.
+         */
+        get: operations["read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1076,6 +1129,8 @@ export interface components {
             message_id: string;
             /** Token */
             token: string;
+            /** Sent */
+            sent?: components["schemas"]["SentRead"][] | null;
         };
         /**
          * ReconstructedEntry
@@ -1248,6 +1303,15 @@ export interface components {
             entry: string;
             /** Executions */
             executions?: components["schemas"]["ExecutionRecord"][];
+            /** Editor */
+            editor?: string | null;
+            /**
+             * Focused
+             * @default false
+             */
+            focused: boolean;
+            /** Picture */
+            picture?: string | null;
         };
         /**
          * SeenEntry
@@ -1303,6 +1367,29 @@ export interface components {
             deleted_version: string;
             /** Content Version */
             content_version: string | null;
+        };
+        /**
+         * SentRead
+         * @description One read that went with a question before the tutor saw it, made as
+         *     its own tool would have made it at the question's snapshot
+         *     (`ChatPrefillRead`): a file's contents, a board's or a document's
+         *     picture (or an image file), or what a run printed. Which file, and
+         *     which run, by id: what it gave is read back from the snapshot, the
+         *     run's record and the question's pictures, never stored again.
+         */
+        SentRead: {
+            /**
+             * Entry
+             * Format: uuid
+             */
+            entry: string;
+            /** Execution */
+            execution?: string | null;
+            /**
+             * Picture
+             * @default false
+             */
+            picture: boolean;
         };
         /**
          * Snapshot
@@ -1542,6 +1629,10 @@ export interface components {
             choices?: {
                 [key: string]: "applied" | "dismissed";
             };
+            /** Tabs Behind */
+            tabs_behind?: string[];
+            /** Sent */
+            sent?: components["schemas"]["SentRead"][] | null;
         };
         /**
          * Type
@@ -2504,6 +2595,75 @@ export interface operations {
                 content: {
                     "text/event-stream": unknown;
                     "application/json": components["schemas"]["AnswerEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_sent_again_wsfs_workspaces__workspace_id__chat__message_id__sent_get: {
+        parameters: {
+            query: {
+                entry: string;
+                execution?: string | null;
+                picture?: boolean;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolAnswer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                message_id: string;
+                call: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolAnswer"];
                 };
             };
             /** @description Validation Error */

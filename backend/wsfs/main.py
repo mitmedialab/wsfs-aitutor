@@ -25,6 +25,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Iterable,
     Mapping,
     Sequence,
 )
@@ -47,6 +48,7 @@ from fastapi import (
 from fastapi import Path as APIPath
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import delete, func
+from sqlalchemy.exc import DBAPIError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -71,6 +73,8 @@ from .place import PlacementResult
 from .watch import WatchedState
 from .contract import (
     Acknowledgment,
+    BinaryBody,
+    TextBody,
     ClearedDrafts,
     Create,
     Delete,
@@ -107,7 +111,8 @@ from .models import (
     StreamToken,
     TextContent,
 )
-from .stream import CommittedEvent
+from .stream import CommittedEvent, Positions
+from . import limits
 from .resolve import resolve_content
 
 TOKEN_TTL = timedelta(seconds=60)
@@ -146,6 +151,10 @@ class Reconciliation:
     applied_transactions: list[UUID] = field(default_factory=list)
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[CommittedEvent] = field(default_factory=list)
+    stored: list[tuple[UUID, UUID]] = field(default_factory=list)
+    """(entry, version) of each room's own write this outbox landed, in order:
+    noted to the keeper after commit, as `apply_within` does for a single
+    write, so no client has to send `/rooms/{entry}/stored` afterwards."""
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
@@ -213,6 +222,11 @@ async def reconcile(
         )
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
+        # Only a write applied NOW: a recognized replay was noted when it
+        # first landed, and noting it again could move a room's standing
+        # back past writes that came after it.
+        if outcome.events and _room_holds(request, outcome):
+            reconciliation.stored.append((request.id, request.transaction))
     return reconciliation
 
 
@@ -222,26 +236,25 @@ async def mint_token(
     """Bound to the position this snapshot was taken at, so the stream that
     claims it replays exactly the changes the snapshot does not show.
 
-    Read out of the LOGS, in this transaction, rather than off the
-    controller's counter. The counter is the next number to hand out and it
-    moves before a submission commits, so a submission that rolls back leaves
-    it above anything committed. That costs the stream nothing -- positions
-    have to increase, not to be dense -- but a token is a promise about what
-    has already happened, and one bound to a number no row carries would tell
-    a stream to skip the row that eventually takes it.
-
-    The rows this transaction has flushed are visible to this session, so this
-    is exactly what the snapshot alongside it shows: no gap, no repeat.
+    The workspace's position as this transaction holds it locked
+    (`stream.Positions`): every position below it is committed or is being
+    committed by this very transaction, and nothing can take the next one
+    until this commits. So it is exactly what the snapshot alongside it
+    shows: no gap, no repeat.
     """
+    # Those nobody claimed: a page closed before its stream opened.
+    await session.exec(
+        delete(StreamToken).where(
+            col(StreamToken.workspace_id) == submission.workspace, col(StreamToken.expires_at) < func.now()
+        )
+    )
     token = secrets.token_hex(nbytes=16)
     session.add(
         StreamToken(
             token=token,
             user_id=submission.user,
             workspace_id=submission.workspace,
-            position=await backend.schema.stream.high_water(
-                session, submission.workspace
-            ),
+            position=submission.positions.at,
             expires_at=now() + TOKEN_TTL,
         )
     )
@@ -278,23 +291,61 @@ async def claim_token(
 
 @asynccontextmanager
 async def open_submission(
-    backend: Backend, controller: WorkspaceController, user_id: UUID, writable: bool = True
+    backend: Backend,
+    controller: WorkspaceController,
+    user_id: UUID,
+    writable: bool = True,
+    bodies: Iterable[TextBody | BinaryBody | None] = (),
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
     package overreaching, and a workspace id it never issued fails on the
-    foreign key -- which is the database telling the host what it knew."""
-    async with backend.database.session() as session:
-        yield service.Submission(
-            schema=backend.schema,
-            session=session,
-            workspace=controller.workspace_id,
-            user=user_id,
-            blobs=backend.blobs,
-            positions=controller.positions,
-            writable=writable,
-            pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
-        )
+    foreign key -- which is the database telling the host what it knew.
+
+    HOW LONG IT HOLDS the workspace is bounded (`limits`): a limit tripping
+    anywhere inside, the lock's own wait included, rolls the unit of work
+    back and raises `limits.WorkspaceBusy`, answered 503.
+
+    `bodies`: the contents the unit of work will judge. The binary ones'
+    bytes are looked for in the blob store HERE, before the lock -- in
+    production that is a call to S3, which has no business inside it. Bytes
+    are never deleted, so bytes found now are still there when judged."""
+    stored = await _stored_blobs(backend, bodies)
+    try:
+        async with backend.database.session() as session:
+            await limits.bound_the_hold(session)
+            # FIRST, before anything is read: the lock is what makes every read
+            # below come after the previous writer's commit, in any process.
+            positions = await Positions.lock(
+                session, controller.workspace_id, backend.schema.stream
+            )
+            yield service.Submission(
+                schema=backend.schema,
+                session=session,
+                workspace=controller.workspace_id,
+                user=user_id,
+                blobs=backend.blobs,
+                positions=positions,
+                writable=writable,
+                pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
+                stored_blobs=stored,
+            )
+    except DBAPIError as error:
+        if (busy := limits.busy_from(error)) is not None:
+            raise busy from error
+        raise
+
+
+async def _stored_blobs(
+    backend: Backend, bodies: Iterable[TextBody | BinaryBody | None]
+) -> frozenset[str]:
+    digests = {body.hash for body in bodies if isinstance(body, BinaryBody)}
+    held = await asyncio.gather(*(backend.blobs.holds(digest) for digest in digests))
+    return frozenset(digest for digest, is_held in zip(digests, held) if is_held)
+
+
+def _bodies(requests: Iterable[SubmittedRequest]) -> list[TextBody | BinaryBody | None]:
+    return [getattr(request, "content", None) for request in requests]
 
 
 async def initialize_within(
@@ -307,12 +358,16 @@ async def initialize_within(
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
-    async with open_submission(backend, controller, user_id, writable) as submission:
+    async with open_submission(
+        backend, controller, user_id, writable, bodies=_bodies(body.outbox)
+    ) as submission:
         reconciliation = await reconcile(submission, body.outbox)
         # Before the snapshot, so it shows the names that settled.
         reconciliation.events.extend(await service.settle(submission))
         response = await _snapshot_and_token(backend, submission, reconciliation)
         await submission.session.commit()
+        for entry, version in reconciliation.stored:
+            await backend.keeper.note_stored(str(entry), str(version))
         return response, reconciliation.events
 
 
@@ -336,7 +391,9 @@ async def apply_within(
     request: SubmittedRequest,
     writable: bool = True,
 ) -> tuple[service.Outcome, list[CommittedEvent]]:
-    async with open_submission(backend, controller, user_id, writable) as submission:
+    async with open_submission(
+        backend, controller, user_id, writable, bodies=_bodies([request])
+    ) as submission:
         outcome = await service.adjudicate(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
         await submission.session.commit()
@@ -1264,20 +1321,12 @@ async def read_snapshot(
 ) -> SnapshotRecord:
     """Which entries a snapshot named, and at which versions."""
     async with backend.database.session() as session:
-        rows = await records.entries_in(session, workspace_id, snapshot_id)
-        return SnapshotRecord(
-            snapshot=snapshot_id,
-            entries=[
-                SnapshotEntry(
-                    entry=row.entry_id,
-                    name_version=row.name_version,
-                    parent_version=row.parent_version,
-                    deleted_version=row.deleted_version,
-                    content_version=row.content_version,
-                )
-                for row in rows
-            ],
-        )
+        past = await records.workspace_at(session, backend.schema.tree, workspace_id, snapshot_id)
+    files = past.files().values() if past is not None else ()
+    return SnapshotRecord(
+        snapshot=snapshot_id,
+        entries=[SnapshotEntry(entry=one.id, **one.model_dump(exclude={"id"})) for one in files],
+    )
 
 
 @router.get("/workspaces/{workspace_id}/drafts")

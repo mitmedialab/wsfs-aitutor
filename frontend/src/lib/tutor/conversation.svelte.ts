@@ -13,8 +13,9 @@
  * showing: the transcript has it.
  */
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
-import type { ScreenFile, Turn as TurnRecord, Workspace } from "../wsfs/";
+import type { ScreenFile, SentRead, Turn as TurnRecord, Workspace } from "../wsfs/";
 import { buildQuestionScreen, type QuestionScreen } from "./screen-files";
+import { fitAnswer } from "./fit-answer";
 import { carryOut, type ToolAnswer } from "./tools";
 
 /** What the person did with a change the tutor offered as a card: Apply (and it worked), or Dismiss. */
@@ -40,6 +41,29 @@ export type Part =
        */
       choice?: Choice;
     };
+/** A file that was in front of the person with a question. */
+export type Shown = {
+  /** Its entry, when known: what names it again as the workspace learns its files, or after a move. */
+  entry?: string;
+  path: string;
+  /** The editor that showed it (`code`, `board`, a document's format); absent for a tab behind. */
+  editor?: string;
+  /** Whether it was the one in focus: the panel last worked in. */
+  focused?: boolean;
+  /** How many of its runs the terminal showed. */
+  runs: number;
+};
+
+/** One read that went with a question before the tutor saw it (`Turn.sent`), and its file's path. */
+export type Sent = SentRead & { path: string };
+
+/**
+ * What one of those reads gave the tutor, made again at the question's
+ * snapshot (`Conversation.readSent`): its text, and its pictures as URLs
+ * this page can show.
+ */
+export type Reading = { ok: boolean; text: string; pictures: string[] };
+
 /**
  * One bubble in the panel: a question, or its answer. A question and its
  * answer are one turn on the server and two here.
@@ -53,8 +77,16 @@ export type Turn = {
   from: "user" | "assistant";
   /** The question, or the answer so far: markdown. */
   text: string;
-  /** The paths of the files on screen with it. Only ever set on a question. */
-  screenPaths: string[];
+  /** The files on screen with it, each once. Only ever set on a question. */
+  screen?: Shown[];
+  /** The files open in tabs behind those: named to the tutor, never shown. Only on a question. */
+  behind?: Shown[];
+  /**
+   * What went with it before the tutor saw it -- a file's text, a picture, a
+   * run's output (`Turn.sent`) -- once the server says. Only ever set on a
+   * question; absent when it kept none.
+   */
+  sent?: Sent[];
   /** Set on an answer that never finished, so the panel can say so. */
   failure?: string;
   /** Present only for an answer that used tools. */
@@ -89,6 +121,8 @@ const PAGE = 10;
 
 /** The end of an answer's turn id: `<message_id>:answered`. */
 const ANSWER_SUFFIX = ":answered";
+/** The end of a question's: `<message_id>:asked`. */
+const QUESTION_SUFFIX = ":asked";
 
 /** How many goes a transcript read gets before the panel says it failed. */
 const TRIES = 3;
@@ -115,16 +149,27 @@ const readChoices = (parts: Part[] | undefined): Partial<Record<string, Choice>>
  * in the panel keeps the panel a list.
  */
 const splitTurn = (exchange: TurnRecord, paths: (entry: string) => string): Turn[] => {
-  const screenPaths = (exchange.files_on_screen ?? []).map((one) => paths(one.entry));
   const turns: Turn[] = [
-    { id: `${exchange.message_id}:asked`, from: "user", text: exchange.text, screenPaths },
+    {
+      id: `${exchange.message_id}${QUESTION_SUFFIX}`,
+      from: "user",
+      text: exchange.text,
+      screen: (exchange.files_on_screen ?? []).map((one) => ({
+        entry: one.entry,
+        path: paths(one.entry),
+        ...(one.editor ? { editor: one.editor } : {}),
+        ...(one.focused ? { focused: true } : {}),
+        runs: one.executions?.length ?? 0,
+      })),
+      behind: (exchange.tabs_behind ?? []).map((entry) => ({ entry, path: paths(entry), runs: 0 })),
+      ...(exchange.sent ? { sent: exchange.sent.map((one) => ({ ...one, path: paths(one.entry) })) } : {}),
+    },
   ];
   if (exchange.answer || exchange.failure)
     turns.push({
       id: `${exchange.message_id}${ANSWER_SUFFIX}`,
       from: "assistant",
       text: exchange.answer ?? "",
-      screenPaths: [],
       ...(exchange.failure ? { failure: exchange.failure } : {}),
       ...(exchange.parts ? { parts: applyChoices(exchange.parts as Part[], exchange.choices ?? {}) } : {}),
     });
@@ -167,6 +212,11 @@ export class Conversation {
   #pathOf: (entry: string) => string = (entry) => entry;
   #oldest: string | undefined;
   #isDisposed = false;
+  #unwatch: (() => void) | undefined;
+  /** What each read that went with a question gave, once asked for: by question and read. */
+  #readings = new Map<string, Promise<Reading>>();
+  /** What each of the tutor's reads kept by reference gave, once asked for: by answer and call. */
+  #remade = new Map<string, Promise<ToolAnswer>>();
 
   /**
    * Where the questions go.
@@ -178,6 +228,8 @@ export class Conversation {
   attach(workspace: Workspace, pathOf: (entry: string) => string) {
     this.#workspace = workspace;
     this.#pathOf = pathOf;
+    this.#unwatch?.();
+    this.#unwatch = workspace.watch(() => this.#namePaths());
     void this.reload();
   }
 
@@ -266,13 +318,24 @@ export class Conversation {
     const { filesOnScreen, focusedPath, backgroundTabPaths = [] } = question;
     /** What this question's board and document tools resolve `file_path` against. */
     const screen = buildQuestionScreen(filesOnScreen, focusedPath);
-    const screenPaths = [...new Set(filesOnScreen.map((one) => one.path))];
+    const shown = [...new Map(filesOnScreen.map((one) => [one.path, one])).values()].map(
+      (one): Shown => ({
+        entry: one.entry,
+        path: one.path,
+        editor: one.editor.kind,
+        ...(one.path === focusedPath ? { focused: true } : {}),
+        runs: one.editor.execution_ids?.length ?? 0,
+      }),
+    );
+    const behind = backgroundTabPaths.map((path): Shown => ({ path, runs: 0 }));
+    /** A file that went is named as it was on screen, else as the workspace names it. */
+    const pathOf = (entry: string) => filesOnScreen.find((one) => one.entry === entry)?.path ?? this.#pathOf(entry);
     this.status = "submitted";
     const pendingId = `asking-${this.turns.length}`;
-    this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screenPaths }];
+    this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screen: shown, behind }];
 
     try {
-      const { message_id: messageId, token } = await workspace.tutor.ask({
+      const { message_id: messageId, token, sent } = await workspace.tutor.ask({
         ...(question.messageId === undefined ? {} : { message_id: question.messageId }),
         text: trimmedText,
         /**
@@ -308,7 +371,11 @@ export class Conversation {
         ...(backgroundTabPaths.length ? { background_tab_paths: backgroundTabPaths.slice(0, 100) } : {}),
       });
       if (this.#isDisposed) return;
-      this.#rename(pendingId, `${messageId}:asked`);
+      this.#rename(
+        pendingId,
+        `${messageId}${QUESTION_SUFFIX}`,
+        sent?.map((one) => ({ ...one, path: pathOf(one.entry) })),
+      );
       await this.#hear(workspace, token, messageId, screen);
     } catch (reason) {
       if (this.#isDisposed) return;
@@ -345,6 +412,69 @@ export class Conversation {
     await workspace.tutor.submitCardChoice({ message_id: messageId, call, choice }).catch(() => undefined);
   }
 
+  /**
+   * What one read that went with the question `turn` gave the tutor, made
+   * again at the snapshot it was asked at: the text, the picture or the
+   * run's output exactly as the tutor was given it. Asked for once per read,
+   * and kept.
+   *
+   * Never rejects: a read that cannot be made again says why, in `text`.
+   */
+  readSent(turn: string, read: SentRead): Promise<Reading> {
+    const workspace = this.#workspace;
+    const messageId = turn.endsWith(QUESTION_SUFFIX) ? turn.slice(0, -QUESTION_SUFFIX.length) : undefined;
+    if (workspace === undefined || messageId === undefined)
+      return Promise.resolve({ ok: false, text: "This question is not on the server yet.", pictures: [] });
+    const key = JSON.stringify([messageId, read.entry, read.execution ?? null, Boolean(read.picture)]);
+    const known = this.#readings.get(key);
+    if (known) return known;
+    const reading = (async (): Promise<Reading> => {
+      try {
+        const answer = await workspace.tutor.readSent(messageId, {
+          entry: read.entry,
+          ...(read.execution ? { execution: read.execution } : {}),
+          picture: Boolean(read.picture),
+        });
+        const pictures = await Promise.all(
+          (answer.images ?? []).map(async (digest) => URL.createObjectURL(await workspace.assets.get(digest))),
+        );
+        return { ok: answer.ok ?? true, text: answer.text ?? "", pictures };
+      } catch (reason) {
+        this.#readings.delete(key);
+        return { ok: false, text: `Could not read it again: ${reason instanceof Error ? reason.message : String(reason)}`, pictures: [] };
+      }
+    })();
+    this.#readings.set(key, reading);
+    return reading;
+  }
+
+  /**
+   * The whole of what one of the tutor's own reads gave it, in the answer
+   * `turn`, the call `call`. A read of a file or a run is kept by reference
+   * (`backend/llms/tutor/kept.py`): a transcript read back says only what it
+   * was of, and this makes the rest again. Asked for once, and kept.
+   *
+   * Never rejects: a read that cannot be made again says why, in `text`.
+   */
+  remakeTool(turn: string, call: string): Promise<ToolAnswer> {
+    const workspace = this.#workspace;
+    const messageId = turn.endsWith(ANSWER_SUFFIX) ? turn.slice(0, -ANSWER_SUFFIX.length) : undefined;
+    if (workspace === undefined || messageId === undefined)
+      return Promise.resolve({ ok: false, text: "This answer is not on the server yet.", images: [] });
+    const key = JSON.stringify([messageId, call]);
+    const known = this.#remade.get(key);
+    if (known) return known;
+    const remade = workspace.tutor.readTool(messageId, call).then(
+      (answer): ToolAnswer => ({ ok: answer.ok ?? true, text: answer.text ?? "", images: answer.images ?? [], data: answer.data ?? null }),
+      (reason): ToolAnswer => {
+        this.#remade.delete(key);
+        return { ok: false, text: `Could not read it again: ${reason instanceof Error ? reason.message : String(reason)}`, images: [] };
+      },
+    );
+    this.#remade.set(key, remade);
+    return remade;
+  }
+
   /** The workspace this conversation is in, once attached. */
   get workspace(): Workspace | undefined {
     return this.#workspace;
@@ -357,6 +487,7 @@ export class Conversation {
 
   /** Stop: nothing that arrives afterwards (a page, a delta, a failure) changes what is held. */
   dispose() {
+    this.#unwatch?.();
     this.#isDisposed = true;
   }
 
@@ -399,7 +530,7 @@ export class Conversation {
           // is posted, because the server is waiting for it.
           void carryOut(workspace, tool.name, tool.input, screen).then((answer) =>
             workspace.tutor
-              .submitToolAnswer(token, tool.id, answer)
+              .submitToolAnswer(token, tool.id, fitAnswer(answer))
               .catch(() => undefined),
           );
         continue;
@@ -432,7 +563,6 @@ export class Conversation {
       id,
       from: "assistant",
       text,
-      screenPaths: [],
       ...(failure ? { failure } : {}),
       ...(parts ? { parts: applyChoices(parts, choices) } : {}),
     };
@@ -442,9 +572,35 @@ export class Conversation {
         : this.turns.map((existing, i) => (i === at ? turn : existing));
   }
 
-  #rename(from: string, to: string) {
+  /**
+   * Each question read back has its files named again. A transcript can be
+   * read before the workspace knows every file, and a file not yet known is
+   * named by its entry; a file moved since is named where it is now.
+   */
+  #namePaths() {
+    let changed = false;
+    /** `files`, each named again, or `files` itself when none has moved. */
+    const rename = <T extends { entry?: string; path: string }>(files: T[] | undefined): T[] | undefined => {
+      if (!files) return files;
+      const named = files.map((one) => (one.entry === undefined ? one : { ...one, path: this.#pathOf(one.entry) }));
+      if (named.every((one, i) => one.path === files[i].path)) return files;
+      changed = true;
+      return named;
+    };
+    const turns = this.turns.map((turn) => {
+      if (turn.from !== "user") return turn;
+      const [screen, behind, sent] = [rename(turn.screen), rename(turn.behind), rename(turn.sent)];
+      return screen === turn.screen && behind === turn.behind && sent === turn.sent
+        ? turn
+        : { ...turn, screen, behind, sent };
+    });
+    if (changed) this.turns = turns;
+  }
+
+  /** The question `from` is now `to`, and went with `sent` when the server said so. */
+  #rename(from: string, to: string, sent?: Turn["sent"]) {
     this.turns = this.turns.map((turn) =>
-      turn.id === from ? { ...turn, id: to } : turn,
+      turn.id === from ? { ...turn, id: to, ...(sent ? { sent } : {}) } : turn,
     );
   }
 

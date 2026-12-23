@@ -6,5 +6,5 @@
  * (`document.ts`).
  */
 export { default as JsonTree } from "./JsonTree.svelte";
-export { dialectOf, type Dialect } from "./parse";
+export { dialectOf, type Dialect } from "./dialect";
 export { settlerFor } from "./settling";

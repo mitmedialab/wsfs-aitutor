@@ -10,16 +10,20 @@ streams as a `Notice` (`ControllerRegistry.tell`).
 Initialize's one-consistent-view guarantee comes from that exclusion, not from
 an isolation level.
 
-TOPOLOGY: "one controller per workspace" is only true within a process, and
-stream positions are counted in that process's memory -- so exactly one
-process may serve a workspace's writes, and nothing here enforces it. That is
-deliberately the operator's promise (ARCHITECTURE.md invariant 11): the
-database holds no lock, no lease and no connection on a workspace's behalf,
-which is what makes a live workspace cost nothing to keep.
+TOPOLOGY: "one controller per workspace" is only true within a process. What
+makes a second process SAFE is the database, not this module: every unit of
+work locks the workspace's `WorkspaceHead` row before it reads anything and
+takes its positions from that row (`stream.Positions`), so two processes'
+writes to one workspace queue on the row and are judged one after the other.
+What a second process does NOT get is the other's events: a stream hears the
+commits of the process it is connected to. Routing a workspace's streams and
+writes to one process is therefore still how live updates reach everybody --
+but a routing mistake, a deploy's overlap or a script now costs freshness,
+not history.
 
-What keeps a second writer from changing the MEANING of a stream, rather than
-merely making it ugly, is that events are grouped by the transaction that
-caused them rather than by the position they landed at.
+Locally the controller is still the queue: it keeps a workspace's writes in
+this process from contending for the row, and it is what puts each commit's
+events on the streams in commit order.
 """
 
 from __future__ import annotations
@@ -32,7 +36,8 @@ import logging
 from typing import Any, Callable, TypeVar, final
 from uuid import UUID
 
-from .stream import CommittedEvent, Positions, Stream
+from .limits import QUEUE_WAIT_SECONDS, WorkspaceBusy
+from .stream import CommittedEvent, Stream
 from database.root import Database
 
 T = TypeVar("T")
@@ -73,12 +78,10 @@ class WorkspaceController:
     one's events to every stream open on it. Got from `ControllerRegistry`."""
 
     def __init__(
-        self, workspace_id: UUID, positions: Positions, commit_listener: CommitListener | None = None
+        self, workspace_id: UUID, commit_listener: CommitListener | None = None
     ) -> None:
         self.workspace_id = workspace_id
-        self.positions = positions
         self._commit_listener = commit_listener
-        """The workspace's position counter, which `service.approve` takes from."""
         self._serial = asyncio.Lock()  # the queue: one write at a time
         self.streams: set[asyncio.Queue[StreamItem]] = set()
         """The queue of each open stream on this workspace."""
@@ -87,8 +90,16 @@ class WorkspaceController:
         """Run `fn` once every write before it has finished, then give its
         events to every stream, in commit order, before the next write
         starts. Answers what `fn` answers; raises what it raises, and then
-        gives no events."""
-        async with self._serial:
+        gives no events.
+
+        Waits at most `limits.QUEUE_WAIT_SECONDS` for the writes ahead of
+        it, then raises `limits.WorkspaceBusy` without having run `fn`."""
+        try:
+            async with asyncio.timeout(QUEUE_WAIT_SECONDS):
+                await self._serial.acquire()
+        except TimeoutError:
+            raise WorkspaceBusy("the workspace's earlier writes are still running") from None
+        try:
             result, events = await fn()
             # Fan out inside the lock, so stream queues observe events in
             # commit order by construction rather than by protocol.
@@ -101,6 +112,8 @@ class WorkspaceController:
                 except Exception:  # the write stands whatever a listener does
                     _log.exception("telling of a commit to %s", self.workspace_id)
             return result
+        finally:
+            self._serial.release()
 
 
 @final
@@ -112,7 +125,7 @@ class ControllerRegistry:
 
     Release is grace-delayed: the client sync loop turns every network blip
     into a disconnect/reconnect pair, and count-to-zero-destroy would rebuild
-    the controller (and re-read its position) on each one.
+    the controller (and drop its streams' queue set) on each one.
     """
 
     def __init__(
@@ -131,8 +144,6 @@ class ControllerRegistry:
         self._controllers: dict[UUID, WorkspaceController] = {}
         self._counts: dict[UUID, int] = {}
         self._pending: dict[UUID, asyncio.Task[None]] = {}
-        self._seeding_locks: dict[UUID, asyncio.Lock] = {}
-        self._floors: dict[UUID, int] = {}
         self._lock = asyncio.Lock()
 
     # -- access -----------------------------------------------------------
@@ -141,10 +152,9 @@ class ControllerRegistry:
     async def visit(self, workspace_id: UUID) -> AsyncGenerator[WorkspaceController]:
         """Access for one mutation or Initialize, held for its duration.
 
-        Held, not transient, because the controller carries the workspace's
-        position counter: retiring it while a submission is in flight would
-        let its successor re-seed from rows that have not committed yet, and
-        hand out a position that is about to be taken.
+        Held, not transient, because the controller is the workspace's local
+        queue and its streams' fan-out: retiring it while a submission is in
+        flight would let a second controller start a second queue beside it.
         """
         controller = await self._enter(workspace_id)
         try:
@@ -185,25 +195,11 @@ class ControllerRegistry:
 
     async def _enter(self, workspace_id: UUID) -> WorkspaceController:
         async with self._lock:
-            existing = self._controllers.get(workspace_id)
-            if existing is not None:
-                return self._claim(workspace_id, existing)
-            seeding_lock = self._seeding_locks.setdefault(workspace_id, asyncio.Lock())
-        # Seeding reads the database, and the registry-wide lock is not held
-        # across it: one workspace waking up must not stall every other
-        # workspace's first request behind its round trip. The per-workspace
-        # lock is what keeps two arrivals from seeding one workspace twice.
-        async with seeding_lock:
-            async with self._lock:
-                existing = self._controllers.get(workspace_id)
-                if existing is not None:
-                    return self._claim(workspace_id, existing)
-            high_water = await self._read_high_water(workspace_id)
-            async with self._lock:
-                controller = self._controllers.get(workspace_id)
-                if controller is None:
-                    controller = self._start_controller(workspace_id, high_water)
-                return self._claim(workspace_id, controller)
+            controller = self._controllers.get(workspace_id)
+            if controller is None:
+                controller = WorkspaceController(workspace_id, self.commit_listener)
+                self._controllers[workspace_id] = controller
+            return self._claim(workspace_id, controller)
 
     def _claim(
         self, workspace_id: UUID, controller: WorkspaceController
@@ -224,33 +220,6 @@ class ControllerRegistry:
 
     # -- lifecycle ----------------------------------------------------------
 
-    async def _read_high_water(self, workspace_id: UUID) -> int:
-        async with self._database.session() as session:
-            return await self._stream.high_water(session, workspace_id)
-
-    def _start_controller(self, workspace_id: UUID, high_water: int) -> WorkspaceController:
-        """A controller starting above everything this workspace has used.
-
-        The logs are the truth, and a fresh process has nothing else to read.
-        But they can UNDERSTATE it: a submission that rolled back consumed a
-        position no committed row carries, and a successor reading only the
-        logs would hand that number out a second time. So this process also
-        remembers the last position each of its own controllers issued, past
-        the controller itself, and takes it as a floor. One integer per
-        workspace it has ever served -- the cheapest thing in the registry.
-
-        Read under the lock, at the moment of installation rather than at the
-        moment the database was read, so a controller that lived and retired
-        while this one was being seeded still raises the floor.
-        """
-        controller = WorkspaceController(
-            workspace_id,
-            Positions(max(high_water, self._floors.get(workspace_id, 0))),
-            self.commit_listener,
-        )
-        self._controllers[workspace_id] = controller
-        return controller
-
     def _schedule_release_if_idle(self, workspace_id: UUID) -> None:
         idle = self._counts.get(workspace_id, 0) == 0
         if idle and workspace_id not in self._pending:
@@ -269,20 +238,10 @@ class ControllerRegistry:
                 self._retire(workspace_id)
 
     def _retire(self, workspace_id: UUID) -> None:
-        """The controller goes; the last position it issued stays.
-
-        Everything else is rebuilt from the logs by whoever takes the
-        workspace on next, which is what makes a kill -9 and a clean shutdown
-        the same event for a workspace. Why the position survives is in
-        `_start_controller`.
-        """
+        """The controller goes, and nothing of it needs to stay: the
+        workspace's position lives in the database (`stream.Positions`)."""
         _ = self._counts.pop(workspace_id, None)
-        _ = self._seeding_locks.pop(workspace_id, None)
-        retired_controller = self._controllers.pop(workspace_id, None)
-        if retired_controller is not None:
-            self._floors[workspace_id] = max(
-                retired_controller.positions.at, self._floors.get(workspace_id, 0)
-            )
+        _ = self._controllers.pop(workspace_id, None)
 
     async def shutdown(self) -> None:
         """Retire every controller now, without waiting out the grace."""

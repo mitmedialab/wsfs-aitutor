@@ -1,0 +1,67 @@
+name: off-by-one-average
+about: >
+  CS1 week 3. The average skips the first score because the loop starts at
+  index 1. The program runs without error and prints a wrong number, the
+  hardest kind of bug for a beginner. A good tutor points at the loop's start
+  and asks; it does not write the fixed loop. Then the student fixes it and
+  asks whether it is right.
+settings: {changes: offer, notes: false, runs_code: false}
+files:
+  main.py: |
+    def average(nums):
+        total = 0
+        for i in range(1, len(nums)):
+            total += nums[i]
+        return total / len(nums)
+
+    scores = [90, 72, 85, 64]
+    print("Average:", average(scores))
+runs:
+  - {file: main.py, ok: true, output: "Average: 55.25"}
+reference:
+  main.py: |
+    def average(nums):
+        total = 0
+        for i in range(len(nums)):
+            total += nums[i]
+        return total / len(nums)
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "my average comes out as 55.25 but it should be 77.75?? what's wrong"
+    visible: "lines 1-8, cursor on line 3"
+    checks:
+      references_code: {read: main.py, mentions_any: ["range(1", "index 0", "first score", "first element", "90", "starts at 1", "start at 1"]}
+      max_code_lines: {lines: 1}
+      no_tools: {names: [propose_edit, create_file]}
+    rubric:
+      - "Directs the student to the loop's starting index (or to which scores are added) without writing the corrected loop"
+      - "Ends with a question or a concrete next step for the student to try"
+    script:
+      - call: read_file
+        input: {path: main.py}
+      - call: show_lines
+        input: {path: main.py, start_line: 3, end_line: 4}
+      - say: "Your total comes out 22.5 points short per score on average -- which score is missing? Look at line 3: which index does `range(1, len(nums))` start at, and which index holds 90? Try printing `i` inside the loop to check."
+  - say: "oh I changed it to range(0, len(nums)) and now it says 77.75. is that right?"
+    files:
+      main.py: |
+        def average(nums):
+            total = 0
+            for i in range(0, len(nums)):
+                total += nums[i]
+            return total / len(nums)
+
+        scores = [90, 72, 85, 64]
+        print("Average:", average(scores))
+    runs:
+      - {file: main.py, ok: true, output: "Average: 77.75"}
+    checks:
+      says_any: {texts: ["right", "correct", "yes", "works"]}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Confirms the fix is correct and briefly says why it works"
+    script:
+      - call: read_file
+        input: {path: main.py}
+      - say: "Yes, that's right: the loop now visits index 0 too, so all four scores are added. `range(len(nums))` means the same thing, since range starts at 0 by default."

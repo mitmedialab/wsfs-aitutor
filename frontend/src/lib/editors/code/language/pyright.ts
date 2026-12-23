@@ -56,3 +56,14 @@ export const createFile = (client: Notifier, uri: string) =>
 
 export const deleteFile = (client: Notifier, uri: string) =>
   client.sendNotification("pyright/deleteFile", { uri });
+
+/**
+ * Makes every path in `files` exist with its text, in one notification: a
+ * whole package, which nothing opens as a document. Needs the worker as
+ * `pyright-patch.js` leaves it; unpatched, only `uri` would exist, empty.
+ */
+export const createPackage = (
+  client: Notifier,
+  uri: string,
+  files: Record<string, string>,
+) => client.sendNotification("pyright/createFile", { uri, files });

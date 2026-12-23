@@ -8,7 +8,6 @@ Completions for a plain conversation; the Responses API once tools are in it
 from ..common import Msg, Usage
 from .base import (
     Event,
-    GetPydanticStream,
     GetTextStream,
     Provider,
     Tool,
@@ -16,14 +15,13 @@ from .base import (
     call_arguments,
     openai_tool_call,
     uses_tools,
+    uncached,
 )
 from .msg_content import Part, extract_text, normalize_parts
 
 from dotenv import load_dotenv
-import instructor
 from openai import AsyncOpenAI
 from openai.types.chat.chat_completion_chunk import ChatCompletionChunk
-from pydantic import BaseModel
 
 from dataclasses import dataclass
 import functools
@@ -43,10 +41,6 @@ still starts, and simply does not offer its models (`is_configured` below)."""
     return AsyncOpenAI(api_key=api_key)
 
 
-@functools.cache
-def instructor_client():
-    """`client()` wrapped by instructor, for structured answers. Built on first use."""
-    return instructor.from_openai(client())
 
 
 def delta_content_from_chunk(chunk: ChatCompletionChunk) -> str | None:
@@ -72,7 +66,7 @@ def usage_from_chunk(chunk: ChatCompletionChunk) -> Usage | None:
         return None
     details = getattr(usage, "prompt_tokens_details", None)
     return Usage(
-        input_tokens=getattr(usage, "prompt_tokens", None),
+        input_tokens=uncached(getattr(usage, "prompt_tokens", None), getattr(details, "cached_tokens", None)),
         output_tokens=getattr(usage, "completion_tokens", None),
         cache_read_tokens=getattr(details, "cached_tokens", None),
         cache_write_tokens=getattr(details, "cache_write_tokens", None),
@@ -267,7 +261,7 @@ def usage_from_event(event: Any) -> Usage | None:
         return None
     details = getattr(usage, "input_tokens_details", None)
     return Usage(
-        input_tokens=usage.input_tokens,
+        input_tokens=uncached(usage.input_tokens, getattr(details, "cached_tokens", None)),
         output_tokens=usage.output_tokens,
         cache_read_tokens=getattr(details, "cached_tokens", None),
         cache_write_tokens=getattr(details, "cache_write_tokens", None),
@@ -286,6 +280,8 @@ async def produce_response_events(request: "Provider.TextStream.Request"):
     }
     if request.tools:
         args["tools"] = response_tools(request.tools)
+        if request.tool_choice == "none":
+            args["tool_choice"] = "none"
     if metadata is not None and metadata.reasoning_effort is not None:
         args["reasoning"] = {"effort": metadata.reasoning_effort}
     if metadata is not None and metadata.max_completion_tokens is not None:
@@ -306,17 +302,6 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     )
 
 
-async def produce_pydantic_models[ModelT: BaseModel](
-    request: "Provider.PydanticStream.Request[ModelT]",
-):
-    return instructor_client().create_partial(
-        response_model=request.type,
-        model=request.model,
-        messages=request.messages,
-        **_arguments_from_metadata(
-            Provider.model_metadata(request, OpenAIProvider.ModelMetadata)
-        ),
-    )
 
 
 class OpenAIProvider(Provider):
@@ -387,17 +372,3 @@ class OpenAIProvider(Provider):
 
         return stream
 
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> GetPydanticStream[ModelT] | None:
-        if not self.serves(request.model):
-            return None
-
-        async def stream():
-            return Provider.PydanticStream.FromModels(
-                request,
-                model_producer=produce_pydantic_models,
-            )
-
-        return stream

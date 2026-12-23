@@ -166,3 +166,35 @@ async def test_a_callback_with_somebody_elses_state_is_refused(
         "/login/mit/callback", params={"code": "the-code", "state": "forged"}, cookies={"state": "mine"}
     )
     assert answer.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "route, lands",
+    [
+        ("/app/?activity=loops", "/app/?activity=loops"),
+        ("@evil.example/", ""),
+        (".evil.example/", ""),
+        ("//evil.example/", ""),
+        ("https://evil.example/", ""),
+    ],
+)
+async def test_a_sign_in_lands_only_on_a_path_of_this_site(
+    test_client: TestClient, test_session: TestSession, provider: _Provider, route: str, lands: str
+):
+    """Audit finding S2: the remembered route is appended to `URL_BASE`, so a
+    route that is not a local path would move the HOST (an open redirect)."""
+    import base64
+
+    user = await _account(test_session)
+    provider.email = user.email
+    encoded = base64.urlsafe_b64encode(route.encode()).decode().rstrip("=")
+    start = await test_client.get("/login/oidc", params={"route": encoded})
+    assert start.status_code == 302, start.text
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]
+    answer = await test_client.get(
+        "/login/mit/callback",
+        params={"code": "the-code", "state": state},
+        cookies={"state": start.cookies["state"]},
+    )
+    assert answer.status_code == 307, answer.text
+    assert answer.headers["location"] == auth.base_uri + lands

@@ -27,7 +27,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
@@ -179,7 +179,7 @@ class Text:
         it was created."""
         row = (
             await session.exec(
-                select(TextContentCache, TextContent)
+                select(col(TextContentCache.content), col(TextContent.position))
                 .join(
                     TextContent,
                     col(TextContent.id) == col(TextContentCache.content_id),
@@ -189,8 +189,8 @@ class Text:
         ).first()
         if row is None:
             return _Anchor(text="", position=BEFORE_ANY_WRITE)
-        cache_row, write = row
-        return _Anchor(text=cache_row.content, position=write.position)
+        content, position = row
+        return _Anchor(text=content, position=position)
 
     async def _deltas(
         self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
@@ -281,7 +281,9 @@ class Text:
         text at one end reaches the other regardless of where the newest write
         happens to be.
         """
-        if position >= origin.position:
+        if position == origin.position:
+            return origin.text  # the span is empty: nothing to read
+        if position > origin.position:
             forwards = await self._deltas(
                 session, entry_id, after=origin.position, through=position
             )
@@ -311,31 +313,23 @@ class Text:
         the empty text, and a cache row would store a starter file's text once
         more for every workspace given it. The first write makes the row.
 
-        Flushed before returning. A later write in the same unit of work reads
-        the anchor back with a SELECT to fold its delta against, and leaving
-        that to autoflush would make correctness here rest on a session
-        setting somebody two layers up is free to turn off.
+        One statement, executed before returning, never left to a flush: a
+        later write in the same unit of work reads the anchor back with a
+        SELECT to fold its delta against. That SELECT reads columns rather
+        than a mapped object, so nothing in the session can hold a stale copy
+        of this row.
 
         Nothing is told to `_reconstructed` here. This runs inside the write's
         transaction, which may still be rolled back, and a write that lands
         invalidates nothing that is already held: the versions in hand are
         older ones, and what they say stays true.
         """
-        cache_row = (
-            await session.exec(
-                select(TextContentCache).where(
-                    col(TextContentCache.entry_id) == row.entry_id
-                )
+        await session.flush()  # the write this anchors must exist first
+        await session.exec(
+            insert(TextContentCache)
+            .values(id=uuid4(), entry_id=row.entry_id, content_id=row.id, content=content)
+            .on_conflict_do_update(
+                index_elements=["entry_id"],
+                set_={"content_id": row.id, "content": content},
             )
-        ).first()
-        if cache_row is None:
-            session.add(
-                TextContentCache(
-                    entry_id=row.entry_id, content_id=row.id, content=content
-                )
-            )
-        else:
-            cache_row.content_id = row.id
-            cache_row.content = content
-            session.add(cache_row)
-        await session.flush()
+        )

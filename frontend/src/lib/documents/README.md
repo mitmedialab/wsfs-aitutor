@@ -14,6 +14,7 @@ as text, and also sees what the person sees.
 | Circuit | `.circuit` | `lib/editors/circuit` -- a DC breadboard, solved live (current, voltage, glow, shorts) | `JsonDocument` + `CIRCUIT` | title, notes, a part's label |
 | Molecule | `.molecule` | `lib/editors/molecule` -- a model kit: atoms, bonds, formula, valence, Lewis view | `JsonDocument` + `MOLECULE` (+ `Tidier`) | name, notes |
 | Reading | `.reading` | `lib/editors/reading` -- course text with exercises (choice, select-all, short, code) answered in place; [how to write one](../editors/reading/README.md) | `JsonDocument` + `READING` | each exercise's answer |
+| Linear transformation | `.matrix` | `lib/editors/matrix` -- a 2x2 matrix as what it does to the plane: drag î and ĵ, watch vectors, eigenvectors and det, with the NumPy that checks it; [README](../editors/matrix/README.md) | `JsonDocument` + `MATRIX` | title, notes, a vector's label |
 | Notebook | `.ipynb` | `lib/editors/notebook` | `NotebookText` | a cell's source |
 | JSON | `.tree.json` (a plain `.json` is text) | `lib/json` -- text and tree | `StructuredEditor` (+ `JsonDocument` for the tutor) | every string |
 | Settings | a file the app acts on, at a workspace's root, whose watched list gives a schema (not by name) | `lib/editors/settings` -- a form drawn from the schema, saying whether the file is in effect | `JsonDocument` + `PLAIN_FORMAT`, through schemer's model | every string |
@@ -54,22 +55,21 @@ keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
 A question asked with such a document on screen carries all three in the
 document's `EditorView` (`model_text`, `description`, `picture_sha256`;
 `lib/tutor/screen-files.ts` builds them), the picture stored as a blob and
-named by its hash. Every document on screen goes, side by side or beside a
-board. The tutor is told what each is and how big, and is sent small ones
-whole, in words and as their text, within one budget for them all
-(`backend/llms/tutor/screen.py`). It reads a larger one with
-`read_document`, as the document was when they asked, and with
-`picture: true` sees the picture.
+named by its hash. Every document on screen goes. The tutor is told what each
+is and how big, and is sent small ones whole, in words and as their text, within one budget for them all
+(`backend/llms/tutor/screen.py`). It reads a larger one with `read_file`, as
+the document was when they asked, and with `picture: true` sees the picture.
 It is also offered `view_document` (as it is now, with a fresh picture) and
 `edit_document` (the document's kit, `backend/llms/tutor/document.py`). Those
 two are carried out in the browser by `lib/tutor/tools.ts`, on the open
 document their `file_path` names: with none, the only document on screen,
-else the focused one (`resolveFilePath` in `lib/tutor/screen-files.ts`, the
-server's rule word for word). The whiteboard does the same with its own kit
-(`board.py`), and is where this design started. Either way it is the same
-tutor ([TUTOR.md](../../../../TUTOR.md#one-tutor)): what is on screen decides
-only which tools it has. `edit_document` is left out where the activity says
-the tutor changes nothing.
+else the focused one (`resolveFilePath` in `lib/tutor/screen-files.ts`).
+A whiteboard is a document here like the rest: its `text()` is the list of its
+items, since its file is the drawing tool's own records
+(`editors/whiteboard/operations.ts`). What is on screen decides only which
+tools the one tutor has ([TUTOR.md](../../../../TUTOR.md#one-tutor)).
+`edit_document` is left out where the activity says the tutor changes
+nothing.
 
 ## A new format
 

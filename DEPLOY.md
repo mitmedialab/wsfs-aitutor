@@ -112,6 +112,7 @@ production:
 | `COLLABORATION`, `LIVEBLOCKS_SECRET_KEY` | `liveblocks`, and the project's secret key |
 | `BLOB_S3_BUCKET`, `BLOB_S3_PREFIX`, `AWS_REGION`, `BLOB_S3_ACCESS_KEY_ID`, `BLOB_S3_SECRET_ACCESS_KEY` | the bucket, a prefix such as `blobs/`, its region, and the IAM user's keys |
 | `CLAUDE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | the providers you use |
+| `TUTOR_PREFILL_MODEL`, `TYPESAFE_API_KEY` | optional: a decider that guesses what else to send with each question ([TUTOR.md](TUTOR.md), "The prefill"). Unset, OpenRouter's Clef Flash whenever `OPENROUTER_API_KEY` is set, whichever model answers: it is sent each question and a few lines about what is on screen ([THIRD_PARTY.md](THIRD_PARTY.md) lists it all); `off` asks nobody, and sends small files, boards and documents by a fixed rule alone |
 | `OIDC_*`, `GITHUB_*`, `MICROSOFT_*` | the sign-in providers you use |
 | `ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`, `DESMOS_API_KEY` | if you use them |
 
@@ -131,7 +132,15 @@ and is not copied into the backend's image.
 This builds in a Node container (so the host's own Node doesn't matter) and
 puts the result in `backend/static`. It takes two or three minutes the first
 time, most of it installing packages, which are then kept in a docker volume
-for the next build.
+for the next build. The first build also downloads Go (go1.22.12, checked
+against its SHA-256) to build the Go kernel's interpreter
+(`frontend/config/go-kernel/`), and keeps it in `frontend/.go-kernel/`; a
+later build rebuilds the interpreter only when its sources change. It also
+downloads the Rust toolchain (about 58 MB, from rust-playground-inbrowser at a
+pinned commit, each file checked against its SHA-256: see
+`frontend/config/rust-kernel/vite.js`) into `frontend/.rust-kernel/`, once,
+and the 351 crates Rust programs may use (about 124 MB more, checked the
+same way), which a browser fetches only when a program names one.
 
 ### 4. Start
 
@@ -179,9 +188,15 @@ the other browser.
 cd ~/wsfs-aitutor
 ./backend/cli/backup.sh                  # before anything that migrates
 git pull
+./backend/cli/prod-compose.sh build app  # the slow part, while the old one serves
 ./backend/cli/build-frontend.sh          # when frontend/ changed
 ./backend/cli/prod.sh
 ```
+
+The order keeps short the time in which the new frontend is served by the
+old backend: `build-frontend.sh` puts the new pages in place at once, so the
+backend's image is built first and `prod.sh` then only swaps it in. A changed
+`backend/Caddyfile` is noticed by `prod.sh`, which restarts Caddy with it.
 
 `prod.sh` rebuilds the backend's image and, when it changed, replaces its
 container: a few seconds in which requests fail, which the app retries. A new frontend
@@ -215,7 +230,7 @@ dumps the database to `~/wsfs-aitutor-backups/` and keeps the newest 14.
 `crontab -e`:
 
 ```
-0 3 * * * cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
+0 3 * * * mkdir -p ~/wsfs-aitutor-backups && cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
 ```
 
 A dump holds every student's work. Keep the backups where the checkout's
@@ -245,6 +260,7 @@ password.
 | restart the backend | `./backend/cli/prod-compose.sh restart app` |
 | open the database | `./backend/cli/prod-compose.sh exec db psql -U postgres` |
 | see how it is doing | `./backend/cli/health.sh` (`--hourly`, `--sample`: see its top) |
+| see how the tutor reads | `./backend/cli/tutor-reading.sh` (read only; [TUTOR.md](TUTOR.md), "How the tutor reads") |
 | stop everything | `./backend/cli/prod-compose.sh stop` |
 
 Never run `down -v`: `-v` deletes the database's volume. `prod-compose.sh`
@@ -273,4 +289,13 @@ setting.
 - **People are turned away with "busy" (503).** The backend admits a set
   number of requests at once (`backend/utils/admission.py`); the app retries
   them.
-  `health.sh` counts them.
+  `health.sh` counts them. A save is also answered 503 when its workspace
+  is held too long by a write ahead of it (`backend/wsfs/limits.py`: 10 s
+  queued in the backend, 5 s waiting on the database's lock, 30 s for one
+  statement, 15 s idle inside a write). The log line starts `503 POST
+  /wsfs/workspaces/<id>/...` and says why: `the workspace is busy` (the
+  database's lock or a statement ran out of time), `the workspace's earlier
+  writes are still running` (queued 10 s in the backend), or `the
+  workspace's connection was closed mid-write`. One now and then is a slow moment; many for one
+  workspace point at a stuck write, and Postgres's `pg_stat_activity` shows
+  which session holds it.

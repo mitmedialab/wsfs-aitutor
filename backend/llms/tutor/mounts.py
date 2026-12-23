@@ -58,7 +58,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from database.models.course_activity import CourseActivity, ActivitySlug
-from database.models.workspace import Workspace, WorkspaceKind
+from database.models.workspace import Scope, Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from utils.base58 import encode_uuid
@@ -104,7 +104,7 @@ class Mount:
 
     at: str
     kind: WorkspaceKind
-    scope: dict[str, UUID]
+    scope: Scope
     writable: bool
     about: str
     workspace: UUID | None
@@ -129,7 +129,7 @@ async def mounts_for(
         return []
     course = await filesystems.course_of(session, here)
     learner = asker
-    candidates: list[tuple[WorkspaceKind, dict[str, UUID]]] = []
+    candidates: list[tuple[WorkspaceKind, Scope]] = []
     if course is not None and here.kind != "course":
         candidates.append(("course", {"course_id": course}))
     if here.kind == "work":
@@ -538,13 +538,15 @@ class FolderWriter:
         folder_files = await self.view.folder_files()
         return sum(1 for path in folder_files if path.startswith(mount.at + "/"))
 
-    async def _revise(self, mount: Mount, inside: str, revision: Any) -> None:
+    async def _revise(self, mount: Mount, inside: str, revision: Any) -> UUID:
+        """Write the file with what `revision` makes of it: its entry."""
         outcome = await wsfs.revise(
             workspace=await self._workspace(mount), path=inside, edit=revision, user=self.asker
         )
         self.view.reload(mount.at)
         if outcome.refused_paths:
             raise _Refusal(f"{mount.at}/{inside} was not written: {outcome.refused_paths[0].reason}.")
+        return outcome.entries[-1].entry  # the file; before it, any folders made for it
 
     async def write_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -560,10 +562,10 @@ class FolderWriter:
             whole = f"{mount.at}/{inside}"
             if whole not in await self.view.folder_files() and await self._file_count(mount) >= MOST_FILES:
                 raise _Refusal(f"{mount.at} already holds {MOST_FILES} files. Delete or merge some first.")
-            await self._revise(mount, inside, lambda _current: content)
+            entry = await self._revise(mount, inside, lambda _current: content)
         except _Refusal as reason:
             return _refuse(str(reason))
-        return {"ok": True, "text": f"Wrote {whole} ({len(content):,} characters)."}
+        return {"ok": True, "text": f"Wrote {whole} ({len(content):,} characters).", "data": {"entry": str(entry)}}
 
     async def edit_file(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         try:

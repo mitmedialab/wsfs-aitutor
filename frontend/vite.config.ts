@@ -5,6 +5,8 @@ import { defineConfig, type UserConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import { applyConfig as applyMonacoConfig } from "./config/editor/vite.js";
 import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js";
+import { goKernel } from "./config/go-kernel/vite.js";
+import { rustKernel } from "./config/rust-kernel/vite.js";
 import sweaterVest from "./suede.sweater-vest/vite-plugin/plugin.ts";
 import namespaceTests from "./suede.nests/vite-plugin/plugin.mts";
 
@@ -51,17 +53,34 @@ const NOT_OURS = [
 const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Editor.svelte"];
 
 /**
- * `svelte-kit sync` (run by `npm run check` and `prepare`) reads this config
- * as a build, and sweater-vest hides the `/vests` route for a build. Sync
- * would then write no types for that route, and svelte-check would fail on
- * it in any checkout where the dev server hasn't run. Sync only writes types,
- * so it gets no sweater-vest at all.
+ * Two programs read this config as a build without building anything, and
+ * sweater-vest hides the `/vests` route for a build:
+ *
+ *   `svelte-kit sync`   (run by `npm run check` and `prepare`) would write no
+ *                       types for that route, and svelte-check would fail on
+ *                       it in any checkout where the dev server hasn't run.
+ *   an editor's Svelte  would keep the route's files renamed for as long as
+ *   language server     the editor is open, and a commit made meanwhile would
+ *                       delete them.
+ *
+ * Neither needs sweater-vest or the toolchains, so they get none of them.
  */
-const SYNCING = process.argv.includes("sync");
+const ONLY_READING =
+  process.argv.includes("sync") || (process.argv[1] ?? "").includes("svelte-language-server");
 
 const config = defineConfig({
   plugins: [
     tailwindcss(),
+    /**
+     * Go's interpreter, `src/lib/kernels/go/yaegi.wasm`, built from
+     * `config/go-kernel/` when its sources change (see that file).
+     */
+    ONLY_READING ? null : goKernel(),
+    /**
+     * The Rust toolchain, `src/lib/kernels/rust/toolchain/`, downloaded at a
+     * pinned commit and checked (see that file).
+     */
+    ONLY_READING ? null : rustKernel(),
     /**
      * Component tests: `{#snippet}`s inside a component, taking `typeof Self`
      * first. Under Vitest each is a test (the `sweater-vest` project below);
@@ -71,7 +90,7 @@ const config = defineConfig({
      * `/vests` route is renamed out of SvelteKit's sight for the length of
      * the build -- see `suede.sweater-vest/README.md`.
      */
-    SYNCING
+    ONLY_READING
       ? null
       : sweaterVest({
           exclude: process.env.VITEST ? [...NOT_OURS, ...PAGE_ONLY] : NOT_OURS,
@@ -102,6 +121,22 @@ const config = defineConfig({
       "Cross-Origin-Embedder-Policy": "require-corp",
       "Cross-Origin-Opener-Policy": "same-origin",
     },
+    /**
+     * NOT THE TOOLCHAINS. The Rust and Go kernels' builds download and
+     * unpack toolchains and crates under the project (`config/rust-kernel`,
+     * `config/go-kernel`): thousands of files no page imports. Watched, each
+     * unpack is a storm of change events the dev server has no use for. They
+     * are build outputs, read by URL.
+     */
+    watch: {
+      ignored: [
+        "**/.rust-kernel/**",
+        "**/.go-kernel/**",
+        "**/src/lib/kernels/rust/toolchain/**",
+        "**/static/rust-crates/**",
+        "**/static/rust-crates.partial-*/**",
+      ],
+    },
     proxy: {
       "/backend": {
         target: backend,
@@ -111,10 +146,32 @@ const config = defineConfig({
     },
   },
   worker: { format: "es" },
-  // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
-  // self-hosted fonts and icons), which only Vite itself can resolve -- the
-  // pre-bundler cannot.
-  optimizeDeps: { exclude: ["pyodide", "@yowasp/clang", "@tldraw/assets"] },
+  optimizeDeps: {
+    // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
+    // self-hosted fonts and icons), which only Vite itself can resolve -- the
+    // pre-bundler cannot.
+    exclude: ["pyodide", "@yowasp/clang", "@tldraw/assets"],
+    /**
+     * EVERY MODULE OF THE APP, not only the routes SvelteKit names (its
+     * entries are kept: Vite adds these to them). The scanner that decides
+     * what to pre-bundle before the first page loads follows static imports
+     * from the routes and misses two kinds: an `import()` inside a
+     * component's `<script>` (the whiteboard, `FileView`'s JSON tree) and a
+     * worker's imports (the C++ runner's `@bjorn3/browser_wasi_shim`). Each
+     * was found only when a page first asked for it -- "new dependencies
+     * optimized: tldraw, react…, reloading" -- and the page reloaded under
+     * whoever was using it, a test's first run on a fresh server included.
+     *
+     * Test harnesses are left out: they import Vitest, which no page needs.
+     */
+    entries: [
+      "src/lib/**/*.{ts,tsx,svelte}",
+      "!src/lib/**/*.d.ts",
+      "!src/lib/**/*.harness.*",
+      "!src/lib/harness.ts",
+      "!src/lib/testing/**",
+    ],
+  },
   define: {
     API_BASE: JSON.stringify(mode === "production" ? "" : "/backend"),
     MODE: JSON.stringify(mode),

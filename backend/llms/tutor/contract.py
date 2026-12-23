@@ -10,9 +10,19 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from utils.storable import storable
 from wsfs.contract import ExecutionRecord, Occurrence
+
+
+class Storable(BaseModel):
+    """What a client sends to be kept: its text is made what the database can hold (`storable`)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _made_storable(cls, sent: Any) -> Any:
+        return storable(sent)
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -80,7 +90,7 @@ class ScreenFile(BaseModel):
     editor: EditorView
 
 
-class ToolAnswer(BaseModel):
+class ToolAnswer(Storable):
     """What the browser says back after doing what the tutor asked of it."""
 
     ok: bool = True
@@ -94,7 +104,7 @@ class ToolAnswer(BaseModel):
     """Anything structured worth keeping beside the call: ids made, and so on."""
 
 
-class UserQuery(BaseModel):
+class UserQuery(Storable):
     """A question, and everything needed to answer it in context."""
 
     message_id: UUID
@@ -202,6 +212,22 @@ class UserQuery(BaseModel):
     """
 
 
+class SentRead(BaseModel):
+    """One read that went with a question before the tutor saw it, made as
+    its own tool would have made it at the question's snapshot
+    (`ChatPrefillRead`): a file's contents, a board's or a document's
+    picture (or an image file), or what a run printed. Which file, and
+    which run, by id: what it gave is read back from the snapshot, the
+    run's record and the question's pictures, never stored again."""
+
+    entry: UUID
+    execution: UUID | None = None
+    """The run whose output went (`read_run_output`); null for any other read."""
+    picture: bool = False
+    """A picture rather than the contents: a board's or a document's as
+    the person asked, or an image file read whole."""
+
+
 class QueryReceipt(BaseModel):
     """Where to listen for the answer.
 
@@ -212,6 +238,9 @@ class QueryReceipt(BaseModel):
 
     message_id: UUID
     token: str
+    sent: list[SentRead] | None = None
+    """What went with the question (`Turn.sent`); null for a question the
+    tutor was not briefed for, such as one refused."""
 
 
 class ScreenFileRecord(BaseModel):
@@ -220,6 +249,14 @@ class ScreenFileRecord(BaseModel):
 
     entry: UUID
     executions: list[ExecutionRecord] = Field(default_factory=list)
+    editor: str | None = None
+    """The editor that showed it (`EditorView.kind`); null in a row kept
+    before it was."""
+    focused: bool = False
+    """The panel the person last worked in."""
+    picture: str | None = None
+    """For a board or a document, the sha256 of the picture of it taken as
+    they asked: one of the workspace's loose blobs."""
 
 
 Choice = Literal["applied", "dismissed"]
@@ -247,6 +284,13 @@ class Turn(BaseModel):
     """What the person did with each change the answer offered, by the
     tool call's `id` among `parts`: applied or dismissed. A change they have
     done neither with is not here. See `ChatChoice`."""
+    tabs_behind: list[UUID] = Field(default_factory=list)
+    """The files open in tabs behind those on screen, by entry: named to
+    the tutor, not shown."""
+    sent: list[SentRead] | None = None
+    """What went with the question besides being named: each read the
+    prefill made, the rule's first (`ChatPrefillRead`); null when nothing
+    was kept: an answer not yet written, or one refused."""
 
 
 class CardChoice(BaseModel):

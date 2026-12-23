@@ -160,7 +160,10 @@ class _Serving(Provider):
 
 async def _answer(request: Provider.TextStream.Request, providers: Sequence[Provider]) -> str:
     stream = await Provider.TextStream.Select(request, *providers)
-    return "".join(event.payload.delta for event in await Provider.TextStream.Collect(stream))
+    events = await Provider.TextStream.Collect(stream)
+    texts = [event for event in events if isinstance(event, Event.Text)]
+    assert texts == events, events  # nothing but text
+    return "".join(event.payload.delta for event in texts)
 
 
 async def test_the_first_provider_that_serves_the_model_answers_and_no_other_starts():

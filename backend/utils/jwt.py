@@ -46,6 +46,12 @@ agent_key = "agent"
 """In an access token an agent's sign-in made (`routes/agent_login.py`), and
 in no other: the id of the agent token it was made with."""
 
+version_key = "version"
+"""In a refresh token, and in no access token: the user's
+`refresh_token_version` when it was made. Both kinds are signed with the same
+key, so this is how `routes.dependencies.get_token_claims` tells a refresh
+token sent as `Authorization: Bearer` from an access token, and refuses it."""
+
 
 def create_token(data: dict, expires_delta_minutes: timedelta | None = None):
     """A token carrying `data`, signed with `JWT_Config`, expiring after

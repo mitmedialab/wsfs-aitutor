@@ -18,7 +18,7 @@ import dataclasses
 import re
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -492,7 +492,8 @@ async def test_a_stream_ends_at_the_heartbeat_after_access_is_lost(busy: bool):
     feeder_task = asyncio.create_task(keep_busy()) if busy else None
     try:
         chunks = await asyncio.wait_for(
-            collected(wsfs_main.follow(FakeStreams, uuid4(), 0, queue, allowed)), timeout=5
+            # Just enough of a backend, as its docstring says: so a cast.
+            collected(wsfs_main.follow(cast(wsfs_backend.Backend, FakeStreams), uuid4(), 0, queue, allowed)), timeout=5
         )
     finally:
         if feeder_task:
@@ -664,6 +665,8 @@ NEEDS_NO_SIGN_IN = {
     ("GET", "/desmos.js"),
     ("GET", "/call/available"),
     ("POST", "/workspace/guest-link/redeem"),
+    ("GET", "/healthz"),
+    ("GET", "/readyz"),
 }
 """Routes that ask nobody who they are: a guest is nobody special to them."""
 

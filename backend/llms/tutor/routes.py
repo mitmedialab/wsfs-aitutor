@@ -21,8 +21,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi import Path as APIPath
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlmodel import col, select
 
+import mode
 from database.sqlmodel_utils.associations import now
+from routes import roles
 from routes.dependencies import authorize_workspace_access
 from routes.workspace import starter_files
 from routes.tutor_settings import (
@@ -34,10 +37,12 @@ from routes.tutor_settings import (
     thinking_for,
     tutor_settings_of,
 )
+from utils.storable import storable
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
-from . import briefing
+from . import briefing, kept, prefill, screen
+from . import workspace as workspace_kit
 from . import tutor as tutoring
 from .contract import (
     AnswerEvent,
@@ -47,7 +52,7 @@ from .contract import (
     ToolAnswer,
     Transcript,
 )
-from .models import ChatAnswer, ChatTiming, ChatUsage
+from .models import ChatAnswer, ChatAttachment, ChatPrefill, ChatPrefillRead, ChatQuestion, ChatTiming, ChatUsage
 
 
 NOT_CONFIGURED = (
@@ -70,6 +75,15 @@ def get_generations() -> tutoring.Generations:
     return tutoring.Generations(TUTOR, now)
 
 
+async def prefill_dependency() -> prefill.Settings:
+    """How this deployment prefills a question (`deployed.PREFILL`), read on
+    first use for the reason `get_generations` is. A dependency, so an
+    evaluation can compare deciders (`evals/runner.py`)."""
+    from .deployed import PREFILL
+
+    return PREFILL
+
+
 async def generations_dependency() -> tutoring.Generations:
     """`get_generations`, as the routes' dependency: a coroutine, so FastAPI
     calls it on the event loop rather than in a worker thread."""
@@ -77,6 +91,18 @@ async def generations_dependency() -> tutoring.Generations:
 
 
 router = APIRouter(prefix="/wsfs")
+
+
+async def may_instruct(session: Any, user: UUID, course_id: UUID | None) -> bool:
+    """Whether `user` may put standing instructions (`UserQuery.system`) ahead
+    of a question in this course: its staff, a platform admin, or anybody on
+    a development server. A student may not: their instructions would be said
+    to the model as the system, above the course's own."""
+    if mode.dev_mode:
+        return True
+    if course_id is None:
+        return await roles.is_platform_admin(session, user)
+    return await roles.may_administer_course(session, user, course_id)
 
 
 # -- the tutor ---------------------------------------------------------------------
@@ -89,6 +115,7 @@ async def ask(
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
     generations: tutoring.Generations = Depends(generations_dependency),
+    prefilling: prefill.Settings = Depends(prefill_dependency),
 ) -> QueryReceipt:
     """Put a question to the tutor, and say where to hear the answer.
 
@@ -136,6 +163,12 @@ async def ask(
             else query.model
         )
         member = await answers(session, user, settings)
+        if query.system is not None and not await may_instruct(session, user, settings.course_id):
+            raise HTTPException(
+                403,
+                "Only course staff may send standing instructions (`system`) with a question; "
+                "how the tutor teaches is the course's TUTOR.md.",
+            )
     levels = thinking_for(settings, model, catalog) if model is not None else ()
     if is_configured and query.thinking_level is not None and query.thinking_level not in levels:
         raise HTTPException(
@@ -156,14 +189,22 @@ async def ask(
     )
 
     async with backend.database.session() as session:
+        query = await tutoring.only_what_is_here(session, workspace_id, query)
         conversation = await tutoring.prompt(session, workspace_id, user, query, until=now())
         starter_metadata = (
             await starter_files.metadata_in_work(session, workspace_id)
             if any(file.editor.kind == "code" for file in query.files_on_screen)
             else None
         )
-        if not await tutoring.has_question(session, query.message_id):
-            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query)
+        try:
+            is_asked = await tutoring.has_question(session, workspace_id, user, query.message_id)
+        except tutoring.NotTheirs:
+            raise HTTPException(409, "that message id is another question's") from None
+        if not is_asked:
+            behind = await workspace_kit.entries_by_path(
+                session, backend.schema, workspace_id, query.background_tab_paths
+            )
+            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query, behind)
             # The question first, on its own: its files name it, and with no
             # relationship between them the ORM orders one flush's inserts
             # by class name, not by foreign key.
@@ -171,6 +212,9 @@ async def ask(
             await session.flush()
             session.add_all(screen_files)
             await session.commit()
+
+    prefilled: list[prefill.Record] = []
+    """What went with the question, once the tutor is briefed: kept with the answer."""
 
     async def record(result: tutoring.AnswerRecord) -> None:
         """Written in a session of its own.
@@ -187,16 +231,25 @@ async def ask(
         than by the database, so both are known here and neither has to be
         flushed before the other is built.
         """
+        view = workspace_kit.TutorView(
+            backend=backend,
+            workspace_id=workspace_id,
+            user_id=user,
+            workspace_snapshot_id=query.workspace_snapshot_id,
+            authorize=authorize_workspace_access,
+        )
+        # What a model writes, and what its tools give, is as free as what a client sends.
+        parts = storable(await kept.keep(result.parts, view.find_saved_text)) if result.parts else None
         async with backend.database.session() as answer_session:
             answer = ChatAnswer(
                 message_id=query.message_id,
                 workspace_id=workspace_id,
                 user_id=user,
-                text=result.text,
+                text=storable(result.text),
                 model=result.model,
                 thinking_level=result.thinking_level,
                 failure=result.failure,
-                parts=result.parts,
+                parts=parts,
             )
             answer_session.add(answer)
             answer_session.add(
@@ -215,6 +268,31 @@ async def ask(
                         cache_read_tokens=result.usage.cache_read_tokens,
                         cache_write_tokens=result.usage.cache_write_tokens,
                     )
+                )
+            for one in prefilled:
+                kept_prefill = ChatPrefill(
+                    answer_id=answer.id,
+                    decider=one.decider,
+                    model=one.model,
+                    outcome=one.outcome,
+                    milliseconds=one.milliseconds,
+                    decision_milliseconds=one.decision_milliseconds,
+                    text_budget=one.text_budget,
+                    error=one.error,
+                    cost=one.cost,
+                )
+                answer_session.add(kept_prefill)
+                answer_session.add_all(
+                    ChatPrefillRead(
+                        prefill_id=kept_prefill.id,
+                        entry_id=read.entry,
+                        execution_id=read.execution,
+                        picture=read.picture,
+                        rule=read.rule,
+                        sent=read.sent,
+                        probability=read.probability,
+                    )
+                    for read in prefill.kept_reads(one)
                 )
             await answer_session.commit()
 
@@ -257,11 +335,13 @@ async def ask(
     """ONE TUTOR (`briefing.py`): the same for every question, given the kits
     what is on screen calls for, and set up as the course and the activity say."""
     tutor_briefing = await briefing.brief_tutor(
-        backend, conversation, query, user, workspace_id, settings, starter_metadata
+        backend, conversation, query, user, workspace_id, settings, starter_metadata, prefilling
     )
+    prefilled.append(tutor_briefing.prefilled)
 
     return QueryReceipt(
         message_id=query.message_id,
+        sent=prefill.sent_reads(tutor_briefing.prefilled),
         token=generations.start_with_tools(
             tutor_briefing.conversation,
             record,
@@ -388,3 +468,113 @@ async def read_conversation(
         )
 
 
+
+
+@router.get("/workspaces/{workspace_id}/chat/{message_id}/sent")
+async def read_sent_again(
+    workspace_id: Annotated[UUID, APIPath()],
+    message_id: Annotated[UUID, APIPath()],
+    entry: UUID,
+    execution: UUID | None = None,
+    picture: bool = False,
+    user: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> ToolAnswer:
+    """What one read that went with a question gave the tutor
+    (`Turn.sent`), made again at the snapshot it was asked at, as the
+    tutor's own tool made it: for the panel to show exactly what the tutor
+    was given (`screen.read_sent_again`).
+
+    ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+    is answered as no such question."""
+    async with backend.database.session() as session:
+        question = (
+            await session.exec(
+                select(ChatQuestion).where(
+                    col(ChatQuestion.id) == message_id,
+                    col(ChatQuestion.workspace_id) == workspace_id,
+                    col(ChatQuestion.user_id) == user,
+                )
+            )
+        ).first()
+        if question is None:
+            raise HTTPException(404, "no such question")
+        shown = (
+            await session.exec(
+                select(ChatAttachment.entry_id, ChatAttachment.editor, ChatAttachment.picture).where(
+                    col(ChatAttachment.message_id) == message_id
+                )
+            )
+        ).all()
+    view = workspace_kit.TutorView(
+        backend=backend,
+        workspace_id=workspace_id,
+        user_id=user,
+        workspace_snapshot_id=question.snapshot,
+        authorize=authorize_workspace_access,
+        asked_at=question.timestamp,
+    )
+    answer = await screen.read_sent_again(view, list(shown), entry, execution, picture)
+    return ToolAnswer.model_validate({**answer, "text": str(answer.get("text") or "")[:32_000]})
+
+
+@router.get("/workspaces/{workspace_id}/chat/{message_id}/tools/{call}")
+async def read_tool_again(
+    workspace_id: Annotated[UUID, APIPath()],
+    message_id: Annotated[UUID, APIPath()],
+    call: Annotated[str, APIPath()],
+    user: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> ToolAnswer:
+    """What one of the tutor's own reads gave it, while answering the
+    question `message_id`: made again, as the tool made it, when it was kept
+    by reference (`kept.py`) -- a file at the question's snapshot, one of the
+    tutor's other files at the version it read, the runs it read -- and as it
+    was kept otherwise. For the panel to show exactly what the tutor saw.
+
+    ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+    is answered as no such question."""
+    async with backend.database.session() as session:
+        found = (
+            await session.exec(
+                select(ChatQuestion, ChatAnswer)
+                .join(ChatAnswer, col(ChatAnswer.message_id) == col(ChatQuestion.id))
+                .where(
+                    col(ChatQuestion.id) == message_id,
+                    col(ChatQuestion.workspace_id) == workspace_id,
+                    col(ChatQuestion.user_id) == user,
+                )
+            )
+        ).first()
+        if found is None:
+            raise HTTPException(404, "no such question")
+        question, answer = found
+        part = next(
+            (one for one in answer.parts or [] if one.get("type") == "tool" and one.get("id") == call),
+            None,
+        )
+        if part is None:
+            raise HTTPException(404, "no such call")
+        result = dict(part.get("result") or {})
+        if not result.get("by_reference"):
+            return ToolAnswer.model_validate(result)
+    view = workspace_kit.TutorView(
+        backend=backend,
+        workspace_id=workspace_id,
+        user_id=user,
+        workspace_snapshot_id=question.snapshot,
+        authorize=authorize_workspace_access,
+        asked_at=question.timestamp,
+    )
+    data = result["data"]
+    if part["name"] == "read_run_output":
+        again = await view.read_runs_again([UUID(one) for one in data["execution_ids"]])
+    elif "tail" in result:  # a version of a file, with words around it (`kept.keep`)
+        version = UUID(data["version"])
+        body = (await view.texts_of(UUID(data["entry"]), [version])).get(version)
+        if body is None:
+            raise HTTPException(404, "that version of the file could not be read")
+        again = {**result, "text": result["head"] + body[: data["length"]] + result["tail"]}
+    else:
+        again = await view.read_file_again(part["input"], result["head"], UUID(data["entry"]), UUID(data["version"]))
+    return ToolAnswer.model_validate({**again, "text": str(again.get("text") or "")[:32_000]})

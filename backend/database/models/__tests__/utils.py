@@ -79,6 +79,7 @@ async def test_can_create(test_session: TestSession):
     assert len((await test_session.exec(select(TestModel))).all()) == 0
 
     test_cases = 10
+    target_id = None
     for i in range(test_cases):
         if i == test_cases // 2:
             target = await TestModel.Get_Or_Create(

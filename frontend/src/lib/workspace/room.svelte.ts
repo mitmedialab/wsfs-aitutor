@@ -217,7 +217,7 @@ export class Room {
       this.#behind = true;
       return;
     }
-    void this.#checkWrite(transaction).catch(() => this.#findOut());
+    void this.#checkWrite(transaction).catch(() => this.#findOut(transaction));
   }
 
   /**
@@ -232,6 +232,22 @@ export class Room {
       await this.standDown(transaction, payload.mime);
       return;
     }
+    await this.#catchUpAfter(transaction);
+  }
+
+  /**
+   * Catch up once the server has `transaction`, when it is this tab's own.
+   *
+   * A write this tab made outside the room -- a restored version, a file a
+   * program wrote -- is heard the moment it is queued, before the server has
+   * it. Catching up then finds the server where it was and carries nothing,
+   * and the answer, when it comes, announces nothing (it confirms work this
+   * client already did). The room would show the old text until reloaded,
+   * and the next thing typed in it would be typed into that.
+   * (`Room.CatchUpAfterOwnWrite`; found by `tour/record/student-restores-a-version.mjs`.)
+   */
+  async #catchUpAfter(transaction: contract.Transaction) {
+    await this.rooms.workspace.answered(transaction);
     await this.catchUp();
   }
 
@@ -249,9 +265,9 @@ export class Room {
    * Standing down is what happens when even that cannot be answered, because
    * then there is genuinely nothing this room knows.
    */
-  async #findOut(): Promise<void> {
+  async #findOut(transaction: contract.Transaction): Promise<void> {
     try {
-      await this.catchUp();
+      await this.#catchUpAfter(transaction);
     } catch {
       this.#behind = true;
     }
@@ -468,7 +484,12 @@ export class Room {
 // with every other type from a build. The service, host and disk they talk to
 // answer in memory: see `room.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { attachAgainAfterGivingUp, attachTwiceAtOnce, hearWhileDetached } from "./room.harness";
+import type {
+  attachAgainAfterGivingUp,
+  attachTwiceAtOnce,
+  hearOwnWriteBeforeItsAnswer,
+  hearWhileDetached,
+} from "./room.harness";
 
 declare namespace Room {
   /** two callers attaching at once share one attempt, and join the service once */
@@ -497,5 +518,17 @@ declare namespace Room {
     Invoke<typeof hearWhileDetached, []>,
     "=",
     { readThen: 0; speaksOnAttaching: false; speaksAfterCatchingUp: true }
+  >;
+
+  /**
+   * A write this tab made outside the room (a restored version) is heard
+   * the moment it is queued. The room asks the server to carry it in only
+   * once the server has answered it: asked before, the server has nothing
+   * to carry, and the room shows the old text until the page is reloaded.
+   */
+  export type CatchUpAfterOwnWrite = Expect<
+    Invoke<typeof hearOwnWriteBeforeItsAnswer, []>,
+    "=",
+    ["answered", "settled"]
   >;
 }

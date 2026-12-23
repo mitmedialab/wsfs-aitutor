@@ -1,7 +1,7 @@
 <!--
   @component
   One open file, as a dock panel: text in an editor (with a terminal under a
-  `.py`, `.c` or `.cpp` file), bytes in a preview, whiteboards, notebooks
+  `.py`, `.c`, `.cpp` or `.go` file), bytes in a preview, whiteboards, notebooks
   and JSON in their own views, and the files the app acts on as forms.
   Mounted by the dock, which passes `params`; page-only tests (it needs
   monaco).
@@ -15,7 +15,7 @@
 <script lang="ts">
   /**
    * One open file. What it is decides what shows: text goes to the editor,
-   * bytes to a preview, and a `.py` or C/C++ source file gets a terminal underneath it.
+   * bytes to a preview, and a `.py`, C/C++ or Go source file gets a terminal underneath it.
    *
    * The kind comes from the content the workspace actually holds, not from the
    * name -- the name only decides whether the file is worth running.
@@ -43,11 +43,11 @@
   import type { RunHistory } from "./runs.svelte";
   import { TextSize } from "./textsize.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
-  import { BoardView } from "../editors/whiteboard";
-  import { JsonTree, dialectOf } from "../json";
-  import { NotebookView, type Run as RunCell } from "../editors/notebook";
-  import { viewFor } from "../documents/views";
-  import { SettingsView, atRoot, watchedFiles, type WatchedFiles } from "../editors/settings";
+  import { dialectOf } from "../json/dialect";
+  import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
+  import { documents } from "../documents/registry.svelte";
+  import { isAllowed, viewFor } from "../documents/views";
+  import { atRoot, watchedFiles, type WatchedFiles } from "../editors/settings/watched.svelte";
   import type { Lease } from "./pool";
   import type { Kernel } from "../kernels/python";
   import { settleJson, storeLocalWrites } from "./structured.svelte";
@@ -56,6 +56,17 @@
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./FileView.harness.svelte";
 
+  /*
+   * EVERY EDITOR BUT THE TEXT EDITOR IS LOADED WHEN A FILE NEEDS IT, not
+   * with the page: a board, a notebook, a form, a JSON tree and the formats
+   * in `views.ts` each arrive the first time a file of theirs opens. The
+   * module system keeps each once loaded, so a second file is immediate.
+   */
+  const loadBoard = () => import("../editors/whiteboard/BoardView.svelte").then((m) => m.default);
+  const loadNotebook = () => import("../editors/notebook/NotebookView.svelte").then((m) => m.default);
+  const loadSettings = () => import("../editors/settings/SettingsView.svelte").then((m) => m.default);
+  const loadTree = () => import("../json/JsonTree.svelte").then((m) => m.default);
+
   type Params = {
     /** The file this panel shows, with its room and editor wiring. */
     openFile: OpenFile;
@@ -63,7 +74,7 @@
     workspace: Workspace;
     /** Where the terminal's Python kernels come from. */
     kernelPool: KernelPool;
-    /** What C and C++ files run on; without it they are run as Python. */
+    /** What C, C++ and Go files run on; without it they are run as Python. */
     cppRunner?: CppRunner;
     /**
      * How big the text in the open files is -- ONE size for all of them, so
@@ -264,7 +275,7 @@
    * the toolbar hides it. Decided by the name, like a board, since that is
    * what says the text is meant to be JSON.
    */
-  const dialect = $derived(dialectOf(params.openFile.path));
+  const dialect = $derived(isAllowed("json") ? dialectOf(params.openFile.path) : undefined);
   let structureShown = $state(true);
 
   let panelElement = $state<HTMLElement>();
@@ -275,6 +286,9 @@
     dialect: () => dialect,
     panel: () => panelElement,
   });
+
+  /** The tutor finds an open document by its path, which a rename changes. */
+  $effect(() => documents.rename(params.openFile.id, params.openFile.path));
 
   /** Every write this tab makes into a drawn file's text is stored. See `structured.svelte.ts`. */
   storeLocalWrites({ openFile: () => params.openFile, visual: () => visual });
@@ -383,6 +397,7 @@
           <div class="board-document">
             <div class="board-pane">
               {#key room}
+                {#await loadBoard() then BoardView}
                 <BoardView
                   entry={params.openFile.id}
                   path={params.openFile.path}
@@ -397,6 +412,9 @@
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
+                {:catch}
+                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
+                {/await}
               {/key}
             </div>
             {#if boardTextShown}
@@ -424,6 +442,7 @@
           <div class="board-document">
             <div class="board-pane">
               {#key room}
+                {#await loadNotebook() then NotebookView}
                 <NotebookView
                   text={room.text}
                   readonly={params.openFile.readonly}
@@ -438,6 +457,9 @@
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
+                {:catch}
+                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
+                {/await}
               {/key}
             </div>
             {#if boardTextShown}
@@ -461,7 +483,7 @@
           <div class="board-document">
             <div class="board-pane">
               {#key room}
-                {@const DocumentEditor = opensIn.editor}
+                {#await opensIn.editor() then DocumentEditor}
                 <DocumentEditor
                   entry={params.openFile.id}
                   path={params.openFile.path}
@@ -473,6 +495,9 @@
                     requestAnimationFrame(() => revealInText(offset));
                   }}
                 />
+                {:catch}
+                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
+                {/await}
               {/key}
             </div>
             {#if boardTextShown}
@@ -496,6 +521,7 @@
           <div class="board-document">
             <div class="board-pane">
               {#key room}
+                {#await loadSettings() then SettingsView}
                 <SettingsView
                   entry={params.openFile.id}
                   path={params.openFile.path}
@@ -508,6 +534,9 @@
                   }}
                   watchedFiles={watchList}
                 />
+                {:catch}
+                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
+                {/await}
               {/key}
             </div>
             {#if boardTextShown}
@@ -625,6 +654,7 @@
       {#if dialect && structureShown && room?.ready}
         <div class="structure">
           {#key room}
+            {#await loadTree() then JsonTree}
             <JsonTree
               text={room.text}
               {dialect}
@@ -632,6 +662,9 @@
               onWrite={() => params.openFile.sharedText?.reportWrite()}
               reveal={revealInText}
             />
+            {:catch}
+                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
+                {/await}
           {/key}
         </div>
       {/if}

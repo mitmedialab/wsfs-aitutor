@@ -14,11 +14,11 @@ type ToolPart = Extract<Part, { type: "tool" }>;
 export const ADD: ToolPart = {
   type: "tool",
   id: "a1",
-  name: "add_to_board",
+  name: "edit_document",
   input: {
-    items: [
-      { kind: "text", text: "x = 3" },
-      { kind: "equation", latex: "y=2x" },
+    edits: [
+      { op: "insert", path: "items", value: { type: "note", text: "x = 3" } },
+      { op: "insert", path: "items", value: { type: "math", latex: "y=2x" } },
     ],
   },
   result: { ok: true, text: "Offered.", images: [], data: { status: "proposed", path: "lesson.board" } },
@@ -53,13 +53,13 @@ export const APPLIED_ADD: ToolPart = { ...ADD, id: "a4", choice: "applied" };
 export const DISMISSED_EDIT: ToolPart = { ...EDIT, id: "a5", choice: "dismissed" };
 
 /**
- * A `make` that keeps each call's tool and path, answering each with
+ * A `make` that keeps each call's path, answering each with
  * `answer`, and `recordChoice`, which keeps what the card said the student did.
  */
 export const makeRecorder = (answer: ChangeOutcome = { ok: true, text: "Done." }) => {
-  const calls: unknown[][] = [];
+  const calls: string[] = [];
   const choices: Choice[] = [];
-  const make = async (name: string, _input: Record<string, any>, path: string) => (calls.push([name, path]), answer);
+  const make = async (_edits: unknown, path: string) => (calls.push(path), answer);
   return { make, calls, recordChoice: (choice: Choice) => void choices.push(choice), choices };
 };
 

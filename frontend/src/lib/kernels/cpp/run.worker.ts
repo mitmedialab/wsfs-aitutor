@@ -15,8 +15,13 @@ import {
 } from "@bjorn3/browser_wasi_shim";
 
 export type RunRequest = {
-  wasm: Uint8Array;
+  /** The program: bytes compiled here, or a module compiled once by the page (Go's interpreter). */
+  wasm: Uint8Array | WebAssembly.Module;
   args: string[];
+  /** `NAME=value`, what the program sees as its environment. */
+  env?: string[];
+  /** The name the workspace is mounted at: "." unless the program needs an absolute one. */
+  directory?: string;
   /** Shared with the host: `[state, length]`, see `STDIN`. */
   control: SharedArrayBuffer;
   /** Where the host puts what was typed. */
@@ -174,23 +179,26 @@ const changes = (root: Directory, before: Record<string, Uint8Array>) => {
 };
 
 addEventListener("message", async (event: MessageEvent<RunRequest>) => {
-  const { wasm, args, control, data, files } = event.data;
-  const currentDirectory = new PreopenDirectory(".", mount(files).contents);
+  const { wasm, args, env = [], directory = ".", control, data, files } = event.data;
+  const currentDirectory = new PreopenDirectory(directory, mount(files).contents);
   const out = new Lines("stdout");
   const err = new Lines("stderr");
   try {
     const wasi = new WASI(
       args,
-      [],
+      env,
       [
         new Stdin(new Int32Array(control), new Uint8Array(data), out, err),
         new Stdout(out),
         new Stdout(err),
-        // "." is what a relative path in the program is looked up in.
+        // What a relative path in the program is looked up in.
         currentDirectory,
       ],
     );
-    const module = await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
+    const module =
+      wasm instanceof WebAssembly.Module
+        ? wasm
+        : await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>);
     const instance = await WebAssembly.instantiate(module, {
       wasi_snapshot_preview1: wasi.wasiImport,
     });

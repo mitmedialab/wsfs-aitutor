@@ -42,7 +42,8 @@ async def test_peer_to_peer_turned_on_elsewhere_counts_at_once(
 async def test_an_email_changed_elsewhere_reads_as_changed(test_session: TestSession):
     user = await User(email=f"before-{uuid.uuid4().hex[:8]}@example.org").create(test_session)
     user_id, after = user.id, f"after-{uuid.uuid4().hex[:8]}@example.org"
-    assert (await User.Get_Email(test_session, user_id)).startswith("before-")
+    before = await User.Get_Email(test_session, user_id)
+    assert before is not None and before.startswith("before-")
 
     await test_session.exec(update(User).where(User.id == user_id).values(email=after))  # type: ignore[call-overload]
     await test_session.commit()

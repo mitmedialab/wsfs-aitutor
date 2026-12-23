@@ -11,13 +11,13 @@
  * can be in one at once -- see `../steps.ts` for how its data merges.
  */
 import { BaseBoxShapeUtil, HTMLContainer, T, stopEventPropagation, useEditor, useValue, type RecordProps, type TLBaseShape } from "tldraw";
-import katex from "katex";
 import "katex/dist/katex.min.css";
 import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { MARK, type Verdict } from "../mathcheck";
 import { addStep, moveStep, readSteps, removeStep, setStepText, stepsJson, verdicts, type Step } from "../steps";
 import { MergedInput } from "./merged-input";
+import { typeset } from "./typeset";
 
 /** Worked steps on a board: `steps` is keyed by id and read by `readSteps` (`steps.ts`). */
 export type StepsShape = TLBaseShape<"steps", { w: number; h: number; color: string; steps: unknown }>;
@@ -28,14 +28,6 @@ const TONE: Record<Verdict["mark"], string> = {
   warn: "#e8590c",
   unknown: "#868e96",
   given: "#adb5bd",
-};
-
-const typeset = (latex: string) => {
-  try {
-    return katex.renderToString(latex || "\\square", { displayMode: false, throwOnError: false, output: "html" });
-  } catch {
-    return latex;
-  }
 };
 
 function Mark({ verdict }: { verdict: Verdict | undefined }) {
@@ -141,7 +133,7 @@ function StepsView({ shape }: { shape: StepsShape }) {
             <div key={step.id} data-region="step" data-step={step.id} style={{ padding: "3px 0", borderTop: n === 0 ? "none" : "1px solid #f0f2f4" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 26 }}>
                 <Mark verdict={verdict} />
-                <span style={{ flex: "1 1 auto", fontSize: 17 }} dangerouslySetInnerHTML={{ __html: typeset(step.text) }} />
+                <span style={{ flex: "1 1 auto", fontSize: 17 }} dangerouslySetInnerHTML={{ __html: typeset(step.text, false) }} />
                 {!editing && step.why ? <span style={{ color: "#6e7781", fontStyle: "italic", fontSize: 13 }}>{step.why}</span> : null}
               </div>
               {note ? (

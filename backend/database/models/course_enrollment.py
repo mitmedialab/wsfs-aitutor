@@ -1,9 +1,10 @@
 from database.models.course import WithCourseReference
-from database.models.user import WithUserReference
+from database.sqlmodel_utils.associations import ID, ForeignKeyField
+from database.models.user import User, WithUserReference
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, Index
 from sqlalchemy.schema import SchemaItem
 from sqlmodel import Field
 
@@ -29,7 +30,13 @@ class CourseEnrollment(
             "role IN ('student', 'assistant', 'instructor')",
             name="role",
         ),
+        # One enrollment per person per course: a second one made every later
+        # `role_in_course` a coin toss and `.one()` a 500 (migration 0002).
+        Index("ix_course_enrollments_one_per_person", "user_id", "course_id", unique=True),
     )
+
+    user_id: ID = ForeignKeyField(User, index=False, description="The id of the user associated with this item.")
+    """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
     role: str = Field(
         nullable=False,

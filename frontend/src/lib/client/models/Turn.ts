@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { Occurrence } from './Occurrence';
 import type { ScreenFileRecord } from './ScreenFileRecord';
+import type { SentRead } from './SentRead';
 /**
  * One exchange, as the panel reads it back.
  */
@@ -19,5 +20,7 @@ export type Turn = {
     thinking_level?: (string | null);
     parts?: null;
     choices?: Record<string, 'applied' | 'dismissed'>;
+    tabs_behind?: Array<string>;
+    sent?: (Array<SentRead> | null);
 };
 

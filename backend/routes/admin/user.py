@@ -11,7 +11,10 @@ from utils.base58 import encode_uuid, decode_uuid
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from sqlmodel import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlmodel import col, select
+
+from database.sqlmodel_utils.associations import get_id
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 router = APIRouter(prefix=admin_prefix)
@@ -88,14 +91,19 @@ async def save_enrollment(
             status_code=400,
             detail="A guest can't be enrolled: they reach only the workspace a guest link let them into.",
         )
-    enrollment = await CourseEnrollment(
-        user_id=user, course_id=course, role=role
-    ).get_or_create(
-        db, lambda cls: cls.user_id == user, lambda cls: cls.course_id == course
-    )
-    if enrollment.role != role:
-        enrollment.role = role
-        await db.commit()
+    # One statement, so two enrollments at once (or one racing an LTI
+    # launch) leave one row, with the role the last of them gave.
+    enrollment_id = (
+        await db.exec(
+            insert(CourseEnrollment)
+            .values(id=get_id(), user_id=user, course_id=course, role=role)
+            .on_conflict_do_update(index_elements=["user_id", "course_id"], set_={"role": role})
+            .returning(col(CourseEnrollment.id))
+        )
+    ).one()[0]
+    await db.commit()
+    enrollment = await db.get(CourseEnrollment, enrollment_id, populate_existing=True)
+    assert enrollment is not None
     return enrollment
 
 

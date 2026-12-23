@@ -32,6 +32,7 @@ there, not only in the tables.
 ./dev.sh                                  # the app at http://localhost:5173/login
 ./backend/cli/test.sh                     # the backend's whole suite, in containers
 ./backend/cli/quicktest.sh <file>::<test> # one backend test on a warm server
+(cd backend && poetry run pyright -p ../pyrightconfig.json)  # the backend's type check
 (cd frontend && npm test)                 # the frontend's unit tests
 (cd frontend && npm run check)            # type-checking
 node e2e/browser/<script>.mjs             # one browser check against a running stack

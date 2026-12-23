@@ -1,4 +1,3 @@
-# pyright: reportExplicitAny=false, reportAny=false
 import enum
 from typing import Any, Literal, TypeVar, cast, overload, override
 
@@ -6,7 +5,6 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic_core import PydanticUndefined
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.types import TypeDecorator, JSON, TypeEngine
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Enum, Field
 
 T = TypeVar("T", bound=BaseModel)
@@ -66,19 +64,6 @@ class PydanticJSONType(TypeDecorator[V]):
         return self._adapter.validate_python(value)
 
 
-class PydanticJSONBType(PydanticJSONType[V]):
-    """`PydanticJSONType`, backed by postgres JSONB (falls back to JSON elsewhere)."""
-
-    impl: TypeEngine[Any] | type[TypeEngine[Any]] = JSONB
-    cache_ok: bool | None = True
-
-    @override
-    def load_dialect_impl(self, dialect: Dialect) -> TypeEngine[Any]:
-        if dialect.name == "postgresql":
-            return dialect.type_descriptor(JSONB(none_as_null=self.none_as_null))
-        return dialect.type_descriptor(JSON(none_as_null=self.none_as_null))
-
-
 @overload
 def PydanticAsJSONColumn(
     model_class: type[T], is_list: Literal[False] = False, **kwargs: Any
@@ -100,29 +85,6 @@ def PydanticAsJSONColumn(
     >>> Field(sa_column=Column(PydanticAsJSONColumn(Highlight, is_list=True), nullable=True))
     """
     return PydanticJSONType(model_class, is_list=is_list, **kwargs)
-
-
-@overload
-def PydanticAsJSONBColumn(
-    model_class: type[T], is_list: Literal[False] = False, **kwargs: Any
-) -> PydanticJSONBType[T]: ...
-
-
-@overload
-def PydanticAsJSONBColumn(
-    model_class: type[T], is_list: Literal[True], **kwargs: Any
-) -> PydanticJSONBType[list[T]]: ...
-
-
-def PydanticAsJSONBColumn(
-    model_class: type[T], is_list: bool = False, **kwargs: Any
-) -> PydanticJSONBType[Any]:
-    """
-    A JSONB column type that round-trips `model_class` instances.
-
-    >>> Field(sa_column=Column(PydanticAsJSONBColumn(Highlight, is_list=True), nullable=True))
-    """
-    return PydanticJSONBType(model_class, is_list=is_list, **kwargs)
 
 
 def _column_field(
@@ -195,58 +157,6 @@ def PydanticJSONField(
     """
     return _column_field(
         PydanticJSONType(model_class, is_list=is_list, none_as_null=none_as_null),
-        default=default,
-        nullable=nullable,
-        field_kwargs=field_kwargs,
-    )
-
-
-@overload
-def PydanticJSONBField(
-    model_class: type[T],
-    *,
-    is_list: Literal[False] = False,
-    default: Any = PydanticUndefined,
-    nullable: bool = False,
-    none_as_null: bool = True,
-    **field_kwargs: Any,
-) -> T: ...
-
-
-@overload
-def PydanticJSONBField(
-    model_class: type[T],
-    *,
-    is_list: Literal[True],
-    default: Any = PydanticUndefined,
-    nullable: bool = False,
-    none_as_null: bool = True,
-    **field_kwargs: Any,
-) -> list[T]: ...
-
-
-def PydanticJSONBField(
-    model_class: type[T],
-    *,
-    is_list: bool = False,
-    default: Any = PydanticUndefined,
-    nullable: bool = False,
-    none_as_null: bool = True,
-    **field_kwargs: Any,
-) -> Any:
-    """
-    A JSONB field holding `model_class`, without the `Column(...)` ceremony.
-
-    Deliberately no `index=`: a plain btree index over a document is rarely what
-    you want, and the GIN index that is needs a table-level
-    `Index(..., postgresql_using="gin")` that `Field` cannot express.
-
-    >>> highlights: list[Highlight] | None = PydanticJSONBField(
-    ...     Highlight, is_list=True, nullable=True
-    ... )
-    """
-    return _column_field(
-        PydanticJSONBType(model_class, is_list=is_list, none_as_null=none_as_null),
         default=default,
         nullable=nullable,
         field_kwargs=field_kwargs,

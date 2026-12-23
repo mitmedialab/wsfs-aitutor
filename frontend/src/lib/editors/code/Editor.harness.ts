@@ -12,6 +12,8 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protoc
 
 import { UserEdits, type UserEdit } from "../../workspace/edits";
 import { EditableFile } from "./models.svelte";
+import { Editor } from "./index";
+import { defaultIndexURL } from "../../kernels/python/pyodide/index-url";
 
 export { sleep } from "$lib/harness";
 
@@ -120,3 +122,16 @@ export const twoPeople = (source = "print('hello')\nprint('bye')\n") => {
   }
   return { ada, ben };
 };
+
+/**
+ * A file that imports a package, on a page whose editor is given Pyodide's
+ * index -- as the workspace gives it -- before the editor opens.
+ */
+export const importingNumpy = (name: string, source: string) => {
+  Editor.providePackages(defaultIndexURL);
+  return { file: new EditableFile({ name, parent: { path: "/home/pyodide" }, source }) };
+};
+
+/** The messages of the problems shown in `editor`'s file now. */
+export const problemsIn = (editor: monaco.editor.ICodeEditor) =>
+  monaco.editor.getModelMarkers({ resource: editor.getModel()!.uri }).map(({ message }) => message);

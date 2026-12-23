@@ -22,7 +22,7 @@ from lti.__tests__.mock_platform import (
     INSTRUCTOR,
     MockPlatform,
     Signer,
-    claim,
+    claims,
 )
 
 NONCE = "nonce-for-this-login"
@@ -42,7 +42,7 @@ async def _validate(platform: MockPlatform, token: str, **overrides: Any):
 
 async def test_a_good_launch_says_who_where_and_what():
     platform = MockPlatform()
-    launch = await _validate(platform, platform.token(NONCE, **{claim("roles"): [INSTRUCTOR]}))
+    launch = await _validate(platform, platform.token(NONCE, **claims(roles=[INSTRUCTOR])))
     assert launch.sub == platform.sub
     assert launch.deployment_id == "deployment-1"
     assert launch.roles == [INSTRUCTOR]
@@ -64,7 +64,7 @@ async def test_an_audience_list_holding_only_this_tool_is_fine():
 
 async def test_a_launch_outside_a_course_has_no_context():
     platform = MockPlatform()
-    launch = await _validate(platform, platform.token(NONCE, **{claim("context"): DROP, claim("custom"): DROP}))
+    launch = await _validate(platform, platform.token(NONCE, **claims(context=DROP, custom=DROP)))
     assert launch.context_id is None
     assert launch.custom == {}
 
@@ -94,16 +94,16 @@ REFUSALS: list[tuple[str, Any, str]] = [
     ("issued in the future", lambda p: p.token(NONCE, **_later(p, 600)), "future"),
     ("another login's nonce", lambda p: p.token("someone-elses-nonce"), "not issued for this login"),
     ("no nonce", lambda p: p.token(NONCE, nonce=DROP), "not issued for this login"),
-    ("an unknown deployment", lambda p: p.token(NONCE, **{claim("deployment_id"): "deployment-9"}), "deployment"),
+    ("an unknown deployment", lambda p: p.token(NONCE, **claims(deployment_id="deployment-9")), "deployment"),
     (
         "content selection",
-        lambda p: p.token(NONCE, **{claim("message_type"): "LtiDeepLinkingRequest"}),
+        lambda p: p.token(NONCE, **claims(message_type="LtiDeepLinkingRequest")),
         "Only course links",
     ),
-    ("another version", lambda p: p.token(NONCE, **{claim("version"): "1.1"}), "LTI 1.3"),
-    ("no link", lambda p: p.token(NONCE, **{claim("resource_link"): {"title": "x"}}), "which link"),
-    ("no target", lambda p: p.token(NONCE, **{claim("target_link_uri"): DROP}), "which page"),
-    ("no roles", lambda p: p.token(NONCE, **{claim("roles"): DROP}), "what role"),
+    ("another version", lambda p: p.token(NONCE, **claims(version="1.1")), "LTI 1.3"),
+    ("no link", lambda p: p.token(NONCE, **claims(resource_link={"title": "x"})), "which link"),
+    ("no target", lambda p: p.token(NONCE, **claims(target_link_uri=DROP)), "which page"),
+    ("no roles", lambda p: p.token(NONCE, **claims(roles=DROP)), "what role"),
     ("anonymous", lambda p: p.token(NONCE, sub=DROP), "Anonymous"),
 ]
 

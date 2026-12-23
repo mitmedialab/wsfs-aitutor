@@ -58,8 +58,17 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+UNOWNED_TABLES = {"migration_archive"}
+"""Tables a migration keeps that no model declares (rows a data migration
+removed, kept rather than lost): autogenerate and `alembic check` leave them be."""
+
+
+def include_object(object, name, type_, reflected, compare_to):
+    return not (type_ == "table" and name in UNOWNED_TABLES)
+
+
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object)
 
     with context.begin_transaction():
         context.run_migrations()

@@ -749,8 +749,8 @@ export class DefaultService {
      * lift such a block. Hiding is from the list `/activity/all` gives.
      * 422 for a role block that names no course role.
      *
-     * Nothing makes a block unique: adding one twice stores two, and lifting
-     * it then fails (500). Lifting one that isn't there does nothing.
+     * Adding one that is there already does nothing (a unique index makes
+     * it one row); lifting one that isn't there does nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -836,9 +836,8 @@ export class DefaultService {
      * Batch Activity Block
      * Block, or unblock, the users with these emails from an activity.
      *
-     * Best effort, one user at a time: a failure for one is printed and the
-     * rest carry on. Adding a block a user already has stores a second, and
-     * removing then fails for that user, silently. Answers nothing.
+     * Emails that name nobody are skipped. Adding a block a user already has
+     * does nothing. Answers nothing.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2619,6 +2618,83 @@ export class DefaultService {
             },
             query: {
                 'token': token,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Sent Again
+     * What one read that went with a question gave the tutor
+     * (`Turn.sent`), made again at the snapshot it was asked at, as the
+     * tutor's own tool made it: for the panel to show exactly what the tutor
+     * was given (`screen.read_sent_again`).
+     *
+     * ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+     * is answered as no such question.
+     * @returns ToolAnswer Successful Response
+     * @throws ApiError
+     */
+    public static readSentAgainWsfsWorkspacesWorkspaceIdChatMessageIdSentGet({
+        workspaceId,
+        messageId,
+        entry,
+        execution,
+        picture = false,
+    }: {
+        workspaceId: string,
+        messageId: string,
+        entry: string,
+        execution?: (string | null),
+        picture?: boolean,
+    }): CancelablePromise<ToolAnswer> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/chat/{message_id}/sent',
+            path: {
+                'workspace_id': workspaceId,
+                'message_id': messageId,
+            },
+            query: {
+                'entry': entry,
+                'execution': execution,
+                'picture': picture,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read Tool Again
+     * What one of the tutor's own reads gave it, while answering the
+     * question `message_id`: made again, as the tool made it, when it was kept
+     * by reference (`kept.py`) -- a file at the question's snapshot, one of the
+     * tutor's other files at the version it read, the runs it read -- and as it
+     * was kept otherwise. For the panel to show exactly what the tutor saw.
+     *
+     * ONLY THE ASKER'S, as the conversation is: a question somebody else asked
+     * is answered as no such question.
+     * @returns ToolAnswer Successful Response
+     * @throws ApiError
+     */
+    public static readToolAgainWsfsWorkspacesWorkspaceIdChatMessageIdToolsCallGet({
+        workspaceId,
+        messageId,
+        call,
+    }: {
+        workspaceId: string,
+        messageId: string,
+        call: string,
+    }): CancelablePromise<ToolAnswer> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}',
+            path: {
+                'workspace_id': workspaceId,
+                'message_id': messageId,
+                'call': call,
             },
             errors: {
                 422: `Validation Error`,

@@ -16,7 +16,7 @@ import pytest
 
 from llms.providers.base import Tool, ToolCall
 from llms.tutor import tutor as tutoring
-from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, Usage
+from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, ThinkingEffort, Usage
 
 ASKED = [ChatMessage(role="user", text="Why does this loop never end?")]
 
@@ -63,9 +63,18 @@ class _Scripted:
         self.clock = clock or _Clock()
         self.rounds = rounds
         self.conversations: list[tuple[list[Any], Sequence[Any]]] = []
+        self.choices: list[str] = []
 
-    def find_default_level(self, model: str | None = None) -> str:
+    offered_models: Sequence[str] = ("default-model", "other-model")
+
+    def list_thinking_levels(self, model: str | None = None) -> Sequence[ThinkingEffort]:
+        return ()
+
+    def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
         return "low" if model == "other-model" else "default"
+
+    def find_nearest_level(self, model: str | None, level: ThinkingEffort) -> ThinkingEffort:
+        return level
 
     def messages(self, conversation: Sequence[ChatMessage]) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]
@@ -82,9 +91,11 @@ class _Scripted:
     def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking_level: Any = None) -> AsyncIterator[Any]:
         return self._said(self.script)
 
-    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any) -> AsyncIterator[Any]:
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any, tool_choice: str = "auto") -> AsyncIterator[Any]:
         self.conversations.append((list(messages), tools))
-        return self._said(self.rounds(tools))
+        self.choices.append(tool_choice)
+        # A model told to call nothing answers as one offered nothing.
+        return self._said(self.rounds(tools if tool_choice == "auto" else ()))
 
 
 class _Recorded:
@@ -188,13 +199,29 @@ async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> AnswerRecord:
 
 
 async def test_the_last_round_offers_no_tools_so_the_answer_ends_in_words():
-    """A bound on cost, and on a tutor stuck redrawing the same graph."""
+    """A bound on cost, and on a tutor stuck redrawing the same graph. The
+    tools are still declared on the last round -- the history holds calls,
+    which Anthropic refuses without tools, and the tools begin the cached
+    prefix -- but the model may call none of them."""
     tutor = _Scripted(rounds=_always_a_call)
     result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
     assert len(tutor.conversations) == tutoring.MOST_TOOL_ROUNDS + 1
-    assert [bool(tools) for _, tools in tutor.conversations][-2:] == [True, False]
+    assert all(tools for _, tools in tutor.conversations)
+    assert tutor.choices[-2:] == ["auto", "none"]
     assert result.text == "In words."
+
+
+async def test_a_call_on_the_last_round_is_not_carried_out():
+    """A model that calls anyway, when told to call nothing, is not obeyed:
+    the answer ends there."""
+    drawn: list[Any] = []
+    tutor = _Scripted(rounds=lambda _: [DRAW, Usage(10, 1, None, None)])
+    tutor.converse = lambda messages, tools, model, level, tool_choice="auto": tutor._said([DRAW, Usage(10, 1, None, None)])  # type: ignore[method-assign]
+    result = await _with_tools(tutor, {"draw": lambda tool_input: drawn.append(tool_input) or {"ok": True}})
+
+    assert len(drawn) == tutoring.MOST_TOOL_ROUNDS
+    assert sum(1 for part in result.parts or [] if part["type"] == "tool") == tutoring.MOST_TOOL_ROUNDS
 
 
 async def test_every_round_is_billed():

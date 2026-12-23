@@ -397,6 +397,7 @@ class Tutor(ITutor):
         tools: Sequence[Tool],
         model: str | None = None,
         thinking_level: ThinkingEffort | None = None,
+        tool_choice: Literal["auto", "none"] = "auto",
     ) -> AsyncIterator[str | Usage | ToolCall | dict[str, Any]]:
         """`answer`, with tools, over messages already in the library's shape.
 
@@ -406,7 +407,8 @@ class Tutor(ITutor):
         on, append that dict to `messages` as it is, then one
         `{"role": "tool", "tool_call_id": call.id, "content": ...}` per call
         (`"is_error": True` for one that failed), and call this again. Offer
-        no tools to make the model finish in words.
+        no tools, or `tool_choice="none"` with the same tools, to make the
+        model finish in words; the second keeps the provider's cache.
 
         THE SAME FOR EVERY MODEL HERE. Each provider sends the tools, reads
         the calls and takes the results back in its own API's shape --
@@ -425,6 +427,7 @@ class Tutor(ITutor):
                 fallback_model=self._fallback,
                 model_metadata=self._metadata(offer, level),
                 tools=tuple(tools),
+                tool_choice=tool_choice,
             ),
             *self._providers,
         )

@@ -296,7 +296,11 @@ newest that exists. `CHROME=/path/to/chrome` overrides.
 structure: `explorer`, `tree`, `file`, `file-toolbar`, `runner`, `run`, `clear`,
 `run-history`, `outputs`, `execution`, `assistant`, `files-on-screen`,
 `screen-file-runs`, `no-files-on-screen`, `problem-header`,
-`workspace-identity`, `header`, `shell`.
+`workspace-identity`, `header`, `shell`. Under a question asked, `sent-files`
+holds a badge per file (`data-path`, `data-where` = screen, behind or
+elsewhere, `data-sent` = text, picture or run); one that went opens
+`sent-reading`, its text in `sent-text`. A read the tutor made itself is a
+`tool-read` `<details>`, its result in `tool-read-result`.
 Prefer these over class names.
 
 ### Known noise, and which of it is real

@@ -1,0 +1,19 @@
+# Laid over backend/docker/dev.compose.yml by `tour/demo.sh up`
+# (DEV_COMPOSE_OVERRIDE, read by backend/cli/dev.sh): the backend's Claude
+# provider talks to the stand-in model on this machine instead of Anthropic.
+# The key is not a secret, and not a key: the stand-in reads none, but the
+# provider offers its models only when one is set.
+services:
+  app:
+    environment:
+      ANTHROPIC_BASE_URL: http://host.docker.internal:8787
+      CLAUDE_API_KEY: stand-in
+      # The app's own default model, whatever backend/.env chooses.
+      TUTOR_MODEL: ""
+      # What guesses which reads a question will need (llms/deciders.py): a
+      # chat model, so the stand-in answers this too (`decider` in script.json).
+      TUTOR_PREFILL_MODEL: claude-haiku-5-5
+    # So the backend can reach a server on this machine by name. Docker
+    # Desktop provides the name already; on Linux this line does.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

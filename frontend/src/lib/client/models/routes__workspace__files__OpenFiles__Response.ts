@@ -27,6 +27,7 @@ export type routes__workspace__files__OpenFiles__Response = {
     chat_placeholder: string;
     layout?: 'full' | 'file' | 'file_and_chat' | 'chat';
     layout_file?: (string | null);
+    editors?: (Array<string> | null);
     email?: (string | null);
     readonly?: boolean;
     kind: string;

@@ -23,5 +23,6 @@ export type routes__workspace__endpoints__DefaultWorkspaceForActivity__Response 
     chat_placeholder: string;
     layout?: 'full' | 'file' | 'file_and_chat' | 'chat';
     layout_file?: (string | null);
+    editors?: (Array<string> | null);
 };
 

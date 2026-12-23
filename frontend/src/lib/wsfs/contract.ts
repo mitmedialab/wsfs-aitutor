@@ -146,6 +146,7 @@ export type ScreenFileRecord = Schemas["ScreenFileRecord"];
 export type Turn = Schemas["Turn"];
 export type Transcript = Schemas["Transcript"];
 export type CardChoice = Schemas["CardChoice"];
+export type SentRead = Schemas["SentRead"];
 
 /**
  * How hard the model is asked to think, least first.

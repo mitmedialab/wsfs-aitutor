@@ -1,9 +1,10 @@
 <!--
   @component
-  The terminal under one file: Run and Stop, the file's runs and their
-  output, and a prompt for `input()`. A run executes what is on screen, read
-  through the workspace's filesystem, on a kernel leased from `kernelPool`
-  (or `cppRunner` for C and C++).
+  The terminal under one file: Run and Stop (and Test, for a Rust file whose
+  tests Run does not run), the file's runs and their output, and a prompt
+  for `input()`. A run executes what is on screen, read through the
+  workspace's filesystem, on a kernel leased from `kernelPool` (or
+  `cppRunner` for C, C++, Go and Rust).
 -->
 <script lang="ts" module>
   import { Output } from "../kernels/python";
@@ -42,6 +43,7 @@
    */
   import Square from "@lucide/svelte/icons/square";
   import Play from "@lucide/svelte/icons/play";
+  import FlaskConical from "@lucide/svelte/icons/flask-conical";
   import Eraser from "@lucide/svelte/icons/eraser";
   import History from "@lucide/svelte/icons/history";
   import PanelBottomClose from "@lucide/svelte/icons/panel-bottom-close";
@@ -91,6 +93,8 @@
     sharedText: Pick<SharedTextFile, "source" | "executions"> & {
       file: { path: string };
       id?: string;
+      /** Where its text changes, so what is offered (Test) follows what is typed. */
+      editor?: Pick<NonNullable<SharedTextFile["editor"]>, "onDidChangeModelContent">;
     };
     /** Every run, as it ends. A refused run is not a run and is not reported. */
     onRunEnd?: (outcome: Outcome) => void;
@@ -134,9 +138,34 @@
 
   const cpp = $derived(cppRunner !== undefined && isCpp(sharedText.file.path));
 
-  /** The compiler is a large download; start it when somebody opens a C++ file, not at their first Run. */
+  /** The compiler (or Go's interpreter) is a large download; start it when somebody opens such a file, not at their first Run. */
   $effect(() => {
-    if (cpp) CppKernel.warm();
+    if (cpp) cppRunner?.warm?.(sharedText.file.path);
+    // Python's pool starts nothing until somebody could run Python.
+    else kernelPool.warm?.();
+  });
+
+  /**
+   * Whether this file has tests that Run does not run: a Rust file with a
+   * `main` and `#[test]`s too, as a Rustlings exercise is. Then Test runs
+   * them, as `cargo test` would, and Run still runs `main`.
+   *
+   * KEPT, NOT DERIVED: the text is not reactive (it is the room's, or the
+   * editor's), so it is read again each time the editor's content changes,
+   * which a collaborator's typing does too.
+   */
+  let testable = $state(false);
+  $effect(() => {
+    const path = sharedText.file.path;
+    const editor = sharedText.editor;
+    if (!cpp) {
+      testable = false;
+      return;
+    }
+    const read = () => (testable = CppKernel.testable(path, sharedText.source));
+    read();
+    const subscription = editor?.onDidChangeModelContent(read);
+    return () => subscription?.dispose();
   });
 
   const history = $derived(runs ?? alone);
@@ -220,8 +249,11 @@
    * refused rather than queued: the button says "Stop" while one is, and a
    * second kernel job over the same file is not what anybody meant by
    * pressing the key twice.
+   *
+   * `tests` runs the file's tests instead of its `main` (Test; see
+   * `testable`). Only the C/C++/Go/Rust kernel knows the option.
    */
-  export const run = async () => {
+  export const run = async ({ tests = false }: { tests?: boolean } = {}) => {
     if (runningJob || isStarting || gate?.locked) return;
     failure = undefined;
     live = [];
@@ -290,6 +322,7 @@
           code: sharedText.source,
           path: sharedText.file.path,
           on,
+          ...(cpp && tests ? { tests } : {}),
         });
         runningJob = job;
         isStarting = false;
@@ -438,13 +471,27 @@
     {:else}
       <Button
         size="xs"
-        onclick={run}
+        onclick={() => run()}
         disabled={isStarting || gate?.locked}
         data-region="run"
       >
         <Play />
         Run
       </Button>
+      {#if testable}
+        <!-- Beside Run, not instead of it: `main` is still what Run runs. -->
+        <Button
+          size="xs"
+          variant="outline"
+          title="Run this file's tests instead of main, as cargo test does"
+          onclick={() => run({ tests: true })}
+          disabled={isStarting || gate?.locked}
+          data-region="run-tests"
+        >
+          <FlaskConical />
+          Test
+        </Button>
+      {/if}
     {/if}
     <Button
       size="xs"
@@ -861,6 +908,105 @@
       before.onlyLatest = was;
     }
     expect(h.createRealHistory().onlyLatest).toBe(was);
+  })}
+{/snippet}
+
+<!--
+  A Rustlings exercise has a main and tests: Run runs main, and Test, beside
+  it, runs the tests (the kernel compiles them with --test, as cargo test).
+-->
+{#snippet rustlingsOffersTest(
+  Runner: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const sharedText = h.rustFile(h.RUSTLINGS)}
+  {@const { cppRunner, requests } = h.createRecordingRunner()}
+  {@const runs = h.createForgetfulHistory()}
+  <div bind:this={pocket.panel} style="height: 200px; width: 520px">
+    <Runner kernelPool={h.kernelPool} {cppRunner} sharedText={sharedText as never} {runs} />
+  </div>
+  {test(async ({ expect, note, capture, user }) => {
+    await h.frames(2);
+    await capture(pocket.panel);
+    await user.click(h.regionIn(pocket.panel, "run-tests"));
+    await h.frames(2);
+    await user.click(h.regionIn(pocket.panel, "run"));
+    await h.frames(2);
+    note(`asked: ${JSON.stringify(requests.map(({ tests }) => tests ?? "main"))}`);
+
+    expect(requests.map(({ path, tests }) => [path, tests])).toEqual([
+      ["/main.rs", true],
+      ["/main.rs", undefined],
+    ]);
+    expect(sharedText.executions.length).toBe(2);
+  })}
+{/snippet}
+
+<!--
+  Test is offered only where Run would not run the tests: not for a Rust file
+  with a main and no tests, nor one of tests and no main (Run runs those), nor
+  for another language.
+-->
+{#snippet testOnlyWhereRunDoesNot(
+  Runner: typeof Self,
+  pocket: { main: HTMLElement; tests: HTMLElement; python: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { cppRunner } = h.createRecordingRunner()}
+  {@const runs = h.createForgetfulHistory()}
+  {@const onlyMain = h.rustFile('fn main() {\n    println!("hi");\n}\n')}
+  {@const onlyTests = h.rustFile("#[test]\nfn adds() {\n    assert_eq!(2 + 2, 4);\n}\n", "/lib.rs")}
+  {@const python = h.rustFile("def main():\n    pass\n# #[test]\n", "/main.py")}
+  <div bind:this={pocket.main} style="height: 120px; width: 520px">
+    <Runner kernelPool={h.kernelPool} {cppRunner} sharedText={onlyMain as never} {runs} />
+  </div>
+  <div bind:this={pocket.tests} style="height: 120px; width: 520px">
+    <Runner kernelPool={h.kernelPool} {cppRunner} sharedText={onlyTests as never} {runs} />
+  </div>
+  <div bind:this={pocket.python} style="height: 120px; width: 520px">
+    <Runner kernelPool={h.kernelPool} {cppRunner} sharedText={python as never} {runs} />
+  </div>
+  {test(async ({ expect }) => {
+    await h.frames(2);
+    for (const panel of [pocket.main, pocket.tests, pocket.python]) {
+      expect(panel.querySelector('[data-region="run"]')).not.toBe(null);
+      expect(panel.querySelector('[data-region="run-tests"]')).toBe(null);
+    }
+  })}
+{/snippet}
+
+<!--
+  The offer follows what is typed: tests added to a file with a main bring
+  Test, and taken out again they take it away. The text is read again as the
+  editor's content changes, since the text itself is not reactive.
+-->
+{#snippet testFollowsTyping(
+  Runner: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const sharedText = h.rustFile("fn main() {}\n")}
+  {@const { cppRunner } = h.createRecordingRunner()}
+  {@const runs = h.createForgetfulHistory()}
+  <div bind:this={pocket.panel} style="height: 120px; width: 520px">
+    <Runner kernelPool={h.kernelPool} {cppRunner} sharedText={sharedText as never} {runs} />
+  </div>
+  {test(async ({ expect, capture }) => {
+    await h.frames(2);
+    expect(pocket.panel.querySelector('[data-region="run-tests"]')).toBe(null);
+
+    sharedText.type(h.RUSTLINGS);
+    await h.frames(2);
+    await capture(pocket.panel);
+    expect(pocket.panel.querySelector('[data-region="run-tests"]')).not.toBe(null);
+
+    sharedText.type("fn main() {}\n");
+    await h.frames(2);
+    expect(pocket.panel.querySelector('[data-region="run-tests"]')).toBe(null);
   })}
 {/snippet}
 

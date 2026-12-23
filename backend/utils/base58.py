@@ -24,6 +24,3 @@ def decode_uuid(b58: str):
         raise NotAnId(f"{b58!r} is not an id") from reason
 
 
-def decode_uuids(b58s: list[str]):
-    """`decode_uuid` of each."""
-    return [decode_uuid(b58) for b58 in b58s]

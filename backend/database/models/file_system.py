@@ -1,4 +1,4 @@
-from database.models.workspace import WithWorkspaceReference
+from database.models.workspace import Workspace, WithWorkspaceReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField
 from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.tablenames import tablename
@@ -30,6 +30,9 @@ class GivenStarterFile(
 
     source_entry_id: ID = ForeignKeyField("wsfs_entries")
     """The file's entry in the activity's files."""
+
+    workspace_id: ID = ForeignKeyField(Workspace, index=False, description="The id of the associated workspace.")
+    """Indexed by the unique pair below, which it leads: one index, not two."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("workspace_id", "source_entry_id"),

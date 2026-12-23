@@ -208,10 +208,10 @@ async def test_an_unknown_activity_is_refused_to_staff_and_not_found_by_admins(
     a, _ = await course_with_event(test_session)
     _, staff = await someone(test_session, a, "instructor")
     _, admin = await someone(test_session, None, None, platform_admin=True)
-    nowhere = {"params": {"activity_id_str": encode_uuid(uuid4())}}
+    nowhere = {"activity_id_str": encode_uuid(uuid4())}
 
-    staff_answer = await test_client.get("/admin/activity/update", headers=staff, **nowhere)
-    admin_answer = await test_client.get("/admin/activity/update", headers=admin, **nowhere)
+    staff_answer = await test_client.get("/admin/activity/update", headers=staff, params=nowhere)
+    admin_answer = await test_client.get("/admin/activity/update", headers=admin, params=nowhere)
     assert (staff_answer.status_code, admin_answer.status_code) == (FORBIDDEN, 404)
 
 

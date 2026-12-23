@@ -33,7 +33,7 @@ from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from llms.tutor import mounts
+from llms.tutor import kept, mounts
 from llms.tutor import workspace as workspace_kit
 from llms.tutor import models as tutor_models
 from routes import filesystems
@@ -179,12 +179,51 @@ async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session:
 # -- writing --------------------------------------------------------------------------------
 
 
+async def test_a_read_of_a_folder_is_had_again_though_the_file_has_since_gone(test_session: TestSession):
+    """These folders are read as they are now, so by the time a student opens
+    what the tutor read (`routes.read_tool_again`) the file may be another."""
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
+    long = "".join(f"- lesson {n}\n" for n in range(80))
+    await writer.write_file({"path": "/tutor/plan.md", "content": long})
+    asked = {"path": "/tutor/plan.md", "start_line": 5}
+    read = await view.read_file(asked)
+    await writer.write_file({"path": "/tutor/plan.md", "content": "rewritten\n"})
+
+    later, _ = await here.prepare_question(test_session)
+    head = read["text"].split("\n")[0]
+    again = await later.read_file_again(asked, head, UUID(read["data"]["entry"]), UUID(read["data"]["version"]))
+    assert again["ok"] and again["text"] == read["text"]
+
+
+async def test_a_long_file_the_tutor_wrote_is_kept_as_the_version_it_made(test_session: TestSession):
+    """Not in the call as well: an answer that wrote two versions of its plan
+    keeps which is which, and later questions do not carry either."""
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
+    plans = [f"# Plan {n}\n" + "- one more step\n" * 60 for n in (1, 2)]
+    calls = [{"path": "/tutor/plan.md", "content": plan} for plan in plans]
+    written = [await writer.write_file(call) for call in calls]
+    parts = await kept.keep(
+        [
+            {"type": "tool", "id": str(n), "name": "write_file", "input": call, "result": result}
+            for n, (call, result) in enumerate(zip(calls, written))
+        ],
+        view.find_saved_text,
+    )
+    for part, plan in zip(parts, plans):
+        assert part["input"] == {"path": "/tutor/plan.md"}
+        data = part["result"]["data"]
+        version = UUID(data["version"])
+        assert (await view.texts_of(UUID(data["entry"]), [version]))[version] == plan
+
+
 async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_session: TestSession):
     here = await _Here.create(test_session)
     view, writer = await here.prepare_question(test_session)
 
     write_result = await writer.write_file({"path": "/tutor/progress.md", "content": "- 12/17 (I saw) divides by len\n"})
-    assert write_result == {"ok": True, "text": "Wrote /tutor/progress.md (31 characters)."}, len("- 12/17 (I saw) divides by len\n")
+    assert write_result["ok"] and write_result["text"] == "Wrote /tutor/progress.md (31 characters).", len("- 12/17 (I saw) divides by len\n")
     tutor_workspace = await filesystems.find(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
     assert tutor_workspace is not None and writer.mounts[2].workspace == tutor_workspace
     # The read tools see it at once.
@@ -466,10 +505,11 @@ async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write
     assert (await student_writer.write_file({"path": "/tutor/progress.md", "content": "Working on: averages (I saw)\n"}))["ok"]
 
     view, writer = await here.prepare_question(test_session, here.staff)
-    by = {m.at: m for m in view.folders}  # pyright: ignore[reportAttributeAccessIssue]
+    # The writer's mounts are the view's folders, as the `Mount`s they are.
+    by = {m.at: m for m in writer.mounts}
     assert by["/tutor"].scope == {"for_workspace_id": here.work.id, "user_id": here.student.id}
     assert by["/tutor"].workspace is not None and not by["/tutor"].writable
-    assert mounts.learner_of(view.folders, here.staff.id) == here.student.id  # pyright: ignore[reportArgumentType]
+    assert mounts.learner_of(writer.mounts, here.staff.id) == here.student.id
 
     # The tutor reads the student's progress, and is told whom it answers.
     listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]

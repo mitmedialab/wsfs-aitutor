@@ -1,8 +1,8 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
 The workspace's KIT (`kit.py`): every question to a tutor that can use tools
-is offered these (`briefing.py`), after the boards' and the documents' own
-tools when any is on screen -- the reads always, and `propose_edit` and
+is offered these (`briefing.py`), after the documents' own tools when any is
+on screen -- the reads always, and `propose_edit` and
 `create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
 nothing (`TutorSettings.changes`). The same list every time for each kind of
 question, so a provider can serve the prompt's start from its cache.
@@ -13,10 +13,11 @@ The tools are carried out in two places:
            -- reads, done here against the files as they stood when the
            question was asked (`TutorView`). Each one checks first that the
            asking person may still read the workspace, by the same rule the
-           routes use.
+           routes use. `read_file` answers for a document on screen from what
+           its editor sent instead (`screen.read_file`).
   BROWSER  show_lines, propose_edit, create_file -- the student's screen. The
-           call goes to the browser in the answer stream, like the board's
-           tools; see `frontend/src/lib/tutor/code.svelte.ts`.
+           call goes to the browser in the answer stream, like the
+           document's tools; see `frontend/src/lib/tutor/code.svelte.ts`.
 
 THE STUDENT'S FILES ARE THEIRS TO WRITE. No tool here changes one.
 `propose_edit` and `create_file` put a card in the chat, answer at once, and
@@ -27,19 +28,22 @@ writes only its own folders (`mounts.py`).
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol, Sequence
 from uuid import UUID
 
+import regex
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from llms.providers.base import Tool
-from wsfs import place, reconstruct
+from wsfs import place, reconstruct, records
 from wsfs.backend import Backend
 from wsfs.contract import TextBody, Versions
 from wsfs.models import (
@@ -48,11 +52,11 @@ from wsfs.models import (
     Execution,
     RefusedBlob,
     RefusedText,
-    WorkspaceSnapshot,
     TextContent,
 )
 from wsfs.service import Workspaces
 
+from . import kept
 from . import tutor as tutoring
 from .kit import Kit
 
@@ -130,6 +134,10 @@ TOOLS: list[Tool] = [
                 "version": {
                     "type": "integer",
                     "description": "A version number from file_history. Default: the version the question sees.",
+                },
+                "picture": {
+                    "type": "boolean",
+                    "description": "For a document on their screen: also show it.",
                 },
             },
             "required": ["path"],
@@ -317,6 +325,10 @@ MOST_MATCHES = 50
 LONGEST_MATCH_SHOWN = 200
 """Characters of each matching line shown; minified files have long lines."""
 
+LONGEST_SEARCH_SECONDS = 2.0
+"""How long one search may spend matching. Some patterns (`(a+)+$`) take
+longer than anybody will wait on a line of forty characters."""
+
 MOST_RUNS = 5
 """How many runs one `read_run_output` answers with at most."""
 
@@ -325,6 +337,10 @@ MOST_OUTPUT_SHOWN = 6_000
 
 MOST_PATHS_LISTED = 300
 """How many paths one `list_files` answers with at most."""
+
+MOST_VERSIONS_COMPARED = 10
+"""How many of a file's newest versions are compared with what a tool showed
+of it, to keep the version rather than the text (`find_saved_text`)."""
 
 MOST_VERSIONS_LISTED = 20
 """How many versions one `file_history` answers with at most."""
@@ -563,6 +579,11 @@ class TutorView:
         files = await self.all_files()
         return files, _resolve(files, path, self.roots)
 
+    async def entry_named(self, path: Any) -> UUID | None:
+        """The file a model's path names, by its id; None when it names none."""
+        _, file = await self._find_file(path)
+        return None if isinstance(file, str) else file.entry
+
     # -- the tools --------------------------------------------------------------------
 
     async def list_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
@@ -652,6 +673,7 @@ class TutorView:
             if version.size > MOST_BYTES_READ:
                 return _refuse(f"Version {number} of {file.path} is too large to read ({version.size:,} bytes).")
             body = await self._read(file, version.content_version)
+            read_version = version.content_version
             as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
         else:
             if file.content.kind != "text" and file.content.mime in tutoring.IMAGE_MIMES and file.content.digest:
@@ -674,36 +696,72 @@ class TutorView:
                     " search_files to find the lines you need in it."
                 )
             body = await self.text(file)
+            read_version = file.content_version
         if body is None:
             return _refuse(f"{file.path}'s contents could not be recovered.")
-        lines = body.split("\n")
-        if lines and lines[-1] == "" and len(lines) > 1:
-            lines.pop()
-        total = len(lines)
-        start = max(1, _as_int(tool_input.get("start_line"), 1))
-        end = min(total, _as_int(tool_input.get("end_line"), total))
-        if total == 0 or body == "":
-            return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0)
+        total = len(_lines_of(body))
+        read = {"path": file.path, "entry": str(file.entry), "version": read_version and str(read_version)}
+        if body == "":
+            return _ok(f"{file.path} is empty, {as_of}.", lines=0, **read)
+        start = _first_line_asked(tool_input)
         if start > total:
             return _refuse(f"{file.path} has only {_count(total, 'line')}.")
-        width = len(str(end))
-        numbered_lines: list[str] = []
-        characters = 0
-        last_line = start - 1
-        for number in range(start, max(start, end) + 1):
-            line = f"{number:>{width}}\t{lines[number - 1]}"
-            if len(numbered_lines) >= MOST_LINES_SHOWN or characters + len(line) + 1 > MOST_CHARACTERS_SHOWN:
-                break
-            numbered_lines.append(line)
-            characters += len(line) + 1
-            last_line = number
-        head = f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:"
-        tail = (
-            f"\n(Stopped at line {last_line} to keep this short. Read on with start_line={last_line + 1}.)"
-            if last_line < end
-            else ""
-        )
-        return _ok(f"{head}\n" + "\n".join(numbered_lines) + tail, path=file.path, lines=total)
+        numbered, last_line = _number_lines(body, tool_input)
+        return _ok(f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:\n{numbered}", lines=total, **read)
+
+    async def read_file_again(self, tool_input: dict[str, Any], head: str, entry: UUID, version: UUID) -> dict[str, Any]:
+        """What `read_file` answered for `tool_input`, from what was kept of
+        it (`kept.py`): its first line, and the version it read. By id alone,
+        so a file since moved, changed or deleted reads as it did."""
+        body = (await self.texts_of(entry, [version])).get(version)
+        if body is None:
+            return _refuse("That file's contents could not be recovered.")
+        numbered, _ = _number_lines(body, tool_input)
+        return _ok(f"{head}\n{numbered}")
+
+    async def texts_of(self, entry: UUID, versions: Sequence[UUID]) -> dict[UUID, str]:
+        """A file's text at each of `versions`, whichever workspace it is in
+        and whatever has become of it since."""
+        async with self.backend.database.session() as session:
+            holder = await session.get(Entry, entry)
+            if holder is None:
+                return {}
+            rebuilt = await reconstruct.reconstruct_filesystem(
+                session,
+                self.backend.schema.text,
+                holder.workspace_id,
+                [Versions(id=entry, content_version=version) for version in versions],
+            )
+        return {
+            version: one.content.content
+            for version, one in zip(versions, rebuilt)
+            if isinstance(one.content, TextBody)
+        }
+
+    async def find_saved_text(self, entry: UUID, text: str) -> kept.SavedText | None:
+        """Which saved version of a file `text` has in it, and where. Looked
+        for among the version the question was asked with, which may be a
+        draft, and the newest few: an answer ends moments after its tools."""
+        asked_with = {file.entry: file.content_version for file in (await self.student_files()).files.values()}
+        async with self.backend.database.session() as session:
+            newest = await session.exec(
+                select(TextContent.id)
+                .where(col(TextContent.entry_id) == entry)
+                .order_by(col(TextContent.position).desc())
+                .limit(MOST_VERSIONS_COMPARED)
+            )
+            versions = [version for version in (asked_with.get(entry), *newest) if version is not None]
+        best: kept.SavedText | None = None
+        # One at a time: the first or second is nearly always it, and each
+        # is folded from the file's whole history.
+        for version in versions:
+            body = (await self.texts_of(entry, [version])).get(version, "")
+            found = kept.find_text(version, body, text)
+            if found is not None and found.length == len(body):
+                return found
+            if found is not None and (best is None or found.length > best.length):
+                best = found
+        return best
 
     async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
@@ -712,11 +770,12 @@ class TutorView:
         pattern = str(tool_input.get("pattern") or "")
         if pattern == "":
             return _refuse("Give a pattern to search for.")
-        flags = re.IGNORECASE if tool_input.get("ignore_case") else 0
+        flags = regex.IGNORECASE if tool_input.get("ignore_case") else 0
         try:
-            matcher = re.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
-        except re.error as reason:
+            matcher = regex.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
+        except regex.error as reason:
             return _refuse(f"That is not a regular expression Python can read: {reason}.")
+        seconds_left = LONGEST_SEARCH_SECONDS
         glob = str(tool_input.get("path_glob") or "").strip()
         if glob.startswith("/"):
             # Up to the first wildcard: `/activities/week-2/*` opens that activity.
@@ -738,15 +797,16 @@ class TutorView:
             body = await self.text(file)
             if not body:
                 continue
-            matches_here = 0
-            for number, line in enumerate(body.split("\n"), start=1):
-                if matcher.search(line) is None:
-                    continue
-                matches_here += 1
-                if len(matches) < MOST_MATCHES:
-                    excerpt = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
-                    matches.append(f"{path}:{number}: {excerpt}")
-            files_matching += 1 if matches_here else 0
+            started = time.monotonic()
+            try:
+                found = await asyncio.to_thread(_matching_lines, matcher, body, started + seconds_left)
+            except TimeoutError:
+                return _refuse("That pattern takes too long to match. Search for plain text, or a simpler pattern.")
+            seconds_left -= time.monotonic() - started
+            for number, line in found[: MOST_MATCHES - len(matches)]:
+                excerpt = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
+                matches.append(f"{path}:{number}: {excerpt}")
+            files_matching += 1 if found else 0
         too_large_note = f"\nNot searched, too large: {', '.join(too_large)}." if too_large else ""
         if not matches:
             return _ok(f"Nothing matches {pattern!r}, {files.as_of}.{too_large_note}", matches=0)
@@ -812,7 +872,6 @@ class TutorView:
         student = await self.student_files()
         run_count = max(1, min(MOST_RUNS, _as_int(tool_input.get("runs"), 1)))
         path = tool_input.get("path")
-        by_entry = {file.entry: file for file in student.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
         if path:
@@ -824,11 +883,24 @@ class TutorView:
             rows = (
                 await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(run_count))
             ).all()
-            run_versions = await _read_run_versions(session, self.workspace_id, rows)
-
         if not rows:
             where = f" of {path}" if path else ""
             return _ok(f"No runs{where} have been recorded.", runs=0)
+        return await self._describe_runs(rows)
+
+    async def read_runs_again(self, execution_ids: Sequence[UUID]) -> dict[str, Any]:
+        """What `read_run_output` answered when these were the latest runs."""
+        chosen = select(Execution).where(
+            col(Execution.workspace_id) == self.workspace_id, col(Execution.id).in_(execution_ids)
+        )
+        async with self.backend.database.session() as session:
+            rows = (await session.exec(chosen.order_by(col(Execution.timestamp).desc()))).all()
+        return await self._describe_runs(rows)
+
+    async def _describe_runs(self, rows: Sequence[Execution]) -> dict[str, Any]:
+        by_entry = {file.entry: file for file in (await self.student_files()).files.values()}
+        async with self.backend.database.session() as session:
+            run_versions = await _read_run_versions(session, self.backend.schema, self.workspace_id, rows)
         blocks: list[str] = []
         for number, row in enumerate(rows, start=1):
             file = by_entry.get(row.entry_id)
@@ -848,10 +920,58 @@ class TutorView:
                 f"Run {number}: {name}, {when}; it {outcome}.{difference}\n"
                 + (tutoring._fence("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
             )
-        return _ok("Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows))
+        return _ok(
+            "Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows), execution_ids=[str(row.id) for row in rows]
+        )
 
 
 NO_ACCESS = "The student may no longer read this workspace, so nothing in it can be read."
+
+
+def _lines_of(body: str) -> list[str]:
+    """A text's lines. The end of the last one does not start another."""
+    return body.removesuffix("\n").split("\n")
+
+
+def _first_line_asked(tool_input: Mapping[str, Any]) -> int:
+    return max(1, _as_int(tool_input.get("start_line"), 1))
+
+
+def _matching_lines(matcher: regex.Pattern[str], body: str, deadline: float) -> list[tuple[int, str]]:
+    """The lines a pattern matches, with their numbers. Raises `TimeoutError`
+    at `deadline` (`time.monotonic`). For a thread of its own: `concurrent`
+    lets the server go on answering everybody else, which `re` would not."""
+    found: list[tuple[int, str]] = []
+    for number, line in enumerate(body.split("\n"), start=1):
+        if matcher.search(line, concurrent=True, timeout=max(0.001, deadline - time.monotonic())) is not None:
+            found.append((number, line))
+    return found
+
+
+def _number_lines(body: str, tool_input: Mapping[str, Any]) -> tuple[str, int]:
+    """The lines a `read_file` asks for, numbered, and the last one given:
+    fewer than asked when that is long, and then it says where to read on."""
+    lines = _lines_of(body)
+    start = _first_line_asked(tool_input)
+    end = max(start, min(len(lines), _as_int(tool_input.get("end_line"), len(lines))))
+    width = len(str(end))
+    numbered: list[str] = []
+    characters = 0
+    for number in range(start, end + 1):
+        line = f"{number:>{width}}\t{lines[number - 1]}"
+        characters += len(line) + 1
+        if len(numbered) >= MOST_LINES_SHOWN or characters > MOST_CHARACTERS_SHOWN:
+            break
+        numbered.append(line)
+    if not numbered:
+        # One line longer than a whole answer: a data file, or a program made small.
+        line = lines[start - 1]
+        note = f"(Line {start} is {len(line):,} characters long. Only its start is shown.)"
+        numbered.append(f"{start:>{width}}\t{line[:MOST_CHARACTERS_SHOWN]}…\n{note}")
+    last = start - 1 + len(numbered)
+    if last < end:
+        numbered.append(f"(Stopped at line {last} to keep this short. Read on with start_line={last + 1}.)")
+    return "\n".join(numbered), last
 
 
 def server_tools(view: TutorView) -> Mapping[str, ServerTool]:
@@ -877,60 +997,36 @@ async def _files_at_snapshot(
     snapshot: UUID | None,
 ) -> _FileSet | None:
     """The files a snapshot the asking person took names, or None if there is
-    no such snapshot.
-
-    A snapshot names files only, so folders -- which hold the names of the
-    folders a path is made of -- are read as they are now, tombstoned ones
-    included: a folder renamed since the question is a rare thing, and a
-    path with the new name in it still finds the file.
-    """
-    if snapshot is None:
+    no such snapshot. A snapshot names files only, so a path's folders are
+    the server's as they were at that moment."""
+    past = None if snapshot is None else await records.workspace_at(session, schema.tree, workspace_id, snapshot)
+    if past is None or past.user_id != user_id:
         return None
-    rows = (
-        await session.exec(
-            select(WorkspaceSnapshot).where(
-                col(WorkspaceSnapshot.snapshot) == snapshot,
-                col(WorkspaceSnapshot.workspace_id) == workspace_id,
-                col(WorkspaceSnapshot.user_id) == user_id,
-            )
-        )
-    ).all()
-    if not rows:
-        return None
-    entries = await reconstruct.reconstruct_filesystem(
-        session,
-        schema.text,
-        workspace_id,
-        [
-            Versions(
-                id=row.entry_id,
-                name_version=row.name_version,
-                parent_version=row.parent_version,
-                deleted_version=row.deleted_version,
-            )
-            for row in rows
-        ],
-    )
-    content_version_of = {row.entry_id: row.content_version for row in rows}
+    placed = {node.id: (node.name, node.parent) for node in past.nodes}
+    folders = {node.id: placed[node.id] for node in past.nodes if node.is_folder}
+    named = past.files()
+    # Only a file that differed may be somewhere, or gone, by a version the
+    # tree does not have.
+    differed = [one.model_copy(update={"content_version": None}) for one in named.values() if one.id in past.differences]
+    gone: set[UUID] = set()
+    if differed:
+        for one in await reconstruct.reconstruct_filesystem(session, schema.text, workspace_id, differed):
+            if one.deleted or one.name is None:
+                gone.add(one.id)
+            else:
+                placed[one.id] = (one.name, one.parent)
     contents = await _content_infos(
-        session, workspace_id, user_id, {one for one in content_version_of.values() if one is not None}
+        session, workspace_id, user_id, {one.content_version for one in named.values() if one.content_version}
     )
-    folders = {
-        node.id: (node.name, node.parent)
-        for node in await schema.tree.nodes(session, workspace_id)
-        if node.is_folder
-    }
     files: dict[str, _File] = {}
-    for one in entries:
-        if one.deleted or one.name is None:
-            continue
-        path = _path_of(one.name, one.parent, folders)
+    for entry, versions in named.items():
+        path = None if entry in gone else _path_of(*placed[entry], folders)
         if path is None:
             continue
-        version = content_version_of.get(one.id)
+        version = versions.content_version
         files[path] = _File(
             path=path,
-            entry=one.id,
+            entry=entry,
             content_version=version,
             content=_Content("text", 0, "text/plain") if version is None else contents.get(version),
         )
@@ -955,6 +1051,23 @@ async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None
             [Versions(id=file.entry, content_version=file.content_version)],
         )
     return one.content.content if isinstance(one.content, TextBody) else None
+
+
+async def entries_by_path(
+    session: AsyncSession, schema: Workspaces, workspace_id: UUID, paths: Sequence[str]
+) -> dict[str, UUID]:
+    """The files `paths` name in the workspace now, by path: for the tabs
+    behind a question's screen, which it names by path alone
+    (`UserQuery.background_tab_paths`). A path that names no file is left out."""
+    if not paths:
+        return {}
+    wanted = set(paths)
+    nodes_by_path = place.held_paths(await schema.tree.nodes(session, workspace_id))
+    return {
+        joined: node.id
+        for path, node in nodes_by_path.items()
+        if not node.is_folder and (joined := place.join_path(path)) in wanted
+    }
 
 
 async def _current_files(
@@ -1043,19 +1156,15 @@ async def _content_infos(
 
 
 async def _read_run_versions(
-    session: AsyncSession, workspace_id: UUID, runs: Any
+    session: AsyncSession, schema: Workspaces, workspace_id: UUID, runs: Any
 ) -> dict[tuple[UUID, UUID], UUID | None]:
     """For each run, the content version of the file it ran, by (snapshot, entry)."""
-    snapshots = {row.snapshot for row in runs}
-    if not snapshots:
-        return {}
-    rows = await session.exec(
-        select(WorkspaceSnapshot.snapshot, WorkspaceSnapshot.entry_id, WorkspaceSnapshot.content_version).where(
-            col(WorkspaceSnapshot.workspace_id) == workspace_id,
-            col(WorkspaceSnapshot.snapshot).in_(snapshots),
-        )
-    )
-    return {(snapshot, entry): version for snapshot, entry, version in rows}
+    versions: dict[tuple[UUID, UUID], UUID | None] = {}
+    for snapshot in {row.snapshot for row in runs}:
+        past = await records.workspace_at(session, schema.tree, workspace_id, snapshot)
+        if past is not None:
+            versions |= {(snapshot, entry): one.content_version for entry, one in past.files().items()}
+    return versions
 
 
 def _path_of(

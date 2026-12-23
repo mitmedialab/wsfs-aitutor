@@ -18,7 +18,7 @@ from typing import Any, Iterator, Union
 
 from fast_diff_match_patch import diff
 
-from pycrdt import Doc, Map, Text
+from pycrdt import Doc, Text
 
 CONTENT = "content"
 """The name of the room document's shared `Text`."""
@@ -298,6 +298,13 @@ def _carry(text: Text, change: Change) -> None:
     live = str(text)
     live_position = _elsewhere(change.before, live)
     ending = _upto(change.before, live)
+
+    def byte(at: int) -> int:
+        """pycrdt (0.14) indexes a Text by UTF-8 byte; positions here are
+        characters. The text before `at` is untouched by the edits after
+        it, which go first, so it is measured as the text stands now."""
+        return len(str(text)[:at].encode("utf-8"))
+
     for edit in sorted(_edits(change), key=lambda edit: edit.at, reverse=True):
         if not edit.remove:
             # Anchored where the run before it ends, which is where the room's
@@ -305,7 +312,7 @@ def _carry(text: Text, change: Change) -> None:
             at = ending(edit.at)
             have = _present(str(text), at, edit.insert, change.before[edit.at :])
             if have < len(edit.insert):
-                text.insert(at + have, edit.insert[have:])
+                text.insert(byte(at + have), edit.insert[have:])
             continue
         at = live_position(edit.at)
         if edit.remove:
@@ -315,6 +322,6 @@ def _carry(text: Text, change: Change) -> None:
             # `test_a_deletion_never_reaches_past_a_room_that_has_shrunk`.
             end = ending(edit.at + edit.remove)
             if end > at:
-                del text[at:end]
+                del text[byte(at) : byte(end)]
         if edit.insert:
-            text.insert(at, edit.insert)
+            text.insert(byte(at), edit.insert)

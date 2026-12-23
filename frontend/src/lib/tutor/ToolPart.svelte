@@ -8,24 +8,27 @@
     underneath.
   - `propose_edit`, `create_file`: a card with the change, and Apply (or
     Create) and Dismiss. See `ProposedChange.svelte`.
-  - `edit_document` and the board's changes: a card listing what would
-    change, and Apply and Dismiss. See `ProposedAction.svelte`.
+  - `edit_document`: a card listing what would change, and Apply and
+    Dismiss. See `ProposedAction.svelte`.
   - `show_lines`: which lines it pointed at; clicking shows them again.
-  - any other tool -- the board's, the document's, the workspace's reads,
-    its writes in its own folders: a short line saying what it did.
+  - any other tool -- a look at a document, the workspace's reads, its
+    writes in its own folders: a short line saying what it did. A read
+    or a look opens to show exactly what the tutor was given back: the text
+    and the pictures, as its tool answered (`Turn.parts`).
 
   "Add to board" shows only while a board is open, and adds to the one last
   worked on.
 -->
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
-  import { boards, loadDesmos } from "../editors/whiteboard";
+  import { onDestroy, onMount, untrack } from "svelte";
+  import { documents } from "../documents/registry.svelte";
+  import { loadDesmos } from "../editors/whiteboard/desmos";
   import type { Workspace } from "../wsfs/";
   import type { Choice, Part } from "./conversation.svelte";
   import { code } from "./code.svelte";
   import ProposedAction from "./ProposedAction.svelte";
   import ProposedChange from "./ProposedChange.svelte";
-  import { CHANGE_TOOLS } from "./tools";
+  import type { ToolAnswer } from "./tools";
   import type Self from "./ToolPart.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ToolPart.harness";
@@ -37,13 +40,24 @@
     workspace?: Workspace;
     /** Told what the person did with a change offered as a card, to keep it with the transcript. */
     recordChoice?: (choice: Choice) => void;
+    /** The whole of a read kept by reference (`ToolAnswer.by_reference`), made again. Without it, its first line is all. */
+    remake?: () => Promise<ToolAnswer>;
   };
-  let { part, workspace, recordChoice }: Props = $props();
+  let { part, workspace, recordChoice, remake }: Props = $props();
+
+  /** A read kept by reference, made again once it is opened. */
+  let remade = $state<ToolAnswer | "reading">();
+  const opened = (event: Event) => {
+    if (!(event.currentTarget as HTMLDetailsElement).open || remade || !part.result?.by_reference || !remake) return;
+    remade = "reading";
+    void remake().then((answer) => (remade = answer));
+  };
 
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
   let boardPath = $state<string>();
-  const canAdd = $derived(boards.current !== undefined);
+  /** The whiteboard last worked on, of those open. */
+  const board = $derived(documents.all.find((one) => one.addItem));
 
   // -- show_graph --------------------------------------------------------------
 
@@ -98,25 +112,25 @@
   onDestroy(() => calculator?.destroy());
 
   const addGraph = async () => {
-    const board = boards.current;
-    if (!board || !calculator) return;
+    if (!board?.addItem || !calculator) return;
+    const { path } = board;
     // What is on screen now, including anything the student changed.
-    await board.add(
-      [{ kind: "desmos", state: calculator.getState(), title: part.input.title ?? "" }],
-      "student",
-    );
-    boardPath = board.path;
+    await board.addItem({ type: "desmos", state: calculator.getState(), title: part.input.title ?? "" });
+    boardPath = path;
   };
 
   // -- run_python ---------------------------------------------------------------
 
   const figures = $derived(
-    ((part.result?.data as { figures?: string[] } | null | undefined)?.figures ?? []) as string[],
+    // Each once: two plots alike are one stored picture, and a list keyed by picture may not name one twice.
+    [...new Set((part.result?.data as { figures?: string[] } | null | undefined)?.figures ?? [])],
   );
+  /** The pictures a read or a look gave the tutor: a board, a document, an image file. */
+  const pictures = $derived(part.name === "run_python" || part.name === "run_file" ? [] : [...new Set(part.result?.images ?? [])]);
   let urls = $state<Record<string, string>>({});
   $effect(() => {
-    for (const digest of figures) {
-      if (urls[digest] || !workspace) continue;
+    for (const digest of [...figures, ...pictures]) {
+      if (untrack(() => urls[digest]) || !workspace) continue;
       void workspace.assets
         .get(digest)
         .then((blob) => (urls = { ...urls, [digest]: URL.createObjectURL(blob) }))
@@ -125,22 +139,18 @@
   });
 
   const addFigure = async (digest: string) => {
-    const board = boards.current;
-    if (!board) return;
-    await board.add([{ kind: "image", image: digest, caption: part.input.caption ?? "" }], "student");
-    boardPath = board.path;
+    if (!board?.addItem) return;
+    const { path } = board;
+    await board.addItem({ type: "image", image: digest, caption: part.input.caption ?? "" });
+    boardPath = path;
   };
 
-  // -- the board ------------------------------------------------------------------
+  // -- everything else ------------------------------------------------------------
 
   const toolLabels: Record<string, string> = {
-    view_board: "Looked at the board",
     view_document: "Looked at your document",
   };
   const progressLabels: Record<string, string> = {
-    view_board: "Looking at the board…",
-    read_board: "Reading your board…",
-    read_document: "Reading your document…",
     run_python: "Running Python…",
     view_document: "Looking at your document…",
     list_files: "Looking at your files…",
@@ -174,7 +184,7 @@
         return input.path ? `Looked in ${input.path}` : "Looked at your files";
       case "read_file":
         return (
-          `Read ${input.path ?? "a file"}` +
+          `Read ${input.path ?? "a file"}${input.picture ? ", and looked at it as you had it" : ""}` +
           (input.version ? ` as it was at version ${input.version}` : "") +
           (input.start_line ? `, from line ${input.start_line}` : "")
         );
@@ -184,10 +194,6 @@
         return `Searched your files for “${input.pattern ?? ""}”`;
       case "read_run_output":
         return input.path ? `Read what ${input.path} printed` : "Read what your program printed";
-      case "read_board":
-        return input.picture ? "Read your board, and looked at it as you had it" : "Read your board as you had it";
-      case "read_document":
-        return input.picture ? "Read your document, and looked at it as you had it" : "Read your document as you had it";
     }
   };
 
@@ -218,8 +224,8 @@
       <button
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
-        disabled={!canAdd}
-        title={canAdd ? "Put this graph on your whiteboard" : "Open a .board file to add this to it"}
+        disabled={!board}
+        title={board ? "Put this graph on your whiteboard" : "Open a .board file to add this to it"}
         onclick={addGraph}
         data-region="tool-graph-add"
       >
@@ -249,8 +255,8 @@
           <button
             type="button"
             class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
-            disabled={!canAdd}
-            title={canAdd ? "Put this figure on your whiteboard" : "Open a .board file to add this to it"}
+            disabled={!board}
+            title={board ? "Put this figure on your whiteboard" : "Open a .board file to add this to it"}
             onclick={() => addFigure(digest)}
             data-region="tool-figure-add"
           >
@@ -279,7 +285,7 @@
   </div>
 {:else if part.name === "propose_edit" || part.name === "create_file"}
   <ProposedChange {part} {recordChoice} />
-{:else if CHANGE_TOOLS.has(part.name)}
+{:else if part.name === "edit_document"}
   <ProposedAction {part} {recordChoice} />
 {:else if part.name === "show_lines"}
   <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
@@ -299,12 +305,49 @@
       <span class="text-destructive">Could not point at {part.input.path}: {part.result.text}</span>
     {/if}
   </p>
+{:else if part.result?.ok && !describeWrite(part.name, part.input ?? {}) && (part.result.text || pictures.length > 0)}
+  <!-- A read or a look: what it did, opening to what it gave. -->
+  {@const readSummary = describeRead(part.name, part.input ?? {})}
+  <details
+    class="text-muted-foreground group my-1 text-xs"
+    data-region={readSummary ? "tool-read" : "tool-look"}
+    data-tool={part.name}
+    ontoggle={opened}
+  >
+    <summary class="hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 select-none">
+      <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
+      <span>{readSummary ?? toolLabels[part.name] ?? part.name}</span>
+      <span class="opacity-60 group-open:hidden" aria-hidden="true">· show what it saw</span>
+    </summary>
+    <div class="mt-1 flex flex-col gap-1 rounded-md border p-2" data-region="tool-read-result">
+      {#each pictures as digest (digest)}
+        {#if urls[digest]}
+          <img src={urls[digest]} alt="what the tutor was shown" class="w-full rounded border" />
+        {:else}
+          <p>A picture{workspace ? "…" : " (not shown here)"}</p>
+        {/if}
+      {/each}
+      {#if part.result.by_reference && remake}
+        <!-- Kept as what it was of: the rest is made again, as it was then. -->
+        {#if remade === undefined || remade === "reading"}
+          <p>{part.result.text}</p>
+          <p class="opacity-70">Reading it again…</p>
+        {:else}
+          <pre
+            class="max-h-64 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap {remade.ok ? '' : 'text-destructive'}"
+            data-region="tool-read-remade">{remade.text}</pre>
+        {/if}
+      {:else if part.result.text}
+        <pre class="max-h-64 overflow-auto font-mono text-[11px] leading-snug whitespace-pre-wrap">{part.result.text}</pre>
+      {/if}
+    </div>
+  </details>
 {:else}
   {@const readSummary = describeRead(part.name, part.input ?? {})}
   {@const writeSummary = describeWrite(part.name, part.input ?? {})}
   <p
     class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
-    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-board"}
+    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-look"}
     data-tool={part.name}
   >
     <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
@@ -387,5 +430,88 @@
       choice: "applied",
     });
     expect(talk.choices).toEqual([{ message_id: "M-2", call: "c3", choice: "applied" }]);
+  })}
+{/snippet}
+
+<!--
+  A read the tutor made for itself opens to exactly what it was given back:
+  a file's text, and a board's picture beside what it holds.
+-->
+{#snippet aReadOpensToWhatItGave(
+  ToolPart: typeof Self,
+  pocket: { el: HTMLElement },
+  test: Test,
+)}
+  {@const workspace = { assets: { get: async () => new Blob(["png"], { type: "image/png" }) } } as unknown as Workspace}
+  <div bind:this={pocket.el}>
+    <ToolPart
+      part={{
+        type: "tool",
+        id: "r1",
+        name: "read_file",
+        input: { path: "main.py" },
+        result: { ok: true, text: "1\tprint(1 / 0)", images: [] },
+      }}
+    />
+    <ToolPart
+      {workspace}
+      part={{
+        type: "tool",
+        id: "r2",
+        name: "read_file",
+        input: { path: "sketch.board", picture: true },
+        result: { ok: true, text: '{"items":[]}', images: ["sha-board"] },
+      }}
+    />
+    <ToolPart part={{ type: "tool", id: "w1", name: "write_file", input: { path: "tutor/notes.md" }, result: { ok: true, text: "Wrote it.", images: [] } }} />
+  </div>
+  {test(async ({ expect }) => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const reads = [...pocket.el.querySelectorAll<HTMLDetailsElement>('details[data-region="tool-read"]')];
+    expect(reads.map((one) => one.dataset.tool)).toEqual(["read_file", "read_file"]);
+    expect(reads[0].querySelector("summary")?.textContent).toContain("Read main.py");
+    expect(reads[0].querySelector('[data-region="tool-read-result"] pre')?.textContent).toBe("1\tprint(1 / 0)");
+    expect(reads[1].querySelector('[data-region="tool-read-result"] img')?.getAttribute("src")).toMatch(/^blob:/);
+    // A write is a line, and opens to nothing.
+    expect(pocket.el.querySelector('[data-region="tool-write"]')?.tagName).toBe("P");
+  })}
+{/snippet}
+
+<!--
+  Read back with the transcript, a read kept by reference says what it was
+  of, and opening it makes the rest again, once.
+-->
+{#snippet aReadKeptByReferenceIsMadeAgainWhenOpened(
+  ToolPart: typeof Self,
+  pocket: { el: HTMLElement },
+  test: Test,
+)}
+  {@const asked = [] as string[]}
+  <div bind:this={pocket.el}>
+    <ToolPart
+      part={{
+        type: "tool",
+        id: "r1",
+        name: "read_file",
+        input: { path: "main.py" },
+        result: { ok: true, text: "main.py, lines 1-60 of 60, as it was when the student asked:", images: [], by_reference: true },
+      }}
+      remake={async () => {
+        asked.push("r1");
+        return { ok: true, text: "main.py, lines 1-60 of 60, as it was when the student asked:\n1\tprint(1 / 0)", images: [] };
+      }}
+    />
+  </div>
+  {test(async ({ expect }) => {
+    const read = pocket.el.querySelector<HTMLDetailsElement>('details[data-region="tool-read"]');
+    expect(read).not.toBe(null);
+    expect(asked).toEqual([]);
+    read!.open = true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read!.querySelector('[data-region="tool-read-remade"]')?.textContent).toContain("print(1 / 0)");
+    read!.open = false;
+    read!.open = true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toEqual(["r1"]);
   })}
 {/snippet}

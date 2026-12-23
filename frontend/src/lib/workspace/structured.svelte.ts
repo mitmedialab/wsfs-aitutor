@@ -8,9 +8,7 @@
  * a drawn file's shared text. Both are effects that `FileView.svelte` starts
  * as it is set up, over the `OpenFile` it shows (`open-file.svelte.ts`).
  */
-import type { Dialect } from "../json";
-import { settlerFor } from "../json";
-import { JsonDocument, PLAIN_FORMAT, describeJson } from "../json/document";
+import type { Dialect } from "../json/dialect";
 import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../documents/registry.svelte";
 import type { OpenFile } from "./open-file.svelte";
 
@@ -37,32 +35,51 @@ export const settleJson = ({
     const room = openFile().sharedText?.room;
     const now = dialect();
     if (now === undefined || !room?.ready || openFile().readonly) return;
-    const settler = settlerFor(room.text, now, () => openFile().sharedText?.reportWrite());
+    /** Read now, so the effect runs again when the panel's element arrives. */
+    const element = panel();
     /**
-     * And the tutor may read and edit it, by path, as it can a deck or a
-     * notebook (`lib/documents`). Its own document, which does not settle:
-     * the settler above does.
+     * THE JSON ENGINE IS LOADED HERE, the first time a JSON file opens, not
+     * with the page (`lib/json` is a large part of the
+     * page, which in a programming course may never open one). Until it is in, nothing
+     * settles; a peer's settle reaches this text through the room meanwhile.
      */
-    const asText = now === "json" ? new JsonDocument(room.text, PLAIN_FORMAT, { settle: false, onWrite: () => openFile().sharedText?.reportWrite() }) : undefined;
-    const handle: DocumentHandle | undefined = asText && readThenEdit({
-      entry: openFile().id,
-      path: openFile().path,
-      format: "json",
-      text: () => room.text.toString(),
-      describe: () => describeJson(asText),
-      picture: () => pictureOf(panel()),
-      edit: (edits, seenVersion) => asText.edit(edits, "tutor", seenVersion),
-    });
-    if (handle) documents.register(handle);
-    const markActive = () => handle && documents.markActive(handle.entry);
-    panel()?.addEventListener("pointerdown", markActive, true);
-    panel()?.addEventListener("focusin", markActive, true);
+    let stopped = false;
+    let stop: (() => void) | undefined;
+    void Promise.all([import("../json/settling"), import("../json/document")]).then(
+      ([{ settlerFor }, { JsonDocument, PLAIN_FORMAT, describeJson }]) => {
+        if (stopped) return;
+        const settler = settlerFor(room.text, now, () => openFile().sharedText?.reportWrite());
+        /**
+         * And the tutor may read and edit it, by path, as it can a deck or a
+         * notebook (`lib/documents`). Its own document, which does not settle:
+         * the settler above does.
+         */
+        const asText = now === "json" ? new JsonDocument(room.text, PLAIN_FORMAT, { settle: false, onWrite: () => openFile().sharedText?.reportWrite() }) : undefined;
+        const handle: DocumentHandle | undefined = asText && readThenEdit({
+          entry: openFile().id,
+          path: openFile().path,
+          format: "json",
+          text: () => room.text.toString(),
+          describe: () => describeJson(asText),
+          picture: () => pictureOf(panel()),
+          edit: (edits, seenVersion) => asText.edit(edits, "tutor", seenVersion),
+        });
+        if (handle) documents.register(handle);
+        const markActive = () => handle && documents.markActive(handle.entry);
+        element?.addEventListener("pointerdown", markActive, true);
+        element?.addEventListener("focusin", markActive, true);
+        stop = () => {
+          settler.destroy();
+          element?.removeEventListener("pointerdown", markActive, true);
+          element?.removeEventListener("focusin", markActive, true);
+          if (handle) documents.unregister(handle.entry, handle);
+          asText?.destroy();
+        };
+      },
+    );
     return () => {
-      settler.destroy();
-      panel()?.removeEventListener("pointerdown", markActive, true);
-      panel()?.removeEventListener("focusin", markActive, true);
-      if (handle) documents.unregister(handle.entry, handle);
-      asText?.destroy();
+      stopped = true;
+      stop?.();
     };
   });
 };

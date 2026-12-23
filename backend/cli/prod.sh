@@ -112,10 +112,20 @@ mkdir -p "$BACKEND_DIR/caddy_logs" "$BACKEND_DIR/blobs"
 "$BACKEND_DIR/cli/prod-compose.sh" build app
 "$BACKEND_DIR/cli/prod-compose.sh" up -d app db caddy
 
+# The Caddyfile is mounted as one file, and `git pull` replaces it rather
+# than writing into it: the running Caddy keeps reading the old one, and
+# `up` sees no change to recreate it for. So compare, and recreate it when
+# what it reads is not what is checked out.
+if ! docker exec "$CADDY_CONTAINER" cat /etc/caddy/Caddyfile 2>/dev/null \
+    | cmp -s - "$BACKEND_DIR/Caddyfile"; then
+    echo "The Caddyfile changed: restarting Caddy with it."
+    "$BACKEND_DIR/cli/prod-compose.sh" up -d --force-recreate caddy
+fi
+
 echo "Waiting for the backend (migrations run first)…"
 for _ in $(seq 1 90); do
     if docker exec "$AI_TUTOR_BACKEND_CONTAINER" python -c \
-        "import urllib.request; urllib.request.urlopen('http://localhost:80/', timeout=5)" \
+        "import urllib.request; urllib.request.urlopen('http://localhost:80/readyz', timeout=5)" \
         >/dev/null 2>&1; then
         port="${AI_TUTOR_HTTPS_PORT:-443}"
         echo "The backend answers. Production is at https://$(setting SITE_ADDRESS)$([ "$port" = 443 ] || echo ":$port")/"

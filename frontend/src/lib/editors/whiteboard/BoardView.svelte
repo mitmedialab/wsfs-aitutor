@@ -16,7 +16,8 @@
   import Alert from "@lucide/svelte/icons/triangle-alert";
   import type { AssetHost } from "./assets";
   import type { Awareness } from "./binding";
-  import { boards } from "./registry.svelte";
+  import { documents } from "../../documents/registry.svelte";
+  import { MOST_DOCUMENT_TEXT } from "../../tutor/screen-files";
   import type { Reading } from "./text-records";
 
   type Props = {
@@ -71,17 +72,15 @@
           assets,
           user: user ?? { id: String(text.doc?.clientID ?? ""), name: "" },
           onEditor: (editor) => {
-            if (!editor) return boards.unregister(entry);
-            boards.register({
+            if (!editor) return documents.unregister(entry);
+            documents.register({
               entry,
               path,
-              summary: () => board.summarize(editor),
+              format: "board",
+              ...board.tutorsBoard(editor, assets, MOST_DOCUMENT_TEXT),
+              describe: () => "",
               picture: () => board.picture(editor),
-              add: (items, by = "tutor") =>
-                board.add(editor, assets, items, by === "tutor" ? board.TUTOR : {}),
-              update: (changes) => board.update(editor, changes),
-              remove: (ids) => board.remove(editor, ids),
-              editGraph: (id, change) => board.editGraph(editor, id, change),
+              addItem: (item) => board.add(editor, assets, [item], {}),
             });
           },
         });
@@ -97,7 +96,7 @@
     })();
     return () => {
       gone = true;
-      boards.unregister(entry);
+      documents.unregister(entry);
       stop?.();
     };
   });
@@ -141,7 +140,7 @@
     class="board"
     data-region="board"
     bind:this={host}
-    onpointerdowncapture={() => boards.markActive(entry)}
+    onpointerdowncapture={() => documents.markActive(entry)}
   ></div>
 </div>
 {#if failure}

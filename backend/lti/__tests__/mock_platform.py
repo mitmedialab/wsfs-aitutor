@@ -147,5 +147,12 @@ DROP = _Drop()
 
 
 def claim(name: str) -> str:
-    """An LTI claim's full name. Pass changes to one as `**{claim("roles"): [...]}`."""
+    """An LTI claim's full name."""
     return LTI + name
+
+
+def claims(**changes: Any) -> dict[str, Any]:
+    """Changes to claims, by their short names, to pass to `token` as
+    `**claims(roles=[...])`. A dict of `Any`, so a type checker does not take
+    one of them for `token`'s own `signer` or `headers`."""
+    return {claim(name): value for name, value in changes.items()}

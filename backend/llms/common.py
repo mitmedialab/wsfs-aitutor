@@ -1,9 +1,6 @@
-from .utils import compute_delta
-
 """The shapes every provider shares: a message, a stream's chunks, and usage."""
 
 from openai.types.chat.chat_completion_message_param import ChatCompletionMessageParam
-from pydantic import BaseModel
 
 from typing import NamedTuple
 
@@ -30,8 +27,7 @@ class Usage(NamedTuple):
 
 
 class Chunk:
-    """The payloads of a stream's chunks: `Text`, or `Pydantic` for a
-    structured answer."""
+    """The payload of a stream's text chunks."""
 
     class Text(NamedTuple):
         """One piece of a streamed answer."""
@@ -43,25 +39,3 @@ class Chunk:
         i: int
         """This chunk's place in the stream, from 0."""
 
-    class Pydantic[ModelT: BaseModel](NamedTuple):
-        """One step of a structured answer as it fills in."""
-
-        current: ModelT
-        """The model as it stands after this chunk."""
-        previous: ModelT | None
-        """As it stood before, or None for the first chunk."""
-        i: int
-        """This chunk's place in the stream, from 0."""
-
-        def compute_delta(self) -> dict[str, object]:
-            """The fields that changed since `previous`, nested as in the
-            model: empty when none did, and the whole model for the first
-            chunk. A list that changed is given whole. See
-            `utils.compute_delta`."""
-            if self.previous is None:
-                return self.current.model_dump(mode="python")
-
-            current_dump = self.current.model_dump(mode="python")
-            previous_dump = self.previous.model_dump(mode="python")
-            delta_obj = compute_delta(current_dump, previous_dump)
-            return delta_obj if isinstance(delta_obj, dict) else {}

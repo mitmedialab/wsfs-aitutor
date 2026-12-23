@@ -203,3 +203,24 @@ async def test_the_cache_mark_never_reaches_the_turn_the_caller_holds(monkeypatc
     call_block = vendor.last["messages"][-2]["content"][-1]
     assert (call_block["type"], call_block["cache_control"]) == ("tool_use", {"type": "ephemeral"})
     assert all("cache_control" not in block for block in turn["anthropic_content"])
+
+
+async def test_the_last_round_declares_the_tools_and_lets_the_model_call_none(monkeypatch):
+    """The tutor's last round must end in words. Leaving the tools out is not
+    how: the conversation holds `tool_use` blocks, which this API refuses in a
+    request that declares no tools, and the tools open the cached prefix. So
+    they stay, with `tool_choice: none`."""
+    install(monkeypatch, anthropic, vendor := Vendor(THINKS_THEN_CALLS, ANSWER))
+    [turn] = of_type(await events(AnthropicProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
+    output = await events(
+        AnthropicProvider(),
+        model=MODEL,
+        messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "toolu_01", "content": "sunny"}],
+        tools=(WEATHER,),
+        tool_choice="none",
+    )
+    assert vendor.last["tools"] == vendor.requests[0]["tools"]
+    assert vendor.last["tool_choice"] == {"type": "none"}
+    assert "tool_choice" not in vendor.requests[0]
+    assert vendor.last["messages"][-1]["content"][0]["type"] == "tool_result"
+    assert text_of(output) == "Sunny."

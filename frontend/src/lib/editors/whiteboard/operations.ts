@@ -2,10 +2,14 @@
  * What the tutor can do with a board: read it, picture it, and change it.
  *
  * The tutor never sees tldraw's records. It sees a short summary (`summarize`)
- * and a picture (`picture`), and it changes the board through a handful of
- * plain operations (`add`, `update`, `remove`, `editGraph`) that are turned
- * into editor calls here -- so everything it does goes through the same
- * editor a person uses: it syncs to everybody, and the person can undo it.
+ * and a picture (`picture`), and it changes the board by path in that summary
+ * (`edit`), each change turned into editor calls here -- so everything it does
+ * goes through the same editor a person uses: it syncs to everybody, and the
+ * person can undo it.
+ *
+ * AN ITEM READS THE WAY IT IS WRITTEN: `{type: "math", latex}` listed is
+ * `{type: "math", latex}` to add, so what the tutor reads tells it what it can
+ * say.
  *
  * Everything the tutor makes is marked `meta.by = "tutor"`, and drawn in
  * violet unless it asks for another color.
@@ -22,8 +26,12 @@ import {
   type TLShapeId,
   type TLDefaultColorStyle,
 } from "tldraw";
-import { editState, specOf, stateFrom, type GraphChange, type GraphSpec } from "./desmos";
+import { editState, graphChange, specOf, stateFrom, type GraphSpec } from "./desmos";
 import { ASSET, digestIn, objectUrlFor, type AssetHost } from "./assets";
+import { planEdit, writtenOver } from "./board-edits";
+import type { EditResult } from "../../documents/registry.svelte";
+import type { DocEdit } from "../../json/document";
+import { pathText, parsePath } from "../../json/paths";
 import { describeSteps, readSteps, stepsAfter, stepsJson, type StepLine } from "./steps";
 import { describeLine, intervalsJson, itemsAfter, pointsJson, readLine, type LineInterval, type LinePoint } from "./numberline";
 
@@ -48,9 +56,23 @@ const round = (n: number) => Math.round(n);
 export type Summary = {
   /** What the person currently has on screen, in board coordinates. */
   viewport: { x: number; y: number; w: number; h: number };
-  /** One short entry per shape, top to bottom, then left to right: its id, kind, place and what it says. */
+  /** One short entry per shape, top to bottom, then left to right: its id, type, place and what it says. */
   items: Record<string, unknown>[];
 };
+
+/**
+ * The board's text, as the tutor reads it: {@link summarize} as JSON, with as
+ * many of its items as fit in `most` characters.
+ */
+export function textOf(summary: Summary, most: number): string {
+  let { items } = summary;
+  let text = JSON.stringify(summary);
+  while (text.length > most && items.length > 0) {
+    items = items.slice(0, Math.floor((items.length * most) / text.length));
+    text = JSON.stringify({ ...summary, items });
+  }
+  return text;
+}
 
 /** The board as the tutor reads it: one short entry per shape. */
 export function summarize(editor: Editor): Summary {
@@ -91,7 +113,9 @@ function describe(editor: Editor, shape: TLShape): Record<string, unknown> {
       summary.type = shape.type === "draw" ? "ink" : "highlighter";
       break;
     case "geo":
-      summary.geo = props.geo;
+      if (props.geo === "rectangle") summary.type = "rect";
+      else if (props.geo === "ellipse") summary.type = "ellipse";
+      else summary.geo = props.geo;
       break;
     case "math":
       summary.latex = props.latex;
@@ -101,15 +125,15 @@ function describe(editor: Editor, shape: TLShape): Record<string, unknown> {
       summary.steps = describeSteps(readSteps(props.steps));
       break;
     case "numberline":
-      summary.numberline = describeLine(readLine(props));
+      Object.assign(summary, describeLine(readLine(props)));
       break;
     case "desmos":
-      summary.graph = specOf(props.state);
+      Object.assign(summary, specOf(props.state));
       if (props.title) summary.title = props.title;
       break;
     case "image": {
       const asset = props.assetId ? editor.getAsset(props.assetId) : undefined;
-      summary.image = props.altText || (asset?.meta as any)?.caption || asset?.props?.name || "image";
+      summary.caption = props.altText || (asset?.meta as any)?.caption || asset?.props?.name || "image";
       break;
     }
     case "arrow": {
@@ -160,7 +184,7 @@ export type Placement = {
  * the shape it was asked to be near, or in empty space beside what is on
  * screen.
  */
-function place(editor: Editor, w: number, h: number, at: Placement, occupiedBoxes: Box[]) {
+function place(editor: Editor, w: number, h: number, at: Placement) {
   if (at.x !== undefined && at.y !== undefined) return { x: at.x, y: at.y };
   const near = at.near ? editor.getShapePageBounds(at.near as TLShapeId) : undefined;
   if (near) {
@@ -176,12 +200,16 @@ function place(editor: Editor, w: number, h: number, at: Placement, occupiedBoxe
     }
   }
   const view = editor.getViewportPageBounds();
-  const onScreen = occupiedBoxes.filter((box) => box.collides(view));
+  const onScreen = takenBoxes(editor).filter((box) => box.collides(view));
   if (onScreen.length === 0)
     return { x: view.x + view.w / 2 - w / 2, y: view.y + view.h / 2 - h / 2 };
-  // Below everything on screen, lined up with its left edge.
+  // Below everything on screen, lined up with its left edge -- and below what
+  // is already there, out of sight: the item this same call added before it.
   const all = Box.Common(onScreen);
-  return { x: all.x, y: all.maxY + GAP };
+  const spot = new Box(all.x, all.maxY + GAP, w, h);
+  for (const box of takenBoxes(editor).sort((one, other) => one.y - other.y))
+    if (box.collides(spot)) spot.y = box.maxY + GAP;
+  return { x: spot.x, y: spot.y };
 }
 
 function takenBoxes(editor: Editor) {
@@ -226,10 +254,9 @@ function reveal(editor: Editor, boxes: Box[]) {
 
 // -- changing --------------------------------------------------------------------
 
-
-/** One thing the tutor puts on a board, of one `kind`; only the fields its kind uses are read. */
+/** One new thing for a board, of one `type`; only the fields its type uses are read. */
 export type Item = Placement & {
-  kind: "text" | "note" | "math" | "desmos" | "image" | "rect" | "ellipse" | "arrow" | "steps" | "numberline";
+  type: "text" | "note" | "math" | "desmos" | "image" | "rect" | "ellipse" | "arrow" | "steps" | "numberline";
   /** Worked steps */
   steps?: StepLine[];
   /** A number line */
@@ -259,7 +286,7 @@ export type Item = Placement & {
 };
 
 /** A shape {@link add} made: its id, so the tutor can change it later, and where it went. */
-export type AddedShape = { id: string; kind: string; x: number; y: number; w: number; h: number };
+export type AddedShape = { id: string; type: string; x: number; y: number; w: number; h: number };
 
 const imageSize = (url: string) =>
   new Promise<{ w: number; h: number }>((resolve) => {
@@ -280,208 +307,207 @@ export async function add(
   items: Item[],
   meta: Record<string, string> = TUTOR,
 ): Promise<AddedShape[]> {
-  editor.markHistoryStoppingPoint("tutor adds to the board");
-  const occupiedBoxes = takenBoxes(editor);
-  const newItems: AddedShape[] = [];
+  editor.markHistoryStoppingPoint("adds to the board");
+  const added: AddedShape[] = [];
+  for (const item of items) added.push(await create(editor, assets, item, meta));
+  reveal(editor, added.map((one) => new Box(one.x, one.y, one.w, one.h)));
+  return added;
+}
+
+/** Make one new thing. Throws, saying why, when it cannot be made. */
+async function create(editor: Editor, assets: AssetHost, item: Item, meta: Record<string, string>): Promise<AddedShape> {
   const by = meta.by === "tutor";
   const tint = (fallback: TLDefaultColorStyle, color?: string) =>
     colorOf(color, by ? fallback : "black");
+  const id = createShapeId();
+  let w = item.w ?? 0;
+  let h = item.h ?? 0;
+  let shape: Record<string, unknown> | undefined;
 
-  for (const item of items) {
-    const id = createShapeId();
-    let w = item.w ?? 0;
-    let h = item.h ?? 0;
-    let shape: Record<string, unknown> | undefined;
-
-    switch (item.kind) {
-      case "text": {
-        w = item.w ?? Math.min(480, Math.max(80, (item.text ?? "").length * 11));
-        h = 40;
-        shape = {
-          type: "text",
-          props: {
-            richText: toRichText(item.text ?? ""),
-            color: tint("violet", item.color),
-            size: "m",
-            autoSize: false,
-            w,
-          },
-        };
-        break;
-      }
-      case "note": {
-        w = h = 200;
-        shape = {
-          type: "note",
-          props: { richText: toRichText(item.text ?? ""), color: tint("light-violet", item.color) },
-        };
-        break;
-      }
-      case "rect":
-      case "ellipse": {
-        w = item.w ?? 200;
-        h = item.h ?? 120;
-        shape = {
-          type: "geo",
-          props: {
-            geo: item.kind === "rect" ? "rectangle" : "ellipse",
-            w,
-            h,
-            richText: toRichText(item.text ?? ""),
-            color: tint("violet", item.color),
-          },
-        };
-        break;
-      }
-      case "math": {
-        w = 160;
-        h = 60;
-        shape = {
-          type: "math",
-          props: {
-            latex: item.latex ?? item.text ?? "",
-            size: 28,
-            color: by && !item.color ? "#6741d9" : "#1e1e1e",
-            w,
-            h,
-          },
-        };
-        break;
-      }
-      case "steps": {
-        const lines = item.steps ?? [];
-        w = item.w ?? 400;
-        h = 40 + 34 * Math.max(1, lines.length);
-        shape = {
-          type: "steps",
-          props: {
-            w,
-            h,
-            color: by && !item.color ? "#6741d9" : "#1e1e1e",
-            steps: stepsJson(lines.length ? lines.map((one) => ({ text: one.latex ?? "", why: one.why ?? "" })) : [{ text: "" }]),
-          },
-        };
-        break;
-      }
-      case "numberline": {
-        w = item.w ?? 520;
-        h = 104 + 18 * Math.max(0, (item.intervals?.length ?? 0) - 1);
-        shape = {
-          type: "numberline",
-          props: {
-            w,
-            h,
-            color: by && !item.color ? "#6741d9" : "#1971c2",
-            min: item.min ?? -5,
-            max: item.max ?? 5,
-            step: item.step ?? 1,
-            variable: item.variable ?? "x",
-            points: pointsJson(item.points ?? []),
-            intervals: intervalsJson(item.intervals ?? []),
-          },
-        };
-        break;
-      }
-      case "desmos": {
-        w = item.w ?? 480;
-        h = item.h ?? 340;
-        const state =
-          item.state ??
-          (await stateFrom({ expressions: item.expressions ?? [], viewport: item.viewport }));
-        shape = { type: "desmos", props: { w, h, state, title: item.title ?? "" } };
-        break;
-      }
-      case "image": {
-        const digest = digestIn(item.image) ?? item.image;
-        if (!digest) continue;
-        const url = await objectUrlFor(assets, digest);
-        if (!url) continue;
-        const natural = await imageSize(url);
-        const scale = Math.min(1, 560 / natural.w);
-        w = item.w ?? Math.round(natural.w * scale);
-        h = item.h ?? Math.round(natural.h * (w / natural.w));
-        const assetId = AssetRecordType.createId(digest.slice(0, 24));
-        if (!editor.getAsset(assetId))
-          editor.createAssets([
-            {
-              id: assetId,
-              type: "image",
-              typeName: "asset",
-              props: {
-                name: item.caption ?? "figure",
-                src: `${ASSET}${digest}`,
-                w: natural.w,
-                h: natural.h,
-                mimeType: "image/png",
-                isAnimated: false,
-              },
-              meta: { caption: item.caption ?? "" },
+  switch (item.type) {
+    case "text": {
+      w = item.w ?? Math.min(480, Math.max(80, (item.text ?? "").length * 11));
+      h = 40;
+      shape = {
+        type: "text",
+        props: {
+          richText: toRichText(item.text ?? ""),
+          color: tint("violet", item.color),
+          size: "m",
+          autoSize: false,
+          w,
+        },
+      };
+      break;
+    }
+    case "note": {
+      w = h = 200;
+      shape = {
+        type: "note",
+        props: { richText: toRichText(item.text ?? ""), color: tint("light-violet", item.color) },
+      };
+      break;
+    }
+    case "rect":
+    case "ellipse": {
+      w = item.w ?? 200;
+      h = item.h ?? 120;
+      shape = {
+        type: "geo",
+        props: {
+          geo: item.type === "rect" ? "rectangle" : "ellipse",
+          w,
+          h,
+          richText: toRichText(item.text ?? ""),
+          color: tint("violet", item.color),
+        },
+      };
+      break;
+    }
+    case "math": {
+      w = 160;
+      h = 60;
+      shape = {
+        type: "math",
+        props: {
+          latex: item.latex ?? item.text ?? "",
+          size: 28,
+          color: by && !item.color ? "#6741d9" : "#1e1e1e",
+          w,
+          h,
+        },
+      };
+      break;
+    }
+    case "steps": {
+      const lines = item.steps ?? [];
+      w = item.w ?? 400;
+      h = 40 + 34 * Math.max(1, lines.length);
+      shape = {
+        type: "steps",
+        props: {
+          w,
+          h,
+          color: by && !item.color ? "#6741d9" : "#1e1e1e",
+          steps: stepsJson(lines.length ? lines.map((one) => ({ text: one.latex ?? "", why: one.why ?? "" })) : [{ text: "" }]),
+        },
+      };
+      break;
+    }
+    case "numberline": {
+      w = item.w ?? 520;
+      h = 104 + 18 * Math.max(0, (item.intervals?.length ?? 0) - 1);
+      shape = {
+        type: "numberline",
+        props: {
+          w,
+          h,
+          color: by && !item.color ? "#6741d9" : "#1971c2",
+          min: item.min ?? -5,
+          max: item.max ?? 5,
+          step: item.step ?? 1,
+          variable: item.variable ?? "x",
+          points: pointsJson(item.points ?? []),
+          intervals: intervalsJson(item.intervals ?? []),
+        },
+      };
+      break;
+    }
+    case "desmos": {
+      w = item.w ?? 480;
+      h = item.h ?? 340;
+      const state =
+        item.state ??
+        (await stateFrom({ expressions: item.expressions ?? [], viewport: item.viewport }));
+      shape = { type: "desmos", props: { w, h, state, title: item.title ?? "" } };
+      break;
+    }
+    case "image": {
+      const digest = digestIn(item.image) ?? item.image;
+      if (!digest) throw new Error("an image needs the id of a figure");
+      const url = await objectUrlFor(assets, digest);
+      if (!url) throw new Error(`no figure ${item.image}`);
+      const natural = await imageSize(url);
+      const scale = Math.min(1, 560 / natural.w);
+      w = item.w ?? Math.round(natural.w * scale);
+      h = item.h ?? Math.round(natural.h * (w / natural.w));
+      const assetId = AssetRecordType.createId(digest.slice(0, 24));
+      if (!editor.getAsset(assetId))
+        editor.createAssets([
+          {
+            id: assetId,
+            type: "image",
+            typeName: "asset",
+            props: {
+              name: item.caption ?? "figure",
+              src: `${ASSET}${digest}`,
+              w: natural.w,
+              h: natural.h,
+              mimeType: "image/png",
+              isAnimated: false,
             },
-          ]);
-        shape = { type: "image", props: { assetId, w, h, altText: item.caption ?? "" } };
-        break;
-      }
-      case "arrow": {
-        const end = (side: Item["from"]) => {
-          if (typeof side === "string") {
-            const box = editor.getShapePageBounds(side as TLShapeId);
-            return box ? { point: box.center, shape: side } : undefined;
-          }
-          return side ? { point: side, shape: undefined } : undefined;
-        };
-        const start = end(item.from);
-        const finish = end(item.to);
-        if (!start || !finish) continue;
-        editor.createShape({
-          id,
+            meta: { caption: item.caption ?? "" },
+          },
+        ]);
+      shape = { type: "image", props: { assetId, w, h, altText: item.caption ?? "" } };
+      break;
+    }
+    case "arrow": {
+      const end = (side: Item["from"]) => {
+        if (typeof side === "string") {
+          const box = editor.getShapePageBounds(side as TLShapeId);
+          return box ? { point: box.center, shape: side } : undefined;
+        }
+        return side ? { point: side, shape: undefined } : undefined;
+      };
+      const start = end(item.from);
+      const finish = end(item.to);
+      if (!start || !finish) throw new Error("an arrow goes from one item's id to another's");
+      editor.createShape({
+        id,
+        type: "arrow",
+        x: start.point.x,
+        y: start.point.y,
+        meta,
+        props: {
+          start: { x: 0, y: 0 },
+          end: { x: finish.point.x - start.point.x, y: finish.point.y - start.point.y },
+          text: item.text ?? "",
+          color: tint("violet", item.color),
+        },
+      });
+      const bind = (terminal: "start" | "end", to: string | undefined) =>
+        to &&
+        editor.createBinding({
           type: "arrow",
-          x: start.point.x,
-          y: start.point.y,
-          meta,
+          fromId: id,
+          toId: to as TLShapeId,
           props: {
-            start: { x: 0, y: 0 },
-            end: { x: finish.point.x - start.point.x, y: finish.point.y - start.point.y },
-            text: item.text ?? "",
-            color: tint("violet", item.color),
+            terminal,
+            normalizedAnchor: { x: 0.5, y: 0.5 },
+            isExact: false,
+            isPrecise: false,
           },
         });
-        const bind = (terminal: "start" | "end", to: string | undefined) =>
-          to &&
-          editor.createBinding({
-            type: "arrow",
-            fromId: id,
-            toId: to as TLShapeId,
-            props: {
-              terminal,
-              normalizedAnchor: { x: 0.5, y: 0.5 },
-              isExact: false,
-              isPrecise: false,
-            },
-          });
-        bind("start", start.shape);
-        bind("end", finish.shape);
-        const box = editor.getShapePageBounds(id);
-        if (box) newItems.push({ id, kind: "arrow", x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
-        continue;
-      }
+      bind("start", start.shape);
+      bind("end", finish.shape);
+      return placed(editor, id, "arrow");
     }
-    if (!shape) continue;
-    const at = place(editor, w, h, item, occupiedBoxes);
-    editor.createShape({ id, x: at.x, y: at.y, meta, ...shape } as never);
-    const box = editor.getShapePageBounds(id) ?? new Box(at.x, at.y, w, h);
-    occupiedBoxes.push(box);
-    newItems.push({ id, kind: item.kind, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) });
   }
-  reveal(
-    editor,
-    newItems.map((m) => new Box(m.x, m.y, m.w, m.h)),
-  );
-  return newItems;
+  if (!shape) throw new Error(`a board has no ${item.type} item`);
+  const at = place(editor, w, h, item);
+  editor.createShape({ id, x: at.x, y: at.y, meta, ...shape } as never);
+  return placed(editor, id, item.type);
 }
 
-/** A change to one shape, by id: only the fields given change. */
-export type Update = {
-  id: string;
+/** Where a shape just made is. */
+function placed(editor: Editor, id: TLShapeId, type: string): AddedShape {
+  const box = editor.getShapePageBounds(id) ?? new Box();
+  return { id, type, x: round(box.x), y: round(box.y), w: round(box.w), h: round(box.h) };
+}
+
+/** What can be changed of an item: only the fields given change, and only those its type has. */
+type Fields = {
   text?: string;
   latex?: string;
   /** Worked steps: the whole new list, in order. A line given with its id keeps that line (and merges with typing in it); one without is new; one left out is taken out. */
@@ -493,74 +519,164 @@ export type Update = {
   max?: number;
   step?: number;
   variable?: string;
+  /** A Desmos graph: the whole new list, told apart by id; and the part of the plane it shows. */
+  expressions?: GraphSpec["expressions"];
+  viewport?: GraphSpec["viewport"];
   x?: number;
   y?: number;
   w?: number;
   h?: number;
   color?: string;
   title?: string;
+  caption?: string;
 };
 
-/** Change shapes, as one step a person can undo. The ids that were not on the board. */
-export function update(editor: Editor, changes: Update[]): string[] {
-  editor.markHistoryStoppingPoint("tutor changes the board");
-  const missing: string[] = [];
-  for (const change of changes) {
-    const shape = editor.getShape(change.id as TLShapeId);
-    if (!shape) {
-      missing.push(change.id);
-      continue;
-    }
-    const props: Record<string, unknown> = {};
-    const had = shape.props as Record<string, unknown>;
-    if (change.text !== undefined) {
-      if ("richText" in had) props.richText = toRichText(change.text);
-      else if ("text" in had) props.text = change.text;
-    }
-    if (change.latex !== undefined && shape.type === "math") props.latex = change.latex;
-    if (change.steps !== undefined && shape.type === "steps") props.steps = stepsAfter(had.steps, change.steps);
-    if (shape.type === "numberline") {
-      for (const key of ["min", "max", "step"] as const) if (typeof change[key] === "number") props[key] = change[key];
-      if (typeof change.variable === "string" && /^[a-zA-Z]$/.test(change.variable)) props.variable = change.variable;
-      if (change.points !== undefined) props.points = itemsAfter(had.points, change.points, (one) => ({ x: one.x, open: one.open === true, text: one.label ?? "" }));
-      if (change.intervals !== undefined)
-        props.intervals = itemsAfter(had.intervals, change.intervals, (one) => ({
-          from: one.from ?? null,
-          to: one.to ?? null,
-          fromOpen: one.fromOpen === true,
-          toOpen: one.toOpen === true,
-        }));
-    }
-    if (change.title !== undefined && shape.type === "desmos") props.title = change.title;
-    if (change.w !== undefined && "w" in had) props.w = change.w;
-    if (change.h !== undefined && "h" in had) props.h = change.h;
-    if (change.color !== undefined && "color" in had)
-      props.color = shape.type === "math" ? change.color : colorOf(change.color, had.color as never);
-    editor.updateShape({
-      id: shape.id,
-      type: shape.type,
-      ...(change.x !== undefined ? { x: change.x } : {}),
-      ...(change.y !== undefined ? { y: change.y } : {}),
-      props,
-    } as never);
+/** Change some of a shape's fields: those `planEdit` found its type to have. */
+async function update(editor: Editor, id: string, fields: Fields) {
+  const shape = editor.getShape(id as TLShapeId)!;
+  const had = shape.props as Record<string, unknown>;
+  const props: Record<string, unknown> = {};
+  if (fields.text !== undefined) {
+    if ("richText" in had) props.richText = toRichText(fields.text);
+    else props.text = fields.text;
   }
-  return missing;
+  if (fields.color !== undefined && "color" in had)
+    props.color = shape.type === "math" ? fields.color : colorOf(fields.color, had.color as never);
+  for (const name of ["w", "h"] as const) if (fields[name] !== undefined && name in had) props[name] = fields[name];
+  for (const name of ["latex", "title"] as const) if (fields[name] !== undefined) props[name] = fields[name];
+  if (fields.caption !== undefined) props.altText = fields.caption;
+  if (fields.steps !== undefined) props.steps = stepsAfter(had.steps, fields.steps);
+  for (const name of ["min", "max", "step"] as const) if (typeof fields[name] === "number") props[name] = fields[name];
+  if (fields.variable !== undefined && /^[a-zA-Z]$/.test(fields.variable)) props.variable = fields.variable;
+  if (fields.points !== undefined)
+    props.points = itemsAfter(had.points, fields.points, (one) => ({ x: one.x, open: one.open === true, text: one.label ?? "" }));
+  if (fields.intervals !== undefined)
+    props.intervals = itemsAfter(had.intervals, fields.intervals, (one) => ({
+      from: one.from ?? null,
+      to: one.to ?? null,
+      fromOpen: one.fromOpen === true,
+      toOpen: one.toOpen === true,
+    }));
+  if (fields.expressions || fields.viewport) props.state = await editState(had.state, graphChange(specOf(had.state), fields));
+  editor.updateShape({ id: shape.id, type: shape.type, ...moved(editor, shape, fields), props } as never);
 }
 
-/** Take shapes off the board, as one step a person can undo. The ids that were already gone. */
-export function remove(editor: Editor, ids: string[]): string[] {
-  editor.markHistoryStoppingPoint("tutor removes from the board");
-  const present = ids.filter((id) => editor.getShape(id as TLShapeId));
-  editor.deleteShapes(present as TLShapeId[]);
-  return ids.filter((id) => !present.includes(id));
+/**
+ * Where `shape` goes to be at `x`, `y` as the tutor reads them: its bounds'
+ * corner on the page. A shape's own x and y are from its frame's corner, and
+ * an arrow's or a drawing's are not its bounds'.
+ */
+function moved(editor: Editor, shape: TLShape, { x, y }: { x?: number; y?: number }) {
+  const bounds = editor.getShapePageBounds(shape);
+  if (!bounds || (x === undefined && y === undefined)) return {};
+  const at = editor.getShapePageTransform(shape).point();
+  const to = editor.getPointInParentSpace(shape, { x: at.x + ((x ?? bounds.x) - bounds.x), y: at.y + ((y ?? bounds.y) - bounds.y) });
+  return { x: to.x, y: to.y };
 }
 
-/** Change a Desmos graph on the board. Returns its new short form. */
-export async function editGraph(editor: Editor, id: string, change: GraphChange) {
-  const shape = editor.getShape(id as TLShapeId);
-  if (!shape || shape.type !== "desmos") throw new Error(`no Desmos graph ${id} on the board`);
-  const state = await editState((shape.props as { state: unknown }).state, change);
-  editor.markHistoryStoppingPoint("tutor changes a graph");
-  editor.updateShape({ id: shape.id, type: "desmos", props: { state } } as never);
-  return specOf(state);
+/** What `edit` comes to on the board as it is. Throws, saying why, when it cannot be made. */
+function plan(editor: Editor, edit: DocEdit, items: Summary["items"]) {
+  const change = planEdit(edit, items);
+  const shape = change.op === "add" ? undefined : editor.getShape(change.id as TLShapeId);
+  // The editor would leave a locked shape as it is, and say nothing.
+  if (shape && editor.isShapeOrAncestorLocked(shape)) throw new Error("the student locked this item");
+  return change;
+}
+
+const say = (edit: DocEdit) => `${edit.op} ${pathText(parsePath(edit.path ?? []))}`;
+
+/** A short mark of `text`: small enough to keep with every card. */
+const digestOf = async (text: string) => {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * A board as the tutor reads and changes it (`DocumentHandle`): it remembers
+ * what it last told the tutor each item says.
+ *
+ * AN EDIT WRITES WHOLE FIELDS, a list of steps included, so one worked out
+ * from what the tutor read a minute ago would write over what the student
+ * did since. `problemWith` refuses it, and says how the item reads now, for
+ * the tutor to edit again. A card is pressed later still, on another day
+ * perhaps: `stampOf` is what it keeps, to be refused if that has changed.
+ */
+export function tutorsBoard(editor: Editor, assets: AssetHost, mostText: number) {
+  const told = new Map<unknown, Summary["items"][number]>();
+  const tell = (items: Summary["items"]) => items.forEach((item) => told.set(item.id, item));
+
+  return {
+    text: () => {
+      const summary = summarize(editor);
+      tell(summary.items);
+      return textOf(summary, mostText);
+    },
+
+    /** Why some of `edits` could not be made on the board as it is, a line each; undefined when all could. */
+    problemWith: (edits: DocEdit[]): string | undefined => {
+      if (editor.getIsReadonly()) return "this file is read-only";
+      const { items } = summarize(editor);
+      const problems = edits.flatMap((one) => {
+        try {
+          plan(editor, one, items);
+        } catch (reason) {
+          return [`${say(one)}: ${(reason as Error).message}`];
+        }
+        const id = parsePath(one.path ?? [])[1];
+        const now = items.find((item) => item.id === id);
+        const before = told.get(id);
+        if (!now || !before || JSON.stringify(writtenOver([one], [before])) === JSON.stringify(writtenOver([one], [now]))) return [];
+        return [`${say(one)}: the student has changed this since you read it. Edit it as it is now: ${JSON.stringify(now)}`];
+      });
+      if (problems.length === 0) return undefined;
+      tell(items.filter((item) => edits.some((one) => parsePath(one.path ?? [])[1] === item.id)));
+      return problems.join("\n");
+    },
+
+    stampOf: (edits: DocEdit[]) => digestOf(JSON.stringify(writtenOver(edits, summarize(editor).items))),
+
+    edit: async (edits: DocEdit[]): Promise<EditResult> => {
+      const result = await edit(editor, assets, edits);
+      tell(result.changed);
+      return result;
+    },
+  };
+}
+
+/**
+ * The items the tutor asked to change, changed one after another as one step
+ * a person can undo: what each did, and those items as they now are. ALL OR
+ * NONE: when one cannot be made the others are taken back, so that asking
+ * again does not make them twice.
+ */
+async function edit(editor: Editor, assets: AssetHost, edits: DocEdit[]): Promise<EditResult & { changed: Summary["items"] }> {
+  if (editor.getIsReadonly()) return { ok: false, messages: ["this file is read-only"], changed: [] };
+  const before = editor.markHistoryStoppingPoint("tutor changes the board");
+  const messages: string[] = [];
+  const touchedIds = new Set<string>();
+  const added: AddedShape[] = [];
+  for (const one of edits) {
+    let outcome = "done";
+    try {
+      const change = plan(editor, one, summarize(editor).items);
+      if (change.op === "add") {
+        const shape = await create(editor, assets, change.item, TUTOR);
+        added.push(shape);
+        touchedIds.add(shape.id);
+        outcome = `done, as ${shape.id}`;
+      } else if (change.op === "remove") editor.deleteShapes([change.id as TLShapeId]);
+      else {
+        await update(editor, change.id, change.fields as Fields);
+        touchedIds.add(change.id);
+      }
+    } catch (reason) {
+      editor.bailToMark(before);
+      const why = reason instanceof Error ? reason.message : String(reason);
+      return { ok: false, messages: [`${say(one)}: ${why}`, "None of these changes was made."], now: "", changed: [] };
+    }
+    messages.push(`${say(one)}: ${outcome}`);
+  }
+  reveal(editor, added.map((one) => new Box(one.x, one.y, one.w, one.h)));
+  const changed = summarize(editor).items.filter((item) => touchedIds.has(item.id as string));
+  return { ok: true, messages, now: changed.length > 0 ? `The items you changed, as they now are:\n${JSON.stringify(changed)}` : "", changed };
 }

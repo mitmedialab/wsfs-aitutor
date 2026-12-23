@@ -15,8 +15,12 @@ from database.models.course_activity import ActivityRoleAccessBlock, ActivityUse
 from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
+from llms.tutor import kept
+from llms.tutor.__tests__.kept import find_nothing
 from llms.tutor import models as tutor
 from wsfs import models as wsfs
+
+WORDS = {"type": "text", "text": "Here is a fix."}
 
 PART = {
     "type": "tool",
@@ -54,7 +58,7 @@ async def _record_answer(session: TestSession, message_id: UUID, user: UUID, wor
     """Its answer, offering `PART`, written as an answer is when it ends."""
     session.add(
         tutor.ChatAnswer(
-            message_id=message_id, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=[PART]
+            message_id=message_id, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=await kept.keep([WORDS, PART], find_nothing)
         )
     )
     await session.commit()
@@ -90,7 +94,7 @@ async def test_an_applied_change_reads_back_applied(
 
     turn = await _turn(test_client, at, test_student_header)
     assert turn["choices"] == {"call_1": "applied"}
-    assert turn["parts"] == [PART], "what the tutor did is kept as it was"
+    assert turn["parts"] == [WORDS, PART], "what the tutor did is kept as it was"
 
 
 async def test_a_card_pressed_before_its_answer_ends_is_kept(

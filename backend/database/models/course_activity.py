@@ -1,5 +1,5 @@
 from database.models.user import WithUserReference
-from database.models.course import TutorConfig, WithCourseReference
+from database.models.course import Course, TutorConfig, WithCourseReference
 from database.sqlmodel_utils.associations import ID, ForeignKeyField, WithTime
 from database.sqlmodel_utils.tablenames import tablename
 from database.sqlmodel_utils.factory import Factory
@@ -9,7 +9,7 @@ from utils.time import now
 
 import pydantic
 from pydantic import BaseModel
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import Index, UniqueConstraint
 from sqlalchemy.schema import SchemaItem
 from sqlmodel import Field, SQLModel, TIMESTAMP, and_, select, Column
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -132,6 +132,9 @@ class CourseActivity(
         UniqueConstraint("course_id", "name", name=ONE_NAME_PER_COURSE),
     )
 
+    course_id: ID = ForeignKeyField(Course, index=False, description="The id of the associated course.")
+    """Indexed by `ONE_NAME_PER_COURSE`, which it leads: one index, not two."""
+
     name: str = Field(nullable=False, description="The name of the activity.")
 
     released_at: datetime = Field(
@@ -231,6 +234,13 @@ class ActivityRoleAccessBlock(
     course sees (`/activity/all`). A platform admin is judged by their
     role there too."""
 
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_activity_role_access_blocks_one_per_role", "activity_id", "role", unique=True),
+    )
+
+    activity_id: ID = ForeignKeyField(CourseActivity, index=False, description="The id of the associated activity.")
+    """Indexed by `..._one_per_role`, which it leads: one index, not two."""
+
     role: str = Field(
         nullable=False,
         description="A role that is restricted from accessing the activity.",
@@ -246,6 +256,13 @@ class ActivityUserAccessBlock(
 ):
     """Hides an activity from one user, in the list they see
     (`/activity/all`)."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_activity_user_access_blocks_one_per_person", "activity_id", "user_id", unique=True),
+    )
+
+    activity_id: ID = ForeignKeyField(CourseActivity, index=False, description="The id of the associated activity.")
+    """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
 
 class ActivitySlug(

@@ -6,7 +6,7 @@ the shapes the API streams.
 """
 
 from ..common import Usage
-from .base import Event, GetPydanticStream, GetTextStream, Provider, ToolCall, openai_tool_call
+from .base import Event, GetTextStream, Provider, ToolCall, openai_tool_call
 from .msg_content import Part, normalize_messages, normalize_parts
 
 from anthropic import AsyncAnthropic
@@ -19,8 +19,6 @@ from anthropic.types import (
     TextDelta,
 )
 from dotenv import load_dotenv
-import instructor
-from pydantic import BaseModel
 
 from dataclasses import dataclass
 import copy
@@ -41,10 +39,6 @@ still starts, and simply does not offer its models (`is_configured` below)."""
     return AsyncAnthropic(api_key=api_key)
 
 
-@functools.cache
-def instructor_client():
-    """`client()` wrapped by instructor, for structured answers. Built on first use."""
-    return instructor.from_anthropic(client())
 
 
 SUPPORTED_IMAGE_MEDIA_TYPES = {
@@ -411,29 +405,12 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
             {"name": t.name, "description": t.description, "input_schema": t.input_schema}
             for t in request.tools
         ]
+        if request.tool_choice == "none":
+            create_args["tool_choice"] = {"type": "none"}
 
     return await client().messages.create(**create_args)
 
 
-async def produce_pydantic_models[ModelT: BaseModel](
-    request: "Provider.PydanticStream.Request[ModelT]",
-):
-    anthropic_metadata = Provider.model_metadata(
-        request, AnthropicProvider.ModelMetadata
-    )
-    max_tokens = (
-        anthropic_metadata.max_tokens
-        if anthropic_metadata and anthropic_metadata.max_tokens is not None
-        else 4096
-    )
-
-    return instructor_client().create_partial(
-        response_model=request.type,
-        model=request.model,
-        messages=request.messages,
-        max_tokens=max_tokens,
-        **_thinking_from_metadata(anthropic_metadata),
-    )
 
 
 class AnthropicProvider(Provider):
@@ -501,17 +478,3 @@ class AnthropicProvider(Provider):
 
         return stream
 
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> GetPydanticStream[ModelT] | None:
-        if not self.serves(request.model):
-            return None
-
-        async def stream():
-            return Provider.PydanticStream.FromModels(
-                request,
-                model_producer=produce_pydantic_models,
-            )
-
-        return stream

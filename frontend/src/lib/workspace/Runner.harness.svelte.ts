@@ -126,3 +126,70 @@ export const rowsOf = (panel: HTMLElement) => [
     ":scope > div:not([data-region])",
   ),
 ];
+
+/** A Rustlings exercise: a `main`, and tests beside it that Run does not run. */
+export const RUSTLINGS = `fn main() {
+    println!("{}", double(2));
+}
+
+fn double(n: i32) -> i32 {
+    n * 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn doubles() {
+        assert_eq!(double(2), 4);
+    }
+}
+`;
+
+/**
+ * A Rust file, its text changeable as typing would change it: `type` sets
+ * the text and tells whoever listens to the editor, as Monaco does.
+ */
+export class StandInRustFile extends StandInSharedText {
+  #listeners: (() => void)[] = [];
+  editor = {
+    onDidChangeModelContent: (listener: () => void) => {
+      this.#listeners.push(listener);
+      return { dispose: () => (this.#listeners = this.#listeners.filter((one) => one !== listener)) };
+    },
+  };
+
+  constructor(source: string, path = "/main.rs") {
+    super([]);
+    this.source = source;
+    this.file = { path };
+  }
+
+  type(source: string) {
+    this.source = source;
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+export const rustFile = (source: string, path?: string) => new StandInRustFile(source, path);
+
+/**
+ * A C/C++/Go/Rust runner that runs nothing and keeps what it was asked:
+ * each request ends at once with no output, so what is under test is which
+ * run a button asks for.
+ */
+export const createRecordingRunner = () => {
+  const requests: { code: string; path: string; tests?: boolean }[] = [];
+  const cppRunner = {
+    use: async (use: (kernel: unknown) => unknown) =>
+      use({
+        run: (request: { code: string; path: string; tests?: boolean }) => {
+          const { code, path, tests } = request;
+          requests.push({ code, path, ...(tests === undefined ? {} : { tests }) });
+          return { result: Promise.resolve([]), interrupt: () => {} };
+        },
+      }),
+  };
+  return { cppRunner: cppRunner as never, requests };
+};

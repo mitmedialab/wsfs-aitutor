@@ -64,6 +64,18 @@ export const closeWithItsHandle = () => {
   return documents.all.length;
 };
 
+/** A file renamed while its editor is open: what each path finds, and what is left once the editor closes. */
+export const renameWhileOpen = () => {
+  fresh();
+  const mine = handle("deck.cards", "e1");
+  documents.register(mine);
+  documents.rename("e1", "week-2/deck.cards");
+  const found = (path: string) => documents.all.find((one) => one.path === path)?.path ?? null;
+  const [byOldPath, byNewPath] = [found("deck.cards"), found("week-2/deck.cards")];
+  documents.unregister("e1", mine);
+  return { byOldPath, byNewPath, openAfterClosing: documents.all.length };
+};
+
 /** A file closed by its id alone: how many are left open. */
 export const closeByEntry = () => {
   fresh();

@@ -1,8 +1,13 @@
 """Two things a client records that change nothing.
 
-A SNAPSHOT is a claim that the workspace looked like this: a set of entries,
+A SNAPSHOT is a claim that the workspace looked like this: a set of files,
 each at the four tokens that are its identity. An EXECUTION is what came out
 of running one of those files, against one of those snapshots.
+
+A CLIENT SAYS ALL OF IT AND LITTLE OF IT IS KEPT. Nearly every token named is
+the one the server holds, and the logs already say what it held at every
+position; so what is kept is the position, and the files that were otherwise
+(`models.WorkspaceSnapshot`). `workspace_at` gives back exactly what was said.
 
 WHY THEY ARE TRANSACTIONS AT ALL, rather than a side channel. Both are made by
 a client that may be offline, and both are worth exactly as much as the
@@ -32,13 +37,16 @@ all.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from .contract import Execute, Snapshot
-from .models import LOGS, REFUSED_LOGS, Entry, Execution, WorkspaceSnapshot
+from .contract import Execute, SeenEntry, Snapshot, Versions
+from .models import LOGS, REFUSED_LOGS, Entry, Execution, SnapshotDifference, WorkspaceSnapshot
+from .tree import Node, Tree, held_paths
 
 
 async def _find_issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
@@ -87,28 +95,60 @@ async def _find_kept_aside(
     return matches
 
 
-def _list_named_versions(request: Snapshot) -> set[UUID]:
+def _list_named_versions(differences: Sequence[SnapshotDifference]) -> set[UUID]:
     return {
         version
-        for entry in request.entries
-        for version in (
-            entry.name_version,
-            entry.parent_version,
-            entry.deleted_version,
-            entry.content_version,
-        )
+        for one in differences
+        for version in (one.name_version, one.parent_version, one.deleted_version, one.content_version)
         if version is not None
     }
 
 
+def _versions(entry: UUID, holder: Node | SeenEntry | SnapshotDifference) -> Versions:
+    return Versions(
+        id=entry,
+        name_version=holder.name_version,
+        parent_version=holder.parent_version,
+        deleted_version=holder.deleted_version,
+        content_version=holder.content_version,
+    )
+
+
+def _files_held(nodes: list[Node]) -> dict[UUID, Versions]:
+    """What a client that is up to date, with nothing unsent, names: every
+    file that has a path, at the versions it holds."""
+    return {node.id: _versions(node.id, node) for node in held_paths(nodes).values() if not node.is_folder}
+
+
+async def differences_in(
+    session: AsyncSession, tree: Tree, workspace_id: UUID, request: Snapshot
+) -> list[SnapshotDifference]:
+    """Where the workspace the client describes is not the one held here now.
+
+    Asked with the workspace locked (`stream.Positions`), so "now" is one
+    position, and it is the one the snapshot is kept with."""
+    held = _files_held(await tree.nodes(session, workspace_id))
+    named = {entry.id: _versions(entry.id, entry) for entry in request.entries}
+    otherwise = [versions for entry, versions in named.items() if versions != held.get(entry)]
+    not_named = [Versions(id=entry) for entry in held if entry not in named]
+    return [
+        SnapshotDifference(
+            snapshot_id=request.transaction, entry_id=one.id, **one.model_dump(exclude={"id"})
+        )
+        for one in [*otherwise, *not_named]
+    ]
+
+
 async def refuses_snapshot(
-    session: AsyncSession, workspace_id: UUID, request: Snapshot
+    session: AsyncSession, workspace_id: UUID, request: Snapshot, differences: Sequence[SnapshotDifference]
 ) -> str | None:
+    """Only the differences are looked into: a file named as it is held here
+    is, by that, in this workspace and at versions this server issued."""
     if not request.entries:
         return "a snapshot of nothing describes nothing"
 
-    issued_versions = await _find_issued(session, _list_named_versions(request))
-    unknown = _list_named_versions(request) - issued_versions
+    versions = _list_named_versions(differences)
+    unknown = versions - await _find_issued(session, versions)
     unknown -= await _find_kept_aside(session, workspace_id, unknown)
     if unknown:
         return (
@@ -116,7 +156,7 @@ async def refuses_snapshot(
             "describes a state the workspace was never in"
         )
 
-    entries = {entry.id for entry in request.entries}
+    entries = {one.entry_id for one in differences}
     rows = (
         await session.exec(
             select(Entry.id).where(
@@ -134,19 +174,12 @@ async def refuses_snapshot(
 
 
 async def refuses_execution(
-    session: AsyncSession, workspace_id: UUID, request: Execute
+    session: AsyncSession, tree: Tree, workspace_id: UUID, request: Execute
 ) -> str | None:
-    within = (
-        await session.exec(
-            select(WorkspaceSnapshot.entry_id).where(
-                col(WorkspaceSnapshot.snapshot) == request.snapshot,
-                col(WorkspaceSnapshot.workspace_id) == workspace_id,
-            )
-        )
-    ).all()
-    if not within:
+    past = await workspace_at(session, tree, workspace_id, request.snapshot)
+    if past is None:
         return "no snapshot of that name was taken in this workspace"
-    if request.id not in set(within):
+    if request.id not in past.files():
         return "that entry is not in that snapshot, so this ran against something else"
     return None
 
@@ -166,7 +199,7 @@ async def is_recorded(
         existing = (
             await session.exec(
                 select(WorkspaceSnapshot.id)
-                .where(col(WorkspaceSnapshot.snapshot) == request.transaction)
+                .where(col(WorkspaceSnapshot.id) == request.transaction)
                 .limit(1)
             )
         ).first()
@@ -181,22 +214,12 @@ async def is_recorded(
     return existing is not None
 
 
-def snapshot_rows(
-    workspace_id: UUID, user_id: UUID, request: Snapshot
-) -> list[WorkspaceSnapshot]:
-    return [
-        WorkspaceSnapshot(
-            snapshot=request.transaction,
-            entry_id=entry.id,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            name_version=entry.name_version,
-            parent_version=entry.parent_version,
-            deleted_version=entry.deleted_version,
-            content_version=entry.content_version,
-        )
-        for entry in request.entries
-    ]
+def snapshot_row(
+    workspace_id: UUID, user_id: UUID, request: Snapshot, position: int
+) -> WorkspaceSnapshot:
+    return WorkspaceSnapshot(
+        id=request.transaction, workspace_id=workspace_id, user_id=user_id, position=position
+    )
 
 
 def execution_row(
@@ -233,16 +256,36 @@ async def executions_of(
     )
 
 
-async def entries_in(
-    session: AsyncSession, workspace_id: UUID, snapshot: UUID
-) -> list[WorkspaceSnapshot]:
-    return list(
-        (
-            await session.exec(
-                select(WorkspaceSnapshot).where(
-                    col(WorkspaceSnapshot.snapshot) == snapshot,
-                    col(WorkspaceSnapshot.workspace_id) == workspace_id,
-                )
-            )
-        ).all()
+@dataclass(frozen=True)
+class PastWorkspace:
+    """A workspace as a snapshot had it."""
+
+    user_id: UUID
+    """Whose screen it was: a draft it names is theirs alone."""
+    nodes: list[Node]
+    """The whole tree as the server held it then, folders and tombstones too."""
+    differences: dict[UUID, Versions]
+    """The files that were otherwise on that screen, by entry."""
+
+    def files(self) -> dict[UUID, Versions]:
+        """Every file the snapshot named, at the versions it named."""
+        files = {**_files_held(self.nodes), **self.differences}
+        return {entry: one for entry, one in files.items() if one.name_version is not None}
+
+
+async def workspace_at(
+    session: AsyncSession, tree: Tree, workspace_id: UUID, snapshot: UUID
+) -> PastWorkspace | None:
+    """What a snapshot of this workspace described, or None if none of that
+    name was taken here."""
+    taken = await session.get(WorkspaceSnapshot, snapshot)
+    if taken is None or taken.workspace_id != workspace_id:
+        return None
+    differences = await session.exec(
+        select(SnapshotDifference).where(col(SnapshotDifference.snapshot_id) == snapshot)
+    )
+    return PastWorkspace(
+        user_id=taken.user_id,
+        nodes=await tree.nodes_at(session, workspace_id, taken.position),
+        differences={one.entry_id: _versions(one.entry_id, one) for one in differences},
     )

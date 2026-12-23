@@ -1,12 +1,13 @@
 /**
  * The structured documents open right now -- a deck, a beat, a notebook, a
- * JSON file -- for the tutor, as `whiteboard/registry.svelte.ts` is for boards.
+ * whiteboard, a JSON file -- for the tutor.
  *
  * The point of all of them: a person works in whatever editor suits them,
  * and the tutor works on THE SAME DOCUMENT as text, which models are good
  * at. So every handle gives the tutor three things --
  *
- *   text      the file's JSON, exactly as it is now
+ *   text      the file's JSON, exactly as it is now (a whiteboard's is a list
+ *             of its items: its file is the drawing tool's own records)
  *   describe  the document as a reader takes it in: what a person would say
  *             is on screen, in words
  *   picture   what the person actually sees, as an image
@@ -18,14 +19,17 @@
  * Free of any editor at runtime, so the chat can import it cheaply.
  */
 import { untrack } from "svelte";
+import type { Item as BoardItem } from "../editors/whiteboard/operations";
 import type { DocEdit } from "../json/document";
 
 /**
  * What came of a {@link DocumentHandle.edit}: `ok` when every edit was done,
  * and one line per edit, in order, saying it was done or why not
- * (`set cards[2].back: done`). The lines go back to the tutor as they are.
+ * (`set cards[2].back: done`). The lines go back to the tutor as they are,
+ * then the whole document as it now is -- or `now`, when only the parts that
+ * changed are worth saying.
  */
-export type EditResult = { ok: boolean; messages: string[] };
+export type EditResult = { ok: boolean; messages: string[]; now?: string };
 
 /**
  * One open document, as the tutor reaches it: registered with
@@ -36,11 +40,11 @@ export type DocumentHandle = {
   entry: string;
   /** The file's path in the workspace; {@link Documents.find} looks it up by this. */
   path: string;
-  /** `cards`, `beat`, `notebook`, `json`: what the tutor is told the document is. */
+  /** `cards`, `beat`, `notebook`, `board`, `json`: what the tutor is told the document is. */
   format: string;
   /** The file's JSON, exactly as it is now. */
   text: () => string;
-  /** The document in words, as its editor shows it: what a person would say is on screen. */
+  /** The document in words, as its editor shows it: what a person would say is on screen. Empty when `text` says it all. */
   describe: () => string;
   /** What the person sees, as a PNG; `undefined` when it cannot be drawn. Never rejects. */
   picture: () => Promise<Blob | undefined>;
@@ -51,6 +55,16 @@ export type DocumentHandle = {
    * last returned.
    */
   edit: (edits: DocEdit[]) => EditResult | Promise<EditResult>;
+  /** Why these edits could not be made, asked before the person is offered them: the tutor can put them right. */
+  problemWith?: (edits: DocEdit[]) => string | undefined;
+  /**
+   * A mark of what these edits would write over, as it is now, for a card
+   * that offers them to keep: once it is something else, the card no longer applies.
+   * Without one, `edit` merges with whatever was done since ({@link readThenEdit}).
+   */
+  stampOf?: (edits: DocEdit[]) => Promise<string>;
+  /** On a whiteboard: put something from the chat on it, as the person's own. */
+  addItem?: (item: BoardItem) => Promise<unknown>;
 };
 
 /**
@@ -122,6 +136,15 @@ class Documents {
     this.#open = now.map((o) => (o.handle.entry === entry ? { ...o, active: at } : o));
   }
 
+  /** Follow a file that was renamed or moved while open: its editor stays, and so does its handle. */
+  rename(entry: string, path: string) {
+    const now = untrack(() => this.#open);
+    const renamed = now.find((o) => o.handle.entry === entry);
+    if (!renamed || renamed.handle.path === path) return;
+    renamed.handle.path = path;
+    this.#open = [...now];
+  }
+
   /**
    * Forget a document. Given `handle`, only that handle goes: a panel
    * remounted for the same file has registered its own by then, and keeps it.
@@ -155,7 +178,7 @@ export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob 
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { closeByEntry, closeWithItsHandle, registerThenFind, remountPanel, editBeforeAndAfterRead, registerThenMarkActive } from "./registry.harness";
+import type { closeByEntry, closeWithItsHandle, registerThenFind, renameWhileOpen, remountPanel, editBeforeAndAfterRead, registerThenMarkActive } from "./registry.harness";
 
 declare namespace documents {
   /** the most recently opened or touched document is the current one, and first in the list */
@@ -175,6 +198,9 @@ declare namespace documents {
 
   /** an editor closing with the handle it registered takes it away */
   export type CloseWithItsHandle = Expect<Invoke<typeof closeWithItsHandle, []>, "=", 0>;
+
+  /** a file renamed while open is found by its new path only, and still closes with its handle */
+  export type Rename = Expect<Invoke<typeof renameWhileOpen, []>, "=", { byOldPath: null; byNewPath: "week-2/deck.cards"; openAfterClosing: 0 }>;
 
   /** closing by the file's id alone forgets that file, whatever registered it */
   export type CloseByEntry = Expect<Invoke<typeof closeByEntry, []>, "=", ["song.beat"]>;

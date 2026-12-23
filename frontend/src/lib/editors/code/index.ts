@@ -16,6 +16,7 @@ import {
 } from "./language/diagnostics";
 import { asFilesystem, asProvider } from "./kernel/filesystem";
 import { uri, workspace } from "./workspace";
+import { SITE_PACKAGES } from "./language/packages";
 import { languageFeatures } from "./features.svelte";
 
 export type { FileProvider } from "./filesystem/provider";
@@ -83,6 +84,18 @@ export const Editor = {
     // `""` means the workspace root and is a valid answer, not an absent one.
     if (options.searchRoot !== undefined) searchUnder(options.searchRoot);
     return unmount;
+  },
+
+  /**
+   * Gives imported packages their types: completion, hover and signatures
+   * for `numpy` as for a file of the workspace's own. `indexURL` is a Pyodide
+   * index -- the one the kernel installs from -- and a package is fetched
+   * from it only when some file imports it. Call before the first editor
+   * opens, as with `provideFiles`: the server reads its search paths once.
+   */
+  providePackages: (indexURL: string) => {
+    workspace.settings.addSearchPath(SITE_PACKAGES);
+    workspace.packages.provide(indexURL);
   },
 
   /** Change how Python is analyzed, for every editor at once. */

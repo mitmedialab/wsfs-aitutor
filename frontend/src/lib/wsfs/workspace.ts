@@ -286,6 +286,11 @@ export const connect = (options: Options): Workspace => {
       return transport.content(workspace, entry, version);
     },
 
+    answered: async (transaction, within = 30_000) => {
+      if (queue.find(transaction) === undefined) return;
+      await awaitAnswer(transaction, within);
+    },
+
     history: async (entry, page = {}) => {
       /**
        * Queued work is only in front of the FIRST page. Later pages reach
@@ -334,6 +339,8 @@ export const connect = (options: Options): Workspace => {
       submitToolAnswer: (token, call, answer) =>
         transport.submitToolAnswer(workspace, token, call, answer),
       submitCardChoice: (cardChoice) => transport.submitCardChoice(workspace, cardChoice),
+      readSent: (message, read) => transport.readSent(workspace, message, read),
+      readTool: (message, call) => transport.readTool(workspace, message, call),
       transcript: (page) => transport.conversation(workspace, page),
     },
 
@@ -715,6 +722,8 @@ declare namespace connect.passThrough {
         ["hear", "WS-1", "K"],
         ["submitToolAnswer", "WS-1", "K", "C-1", { ok: true }],
         ["submitCardChoice", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
+        ["readSent", "WS-1", "M-1", { entry: "E-1"; picture: true }],
+        ["readTool", "WS-1", "M-1", "C-1"],
         ["conversation", "WS-1", { limit: 5 }],
       ];
     }

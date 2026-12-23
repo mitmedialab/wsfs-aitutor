@@ -348,6 +348,20 @@ hands out. How to write a reading: `frontend/src/lib/editors/reading/README.md`.
 node e2e/browser/reading.mjs
 ```
 
+`browser/matrix.mjs` is a linear transformation in two tabs: a `.matrix`
+file (`frontend/src/lib/editors/matrix/`) is a 2x2 matrix drawn as what it
+does to the plane. A new empty one becomes the identity. A shear opens in
+both tabs with the same determinant, kind and image of `v`. Dragging î's tip
+in one tab writes the new matrix once it is let go, and the other tab
+follows; typing an entry in the other writes it back. Both type in the notes
+at once and both sentences are kept, and a vector added in one is drawn in
+the other. Last, it checks that what the tutor would be told carries the same
+numbers.
+
+```bash
+node e2e/browser/matrix.mjs
+```
+
 `browser/storm.mjs` is two tabs editing one file as fast as the UI lets
 them, for `SECONDS` each -- a JSON file through its text and its tree, then
 a notebook through its cells, a deck, a beat, a circuit, a molecule, and a
@@ -403,14 +417,25 @@ hold. See `frontend/src/lib/documents`.
 node e2e/browser/tutor-documents.mjs
 ```
 
+`browser/board-edits.mjs` is how the tutor changes a whiteboard, without a
+tutor: every edit by path (`items[shape:a1].steps[1].latex`) made on a real
+board through its open document, and what the board's file then holds. An item
+of each type is added and changed; a call is one Ctrl-Z; an edit that could not
+be made is refused before it is offered, saying why.
+
+```bash
+node e2e/browser/board-edits.mjs
+```
+
 `browser/tutor-board.mjs` is the tutor and a whiteboard, for real -- a real
 model through the real chat. The board is small, so a question carries its
 items whole, beside a line about it (how many items of each kind); once it
 holds handwriting, the picture of the board taken when the person asked
 goes too. Asked which line of some worked steps is wrong, it names the line
-the checker marks wrong. Asked what shape a triangle drawn by hand is, it
-says a triangle, which only the picture shows. Each answer's tools are
-printed: neither should need `read_board`. See "What a question carries" in
+the checker marks wrong. Asked for a note beside them, and for that line to be
+put right, it offers each as a change to the board, and Apply makes it. Asked
+what shape a triangle drawn by hand is, it says a triangle, which only the picture shows. Each answer's tools are
+printed: neither should need `read_file`. See "What a question carries" in
 `TUTOR.md`.
 
 ```bash
@@ -478,6 +503,21 @@ as for `filesystems.mjs`.
 
 ```bash
 node e2e/browser/tutor-config.mjs
+```
+
+`browser/tutor-prefill.mjs` is the prefill with no decider (`TUTOR_PREFILL_MODEL`
+unset), checked on what each answer kept in `wsfs_chat_prefills`: asked with no
+file open, nothing went with the question; asked with `main.py` open, the answer
+streams in and the row's rule is `read_file main.py`; asked with a file of
+15,600 characters open, past the rule's 12,000, the file was on screen and its
+text did not go. Every row says `rule`, with how long it took. The checks are
+on the rows, not the words, so the tour's stand-in model will do
+(`DEV_COMPOSE_OVERRIDE=tour/stand-in-model/compose.yml`; see `tour/README.md`).
+The rows are read with `psql` in the stack's database container, read-only:
+give the same `DEV_ID=<id>` as the stack. See "The prefill" in `TUTOR.md`.
+
+```bash
+DEV_ID=<id> node e2e/browser/tutor-prefill.mjs
 ```
 
 `browser/layouts.mjs` is an activity's layout: what a student sees of their
@@ -557,6 +597,28 @@ It imports the app's source through the vite dev server.
 ```bash
 node e2e/browser/filesystems.mjs
 node e2e/browser/run-file.mjs
+```
+
+Go and Rust run in the browser through the C/C++ kernel
+(`frontend/src/lib/kernels/go/`, `frontend/src/lib/kernels/rust/`).
+`browser/run-go.mjs` and `browser/run-rust.mjs` check each kernel case by
+case: output, a second run, files across a package or crate, stdin, compile
+errors with the workspace's file names, warnings, panics, exit codes, and
+Stop. `run-rust.mjs` prints how long the first run and a later one took.
+`browser/run-go-in-workspace.mjs` and `browser/run-rust-in-workspace.mjs`
+do it as a student would: a file in the workspace, highlighted, Run, and the
+program's question answered in the terminal.
+`browser/run-rust-tests-in-workspace.mjs` is a Rustlings-shaped file, a
+`main` with a passing and a failing test: Run runs `main`, and Test, beside
+it, runs the tests and shows cargo test's report. The kernel checks import the
+app's source through the vite dev server.
+
+```bash
+node e2e/browser/run-go.mjs
+node e2e/browser/run-rust.mjs
+DEV_ID=<id> node e2e/browser/run-go-in-workspace.mjs
+DEV_ID=<id> node e2e/browser/run-rust-in-workspace.mjs
+DEV_ID=<id> node e2e/browser/run-rust-tests-in-workspace.mjs
 ```
 
 `browser/guest-link.mjs` is a guest link for real (see `FILESYSTEMS.md`).

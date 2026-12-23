@@ -5,6 +5,7 @@ the last tests hand what it makes to each provider's own converter.
 """
 
 from types import SimpleNamespace
+from typing import Any
 
 from llms.providers import anthropic, google, openai, openrouter
 from llms.tutor import tutor as tutoring
@@ -149,7 +150,8 @@ def test_a_replayed_call_goes_to_the_library_as_its_own_turns_do():
 
 
 def test_anthropic_is_given_tool_use_and_tool_result_blocks():
-    out = anthropic._to_tool_messages(SimpleNamespace(messages=replayed_messages()))  # type: ignore[arg-type]
+    # Read as the plain data it is sent as, not as the SDK's message types.
+    out: list[Any] = list(anthropic._to_tool_messages(SimpleNamespace(messages=replayed_messages())))  # type: ignore[arg-type]
     assert [m["role"] for m in out] == ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user"]
     assert out[1]["content"][-1] == {"type": "tool_use", "id": "earlier_1", "name": "edit_document", "input": FIVE}
     assert out[2]["content"][0]["type"] == "tool_result" and out[2]["content"][0]["tool_use_id"] == "earlier_1"

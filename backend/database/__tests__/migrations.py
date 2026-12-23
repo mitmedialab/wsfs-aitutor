@@ -5,9 +5,11 @@ whether the models hold anything that database lacks: it must find nothing. The
 migration is then taken all the way down and up again, so that `downgrade` is
 known to work too. A model changed without a migration fails here.
 
-The history starts at `initial`, which builds every table at once. A later
-migration that rewrites stored rows also gets a test of its own here, on rows
-written as the revision before it would have left them.
+The history starts at `initial`, which builds every table at once: the
+revisions after the first squash, and the tests of the rows they rewrote,
+were squashed into it on 2026-12-22, before any deployment held a row. A
+later migration that rewrites stored rows also gets a test of its own here,
+on rows written as the revision before it would have left them.
 """
 
 from database.config import ConfigFromEnvironment
@@ -31,18 +33,20 @@ async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Conne
     and a connection to it. Dropped afterwards."""
     config = ConfigFromEnvironment()
     host, _, port = config.DB_HOST.partition(":")
-    name = f"migrations_{uuid.uuid4().hex[:12]}"
-    reach = dict(
-        user=config.DB_USER,
-        password=config.DB_PASSWORD,
-        host=host,
-        port=int(port or 5432),
-    )
-    admin = await asyncpg.connect(**reach, database=config.DB_NAME)
+    # Named after the run's own database, so parallel runs (one database per
+    # worker) and other people's databases on the same server never collide.
+    name = f"{config.DB_NAME}_mig_{uuid.uuid4().hex[:12]}"
+
+    async def reach(database: str) -> asyncpg.Connection:
+        return await asyncpg.connect(
+            user=config.DB_USER, password=config.DB_PASSWORD, host=host, port=int(port or 5432), database=database
+        )
+
+    admin = await reach(config.DB_NAME)
     await admin.execute(f'CREATE DATABASE "{name}"')
     connection = None
     try:
-        connection = await asyncpg.connect(**reach, database=name)
+        connection = await reach(name)
         yield {**os.environ, "DB_NAME": name}, connection
     finally:
         if connection is not None:
@@ -51,7 +55,7 @@ async def _fresh_database() -> AsyncIterator[tuple[dict[str, str], asyncpg.Conne
         await admin.close()
 
 
-def _alembic(env: dict[str, str], *step: str) -> None:
+def _alembic(env: dict[str, str], *step: str) -> str:
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "--config", "alembic.ini", *step],
         cwd=BACKEND,
@@ -62,6 +66,7 @@ def _alembic(env: dict[str, str], *step: str) -> None:
     assert result.returncode == 0, (
         f"alembic {' '.join(step)}:\n{result.stdout}\n{result.stderr}"
     )
+    return result.stdout + result.stderr
 
 
 async def test_the_migrations_build_what_the_models_declare():
@@ -74,4 +79,3 @@ async def test_the_migrations_build_what_the_models_declare():
             ["check"],
         ):
             _alembic(env, *step)
-

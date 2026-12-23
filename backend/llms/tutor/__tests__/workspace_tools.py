@@ -309,6 +309,22 @@ async def test_a_long_file_is_read_a_part_at_a_time_and_says_where_to_read_on(
     assert past["ok"] is False and "has only 10 lines" in past["text"]
 
 
+async def test_a_line_longer_than_an_answer_is_shown_from_its_start(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    await me.create("data.json", "x" * 40_000 + "\nlast")
+    view = _make_view(test_workspace, test_student.id, await me.snapshot())
+    first = await view.read_file({"path": "data.json"})
+    assert "x" * 1_000 in first["text"] and len(first["text"]) < 32_000
+    assert "Line 1 is 40,000 characters long" in first["text"] and "start_line=2" in first["text"]
+    assert (await view.read_file({"path": "data.json", "start_line": 2}))["text"].endswith("2\tlast")
+
+
 async def test_search_finds_lines_by_text_or_by_pattern_in_the_files_a_glob_names(
     test_session: TestSession,
     test_client: TestClient,
@@ -321,6 +337,7 @@ async def test_search_finds_lines_by_text_or_by_pattern_in_the_files_a_glob_name
     src = await me.folder("src")
     await me.create("stats.py", "def average(xs):\n    return 0\n", parent=src)
     await me.create("notes.md", "average is broken\n")
+    await me.create("long.txt", "a" * 60 + "!")
     view = _make_view(test_workspace, test_student.id, await me.snapshot())
 
     plain = await view.search_files({"pattern": "average(", "path_glob": "*.py"})
@@ -341,6 +358,9 @@ async def test_search_finds_lines_by_text_or_by_pattern_in_the_files_a_glob_name
     assert nothing["ok"] and nothing["text"].startswith("Nothing matches")
     by_case = await view.search_files({"pattern": "AVERAGE IS", "ignore_case": True})
     assert by_case["text"].splitlines()[1:] == ["notes.md:1: average is broken"]
+
+    slow_regex = await view.search_files({"pattern": r"(a|a)+$", "regex": True})
+    assert slow_regex["ok"] is False and "too long" in slow_regex["text"]
 
     bad_regex = await view.search_files({"pattern": "(", "regex": True})
     assert bad_regex["ok"] is False and "regular expression" in bad_regex["text"]
@@ -445,7 +465,7 @@ class _Reads:
     def messages(self, conversation: Any) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]
 
-    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any):
+    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any, tool_choice: str = "auto"):
         self.rounds.append(([tool.name for tool in tools], list(messages)))
         if len(self.rounds) == 1:
             yield ToolCall(id="c1", name="read_file", input={"path": "main.py"})
@@ -492,6 +512,38 @@ async def test_a_plain_question_is_offered_the_workspace_tools_and_reads_the_sna
     assert result["role"] == "tool" and result["tool_call_id"] == "c1"
     assert "2\t    return sum(xs) / len(xs)" in result["content"][0]["text"]
     assert "changed after asking" not in result["content"][0]["text"]
+
+
+async def test_a_question_is_answered_whatever_its_screen_names_or_holds(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """A run or a file the server does not hold (still on its way, or
+    refused) is left out, and text no column holds is kept without it."""
+    from llms.tutor.__tests__.routes import _answer_with
+
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.c", BUGGY)
+    message = str(uuid4())
+    unknown = str(uuid4())
+    question = {
+        "message_id": message,
+        "text": "What does this print?\x00",
+        "files_on_screen": [
+            {"entry": str(main), "path": "main.c", "editor": {"kind": "code", "execution_ids": [unknown]}},
+            {"entry": unknown, "path": "new.c", "editor": {"kind": "code"}},
+        ],
+    }
+    with _answer_with(_Reads()):
+        asked = await test_client.post(f"{me.at}/chat", headers=[test_student_header], json=question)
+        assert asked.status_code == 200, asked.text
+        await test_client.get(f"{me.at}/chat/stream", params={"token": asked.json()["token"]}, headers=[test_student_header])
+    [turn] = (await test_client.get(f"{me.at}/chat", headers=[test_student_header])).json()["turns"]
+    assert turn["text"] == "What does this print?\ufffd" and turn["answer"]
+    assert [(file["entry"], file["executions"]) for file in turn["files_on_screen"]] == [(str(main), [])]
 
 
 async def test_every_file_on_screen_is_recorded_with_the_question_boards_and_documents_included(

@@ -16,9 +16,11 @@ import {
   useEditor,
   useValue,
 } from "tldraw";
-import katex from "katex";
-import "katex/dist/katex.min.css";
 import { useLayoutEffect, useMemo, useRef } from "react";
+
+import "katex/dist/katex.min.css";
+
+import { typeset } from "./typeset";
 
 /** Typeset math on a board: `latex`, drawn by KaTeX at font `size`. */
 export type MathShape = TLBaseShape<
@@ -37,17 +39,7 @@ function MathView({ shape }: { shape: MathShape }) {
     [editor, shape.id],
   );
 
-  const html = useMemo(() => {
-    try {
-      return katex.renderToString(shape.props.latex || "\\square", {
-        displayMode: true,
-        throwOnError: false,
-        output: "html",
-      });
-    } catch {
-      return shape.props.latex;
-    }
-  }, [shape.props.latex]);
+  const html = useMemo(() => typeset(shape.props.latex, true), [shape.props.latex]);
 
   // Fit the box to the typeset math.
   useLayoutEffect(() => {

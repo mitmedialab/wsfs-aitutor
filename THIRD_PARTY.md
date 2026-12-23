@@ -31,6 +31,20 @@ list everything.
 - **The tutor's model providers** (Anthropic, Google, OpenAI, OpenRouter) are
   services with their own terms, reached with the deployment's own keys. Their
   Python SDKs are MIT (`anthropic`) or Apache-2.0 (`openai`, `google-genai`).
+- **A prefill decider** is another such service: OpenRouter's Decisions API
+  by default whenever `OPENROUTER_API_KEY` is set (Cloudflare's Clef Flash,
+  `deciders.DEFAULT`; `TUTOR_PREFILL_MODEL=off` turns it off), or TypeSafe
+  (Jev), or one of the model providers above. Each request to OpenRouter asks
+  for providers that neither keep nor train on it (`data_collection: deny`,
+  `zdr`); OpenRouter accepts that, and its answer does not say whether it
+  routed by it. It is sent each question's text, the last four lines of the
+  conversation before it (up to 400 characters each, the tutor's too), and what
+  the tutor is told of the files on screen: their paths and sizes, the lines in
+  view, the last line a failed run printed, a board's items by kind and the
+  first two lines of a document's description (its title, and what is under it,
+  which can be words the student wrote). Also the paths and sizes of the files
+  in tabs behind and of up to six that are not open. Never a file's text.
+  It is reached over HTTP (`httpx`, BSD-3-Clause) with the deployment's own key.
 
 ## Running code in the browser
 
@@ -39,13 +53,18 @@ list everything.
 | Python | `pyodide` | MPL-2.0; it fetches its packages from the jsDelivr CDN at runtime, each under its own license |
 | C and C++ | `@yowasp/clang` (LLVM/Clang built for WebAssembly) | ISC for the package; LLVM is Apache-2.0 with LLVM exceptions |
 | WASI shim for it | `@bjorn3/browser_wasi_shim` | MIT or Apache-2.0 |
+| Go | `github.com/traefik/yaegi` (a Go interpreter), built with Go 1.22 into `yaegi.wasm` | Apache-2.0; Go's standard library, compiled in, is BSD-3-Clause |
+| Go highlighting | `@codingame/monaco-vscode-go-default-extension` | MIT |
+| Rust | rustc (with Cranelift), the Wild linker and the standard library built for WebAssembly by [rust-playground-inbrowser](https://github.com/ryancbuckley/rust-playground-inbrowser), downloaded at build time; its browser kernel, vendored in `frontend/src/lib/kernels/rust/vendor/` | Apache-2.0 for the playground and its kernel; Rust is MIT or Apache-2.0; `toolchain/licenses.html` lists everything compiled in |
+| Rust crates | the 351 crates play.rust-lang.org offers (`rand`, `serde`, `regex`, …), prebuilt for that rustc by the same project, downloaded at build time into `frontend/static/rust-crates/`; `frontend/src/lib/kernels/rust/crates.ts` is adapted from its `kernel/crates.js` | each crate's own (MIT or Apache-2.0 for nearly all); `toolchain/licenses.html` lists them under "The crates" |
+| Rust highlighting | `@codingame/monaco-vscode-rust-default-extension` | MIT |
 
 ## The editor and the page
 
 | What | Package | License |
 |---|---|---|
 | Code editor | `monaco-editor`, `monaco-languageclient`, `@codingame/monaco-vscode-*` | MIT |
-| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT |
+| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
 | App framework | `svelte`, `@sveltejs/kit` | MIT |
 | Panels | `dockview` | MIT |
 | Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |

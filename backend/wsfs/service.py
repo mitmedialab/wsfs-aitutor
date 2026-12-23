@@ -37,7 +37,7 @@ from sqlalchemy import literal, union_all
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from . import minted, records, refusals, stream
+from . import heads, minted, records, refusals, stream
 from .blobs import Blobs
 from .contract import (
     Acknowledgment,
@@ -152,6 +152,11 @@ class Submission:
     pinned_names: frozenset[str] = frozenset()
     """Names at the root that may not be deleted, renamed or moved: the files
     the app acts on (`watch.Watcher.list_pinned`). Refused `Refusal.PINNED`."""
+
+    stored_blobs: frozenset[str] = frozenset()
+    """Digests already found in the blob store, before the workspace was
+    locked (`main.open_submission`). Bytes are never deleted, so these need
+    not be asked about again; anything else is asked about when judged."""
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
@@ -386,7 +391,9 @@ async def _refuses_create(submission: Submission, request: Create) -> str | None
 
 
 async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
-    return isinstance(body, BinaryBody) and not await submission.blobs.holds(body.hash)
+    if not isinstance(body, BinaryBody) or body.hash in submission.stored_blobs:
+        return False
+    return not await submission.blobs.holds(body.hash)
     # A name collision is NOT refused here: a create has no prior version to
     # CAS against, so refusing it would be the only thing standing between two
     # offline clients and a lost `notes.md`. `_deduplicated_name` settles it.
@@ -634,10 +641,13 @@ AppliedRows = tuple[TransactionRow, ...]
 
 
 async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
-    """Take the next position, stamp it onto the rows, append them.
+    """Take the next position, stamp it onto the rows, append them, and move
+    the entry's head to what they say.
 
-    The position comes from the controller that owns this workspace, in
-    memory. Nothing is locked because nothing else writes here.
+    The position is issued by the database, from the workspace's row that
+    this unit of work locked before it read anything (`stream.Positions`).
+    The head (`models.Head`) is written in the same transaction, so the
+    current tree can never disagree with the logs.
 
     Rows sharing a position are one transaction, and only a create writes more
     than one -- which is how the stream tells a birth from a change.
@@ -646,12 +656,13 @@ async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
     the event: announcing what just happened by re-reading five logs at that
     position would be asking the database to repeat what we just told it.
     """
-    position = submission.positions.take()
+    position = await submission.positions.take()
     for row in rows:
         row.position = position
         submission.forget(row.entry_id)
     submission.session.add_all(rows)
     await submission.session.flush()
+    await heads.advance(submission.session, submission.workspace, rows)
     return rows
 
 
@@ -1094,11 +1105,13 @@ async def _record(
     if await records.is_recorded(session, request):
         return Outcome(Acknowledgment())  # a replay after a dropped response
 
-    reason = (
-        await records.refuses_snapshot(session, workspace_id, request)
-        if isinstance(request, Snapshot)
-        else await records.refuses_execution(session, workspace_id, request)
-    )
+    tree = submission.schema.tree
+    if isinstance(request, Snapshot):
+        differences = await records.differences_in(session, tree, workspace_id, request)
+        reason = await records.refuses_snapshot(session, workspace_id, request, differences)
+    else:
+        differences = []
+        reason = await records.refuses_execution(session, tree, workspace_id, request)
     if reason is not None:
         """Not through `decline`: that records what was asked in the refusal
         store, which is shaped around entry properties -- and neither of these
@@ -1106,8 +1119,9 @@ async def _record(
         return Outcome(Rejection(reason=reason, version=None))
 
     if isinstance(request, Snapshot):
-        for row in records.snapshot_rows(workspace_id, submission.user, request):
-            session.add(row)
+        session.add(records.snapshot_row(workspace_id, submission.user, request, submission.positions.at))
+        await session.flush()  # the row its differences name
+        session.add_all(differences)
     else:
         session.add(
             records.execution_row(workspace_id, submission.user, request)

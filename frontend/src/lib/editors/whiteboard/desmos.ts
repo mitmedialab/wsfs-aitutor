@@ -109,8 +109,17 @@ export type GraphChange = {
   /** Ids of expressions to take out. */
   remove?: string[];
   viewport?: Viewport;
-  /** Start from an empty graph rather than the current one. */
-  replace?: boolean;
+};
+
+/** The change that makes a graph's expressions `after.expressions`, told apart by id, and its viewport `after.viewport`: only what differs, so an expression left alone keeps its color. */
+export const graphChange = (before: GraphSpec, after: Partial<GraphSpec>): GraphChange => {
+  const knownById = new Map(before.expressions.map((one) => [one.id, JSON.stringify(one)]));
+  const wantedIds = new Set(after.expressions?.map((one) => one.id));
+  return {
+    expressions: after.expressions?.filter((one) => one.id === undefined || knownById.get(one.id) !== JSON.stringify(one)),
+    remove: after.expressions && before.expressions.flatMap(({ id }) => (id !== undefined && !wantedIds.has(id) ? [id] : [])),
+    viewport: after.viewport,
+  };
 };
 
 /** A full Desmos state from the short form. */
@@ -128,7 +137,7 @@ export const stateFrom = (spec: GraphSpec) =>
  *  `remove` deleted, the viewport moved. */
 export const editState = (state: any, change: GraphChange) =>
   withHiddenCalculator((calculator) => {
-    if (state && !change.replace) calculator.setState(state);
+    if (state) calculator.setState(state);
     else calculator.setBlank();
     apply(calculator, change);
     return calculator.getState();
@@ -148,4 +157,27 @@ export function specOf(state: any): GraphSpec {
       })),
     viewport: state?.graph?.viewport,
   };
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace graphChange {
+  /** only what differs is sent: an expression left alone keeps the color the student gave it */
+  export type Differences = Table<
+    typeof graphChange,
+    [
+      [
+        args: [
+          before: { expressions: [{ id: "a"; latex: "y=x" }, { id: "b"; latex: "y=2" }] },
+          after: { expressions: [{ id: "a"; latex: "y=x" }, { latex: "y=3" }] },
+        ],
+        expected: { expressions: [{ latex: "y=3" }]; remove: ["b"] },
+      ],
+      [
+        args: [before: { expressions: [{ id: "a"; latex: "y=x" }] }, after: { viewport: { xmin: 0; xmax: 1; ymin: 0; ymax: 1 } }],
+        expected: { viewport: { xmin: 0; xmax: 1; ymin: 0; ymax: 1 } },
+      ],
+    ]
+  >;
 }

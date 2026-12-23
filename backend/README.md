@@ -95,6 +95,20 @@ the worktree's id, so worktrees can run it at the same time; two runs in one
 checkout can't. The warm server wins on one test, about half a second against
 about 18, and that is the run you repeat while you work.
 
+### The type check
+
+```bash
+(cd backend && poetry run pyright -p ../pyrightconfig.json)
+```
+
+CI runs this too (`backend-types` in `.github/workflows/test.yml`), and fails
+on any error. It checks the whole backend, tests included, against the venv,
+in about fifteen seconds; it needs `node` on the PATH. pyright is pinned in the
+`test` group of `pyproject.toml`, so the venv's is CI's. Fix what it finds
+rather than silencing it. Where a library's own types are wrong, an ignore
+naming its rule on that line (`# pyright: ignore[reportArgumentType]`), with a
+comment saying why, is the exception.
+
 ## Migrations
 
 The tables are the models under `database/models/` (and `wsfs/models.py`,
@@ -104,7 +118,8 @@ them; the backend runs `alembic upgrade head` every time it starts.
 
 **The history starts at `initial`,** which builds every table at once, with
 the one row `wsfs_rooms_generation` starts with. The migrations written while
-the app was being built were squashed into it before its first release.
+the app was being built were squashed into it before its first release (last
+on 2026-12-22).
 
 **To change a table,** change its model, then run:
 

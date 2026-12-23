@@ -194,11 +194,15 @@ async def tutor_settings(
     course_config = None
     if course_id is not None:
         course_config = (
-            await session.exec(select(Course.tutor_config).where(col(Course.id) == course_id))
+            await session.exec(select(col(Course.tutor_config)).where(col(Course.id) == course_id))
         ).one_or_none()
     event_config = await CourseActivity.Get_Config(session, event_id) if event_id is not None else None
     resolved_config = merge_configs(DEFAULTS, course_config, None if event_config is None else event_config.tutor)
-    model = resolved_config.model if resolved_config.model in catalog.offered_models else catalog.model
+    model = (
+        resolved_config.model
+        if resolved_config.model is not None and resolved_config.model in catalog.offered_models
+        else catalog.model
+    )
     """A model the server no longer offers is the server's own, rather than
     every question refused over a setting nobody is looking at."""
     assert resolved_config.changes is not None and resolved_config.notes is not None and resolved_config.runs_code is not None

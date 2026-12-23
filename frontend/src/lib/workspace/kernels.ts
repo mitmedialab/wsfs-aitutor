@@ -1,6 +1,6 @@
 /**
- * What runs a workspace's programs: a pool of warm Python kernels, a C and
- * C++ runner, and a way to run Python out of sight.
+ * What runs a workspace's programs: a pool of warm Python kernels, a C, C++
+ * and Go runner, and a way to run Python out of sight.
  *
  * Both kinds of kernel see the workspace's files through `filesystem`, with
  * the open files' override (`override.ts`) on top, and ask for `input()`
@@ -22,12 +22,14 @@ const ROOT = "/home/pyodide";
 export type KernelPool = WarmPool<Kernel>;
 
 /**
- * What runs C and C++. Not a `WarmPool`: a C++ kernel is nothing until it
+ * What runs C, C++ and Go. Not a `WarmPool`: a C++ kernel is nothing until it
  * runs (the compiler is shared by the whole page), so there is nothing to
  * keep warm, and warming would cost every Python-only student a download.
  */
 export type CppRunner = {
   use: <R>(use: (kernel: CppKernel) => Promise<R> | R) => Promise<R>;
+  /** Fetch what running `path` needs now, as a file of its kind opens (`CppKernel.warm`). */
+  warm?: (path: string) => void;
 };
 
 /** Python kernels over `workspace`'s files, warming from the moment this is called. */
@@ -36,6 +38,12 @@ export const kernelPoolFor = (
   override: FileOverride,
 ): KernelPool =>
   new WarmPool<Kernel>({
+    // Nothing until a Python file is opened or something asks to run one
+    // (`Runner.svelte` warms it), then ONE kernel ready, and the next started
+    // only when that one is taken: a Run is as quick as before, and a page at
+    // rest holds one Pyodide (with numpy and matplotlib) rather than two.
+    lazy: true,
+    spare: 1,
     /**
      * The kernel asks whichever terminal is running it, rather than the
      * browser.
@@ -66,6 +74,7 @@ export const cppRunnerFor = (
   workspace: Workspace,
   override: FileOverride,
 ): CppRunner => ({
+  warm: (path) => CppKernel.warm(path),
   use: async (use) => {
     const slot: { kernel?: CppKernel } = {};
     slot.kernel = new CppKernel({

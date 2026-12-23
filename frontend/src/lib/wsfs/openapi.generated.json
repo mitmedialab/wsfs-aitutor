@@ -1298,6 +1298,154 @@
           }
         }
       }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/sent": {
+      "get": {
+        "summary": "Read Sent Again",
+        "description": "What one read that went with a question gave the tutor\n(`Turn.sent`), made again at the snapshot it was asked at, as the\ntutor's own tool made it: for the panel to show exactly what the tutor\nwas given (`screen.read_sent_again`).\n\nONLY THE ASKER'S, as the conversation is: a question somebody else asked\nis answered as no such question.",
+        "operationId": "read_sent_again_wsfs_workspaces__workspace_id__chat__message_id__sent_get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry"
+            }
+          },
+          {
+            "name": "execution",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Execution"
+            }
+          },
+          {
+            "name": "picture",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Picture"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/tools/{call}": {
+      "get": {
+        "summary": "Read Tool Again",
+        "description": "What one of the tutor's own reads gave it, while answering the\nquestion `message_id`: made again, as the tool made it, when it was kept\nby reference (`kept.py`) -- a file at the question's snapshot, one of the\ntutor's other files at the version it read, the runs it read -- and as it\nwas kept otherwise. For the panel to show exactly what the tutor saw.\n\nONLY THE ASKER'S, as the conversation is: a question somebody else asked\nis answered as no such question.",
+        "operationId": "read_tool_again_wsfs_workspaces__workspace_id__chat__message_id__tools__call__get",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          },
+          {
+            "name": "call",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Call"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2236,6 +2384,20 @@
           "token": {
             "type": "string",
             "title": "Token"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SentRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
           }
         },
         "type": "object",
@@ -2618,6 +2780,33 @@
             },
             "type": "array",
             "title": "Executions"
+          },
+          "editor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Editor"
+          },
+          "focused": {
+            "type": "boolean",
+            "title": "Focused",
+            "default": false
+          },
+          "picture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picture"
           }
         },
         "type": "object",
@@ -2711,6 +2900,38 @@
         ],
         "title": "SeenVersions",
         "description": "Every token of the entry a delete was looking at.\n\nDelete is the destructive operation, and the question worth asking is not\n\"has the deleted flag moved\" -- it almost never has -- but \"is this still\nthe thing I was told to destroy\"."
+      },
+      "SentRead": {
+        "properties": {
+          "entry": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Entry"
+          },
+          "execution": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution"
+          },
+          "picture": {
+            "type": "boolean",
+            "title": "Picture",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry"
+        ],
+        "title": "SentRead",
+        "description": "One read that went with a question before the tutor saw it, made as\nits own tool would have made it at the question's snapshot\n(`ChatPrefillRead`): a file's contents, a board's or a document's\npicture (or an image file), or what a run printed. Which file, and\nwhich run, by id: what it gave is read back from the snapshot, the\nrun's record and the question's pictures, never stored again."
       },
       "Snapshot": {
         "properties": {
@@ -3147,6 +3368,28 @@
             },
             "type": "object",
             "title": "Choices"
+          },
+          "tabs_behind": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Tabs Behind"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SentRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent"
           }
         },
         "type": "object",

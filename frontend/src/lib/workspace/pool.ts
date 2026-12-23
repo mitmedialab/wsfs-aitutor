@@ -22,6 +22,14 @@ export interface WarmPoolOptions<T> {
   create(): Promise<T> | T;
   /** Hard ceiling on concurrently alive resources. Default 2. */
   max?: number;
+  /**
+   * How many to keep ready (or being made) beyond those leased out, within
+   * `max`. Default `max`: every free slot is filled, as before. `1` keeps one
+   * spare: as quick to hand out, and half the idle resources when `max` is 2.
+   */
+  spare?: number;
+  /** Make nothing until the first `acquire` or `warm`. Default false: fill up front. */
+  lazy?: boolean;
   /** Backoff before retrying after a failed `create`. Default 1000ms. */
   retryDelayMs?: number;
   /** Told of every failed `create` or `dispose`. Neither stops the pool. */
@@ -71,6 +79,8 @@ interface Waiter<T> {
 export class WarmPool<T extends DisposableResource> {
   readonly #create: WarmPoolOptions<T>["create"];
   readonly #max: number;
+  readonly #spare: number;
+  #started: boolean;
   readonly #retryDelayMs: number;
   readonly #onError?: WarmPoolOptions<T>["onError"];
 
@@ -87,10 +97,18 @@ export class WarmPool<T extends DisposableResource> {
   constructor(options: WarmPoolOptions<T>) {
     this.#create = options.create;
     this.#max = Math.max(1, options.max ?? 2);
+    this.#spare = Math.max(0, options.spare ?? this.#max);
+    this.#started = !options.lazy;
     this.#retryDelayMs = options.retryDelayMs ?? 1000;
     this.#onError = options.onError;
 
-    this.#pump(); // start filling up front
+    this.#pump(); // start filling up front, unless lazy
+  }
+
+  /** Start filling, if `lazy` kept it from starting yet: somebody is about to want one. */
+  warm(): void {
+    this.#started = true;
+    this.#pump();
   }
 
   /** A snapshot of the pool's counts, for tests and diagnostics. */
@@ -150,6 +168,7 @@ export class WarmPool<T extends DisposableResource> {
       }
 
       this.#waiters.push(waiter);
+      this.#started = true;
       this.#pump();
     }).then((value) => this.#lease(value));
   }
@@ -196,7 +215,7 @@ export class WarmPool<T extends DisposableResource> {
 
   /** Hand out what's ready, then refill every free slot. */
   #pump(): void {
-    if (this.#closed) return;
+    if (this.#closed || !this.#started) return;
 
     while (this.#ready.length > 0 && this.#waiters.length > 0) {
       const waiter = this.#waiters.shift()!;
@@ -206,7 +225,9 @@ export class WarmPool<T extends DisposableResource> {
     }
 
     // #alive already counts in-flight creations, so this never over-spawns.
-    for (let slots = this.#max - this.#alive; slots > 0; slots--) this.#spawn();
+    // Wanted: one for each waiter, and `spare` beyond them; never past `max`.
+    const wanted = this.#waiters.length + this.#spare - this.#ready.length - this.#creating;
+    for (let slots = Math.min(this.#max - this.#alive, wanted); slots > 0; slots--) this.#spawn();
   }
 
   #spawn(): void {
@@ -295,6 +316,8 @@ function abortError(signal: AbortSignal): unknown {
 // see `pool.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  oneSpare,
+  lazyUntilWanted,
   closeWithALeaseOut,
   factoryFails,
   leaseAndRelease,
@@ -317,6 +340,28 @@ declare namespace WarmPool {
       log: ["create 1", "create 2", "dispose 1", "create 3"];
       after: { ready: 2; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 2 };
     }
+  >;
+
+  /**
+   * With one spare, one is made up front; leasing it starts the next, so the
+   * next caller still finds one ready, and idle there is one, not `max`.
+   */
+  export type OneSpare = Expect<
+    Invoke<typeof oneSpare, []>,
+    "=",
+    {
+      idle: { ready: 1; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 1 };
+      whileLeased: { ready: 1; creating: 0; inUse: 1; disposing: 0; waiting: 0; alive: 2 };
+      afterRelease: { ready: 1; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 1 };
+      log: ["create 1", "create 2", "dispose 1"];
+    }
+  >;
+
+  /** A lazy pool makes nothing until it is warmed or asked. */
+  export type Lazy = Expect<
+    Invoke<typeof lazyUntilWanted, []>,
+    "=",
+    { before: 0; afterWarm: 1; log: ["create 1"] }
   >;
 
   /** callers waiting for a resource are served in the order they asked */

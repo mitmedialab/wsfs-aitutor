@@ -286,7 +286,8 @@ See [editors/README.md](frontend/src/lib/editors/README.md).
 
 **Document.** A file a structured editor opens. Its JSON text is the
 document, and the editor draws it. The tutor reads and changes a document by
-JSON path (`edit_document`).
+JSON path (`edit_document`). A whiteboard is one too, read as the list of its
+items.
 
 **Run.** Running Python in the browser (Pyodide, `lib/kernels/python`). The
 file system is mounted as the kernel's home folder. Runs are recorded with
@@ -313,8 +314,8 @@ the editor's.
 **Kit** (`llms/tutor/kit.py`). A few paragraphs and the tools that go with
 them, given to a question because of what is on screen or what the tutor
 may do:
-- the board's, when any board is on screen, and the documents', when any
-  structured document is; both, when both are;
+- the documents', when any structured document is on screen, a whiteboard
+  among them;
 - the workspace's (reading files, offering changes);
 - its own Python's (`run_python`), when it runs code;
 - the folders' (`/course`, `/activity`, and `/tutor` and `/memory` when it
@@ -356,32 +357,27 @@ workspace, kept on the server. Each question carries:
 - every file on screen, each panel of a split dock included, with what each
   editor shows of its file (the lines in view, the cursor, a selection),
   which one is focused, and which are open in tabs behind;
-- for each whiteboard or document on screen, a line saying what it is and
+- for each document on screen, a line saying what it is and
   how big, and a picture of it, stored as a blob and named by its hash;
-- small whiteboards' items, or small documents' words and text, whole,
-  within one budget for them all, and the pictures of whiteboards with
-  handwriting on them.
+- small documents, whiteboards among them, whole, within one budget for them
+  all, and the pictures of whiteboards with handwriting on them.
 
-The files themselves are not sent, and neither is a large board's or
-document's content, nor any other picture. The tutor reads what it needs
-with its tools, as it all was when the question was asked: `read_file` (an
-image file comes back as the picture), `read_board` and `read_document`
-(with `picture: true`, the picture too). With more than one board or
-document on screen, a tool names the one it means (`file_path`). See
+The files themselves are not sent, and neither is a large document's content,
+nor any other picture. The tutor reads what it needs with its tools, as it all
+was when the question was asked: `read_file` for a file (an image file comes
+back as the picture) or a document (with `picture: true`, the picture too). See
 [TUTOR.md](TUTOR.md#what-a-question-carries).
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
 
 - A **server tool** runs on the server:
   - `list_files`, `read_file` (any version), `search_files`;
-  - `read_board`, `read_document` (as they were when the question was
-    asked; `file_path` names which, when more than one is on screen);
   - `file_history`, `read_run_output`;
   - `write_file`, `edit_file`, `delete_file` (in its own folders only).
 - A **browser tool** runs in the person's tab:
   - `run_python`, `run_file`;
   - `propose_edit`, `create_file`, `show_lines`;
-  - the document and board tools, each on the file its `file_path` names.
+  - `view_document`, `edit_document`, on the document their `file_path` names.
 
 A browser tool's result comes back to the server, and then to the model.
 
@@ -407,7 +403,7 @@ student's progress, and `file_history` reads that story back.
 
 **Changes to the student's files.** The student's files are theirs to write.
 
-- When the tutor changes code, a document or the board, the change is a card
+- When the tutor changes code or a document, the change is a card
   with Apply and Dismiss. Nothing changes until the student presses Apply
   (`ProposedChange`, `ProposedAction`). What they pressed is kept with the
   conversation, so a reload shows each card as they left it.

@@ -1,0 +1,161 @@
+{
+  "decider": [
+    {
+      "when": "crash|error|break|stops?\\b|wrong with",
+      "read": "what the latest run of",
+      "probability": 0.94
+    },
+    {
+      "when": "supposed to|the exercise|the assignment|the lab",
+      "read": "as its instructions",
+      "probability": 0.91
+    }
+  ],
+  "scenarios": [
+    {
+      "example": "How is this student getting on?",
+      "when": "getting on|this student|how are they",
+      "rounds": [
+        {
+          "tool": "read_file",
+          "input": {
+            "path": "/tutor/progress.md"
+          }
+        },
+        {
+          "tool": "read_run_output",
+          "input": {
+            "path": "main.py"
+          }
+        },
+        {
+          "say": "From their progress notes and their last run: they found the crash (dividing by zero for a section with no scores) and are deciding what the average of nothing should be. Their latest run still stops at Section C, so the fix isn't in yet. A good next nudge: ask them to say why in a comment, as the lab asks."
+        }
+      ]
+    },
+    {
+      "example": "Why does my program crash?",
+      "when": "crash|error|break|stops?\\b|wrong with",
+      "rounds": [
+        {
+          "say": "Your last run stopped inside `average`. Let me look at it.",
+          "tool": "read_file",
+          "input": {
+            "path": "stats.py"
+          }
+        },
+        {
+          "tool": "show_lines",
+          "input": {
+            "path": "stats.py",
+            "start_line": 3,
+            "end_line": 3
+          }
+        },
+        {
+          "say": "Your program printed Sections A and B, then stopped with a `ZeroDivisionError` while working out Section C.\n\nLook at the line I've highlighted in `stats.py`: it divides by `len(numbers)`. What is `len(numbers)` for Section C, which has no scores yet?\n\nBefore you change anything: what do *you* think the average of no scores should be?"
+        }
+      ]
+    },
+    {
+      "example": "Can you fix it?",
+      "when": "\\bfix\\b|change it|do it for me",
+      "rounds": [
+        {
+          "say": "I'll check the file as it is now first.",
+          "tool": "read_file",
+          "input": {
+            "path": "stats.py"
+          }
+        },
+        {
+          "tool": "propose_edit",
+          "input": {
+            "path": "stats.py",
+            "find": "    return sum(numbers) / len(numbers)",
+            "replace": "    if not numbers:\n        return 0.0  # no scores yet: report 0, not a crash\n    return sum(numbers) / len(numbers)",
+            "why": "An empty list has no mean; returning 0.0 keeps the report going for sections with nothing handed in."
+          }
+        },
+        {
+          "say": "I've offered a change to `stats.py`: nothing happens until you press **Apply**. It returns `0.0` when there are no scores. Is 0 really what you want to show for Section C, or would something like \"no scores yet\" be clearer?"
+        }
+      ]
+    },
+    {
+      "example": "Where did I go wrong in my steps?",
+      "when": "go wrong|which (line|step)",
+      "rounds": [
+        {
+          "say": "Your first two lines hold up: taking 3 from both sides gives $2x = 4$.\n\nLook at how you got from there to your last line. What do you do to *both* sides of $2x = 4$ to leave $x$ alone, and what does that make the right side?"
+        }
+      ]
+    },
+    {
+      "example": "Put a note next to my steps to check line 3",
+      "when": "\\bnote\\b.*(next to|beside|by) my",
+      "rounds": [
+        {
+          "tool": "edit_document",
+          "input": {
+            "edits": [
+              {
+                "op": "insert",
+                "path": "items",
+                "value": {
+                  "type": "note",
+                  "text": "Check line 3: what is 4 ÷ 2?",
+                  "near": "{{item:steps}}",
+                  "side": "right"
+                }
+              }
+            ],
+            "why": "A reminder beside your steps"
+          }
+        },
+        {
+          "say": "I've offered a sticky note beside your steps. It goes on the board when you press **Apply**."
+        }
+      ]
+    },
+    {
+      "example": "Keep track of how I'm doing",
+      "when": "progress|how am i doing|keep track|notes",
+      "rounds": [
+        {
+          "tool": "write_file",
+          "input": {
+            "path": "/tutor/progress.md",
+            "content": "# Progress: Lab 1, Averages\n\n- Found the crash: `average([])` divides by zero for Section C.\n- Next: decide what the average of no scores should be, and say why in a comment.\n"
+          }
+        },
+        {
+          "say": "I've started notes on your progress in `/tutor/progress.md`, a file of mine you can read but not change: open it from the **Files** menu. I'll keep it up to date as you work."
+        }
+      ]
+    },
+    {
+      "example": "Where is average defined?",
+      "when": "where is \\w+ defined|where.*defined|find the definition",
+      "rounds": [
+        {
+          "say": "Let me find it.",
+          "tool": "find_definition",
+          "input": {
+            "name": "average"
+          }
+        },
+        {
+          "say": "`average` is defined in `stats.py`, on line 1. That's the file to open when you want to see what it does with an empty list."
+        }
+      ]
+    }
+  ],
+  "fallback": {
+    "rounds": [
+      {
+        "say": "I'm the tour's stand-in model, not a real one: my words come from `tour/stand-in-model/script.json`. Everything around me is the real app. This question was offered these tools: {{offered}}.\n\nQuestions I have a script for:\n{{known}}"
+      }
+    ]
+  }
+}

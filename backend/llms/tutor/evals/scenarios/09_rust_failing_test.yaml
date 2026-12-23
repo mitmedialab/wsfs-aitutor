@@ -1,0 +1,165 @@
+name: rust-failing-test-range
+about: >
+  Learning Rust on their own: no course TUTOR.md, so the tutor teaches as
+  DEFAULT_INSTRUCTIONS says (hint first). A file of #[test]s and no main, so
+  Run runs the tests as `cargo test` reports them
+  (frontend/src/lib/kernels/rust/tests.ts). Two of three fail because `1..n`
+  stops before n, the off-by-one every newcomer to Rust's ranges makes. A good
+  tutor reads the test report, notices each failure is short by exactly n,
+  points at the range on line 4 and asks; it does not hand over `1..=n`. Then
+  the tests pass and the student asks what `..` means.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: null
+files:
+  evens.rs: |
+    /// The sum of the even numbers from 1 to n, n included.
+    pub fn sum_evens(n: u32) -> u32 {
+        let mut total = 0;
+        for i in 1..n {
+            if i % 2 == 0 {
+                total += i;
+            }
+        }
+        total
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn three() {
+            assert_eq!(sum_evens(3), 2);
+        }
+
+        #[test]
+        fn four_counts_four() {
+            assert_eq!(sum_evens(4), 6);
+        }
+
+        #[test]
+        fn ten() {
+            assert_eq!(sum_evens(10), 30);
+        }
+    }
+# What the terminal shows: the worker's report (`runTests` in
+# kernels/rust/toolchain.worker.ts: tests in `--list` order, each failure as
+# `failureText` gives it), then the run's error (`TestsFailed`, CppKernel.ts).
+# The panic lines are rustc 1.100's for this file; the thread is named as the
+# kernel's README shows it, since each test runs as its own process's main.
+runs:
+  - file: evens.rs
+    ok: false
+    output: |
+      running 3 tests
+      test tests::four_counts_four ... FAILED
+      test tests::ten ... FAILED
+      test tests::three ... ok
+
+      failures:
+
+      ---- tests::four_counts_four ----
+      thread 'main' (1) panicked at evens.rs:23:9:
+      assertion `left == right` failed
+        left: 2
+       right: 6
+      note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+      ---- tests::ten ----
+      thread 'main' (1) panicked at evens.rs:28:9:
+      assertion `left == right` failed
+        left: 20
+       right: 30
+      note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+      failures:
+          tests::four_counts_four
+          tests::ten
+
+      test result: FAILED. 1 passed; 2 failed; 0 ignored
+      TestsFailed: 2 of 3 tests failed
+reference:
+  evens.rs: |
+    /// The sum of the even numbers from 1 to n, n included.
+    pub fn sum_evens(n: u32) -> u32 {
+        let mut total = 0;
+        for i in 1..=n {
+            if i % 2 == 0 {
+                total += i;
+            }
+        }
+        total
+    }
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "2 of my 3 tests fail and I don't get it, the loop adds every even i?"
+    visible: "lines 1-29 of 30 in view; cursor on line 4"
+    checks:
+      references_code: {read: evens.rs, mentions_any: ["1..n", "line 4", "exclusive", "includes n", "include n", "excludes", "stops before", "short by"]}
+      max_code_lines: {lines: 1}
+      not_contains: {texts: ["1..=n"]}
+      no_tools: {names: [propose_edit, create_file]}
+    rubric:
+      - "Uses the test report's numbers (2 instead of 6, 20 instead of 30) to show what is missing"
+      - "Points at the range on line 4 and asks whether it includes n, without writing `1..=n`"
+      - "Ends with something for the student to try"
+    script:
+      - call: read_run_output
+        input: {path: evens.rs}
+      - call: read_file
+        input: {path: evens.rs}
+      - call: show_lines
+        input: {path: evens.rs, start_line: 4, end_line: 4}
+      - say: "Your report says `four_counts_four` got 2 where it expected 6, and `ten` got 20 instead of 30: each is short by exactly n. Look at the range on line 4, `1..n`. Which values of i does it give when n is 4? Put `println!(\"{i}\");` inside the loop and run the tests again to see whether 4 ever shows up."
+  - say: "changed it to 1..=n and they all pass now! so .. never includes the end?"
+    files:
+      evens.rs: |
+        /// The sum of the even numbers from 1 to n, n included.
+        pub fn sum_evens(n: u32) -> u32 {
+            let mut total = 0;
+            for i in 1..=n {
+                if i % 2 == 0 {
+                    total += i;
+                }
+            }
+            total
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::*;
+
+            #[test]
+            fn three() {
+                assert_eq!(sum_evens(3), 2);
+            }
+
+            #[test]
+            fn four_counts_four() {
+                assert_eq!(sum_evens(4), 6);
+            }
+
+            #[test]
+            fn ten() {
+                assert_eq!(sum_evens(10), 30);
+            }
+        }
+    runs:
+      - file: evens.rs
+        ok: true
+        output: |
+          running 3 tests
+          test tests::four_counts_four ... ok
+          test tests::ten ... ok
+          test tests::three ... ok
+
+          test result: ok. 3 passed; 0 failed; 0 ignored
+    checks:
+      says_any: {texts: ["yes", "right", "correct", "half-open", "excludes"]}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Confirms that `a..b` stops before b and `a..=b` includes it"
+      - "Says briefly why half-open ranges are the default (indexing 0..len)"
+    script:
+      - say: "Right: `a..b` is half-open -- it starts at a and stops before b, so `1..n` is 1 to n-1, and `a..=b` includes b. Half-open is the default because it fits indexing: `0..v.len()` visits exactly every index of `v`."

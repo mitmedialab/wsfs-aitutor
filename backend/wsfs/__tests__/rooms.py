@@ -103,3 +103,16 @@ def test_what_the_room_holds_is_read_with_the_base_the_host_remembers():
     room = standing_of(_room("print(1)\n"), "v1")
     assert room == Standing(text="print(1)\n", base="v1")
     assert standing_of(b"", None) == Standing(text="", base=None)
+
+
+def test_a_change_after_a_non_ascii_character_is_carried_where_it_was_made() -> None:
+    """pycrdt indexes a Text by UTF-8 byte. Positions found in the Python
+    string were used as they were, so every carry after an `é` (or an emoji,
+    or any accented name in a comment) landed early: `x = 1` -> `x =21`."""
+    before = "# café\nx = 1\n"
+    assert _after(_room(before), Change(before=before, after="# café\nx = 2\n")) == "# café\nx = 2\n"
+    live = "# café 😀\nx = 1\ny = 0\n"  # the room moved on with a line the change never saw
+    assert (
+        _after(_room(live), Change(before="# café 😀\nx = 1\n", after="# café 😀\nx = 10\n"))
+        == "# café 😀\nx = 10\ny = 0\n"
+    )

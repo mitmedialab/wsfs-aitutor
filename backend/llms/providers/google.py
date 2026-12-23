@@ -6,14 +6,12 @@ it against the shapes the API streams.
 """
 
 from ..common import Msg, Usage
-from .base import Event, GetPydanticStream, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
+from .base import uncached, Event, GetTextStream, Provider, Tool, ToolCall, openai_tool_call
 from .msg_content import Part, PartUnion, extract_text, normalize_parts
 
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types as genai_types
-import instructor
-from pydantic import BaseModel
 
 from dataclasses import dataclass
 import functools
@@ -35,10 +33,6 @@ still starts, and simply does not offer its models (`is_configured` below)."""
     return genai.Client(api_key=api_key)
 
 
-@functools.cache
-def instructor_client():
-    """`client()` wrapped by instructor, for structured answers. Built on first use."""
-    return instructor.from_genai(client(), use_async=True)
 
 
 type ThinkingLevelValue = Literal[
@@ -90,8 +84,8 @@ def _config_from_metadata(
 
 
 def _to_messages(
-    request: "Provider.TextStream.Request | Provider.PydanticStream.Request",
-) -> tuple[Sequence[genai_types.Content], genai_types.GenerateContentConfigDict | None]:
+    request: "Provider.TextStream.Request",
+) -> tuple[list[genai_types.Content], genai_types.GenerateContentConfigDict | None]:
     system_prompt, contents = _contents(request.messages)
 
     if not contents:
@@ -125,6 +119,8 @@ def _to_messages(
         # Declarations only, so there is nothing for the SDK to run itself;
         # said, so that it does not try.
         config["automatic_function_calling"] = {"disable": True}
+        if getattr(request, "tool_choice", "auto") == "none":
+            config["tool_config"] = {"function_calling_config": {"mode": genai_types.FunctionCallingConfigMode.NONE}}
 
     final_config: genai_types.GenerateContentConfigDict | None = config or None
 
@@ -390,7 +386,7 @@ def usage_from_chunk(chunk: genai_types.GenerateContentResponse) -> Usage | None
         if count is not None
     ]
     return Usage(
-        input_tokens=metadata.prompt_token_count,
+        input_tokens=uncached(metadata.prompt_token_count, metadata.cached_content_token_count),
         output_tokens=sum(output_counts) if output_counts else None,
         cache_read_tokens=metadata.cached_content_token_count,
         cache_write_tokens=None,
@@ -402,21 +398,13 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     contents, config = _to_messages(request)
     return await client().aio.models.generate_content_stream(
         model=request.model,
-        contents=contents,
+        # A list of the SDK's union, made here: its `list[ContentUnion]` is
+        # invariant, so it refuses the `list[Content]` it is given, which is one.
+        contents=[*contents],
         config=config,
     )
 
 
-async def produce_pydantic_models[ModelT: BaseModel](
-    request: "Provider.PydanticStream.Request[ModelT]",
-):
-    contents, config = _to_messages(request)
-    return instructor_client().create_partial(
-        config=config,
-        response_model=request.type,
-        model=request.model,
-        messages=cast(list[Msg], contents),
-    )
 
 
 class GoogleProvider(Provider):
@@ -469,17 +457,3 @@ class GoogleProvider(Provider):
 
         return stream
 
-    async def try_prepare_pydantic_stream[ModelT: BaseModel](
-        self,
-        request: "Provider.PydanticStream.Request[ModelT]",
-    ) -> GetPydanticStream[ModelT] | None:
-        if not self.serves(request.model):
-            return None
-
-        async def stream():
-            return Provider.PydanticStream.FromModels(
-                request,
-                model_producer=produce_pydantic_models,
-            )
-
-        return stream

@@ -1,0 +1,190 @@
+# Questions a decider is asked about (`prefill_cases.py`), each with what a
+# good answer needs read. Written by hand: what a tutor answering well would
+# look at. `needed` must go; `optional` may go without counting against the
+# decider; anything else that goes was sent for nothing.
+#
+# A candidate is written as its read's key (`prefill.Read.key`): the tool and
+# the path, or `picture` and the path for a picture. `about` is what the decider is told.
+
+- name: crash
+  question: why does it crash?
+  where: |
+    On their screen: main.py (focused), 4 lines; its text is below.
+      its terminal shows 1 run; the latest raised: ZeroDivisionError: division by zero
+    Open in tabs behind those: notes.md
+  already: [everything in main.py]
+  candidates:
+    read_run_output main.py: what the latest run of main.py printed
+    read_file notes.md: the text of notes.md (240 characters), open in a tab behind
+    read_file helpers.py: the text of helpers.py (90 characters), not open
+  needed: [read_run_output main.py]
+
+- name: what-does-a-line-do
+  question: what does line 3 do?
+  where: |
+    On their screen: main.py (focused), 12 lines -- cursor on line 3; its text is below.
+      its terminal shows 1 run; the latest ran without error
+    Open in tabs behind those: utils.py
+  already: [everything in main.py]
+  candidates:
+    read_run_output main.py: what the latest run of main.py printed
+    read_file README.md: README.md (1,200 characters), shown above main.py as its instructions
+    read_file utils.py: the text of utils.py (800 characters), open in a tab behind
+  needed: []
+  optional: [read_file README.md]
+
+- name: what-is-the-exercise
+  question: what am I supposed to do for this one?
+  where: |
+    On their screen: main.py (focused), 3 lines (its metadata, shown above it: README.md); its text is below.
+  already: [everything in main.py]
+  candidates:
+    read_file README.md: README.md (1,200 characters), shown above main.py as its instructions
+    read_file solution_check.py: the text of solution_check.py (400 characters), not open
+  needed: [read_file README.md]
+
+- name: sketch-of-a-parabola
+  question: is my sketch of the parabola right?
+  where: |
+    On their screen: graph.board (focused), a whiteboard, 3 items: 1 arrow, 1 ellipse, 1 text. It is below, as they had it; read_file with picture: true also shows it.
+  already: [everything in graph.board]
+  candidates:
+    picture graph.board: "the picture of graph.board (a whiteboard, 3 items: 1 arrow, 1 ellipse, 1 text), as they see it"
+  needed: [picture graph.board]
+
+- name: worksheet-too-long-to-send
+  question: can you check my answer to question 2?
+  where: |
+    On their screen: worksheet.md (focused), 900 lines -- lines 40-80 in view, cursor on line 61
+  already: []
+  candidates:
+    read_file worksheet.md: the text of worksheet.md (40,000 characters), open on their screen
+    read_file notes.md: the text of notes.md (240 characters), open in a tab behind
+  needed: [read_file worksheet.md]
+
+- name: a-helper-not-open
+  question: how do I use the mean function I wrote in my helpers?
+  where: |
+    On their screen: main.py (focused), 10 lines; its text is below.
+  already: [everything in main.py]
+  candidates:
+    read_file helpers.py: the text of helpers.py (300 characters), not open
+    read_file data.csv: the text of data.csv (2,000 characters), not open
+  needed: [read_file helpers.py]
+
+- name: a-concept
+  question: what's the difference between a list and a tuple?
+  where: |
+    On their screen: main.py (focused), 10 lines; its text is below.
+      its terminal shows 1 run; the latest ran without error
+  already: [everything in main.py]
+  candidates:
+    read_run_output main.py: what the latest run of main.py printed
+    read_file notes.md: the text of notes.md (240 characters), open in a tab behind
+  needed: []
+
+- name: thanks
+  question: thanks, that makes sense!
+  recent:
+    - "student: why is my loop off by one?"
+    - "tutor: range(1, n) stops before n. What should the end be?"
+  where: |
+    On their screen: loop.py (focused), 6 lines; its text is below.
+  already: [everything in loop.py]
+  candidates:
+    read_run_output loop.py: what the latest run of loop.py printed
+    read_file README.md: the text of README.md (600 characters), not open
+  needed: []
+
+- name: rust-tests-fail
+  question: my test keeps failing and I don't get why
+  where: |
+    On their screen: lib.rs (focused), 40 lines; its text is below.
+      its terminal shows 2 runs; the latest raised: TestsFailed: 1 of 3 tests failed
+  already: [everything in lib.rs]
+  candidates:
+    read_run_output lib.rs: what the latest run of lib.rs printed
+    read_file notes.md: the text of notes.md (500 characters), not open
+  needed: [read_run_output lib.rs]
+
+- name: a-deck-too-big-to-send
+  question: does my deck cover mitosis well enough for the quiz?
+  where: |
+    On their screen: biology.cards (focused), a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards. read_file reads it; with picture: true, it also shows it.
+  already: []
+  candidates:
+    read_file biology.cards: "everything in biology.cards (a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards)"
+    picture biology.cards: "the picture of biology.cards (a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards), as they see it"
+  needed: [read_file biology.cards]
+  optional: [picture biology.cards]
+
+- name: how-it-looks
+  question: why does my matrix look squashed in the editor?
+  where: |
+    On their screen: rotation.matrix (focused), a structured document (matrix), 300 characters of JSON -- 3x3 matrix. It is below, as they had it; read_file with picture: true also shows it.
+  already: [everything in rotation.matrix]
+  candidates:
+    picture rotation.matrix: "the picture of rotation.matrix (a structured document (matrix), 300 characters of JSON -- 3x3 matrix), as they see it"
+  needed: [picture rotation.matrix]
+
+- name: said-earlier
+  question: I did, and I'm still confused
+  recent:
+    - "student: how do while loops end?"
+    - "tutor: Have a look at the section on loops in your notes.md first -- what does it say about the condition?"
+  where: |
+    On their screen: countdown.py (focused), 8 lines; its text is below.
+    Open in tabs behind those: notes.md
+  already: [everything in countdown.py]
+  candidates:
+    read_file notes.md: the text of notes.md (1,800 characters), open in a tab behind
+    read_run_output countdown.py: what the latest run of countdown.py printed
+  needed: [read_file notes.md]
+  optional: [read_run_output countdown.py]
+
+- name: output-not-as-expected
+  question: why is the output different from what I expected?
+  where: |
+    On their screen: stats.py (focused), 25 lines; its text is below.
+      its terminal shows 3 runs; the latest ran without error
+  already: [everything in stats.py]
+  candidates:
+    read_run_output stats.py: what the latest run of stats.py printed
+    read_file data.csv: the text of data.csv (2,000 characters), not open
+  needed: [read_run_output stats.py]
+  optional: [read_file data.csv]
+
+- name: fix-a-big-file
+  question: can you help me find the bug?
+  where: |
+    On their screen: simulation.py (focused), 700 lines -- lines 300-340 in view, cursor on line 318
+      its terminal shows 1 run; the latest raised: IndexError: list index out of range
+  already: []
+  candidates:
+    read_file simulation.py: the text of simulation.py (26,000 characters), open on their screen
+    read_run_output simulation.py: what the latest run of simulation.py printed
+    read_file README.md: the text of README.md (600 characters), not open
+  needed: [read_file simulation.py, read_run_output simulation.py]
+
+- name: a-data-file
+  question: why does my parser fail on row 3 of data.csv?
+  where: |
+    On their screen: parse.py (focused), 30 lines; its text is below.
+      its terminal shows 1 run; the latest raised: ValueError: could not convert string to float: 'n/a'
+  already: [everything in parse.py]
+  candidates:
+    read_file data.csv: the text of data.csv (2,000 characters), not open
+    read_run_output parse.py: what the latest run of parse.py printed
+    read_file helpers.py: the text of helpers.py (300 characters), not open
+  needed: [read_file data.csv]
+  optional: [read_run_output parse.py]
+
+- name: handwriting-already-sent
+  question: is my working on the board right?
+  where: |
+    On their screen: algebra.board (focused), a whiteboard, 4 items: 3 ink (handwriting: only the picture shows it), 1 steps. Everything on it is below; the picture of the board taken when they asked is with this question.
+    Open in tabs behind those: notes.md
+  already: [everything in algebra.board, the picture of algebra.board]
+  candidates:
+    read_file notes.md: the text of notes.md (240 characters), open in a tab behind
+  needed: []

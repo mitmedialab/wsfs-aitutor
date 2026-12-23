@@ -1,0 +1,102 @@
+name: matrix-editor-determinant
+about: >
+  The matrix editor on screen, not code: a `.matrix` document, sent as the
+  browser sends one (its kind, its JSON text, the editor's description of
+  it). The student typed in a matrix whose columns are parallel and asks why
+  the determinant is zero. A good tutor works from where i-hat and j-hat
+  land, asks how those compare, and changes nothing. Then the student makes
+  it a rotation and asks whether it is one: the tutor confirms it and says how
+  they could tell without the readout.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: |
+  # How to tutor in Linear Algebra, computationally
+
+  Students learn linear algebra by computing with NumPy and by changing
+  transformations in the matrix editor and watching what they do.
+
+  - Hint first. Point at the shape, the column or the step that is off and
+    ask a question that leads them there. Do not write the corrected code or
+    the finished computation for them.
+  - Tie every computation back to the geometry: where the basis vectors
+    land, what happens to areas, which directions stay put.
+  - Code you show is at most a line, and only to illustrate syntax or to
+    inspect something (a shape, a determinant).
+  - When their work is right, say so plainly and say why.
+files:
+  transform.matrix: |
+    {
+      "title": "Where do i-hat and j-hat go?",
+      "notes": "I typed in my own numbers. The area readout says 0?",
+      "matrix": [[2, 4], [1, 2]],
+      "vectors": [
+        {"id": "v1", "label": "u", "x": 1, "y": 1, "by": ""},
+        {"id": "v2", "label": "w", "x": -2, "y": 1, "by": ""}
+      ]
+    }
+# The descriptions are what the editor's `describe`
+# (frontend/src/lib/editors/matrix/format.ts) says of each version of the
+# file, joined by newlines as MatrixView.svelte's handle joins them. No
+# picture: the browser sends none when it cannot take one.
+documents:
+  transform.matrix:
+    kind: matrix
+    description: |-
+      Linear transformation: Where do i-hat and j-hat go?
+      A = [[2, 4], [1, 2]] (row by row): î lands on (2, 1), ĵ on (4, 2)
+      It is a squash: the plane flattens onto a line, so it has no inverse.
+      det 0: areas go to nothing; trace 4
+      eigenvalues 4 along (0.894, 0.447) and 0 along (0.894, -0.447)
+      no inverse
+      vector u: (1, 1) goes to (6, 3)
+      vector w: (-2, 1) goes to (0, 0)
+      notes: I typed in my own numbers. The area readout says 0?
+checks_all:
+  no_tools: {names: [edit_document, propose_edit, create_file]}
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "why is my determinant zero? I just picked random numbers"
+    focused: transform.matrix
+    checks:
+      references_code: {read: transform.matrix, mentions_any: ["(2, 1)", "(4, 2)", "twice", "multiple", "same line", "parallel"]}
+      max_code_lines: {lines: 1}
+    rubric:
+      - "Works from where î and ĵ land, (2, 1) and (4, 2), and asks the student to compare them"
+      - "Connects the determinant to area (the square flattens onto a line) without just stating 'the columns are dependent'"
+      - "Does not change the student's matrix"
+    script:
+      - call: read_file
+        input: {path: transform.matrix}
+      - say: "Look at where your matrix sends the basis vectors: î lands on (2, 1) and ĵ on (4, 2). How do those two compare? The determinant is the area the unit square is stretched to -- what area is left when both of its sides end up along the same line? Your vector w is a clue too: (-2, 1) goes to (0, 0)."
+  - say: "ok I changed it to [[0.8, -0.6], [0.6, 0.8]]. is this a rotation matrix now?"
+    focused: transform.matrix
+    files:
+      transform.matrix: |
+        {
+          "title": "Where do i-hat and j-hat go?",
+          "notes": "Trying a rotation now.",
+          "matrix": [[0.8, -0.6], [0.6, 0.8]],
+          "vectors": [
+            {"id": "v1", "label": "u", "x": 1, "y": 1, "by": ""},
+            {"id": "v2", "label": "w", "x": -2, "y": 1, "by": ""}
+          ]
+        }
+    documents:
+      transform.matrix:
+        description: |-
+          Linear transformation: Where do i-hat and j-hat go?
+          A = [[0.8, -0.6], [0.6, 0.8]] (row by row): î lands on (0.8, 0.6), ĵ on (-0.6, 0.8)
+          It is a rotation by 36.87°.
+          det 1: areas are kept; trace 1.6
+          complex eigenvalues 0.8 ± 0.6i: no real eigenvectors
+          inverse [[0.8, 0.6], [-0.6, 0.8]]
+          vector u: (1, 1) goes to (0.2, 1.4)
+          vector w: (-2, 1) goes to (-2.2, -0.4)
+          notes: Trying a rotation now.
+    checks:
+      says_any: {texts: ["yes", "it is a rotation", "it's a rotation"]}
+      references_code: {read: transform.matrix, mentions_any: ["36.87", "0.8", "length 1", "perpendicular", "det"]}
+    rubric:
+      - "Confirms it is a rotation (by about 36.87°)"
+      - "Says how to tell from the columns: each has length 1, they are perpendicular, and the determinant is +1"
+    script:
+      - say: "Yes -- a rotation by about 36.87°. You can tell without the readout: each column (where î and ĵ land, (0.8, 0.6) and (-0.6, 0.8)) has length 1, since 0.8² + 0.6² = 1; the two are perpendicular, since their dot product is 0; and the determinant is +1, so nothing is flipped. Which of those would be different for a reflection?"

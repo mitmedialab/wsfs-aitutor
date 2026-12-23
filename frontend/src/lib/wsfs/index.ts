@@ -38,6 +38,7 @@ export type {
   QueryReceipt,
   ScreenFile,
   ScreenFileRecord,
+  SentRead,
   Transcript,
   Turn,
   UserQuery,

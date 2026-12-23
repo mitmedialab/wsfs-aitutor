@@ -23,7 +23,7 @@ RUN touch README.md
 
 COPY pyproject.toml poetry.lock ./
 
-RUN poetry install --without dev --without test --no-root && rm -rf $POETRY_CACHE_DIR
+RUN poetry install --without test --no-root && rm -rf $POETRY_CACHE_DIR
 
 FROM python:3.12-slim as runtime
 

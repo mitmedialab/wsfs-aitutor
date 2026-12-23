@@ -5,8 +5,7 @@ answered by the same tutor, briefed here in the same order:
 
   1. what every tutor is (`tutor.SYSTEM`), and what the caller said for this
      question (`UserQuery.system`), if anything;
-  2. its KITS (`kit.py`): the boards' and the documents' when any is on
-     screen, the workspace's, its own Python's when it runs code, and the
+  2. its KITS (`kit.py`): the documents' when any is on screen, the workspace's, its own Python's when it runs code, and the
      folders';
   3. what it may do to the student's work (`CHANGES`);
   4. HOW TO TEACH: the files the settings list, in order (by default
@@ -26,7 +25,7 @@ THE SAME FOR EVERY QUESTION IN AN ACTIVITY: everything said before the
 conversation depends only on the activity, its settings, what kinds of thing
 are on screen and who is asking, so a provider can serve it from its cache. What
 changes from one question to the next -- where the person is, small
-boards and documents, the listing of the folders -- goes with the question,
+documents, the listing of the folders -- goes with the question,
 decided in one place (`screen.build_up_front_context`): a slim picture, and
 tools that fetch the rest.
 
@@ -41,11 +40,12 @@ answer a guest at all (`tutor_settings.answers`).
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, replace
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+import asyncio
+from dataclasses import dataclass, field, replace
+from typing import Any, Awaitable, Callable, Mapping, Sequence, Unpack, cast
 from uuid import UUID
 
-from database.models.workspace import Workspace, WorkspaceKind
+from database.models.workspace import Scope, Workspace, WorkspaceKind
 from llms.providers.base import Tool
 from routes import filesystems, roles
 from routes.dependencies import authorize_workspace_access
@@ -53,7 +53,7 @@ from routes.tutor_settings import TutorSettings
 from utils.time import now
 from wsfs.backend import Backend
 
-from . import board, document, mounts, scratch, screen, workspace
+from . import board, document, mounts, prefill, scratch, screen, workspace
 from . import tutor as tutoring
 from .contract import UserQuery
 from .kit import Kit
@@ -147,7 +147,7 @@ async def read_instruction_files(
     admin page previews, too (`routes/admin/activity.preview_instructions`)."""
     async with backend.database.session() as session:
 
-        async def may_read(kind: WorkspaceKind, **scope: UUID) -> bool:
+        async def may_read(kind: WorkspaceKind, **scope: Unpack[Scope]) -> bool:
             probe = Workspace(kind=kind, name="", **scope)
             return await filesystems.access_to(session, asker, probe) is not None
 
@@ -210,7 +210,10 @@ async def instructions(
         )
     ]
     if here.kind != "work":
-        texts.append(f"WHERE THIS QUESTION IS ASKED: {filesystems.ABOUT[here.kind]}")
+        # A `WorkspaceKind`, though the column is a str: the database's scope
+        # check (`workspaces_scope_check`) admits no other kind.
+        kind = cast(WorkspaceKind, here.kind)
+        texts.append(f"WHERE THIS QUESTION IS ASKED: {filesystems.ABOUT[kind]}")
     if answers_staff:
         texts.append(STAFF_NOTICE)
     return texts
@@ -235,6 +238,9 @@ class Briefing:
     """The pictures a tool's result names, as the model is shown them: only
     those the question's workspace, or one of the tutor's folders, holds."""
 
+    prefilled: prefill.Record = field(default_factory=lambda: prefill.Record(outcome="rule"))
+    """What went with the question, and what chose it: kept as `ChatPrefill`."""
+
 
 async def brief_tutor(
     backend: Backend,
@@ -244,6 +250,7 @@ async def brief_tutor(
     workspace_id: UUID,
     settings: TutorSettings,
     starter_metadata: Mapping[str, str] | None = None,
+    prefilling: prefill.Settings = prefill.RULE_ONLY,
 ) -> Briefing:
     """The tutor for one question: its prompt, tools and where each is
     carried out, from what is on screen (`query`) and how the course and the
@@ -252,10 +259,8 @@ async def brief_tutor(
     names the markdown shown above a starter file
     (`screen.describe_screen`).
 
-    A BOARD ON SCREEN BRINGS THE BOARD'S KIT, any other structured document
-    the document kit, and both when both are: one board beside a flashcard
-    deck is offered the tools of each, and each tool names the file it means
-    (`file_path`) when more than one of its kind is there."""
+    A STRUCTURED DOCUMENT ON SCREEN BRINGS THE DOCUMENT KIT, told how to read
+    the formats there; a whiteboard among them, the graph it can hold too."""
     async with backend.database.session() as session:
         here = await session.get(Workspace, workspace_id)
         assert here is not None, "asked in a workspace the route found"
@@ -284,10 +289,11 @@ async def brief_tutor(
     may_change = settings.changes != "never" and settings.layout != "chat"
     only = settings.layout_file if settings.layout == "file_and_chat" else None
     kits: list[Kit] = []
-    if contents.boards:
-        kits.append(board.kit(may_change))
-    if contents.documents:
-        kits.append(document.kit(may_change))
+    formats = {file.editor.kind for file in contents.files}
+    if formats:
+        kits.append(document.kit(may_change, formats))
+    if screen.BOARD in formats:
+        kits.append(board.GRAPH_KIT)
     kits.append(workspace.kit(may_change, only))
     if settings.runs_code:
         kits.append(scratch.KIT)
@@ -296,31 +302,40 @@ async def brief_tutor(
     tools = [tool for one in kits for tool in one.tools]
     tool_names = {tool.name for tool in tools}
 
+    async def read_file(tool_input: dict[str, Any]) -> dict[str, Any]:
+        return await screen.read_file(view, contents, tool_input)
+
     candidates: dict[str, tutoring.ServerTool] = {
         **workspace.server_tools(view),
         **mounts.server_tools(writer),
-        **contents.server_tools(),
+        "read_file": read_file,
+        "show_graph": board.show_graph,
     }
-    if contents.boards:
-        candidates["show_graph"] = board.show_graph
     server = {name: tool for name, tool in candidates.items() if name in tool_names}
     preparers: dict[str, tutoring.Preparer] = {"run_file": writer.prepare_run} if "run_file" in tool_names else {}
     if only is not None and "propose_edit" in tool_names:
         preparers["propose_edit"] = workspace.only_edits(only)
 
-    systems = [
-        *(one.system for one in kits),
-        CHANGES[settings.changes],
-        *await instructions(backend, here, settings, answers_staff, asker),
-    ]
-    up_front = await screen.build_up_front_context(view, query, folders, starter_metadata)
+    # The course's instructions are read while the prefill chooses and reads.
+    taught, up_front = await asyncio.gather(
+        instructions(backend, here, settings, answers_staff, asker),
+        screen.build_up_front_context(view, query, folders, starter_metadata, conversation, prefilling),
+    )
+    systems = [*(one.system for one in kits), CHANGES[settings.changes if may_change else "never"], *taught]
     prompt = _add_to_question(_add_systems(conversation, systems), up_front.text, up_front.images)
     holders = [workspace_id, *dict.fromkeys(one.workspace for one in folders if one.workspace is not None)]
 
     async def show_pictures(digests: Sequence[str]) -> list[dict[str, Any]]:
         return await pictures(backend, holders, digests)
 
-    return Briefing(conversation=prompt, tools=tools, server=server, preparers=preparers, pictures=show_pictures)
+    return Briefing(
+        conversation=prompt,
+        tools=tools,
+        server=server,
+        preparers=preparers,
+        pictures=show_pictures,
+        prefilled=up_front.record,
+    )
 
 
 def _add_systems(conversation: list[tutoring.ChatMessage], systems: Sequence[str]) -> list[tutoring.ChatMessage]:

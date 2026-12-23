@@ -20,7 +20,7 @@ from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.associations import get_id
 from database.sqlmodel_utils.locks import one_at_a_time
 from routes.dependencies import DBSessionDependency, UserIDDependency
-from routes import filesystems, roles
+from routes import editors as offered_editors, filesystems, roles
 from routes.workspace import starter_files
 from routes.tutor_settings import answers, layout_for, require_model, thinking_for, tutor_settings
 from utils.base58 import encode_uuid, decode_uuid
@@ -32,7 +32,7 @@ from uuid import UUID
 import logging
 
 from fastapi import APIRouter, HTTPException, status, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select, and_
@@ -271,12 +271,21 @@ async def subscribe_to_workspace(
         )
 
     if subscription is None:
-        subscription = await WorkspaceSubscription.Get_Or_Create(
-            db_session,
-            WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id),
-            lambda cls: cls.user_id == user_id,
-            lambda cls: cls.workspace_id == workspace_id,
+        # Two joins at once (a double click, two tabs) make one row: the
+        # unique index decides, and the loser reads the winner's.
+        await db_session.exec(
+            insert(WorkspaceSubscription)
+            .values(id=get_id(), user_id=user_id, workspace_id=workspace_id)
+            .on_conflict_do_nothing(index_elements=["workspace_id", "user_id"])
         )
+        await db_session.commit()
+        subscription = (
+            await db_session.exec(
+                select(WorkspaceSubscription)
+                .where(WorkspaceSubscription.workspace_id == workspace_id)
+                .where(WorkspaceSubscription.user_id == user_id)
+            )
+        ).one_or_none()
 
     if subscription is None:
         raise HTTPException(
@@ -509,6 +518,12 @@ class DefaultWorkspaceForActivity:
         """For `file_and_chat` and `file`, the one file shown, as a path in
         the workspace: `main.py`. A starter file, so it is there unless the
         student deleted it before the layout was set."""
+
+        editors: list[str] | None = Field(default_factory=offered_editors.offered)
+        """The editors this deployment offers (`EDITORS`, `routes/editors.py`),
+        by name; null for every one. A file whose editor is not offered opens
+        as text. The same for every workspace a deployment opens, so filled
+        here rather than by each route that answers with this."""
 
 
 @router.get("/default", operation_id="activity.default.get")

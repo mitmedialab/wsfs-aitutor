@@ -13,6 +13,7 @@ import type {
   QueryReceipt,
   UserQuery,
   CardChoice,
+  SentRead,
   Id,
   Response,
   Transaction,
@@ -209,6 +210,18 @@ export type Workspace = {
    * and the file may have been renamed since the version it is asking about.
    */
   at: (entry: Id, version: Version) => Promise<Payload>;
+
+  /**
+   * Settles once the server has answered `transaction`, when it is a write of
+   * this client's own still waiting for an answer -- or after `within`
+   * milliseconds, whichever is first. At once for any other transaction.
+   *
+   * For a room that hears of a write this tab made outside it (a restored
+   * version, a file a program wrote): asking the server to carry that write
+   * into the room before the server has it carries nothing, and nothing
+   * announces the answer when it comes. See `Room.hear`.
+   */
+  answered: (transaction: Transaction, within?: number) => Promise<void>;
   /**
    * What this file has said, newest first: queued work, then what the server
    * holds -- everything it accepted, and this user's own drafts and refusals.
@@ -303,6 +316,14 @@ export type Workspace = {
      * a reload shows the card as it was left. Saying it again is harmless.
      */
     submitCardChoice: (cardChoice: CardChoice) => Promise<void>;
+    /**
+     * What one read that went with the question `message` gave the tutor
+     * (`Turn.sent`), made again at the snapshot it was asked at: the text,
+     * the picture or the run's output exactly as the tutor was given it.
+     */
+    readSent: (message: Id, read: SentRead) => Promise<ToolAnswer>;
+    /** What one of the tutor's own reads gave it while answering `message`, made again when it was kept by reference. */
+    readTool: (message: Id, call: string) => Promise<ToolAnswer>;
     /** This person's conversation in this workspace, newest first, a page at a time. */
     transcript: (page: { before?: string; limit?: number }) => Promise<Transcript>;
   };

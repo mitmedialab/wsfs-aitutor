@@ -142,12 +142,6 @@ class Database:
         """Close every pooled connection."""
         await self.engine.dispose()
 
-    def sync_session(self, autoconnect=True) -> Session:
-        """A synchronous session on the same database, for code that can't
-        await. Close it, or use it in a `with`."""
-        if not self.__connected and autoconnect:
-            self.connect()
-        return Session(self.engine.sync_engine)
 
     @asynccontextmanager
     async def session(
@@ -187,13 +181,11 @@ class Database:
         """`session()`, as a FastAPI dependency (`DBSessionDependency`).
 
         Not decorated as an `asynccontextmanager`, since FastAPI does that
-        itself (https://github.com/tiangolo/fastapi/discussions/9054). Prints
-        the pool's status before and after every request.
+        itself (https://github.com/tiangolo/fastapi/discussions/9054). The
+        pool's status is on `/readyz` (`pool_status`), not printed per request.
         """
-        print(f"Before session checkout: {self.pool_status()}")
         async with self.session(autoconnect=autoconnect) as session:
             yield session
-        print(f"After session checkout: {self.pool_status()}")
 
     def pool_status(self):
         """The pool's own one-line summary; None before `connect`."""
@@ -205,7 +197,3 @@ db = Database()
 """The app's one database. See the module's docstring."""
 
 
-def create_all_registered_tables_sync(database: Database):
-    """Create every registered table that doesn't exist yet. Not how the app's
-    tables are made: that is alembic's migrations."""
-    SQLModel.metadata.create_all(database.engine.sync_engine)

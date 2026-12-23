@@ -267,14 +267,6 @@ class Course(Factory, tablename("plural"), table=True):
     """How the tutor behaves across the course (`TutorConfig`); None for the
     defaults. Each activity's `WorkspaceConfig.tutor` holds over it."""
 
-    def description_or_default(self) -> str:
-        """The description, or a stock sentence naming the course."""
-        return (
-            self.description
-            if self.description is not None
-            else f"Intro tp python programming course called {self.name}"
-        )
-
 
 class WithCourseReference(SQLModel, IsAbstractClass):
     """A base class for models that have a reference to a course."""

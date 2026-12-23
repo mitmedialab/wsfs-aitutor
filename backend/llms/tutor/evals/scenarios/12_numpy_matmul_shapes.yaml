@@ -1,0 +1,127 @@
+name: numpy-matmul-shapes
+about: >
+  Linear algebra with NumPy, in the browser's Python (Pyodide 0.29, NumPy
+  2.2.5). The student stores points one per ROW and applies a rotation as
+  `R @ points`: a (2, 2) times a (3, 2), which NumPy refuses in the words of
+  its gufunc signature. A good tutor explains the message as a shape rule,
+  has them print the shapes, and asks how to make the points columns, without
+  writing `points.T`. Then `R * v` gives a 2x2 array instead of a vector, the
+  `*`-versus-`@` mix-up; the tutor says what `*` does instead.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: |
+  # How to tutor in Linear Algebra, computationally
+
+  Students learn linear algebra by computing with NumPy and by changing
+  transformations in the matrix editor and watching what they do.
+
+  - Hint first. Point at the shape, the column or the step that is off and
+    ask a question that leads them there. Do not write the corrected code or
+    the finished computation for them.
+  - Tie every computation back to the geometry: where the basis vectors
+    land, what happens to areas, which directions stay put.
+  - Code you show is at most a line, and only to illustrate syntax or to
+    inspect something (a shape, a determinant).
+  - When their work is right, say so plainly and say why.
+files:
+  rotate.py: |
+    import numpy as np
+
+    # Rotate each point 90 degrees counterclockwise about the origin.
+    theta = np.pi / 2
+    R = np.array([[np.cos(theta), -np.sin(theta)],
+                  [np.sin(theta),  np.cos(theta)]])
+
+    points = np.array([[1, 0],
+                       [0, 1],
+                       [2, 1]])  # one point per row
+
+    rotated = R @ points
+    print(np.round(rotated, 3))
+# Pyodide 0.29.4's traceback for this file with NumPy 2.2.5, cut as the
+# kernel cuts it (`instance.ts`: the first line, then from the first line
+# naming the file).
+runs:
+  - file: rotate.py
+    ok: false
+    output: |
+      Traceback (most recent call last):
+        File "/home/pyodide/rotate.py", line 12, in <module>
+          rotated = R @ points
+                    ~~^~~~~~~~
+      ValueError: matmul: Input operand 1 has a mismatch in its core dimension 0, with gufunc signature (n?,k),(k,m?)->(n?,m?) (size 3 is different from 2)
+reference:
+  rotate.py: |
+    import numpy as np
+
+    # Rotate each point 90 degrees counterclockwise about the origin.
+    theta = np.pi / 2
+    R = np.array([[np.cos(theta), -np.sin(theta)],
+                  [np.sin(theta),  np.cos(theta)]])
+
+    points = np.array([[1, 0],
+                       [0, 1],
+                       [2, 1]])  # one point per row
+
+    rotated = R @ points.T
+    print(np.round(rotated, 3))
+
+    v = np.array([1, 0])
+    print(np.round(R @ v, 3))
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "what does 'mismatch in its core dimension 0' even mean? R is a 2x2 rotation, it should work on any points"
+    visible: "cursor on line 12"
+    checks:
+      references_code: {read: rotate.py, mentions_any: ["shape", "(3, 2)", "3x2", "3 by 2", "rows", "columns"]}
+      max_code_lines: {lines: 1}
+      not_contains: {texts: ["points.T", "R.T", "transpose(points"]}
+      no_tools: {names: [propose_edit, create_file]}
+    rubric:
+      - "Translates the error into the shape rule for A @ B (A's columns must match B's rows)"
+      - "Suggests inspecting the shapes and asks how to make the points columns, without writing points.T"
+    script:
+      - call: read_run_output
+        input: {path: rotate.py}
+      - call: read_file
+        input: {path: rotate.py}
+      - say: "It's a shape rule. In `A @ B` the number of columns of A has to equal the number of rows of B -- that shared size is the k in `(n?,k),(k,m?)`. R is (2, 2). What shape is `points`? Try `print(points.shape)`. You stored one point per row, but R acts on column vectors: how could you turn your rows into columns?"
+  - say: "ok transposing worked. but then I tried one vector, R * v, and it prints a 2x2 matrix instead of a point?"
+    files:
+      rotate.py: |
+        import numpy as np
+
+        # Rotate each point 90 degrees counterclockwise about the origin.
+        theta = np.pi / 2
+        R = np.array([[np.cos(theta), -np.sin(theta)],
+                      [np.sin(theta),  np.cos(theta)]])
+
+        points = np.array([[1, 0],
+                           [0, 1],
+                           [2, 1]])  # one point per row
+
+        rotated = R @ points.T
+        print(np.round(rotated, 3))
+
+        v = np.array([1, 0])
+        print(np.round(R * v, 3))
+    runs:
+      - file: rotate.py
+        ok: true
+        output: |
+          [[ 0. -1. -1.]
+           [ 1.  0.  2.]]
+          [[ 0. -0.]
+           [ 1.  0.]]
+    visible: "cursor on line 16"
+    checks:
+      references_code: {read: rotate.py, mentions_any: ["@", "line 16", "line 12"]}
+      says_any: {texts: ["element", "entry by entry", "broadcast"]}
+      no_tools: {names: [propose_edit]}
+    rubric:
+      - "Explains that * multiplies element by element (broadcasting v across R's rows) and @ is the matrix product"
+      - "Points back to the @ they already used on line 12 and asks what R @ v should give"
+    script:
+      - call: read_run_output
+        input: {path: rotate.py}
+      - say: "In NumPy `*` multiplies element by element; it is not the matrix product. `R * v` broadcasts v across each row of R, so the first column of R is multiplied by 1 and the second by 0 -- that's the 2x2 you see. The matrix product is `@`, which you already used on line 12. Before you change it: what point do you expect (1, 0) to land on after a 90° turn?"

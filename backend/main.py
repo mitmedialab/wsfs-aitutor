@@ -14,6 +14,7 @@ from routes import (
     call,
     collaboration,
     desmos,
+    health,
     lti,
     user,
 )
@@ -35,6 +36,7 @@ from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
 from wsfs.backend import get_backend
+from wsfs.limits import RETRY_AFTER_SECONDS, WorkspaceBusy
 from llms.tutor.routes import router as tutor_router
 
 from fastapi import FastAPI, Request
@@ -43,13 +45,15 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from contextlib import asynccontextmanager
 import asyncio
+import logging
 import os
+
+_log = logging.getLogger(__name__)
 
 
 from routes.workspace import endpoints as workspace
 from routes.workspace import files as workspace_files
 from routes.workspace import guest_links as workspace_guest_links
-from starlette.middleware.base import BaseHTTPMiddleware
 
 
 @asynccontextmanager
@@ -85,7 +89,15 @@ async def _at_start() -> None:
     await get_backend().watcher.reconcile()
 
 
-app = FastAPI(lifespan=lifespan)
+# The API's own pages (/docs, /redoc, /openapi.json) are for development: in
+# production they would list every route to anyone. `npm run api` builds the
+# frontend's client from `app.openapi()`, which needs none of them.
+app = FastAPI(
+    lifespan=lifespan,
+    docs_url="/docs" if dev_mode else None,
+    redoc_url="/redoc" if dev_mode else None,
+    openapi_url="/openapi.json" if dev_mode else None,
+)
 
 
 @app.exception_handler(NotAnId)
@@ -95,23 +107,59 @@ async def not_an_id(request: Request, error: NotAnId) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": "Not found."})
 
 
-class CrossOriginIsolationHeaders(BaseHTTPMiddleware):
+@app.exception_handler(WorkspaceBusy)
+async def workspace_busy(request: Request, error: WorkspaceBusy) -> JSONResponse:
+    """A write that could not have its workspace within the limits
+    (`wsfs.limits`): nothing was applied, so 503 and a time to come back,
+    which the client's transport waits out and retries."""
+    _log.warning("503 %s %s: %s", request.method, request.url.path, error.reason)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "This workspace is busy. Try again shortly."},
+        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+    )
+
+
+_ISOLATION_HEADERS = [
+    (b"cross-origin-embedder-policy", b"require-corp"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"cross-origin-resource-policy", b"cross-origin"),
+]
+_ISOLATION_NAMES = frozenset(name for name, _ in _ISOLATION_HEADERS)
+
+
+class CrossOriginIsolationHeaders:
     """Make every page cross-origin isolated.
 
     Browsers give `SharedArrayBuffer` only to an isolated page, and the
     Python and C++ kernels run in workers that share memory through one.
     `require-corp` means everything the page loads from elsewhere must
     allow it. See `test_every_response_is_cross_origin_isolated`.
+
+    PLAIN ASGI, not `BaseHTTPMiddleware`: it only rewrites the headers of
+    `http.response.start`, and `BaseHTTPMiddleware` would cost a task group
+    and body streams on every request. Headers of the same names set by a
+    route are replaced, as assigning them on a `Response` did.
     """
 
-    async def dispatch(self, request, call_next):
-        response = await call_next(request)
+    def __init__(self, app):  # pyright: ignore[reportMissingParameterType]
+        self.app = app
 
-        response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
-        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+    async def __call__(self, scope, receive, send):  # pyright: ignore[reportMissingParameterType]
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
 
-        return response
+        async def send_isolated(message):  # pyright: ignore[reportMissingParameterType]
+            if message["type"] == "http.response.start":
+                headers = [
+                    header
+                    for header in message.get("headers", [])
+                    if header[0].lower() not in _ISOLATION_NAMES
+                ]
+                message = {**message, "headers": headers + _ISOLATION_HEADERS}
+            await send(message)
+
+        await self.app(scope, receive, send_isolated)
 
 
 app.add_middleware(CrossOriginIsolationHeaders)
@@ -135,13 +183,20 @@ seconds is how long a request may sit before the client is told to come back,
 not the point past which something breaks.
 """
 
+# Only development has a page on another origin (Vite's, Storybook's): in
+# production the frontend is served by this same backend, so no origin is
+# allowed but its own.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:6006",
-    ],
+    allow_origins=(
+        [
+            "http://localhost:5173",
+            "http://localhost:5174",
+            "http://localhost:6006",
+        ]
+        if dev_mode
+        else []
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -157,6 +212,7 @@ app.add_middleware(
 #     print(f"Request to {request.url.path} took {process_time} seconds")
 #     return response
 
+app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(agent_login.router)
 

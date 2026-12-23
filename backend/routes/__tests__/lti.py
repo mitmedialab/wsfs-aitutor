@@ -40,7 +40,7 @@ from lti.__tests__.mock_platform import (
     LEARNER,
     TEACHING_ASSISTANT,
     MockPlatform,
-    claim,
+    claims,
 )
 from lti.keys import new_private_pem, public_jwk
 from lti.launch import LaunchRefusal
@@ -208,7 +208,7 @@ async def test_a_first_launch_makes_a_student_enrolls_them_and_opens_the_activit
     await _connect(test_session, row, test_course)
     activity = await _activity(test_session, test_activity)
 
-    response, auth_params, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
+    response, auth_params, _ = await _launch(test_client, lti, **claims(custom={"activity": activity}))
     assert response.status_code == status.HTTP_303_SEE_OTHER, response.text
     assert response.headers["location"] == f"/app/?activity={activity}"
     cookies = response.headers.get_list("set-cookie")
@@ -227,7 +227,7 @@ async def test_a_first_launch_makes_a_student_enrolls_them_and_opens_the_activit
     assert [(e.course_id, e.role) for e in enrollment] == [(course_id, "student")]
 
     # Again: the same account, still one enrollment.
-    again, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": activity}})
+    again, _, _ = await _launch(test_client, lti, **claims(custom={"activity": activity}))
     assert again.status_code == status.HTTP_303_SEE_OTHER
     links = (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).all()
     assert [link.user_id for link in links] == [user_id]
@@ -271,7 +271,7 @@ async def test_one_course_id_in_two_deployments_is_two_courses(
     await test_session.commit()
     await _connect(test_session, row, test_course)
 
-    other, _, _ = await _launch(test_client, lti, **{claim("deployment_id"): "deployment-2"})
+    other, _, _ = await _launch(test_client, lti, **claims(deployment_id="deployment-2"))
     assert other.status_code == status.HTTP_200_OK and "hasn&#x27;t been connected" in other.text
     user = await _user(test_session, lti)
     assert user is not None
@@ -303,14 +303,14 @@ async def test_where_a_launch_lands(
     by_url, _, _ = await _launch(
         test_client,
         lti,
-        **{claim("custom"): DROP, claim("target_link_uri"): f"{TOOL}/lti/launch?activity={activity}"},
+        **claims(custom=DROP, target_link_uri=f"{TOOL}/lti/launch?activity={activity}"),
     )
     assert by_url.headers["location"] == f"/app/?activity={activity}"
 
-    nothing, _, _ = await _launch(test_client, lti, **{claim("custom"): DROP})
+    nothing, _, _ = await _launch(test_client, lti, **claims(custom=DROP))
     assert nothing.headers["location"] == "/"
 
-    missing, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": "no-such-thing"}})
+    missing, _, _ = await _launch(test_client, lti, **claims(custom={"activity": "no-such-thing"}))
     assert missing.status_code == 200 and "doesn&#x27;t exist" in missing.text
 
     other = await Course(name=f"Other {uuid.uuid4().hex[:6]}", description="").create(test_session)
@@ -318,7 +318,7 @@ async def test_where_a_launch_lands(
         name="Elsewhere", course_id=other.id
     ).create(test_session)
     elsewhere = await _activity(test_session, elsewhere_event)
-    crossed_response, _, _ = await _launch(test_client, lti, **{claim("custom"): {"activity": elsewhere}})
+    crossed_response, _, _ = await _launch(test_client, lti, **claims(custom={"activity": elsewhere}))
     assert crossed_response.status_code == 200 and "from another course" in crossed_response.text
 
 
@@ -412,7 +412,7 @@ async def test_a_refused_token_signs_nobody_in(
     lti: MockPlatform, test_session: TestSession, test_client: TestClient
 ):
     await _register(test_session, lti)
-    response, _, _ = await _launch(test_client, lti, **{claim("deployment_id"): "deployment-9"})
+    response, _, _ = await _launch(test_client, lti, **claims(deployment_id="deployment-9"))
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert not any(c.startswith("refresh_token=") for c in response.headers.get_list("set-cookie"))
     assert await _user(test_session, lti) is None
@@ -545,7 +545,7 @@ async def test_an_existing_email_is_matched_only_when_the_platform_is_trusted(
     row.trust_email = True
     test_session.add(row)
     await test_session.commit()
-    match, _, _ = await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
+    match, _, _ = await _launch(test_client, lti, **claims(roles=[LEARNER]))
     assert match.status_code == status.HTTP_200_OK
     link = (await test_session.exec(select(LtiPerson).where(col(LtiPerson.sub) == lti.sub))).one()
     assert link.user_id == existing_id
@@ -602,7 +602,7 @@ async def test_a_launch_enrolls_a_student_whatever_its_roles(
     course_id = test_course.id
     row = await _register(test_session, lti)
     await _connect(test_session, row, test_course)
-    response, _, _ = await _launch(test_client, lti, **{claim("roles"): roles})
+    response, _, _ = await _launch(test_client, lti, **claims(roles=roles))
     assert response.status_code == status.HTTP_200_OK
     user = await _user(test_session, lti)
     assert user is not None and not user.platform_admin
@@ -615,7 +615,7 @@ async def test_a_launch_never_changes_a_role(
     course_id = test_course.id
     row = await _register(test_session, lti)
     await _connect(test_session, row, test_course)
-    await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
+    await _launch(test_client, lti, **claims(roles=[LEARNER]))
     user = await _user(test_session, lti)
     assert user is not None
     user_id = user.id
@@ -623,7 +623,7 @@ async def test_a_launch_never_changes_a_role(
     enrollment.role = "instructor"  # set by an administrator
     test_session.add(enrollment)
     await test_session.commit()
-    await _launch(test_client, lti, **{claim("roles"): [LEARNER]})
+    await _launch(test_client, lti, **claims(roles=[LEARNER]))
     assert (await _enrollment(test_session, user_id, course_id)).role == "instructor"
 
 
@@ -715,7 +715,7 @@ async def test_registering_a_platform_and_connecting_its_course(
         headers=admin,
     )
     assert connection.status_code == status.HTTP_204_NO_CONTENT
-    relaunch, _, _ = await _launch(test_client, lti, **{claim("custom"): DROP})
+    relaunch, _, _ = await _launch(test_client, lti, **claims(custom=DROP))
     assert relaunch.status_code == status.HTTP_303_SEE_OTHER
     # Left out, the course disconnects (as the client sends it).
     disconnection = await test_client.post("/admin/lti/context", json={"id": context["id"]}, headers=admin)

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 /**
- * Runs C and C++ in the browser, with nothing but static files behind it.
+ * Runs C, C++, Go and Rust in the browser, with nothing but static files behind it.
  *
  * The same shape as the Python kernel as far as a terminal is concerned -- a
  * `run` that streams outputs and hands back an `interrupt` -- so the terminal
@@ -15,7 +15,11 @@
 import RunWorker from "./run.worker?worker";
 import type { RunRequest, RunResponse, WrittenFile } from "./run.worker";
 import { STDIN } from "./protocol";
-import { compile, warm } from "./compiler";
+import { compile, warm as warmCompiler } from "./compiler";
+import * as go from "../go/interpreter";
+import * as rust from "../rust/compiler";
+import { hasTestsBesideMain, isTestCrate } from "../rust/tests";
+import { contents } from "../python/contents";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -53,8 +57,25 @@ const SOURCE = /\.(cpp|cc|cxx|c\+\+|c)$/i;
 const READABLE = /\.(cpp|cc|cxx|c\+\+|c|h|hpp|hh|hxx|inc|inl|tpp|txt)$/i;
 const MAX_FILES = 200;
 
-/** Whether the editor's language service and this kernel will take the file. */
-export const runnable = (path: string) => SOURCE.test(path);
+/** Whether this kernel will take the file. */
+export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path) || rust.RUST.test(path);
+
+/**
+ * Whether the file at `path` has tests that Run does not run, so they are
+ * offered apart: a Rust file with a `main` and `#[test]`s too, as a Rustlings
+ * exercise has. (A Rust file of tests and no `main` runs them on Run.)
+ */
+export const testable = (path: string, code: string) => rust.RUST.test(path) && hasTestsBesideMain(code);
+
+/** Fetch what running `path` needs (the C++ compiler, Go's interpreter, or the Rust toolchain) now rather than at its first Run. */
+export const warm = (path = "main.cpp") => {
+  if (go.GO.test(path)) go.warm();
+  else if (rust.RUST.test(path)) rust.warm();
+  else warmCompiler();
+};
+
+/** How a program is started, beyond its bytes. */
+type Invocation = { args: string[]; env?: string[]; directory?: string };
 
 const directoryOf = (path: string) => path.split("/").slice(0, -1).join("/");
 
@@ -96,13 +117,6 @@ const collect = async (fs: Environment["fs"]) => {
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** Text if it is text, because that is what the workspace stores a text file as. */
-const decodeIfText = (bytes: Uint8Array) => {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return bytes;
-  }
-};
 
 const MAIN = /\bmain\s*\(/;
 
@@ -120,10 +134,12 @@ export default class CppKernel {
 
   constructor(private readonly environment: Environment) {}
 
-  /** Fetch the toolchain now rather than at the first Run. */
+  /** See {@link warm}. */
   static readonly warm = warm;
   /** See {@link runnable}. */
   static readonly runnable = runnable;
+  /** See {@link testable}. */
+  static readonly testable = testable;
 
   /**
    * Compile `code` as the file at `path` and run it.
@@ -133,9 +149,12 @@ export default class CppKernel {
    * error, a crash, a non-zero exit and a stop all end it with an `error`
    * output. Files the program wrote are put back into the workspace before
    * it settles.
+   *
+   * `tests` runs a Rust file's tests rather than its `main`, as `cargo test`
+   * would (see {@link testable}); other languages have no such run.
    */
-  run(request: { code: string; path: string; on?: On }) {
-    const { code, path, on } = request;
+  run(request: { code: string; path: string; on?: On; tests?: boolean }) {
+    const { code, path, on, tests = false } = request;
     const outputs: Output.Specific[] = [];
     const emit = (output: Output.Specific) => {
       outputs.push(output);
@@ -154,6 +173,25 @@ export default class CppKernel {
       try {
         const files = await collect(this.environment.fs);
         files[path] = bytesOf(code);
+
+        if (rust.RUST.test(path)) {
+          await this.runRust(code, path, files, tests, emit, (s) => (stop = s), () => stopped);
+          return outputs;
+        }
+
+        if (go.GO.test(path)) {
+          // The terminal names a file from the root (`/hello.go`); the
+          // interpreter is given it relative to its current directory, which
+          // is the workspace.
+          const relative = path.replace(/^\/+/, "");
+          delete files[path];
+          files[relative] = bytesOf(code);
+          if (!go.isLoaded()) text("out", "Loading Go (only needed once)…\n");
+          const interpreter = await go.interpreter();
+          if (stopped || this.disposed) return outputs;
+          await this.execute(interpreter, go.invocation(relative), files, emit, (s) => (stop = s), () => stopped);
+          return outputs;
+        }
 
         const language = C.test(path) ? "c" : "c++";
         const sources = [path];
@@ -195,7 +233,8 @@ export default class CppKernel {
           emitError("CompileError", "the program did not compile");
           return outputs;
         }
-        await this.execute(compilation.wasm, path, files, emit, (s) => (stop = s), () => stopped);
+        const program = { args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"] };
+        await this.execute(compilation.wasm, program, files, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
         emitError(
           "Error",
@@ -218,8 +257,8 @@ export default class CppKernel {
   }
 
   private execute(
-    wasm: Uint8Array,
-    path: string,
+    wasm: Uint8Array | WebAssembly.Module,
+    invocation: Invocation,
     files: Record<string, Uint8Array>,
     emit: (output: Output.Specific) => void,
     onStop: (stop: () => void) => void,
@@ -299,13 +338,99 @@ export default class CppKernel {
       worker.postMessage(
         {
           wasm,
-          args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"],
+          ...invocation,
           control,
           data,
           files,
         } satisfies RunRequest,
       );
     });
+  }
+
+  /**
+   * Compile the crate whose root is `path` and run it, in the page's one
+   * Rust toolchain (`../rust/compiler.ts`). The crate is every `.rs` file
+   * under the root's folder: rustc reads those its `mod`s name, from where
+   * they are. The program cannot open the workspace's files (yet). Its
+   * tests run instead of `main` when `asTests` asks, or when there is no
+   * `main` to run (`isTestCrate`).
+   */
+  private async runRust(
+    code: string,
+    path: string,
+    files: Record<string, Uint8Array>,
+    asTests: boolean,
+    emit: (output: Output.Specific) => void,
+    onStop: (stop: () => void) => void,
+    wasStopped: () => boolean,
+  ) {
+    const relative = path.replace(/^\/+/, "");
+    const directory = directoryOf(relative);
+    const prefix = directory ? `${directory}/` : "";
+    const crate = Object.entries(files)
+      .map(([name, bytes]) => [name.replace(/^\/+/, ""), bytes] as const)
+      .filter(([name]) => rust.RUST.test(name) && name.startsWith(prefix) && name !== relative)
+      .map(([name, bytes]) => ({ name: name.slice(prefix.length), content: decode(bytes) }));
+    crate.push({ name: relative.slice(prefix.length), content: code });
+
+    if (!rust.isLoaded()) emit(make("stream", "out", "Loading Rust (about 60 MB, only needed once)…\n"));
+    /**
+     * What the program printed since its last newline, held back as the C/C++
+     * worker holds it: if the program then reads, it is the prompt the
+     * question is asked with, which the terminal shows with the answer.
+     */
+    let line = "";
+    const flush = () => {
+      if (line) emit(make("stream", "out", line));
+      line = "";
+    };
+    const root = relative.slice(prefix.length);
+    const tests = asTests || isTestCrate(code, crate.filter(({ name }) => name !== root).map(({ content }) => content));
+    const job = rust.run({
+      files: crate,
+      root,
+      directory,
+      tests,
+      on: {
+        output: (stream, text) => {
+          if (wasStopped()) return;
+          if (stream !== "stdout") return emit(make("stream", "err", text));
+          const all = line + text;
+          const end = all.lastIndexOf("\n");
+          if (end >= 0) emit(make("stream", "out", all.slice(0, end + 1)));
+          line = all.slice(end + 1);
+        },
+        download: (crate) => {
+          if (!wasStopped()) emit(make("stream", "out", `Downloading crate ${crate}…\n`));
+        },
+        input: async () => {
+          const prompt = line;
+          line = "";
+          const answer = await this.environment.input(prompt);
+          return answer === END_OF_INPUT ? null : `${answer}\n`;
+        },
+      },
+    });
+    onStop(() => {
+      job.cancel();
+      flush();
+      emit(make("error", { ename: "Stopped", evalue: "the program was stopped", traceback: [] }));
+    });
+    const { compiled, code: status, error, tests: counts } = await job.exited;
+    if (wasStopped()) return;
+    flush();
+    if (error) emit(make("error", { ename: "Error", evalue: error, traceback: [] }));
+    else if (!compiled) emit(make("error", { ename: "CompileError", evalue: "the program did not compile", traceback: [] }));
+    else if (counts?.failed)
+      emit(
+        make("error", {
+          ename: "TestsFailed",
+          evalue: `${counts.failed} of ${counts.passed + counts.failed} tests failed`,
+          traceback: [],
+        }),
+      );
+    else if (status !== 0)
+      emit(make("error", { ename: "NonZeroExit", evalue: `the program exited with status ${status}`, traceback: [] }));
   }
 
   /** Files the program wrote go into the workspace, where its author can see them. */
@@ -317,7 +442,7 @@ export default class CppKernel {
     if (!put) return;
     for (const { path, bytes } of writtenFiles) {
       try {
-        await put(path, decodeIfText(bytes));
+        await put(path, contents.fromBytes(bytes));
       } catch (reason) {
         emit(
           make("stream", "err", `Could not save ${path}: ${reason instanceof Error ? reason.message : reason}\n`),

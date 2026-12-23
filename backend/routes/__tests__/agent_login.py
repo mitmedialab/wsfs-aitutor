@@ -432,13 +432,16 @@ async def test_an_agent_cannot_sign_out_the_person_it_signed_in_as(
     user_id, email = await _person(test_session)
     token = await _token(test_session, test_admin)
     sign_in = await test_client.post(SIGN_IN, headers=_headers(token, email))
-    before = (await test_session.get(User, user_id)).refresh_token_version
+    person_before = await test_session.get(User, user_id)
+    assert person_before is not None
+    before = person_before.refresh_token_version
 
     refusal = await test_client.post("/login/logout", headers=_bearing(sign_in))
 
     assert refusal.status_code == status.HTTP_403_FORBIDDEN
     test_session.expire_all()
-    assert (await test_session.get(User, user_id)).refresh_token_version == before
+    person_after = await test_session.get(User, user_id)
+    assert person_after is not None and person_after.refresh_token_version == before
     person = {"Authorization": f"Bearer {create_access_token(user_id)}"}
     assert (await test_client.post("/login/logout", headers=person)).status_code == status.HTTP_200_OK
 

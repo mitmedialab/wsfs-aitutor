@@ -50,7 +50,8 @@ from uuid import UUID
 from sqlalchemy import CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.types import TypeEngine
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import column, text
+from sqlalchemy.dialects.postgresql import JSONB, ExcludeConstraint
 from sqlmodel import Field, SQLModel
 
 from database.sqlmodel_utils.associations import (
@@ -92,7 +93,8 @@ class WithMintedID(  # pyright: ignore[reportUnsafeMultipleInheritance]
     construction rather than quietly diverge.
     """
 
-    id: ID = Field(primary_key=True, index=True, nullable=False)
+    id: ID = Field(primary_key=True, nullable=False)
+    """No separate index: the primary key is one."""
 
 
 UNSTAMPED_POSITION = 0
@@ -101,7 +103,7 @@ UNSTAMPED_POSITION = 0
 class WithPosition(  # pyright: ignore[reportUnsafeMultipleInheritance]
     SQLModel, IsAbstractClass
 ):
-    position: int = Field(default=UNSTAMPED_POSITION, index=True, nullable=False)
+    position: int = Field(default=UNSTAMPED_POSITION, nullable=False)
     """Where this landed in its workspace's one ordered stream.
 
     Stamped by the choke point and nowhere else. The default is the unstamped
@@ -144,7 +146,10 @@ class ActedRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     `utc_offset` and drift.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)
+    """Not indexed alone: every table that has it leads a composite index
+    with it -- `(entry_id, position)` on the logs, `(entry_id, timestamp)`
+    on executions."""
     user_id: ID = ForeignKeyField(USERS)
 
     utc_offset: int | None = Field(default=None, nullable=True)
@@ -176,7 +181,17 @@ class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     primary key would be storing the key's own contents twice, where the two
     can drift. What is genuinely NOT derivable is which clock the client was
     reading, and that is the one thing added below.
+
+    WHO WROTE IT IS KEPT, NOT CASCADED (`RESTRICT`, migration
+    0004_authored_rows_restrict). A delta chain is folded through every row
+    of a file, whoever wrote it: deleting a user whose rows sat in somebody
+    else's file (a shared workspace, a tutor edit) used to take those rows
+    with it and leave the chain unreadable. Now the database refuses to
+    delete a user who authored any log row; remove their workspaces first,
+    or reassign their rows, deliberately.
     """
+
+    user_id: ID = ForeignKeyField(USERS, ondelete="RESTRICT")
 
 
 def build_position_check() -> CheckConstraint:
@@ -186,10 +201,15 @@ def build_position_check() -> CheckConstraint:
 def build_log_constraints(part: str) -> tuple[SchemaItem, ...]:
     """Only a create writes more than one log at a position, which is what
     makes "these rows are one transaction" a fact rather than a
-    convention."""
+    convention.
+
+    UNIQUE, so that two rows of one property of one entry can never share a
+    position. A delta chain is folded in position order, and two deltas at
+    one position make the history unreadable; the database now refuses the
+    second instead of keeping it."""
     return (
         build_position_check(),
-        Index(f"ix_wsfs_{part}_entry_position", "entry_id", "position"),
+        Index(f"ix_wsfs_{part}_entry_position", "entry_id", "position", unique=True),
     )
 
 
@@ -467,13 +487,108 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
     store its text a second time. Deleting the whole table only costs time.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     content_id: ID = ForeignKeyField(TextContent)
     content: str = Field(nullable=False)
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("entry_id"),
     )
+
+
+class Head(name_table("heads"), table=True):
+    """Derived: one entry's current state, kept in step with its logs.
+
+    The logs stay the truth and the event stream. This row is what their
+    newest rows SAY, written by the choke point (`service.approve`) in the
+    same database transaction as the rows themselves, so it is never ahead of
+    them or behind them. What it buys is that "the current tree" is an
+    indexed read of one row per entry instead of a newest-row-per-property
+    computation over every log -- which grew with each file's history -- and
+    that the version a compare-and-swap is judged against is one primary-key
+    read.
+
+    Rebuildable from the logs at any time (the migration that introduced it
+    does exactly that), so it can be checked against them too.
+    """
+
+    entry_id: ID = Field(
+        primary_key=True,
+        foreign_key="wsfs_entries.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    workspace_id: ID = Field(
+        foreign_key=f"{WORKSPACES}.id", ondelete="CASCADE", nullable=False
+    )
+    """The entry's, repeated here so that a workspace's tree and a folder's
+    children are read off this table alone."""
+
+    name: str = Field(nullable=False)
+    name_version: ID = Field(nullable=False)
+    name_position: int = Field(nullable=False)
+    parent_entry_id: ID | None = Field(default=None, nullable=True)
+    parent_version: ID = Field(nullable=False)
+    deleted: bool = Field(nullable=False)
+    deleted_version: ID = Field(nullable=False)
+
+    content_version: ID | None = Field(default=None, nullable=True)
+    content_position: int | None = Field(default=None, nullable=True)
+    content_kind: str | None = Field(default=None, nullable=True)
+    """`text` or `binary` (`contract.Kind`): which content log holds
+    `content_version`. Null for a folder."""
+    content_accepted_at: datetime | None = Field(
+        default=None, sa_type=TIMESTAMP(timezone=True), nullable=True  # pyright: ignore[reportArgumentType]
+    )
+    content_offset: int | None = Field(default=None, nullable=True)
+
+    modified_version: ID = Field(nullable=False)
+    """The newest transaction that changed anything about this entry, and
+    below, when it landed and on what clock: the entry's mtime."""
+    modified_accepted_at: datetime = Field(
+        sa_type=TIMESTAMP(timezone=True), nullable=False  # pyright: ignore[reportArgumentType]
+    )
+    modified_offset: int | None = Field(default=None, nullable=True)
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_wsfs_heads_siblings", "workspace_id", "parent_entry_id", "name"),
+        ExcludeConstraint(
+            (column("workspace_id"), "="),
+            (text("COALESCE(parent_entry_id, '00000000-0000-0000-0000-000000000000'::uuid)"), "="),
+            (column("name"), "="),
+            name="wsfs_heads_one_live_name",
+            using="btree",
+            where=text("NOT deleted"),
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+    )
+    """A folder's children by name: what name uniqueness, settling and
+    `children` ask. Its leading column is also a workspace's whole tree.
+
+    ONE LIVE ENTRY PER NAME PER FOLDER, held by the database at commit. A
+    unit of work may hold two for a moment -- a create that collides is
+    applied as asked and renamed at the end (`service.settle`) -- which is
+    why the check is deferred to commit rather than made per row."""
+
+
+class WorkspaceHead(name_table("workspace_heads"), table=True):
+    """One workspace's last stream position, and the lock its writers take.
+
+    Every unit of work that may change a workspace locks this row first
+    (`stream.Positions.lock`) and takes each position from it. So the
+    database, not a process, decides who writes a workspace next and which
+    number they get: two processes serving one workspace queue on the row
+    instead of both believing they are its only writer.
+    """
+
+    workspace_id: ID = Field(
+        primary_key=True,
+        foreign_key=f"{WORKSPACES}.id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    position: int = Field(nullable=False)
 
 
 class Room(WithID, name_table("rooms"), table=True):
@@ -485,7 +600,7 @@ class Room(WithID, name_table("rooms"), table=True):
     generation in which each room is made afresh.
     """
 
-    entry_id: ID = ForeignKeyField(Entry)
+    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
     """The stored write the room's text descends from, or null when nobody has
     filled it yet. Null is what `rooms.is_unseeded` reads, and a room judged
@@ -552,7 +667,7 @@ class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
     happened, and costs no storage.
     """
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
     hash: str = Field(nullable=False, index=True)
     purpose: str = Field(nullable=False)
@@ -587,7 +702,7 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     work, and a subscriber folding an entry's history must not see it.
     """
 
-    source_workspace_id: ID = ForeignKeyField(WORKSPACES)
+    source_workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     target_workspace_id: ID = ForeignKeyField(WORKSPACES)
     """Both named directly. A source entry can be reached through its own
     entry row, but the workspace it was read from is what a caller asks
@@ -595,7 +710,7 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     workspace, and a join to answer it would be a join every time."""
 
     source_entry_id: ID = ForeignKeyField(Entry)
-    target_entry_id: ID = ForeignKeyField(Entry)
+    target_entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
     """Whoever the clone was performed on behalf of. Every create this wrote
     into the target is attributed to them, and so is this."""
@@ -628,44 +743,54 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     index is what makes "everything that came out of that clone" a seek."""
 
 
-class WorkspaceSnapshot(WithID, WithTime, name_table("snapshots"), table=True):
-    """One entry, at the versions a snapshot found it at.
+class WorkspaceSnapshot(WithMintedID, WithTime, name_table("snapshots"), table=True):
+    """The workspace as one person had it on screen, at one moment: for a run,
+    the code that ran; for a question, the code it was about. Keyed by the
+    transaction that took it.
 
-    MANY ROWS PER SNAPSHOT, one per entry, rather than one row holding a list.
-    The question worth asking of these is "which snapshots named this
-    version", and that is an index on a column -- inside a JSON blob it is a
-    scan of every snapshot ever taken.
+    ONE NUMBER, NOT A LIST OF FILES. The logs keep every version of every
+    entry and no row of them is ever deleted, so "the workspace at position
+    812" is already on record (`tree.Tree.nodes_at`). What the logs cannot
+    say is where a screen differed from the server at that moment -- typing
+    kept as a draft, somebody else's change not yet received. Each such file
+    is a `SnapshotDifference`, and there are usually none: so a snapshot of a
+    thousand files costs one row. `records.workspace_at` puts the two together.
 
-    THE FOUR TOKENS, not just the content one. Together they ARE the entry:
-    what it is called, where it lives, whether it is gone, and what it holds.
-    A snapshot that recorded only content could not say the file was called
-    something else at the time, which is exactly the sort of thing somebody
-    reading an old execution needs to know.
-
-    NOT `WithPosition`, and not one of the logs. Taking a snapshot changes
-    nothing about any entry, so it is not in the event stream and not in the
-    delta chain -- a subscriber replaying the workspace must not see these,
-    and it cannot, by their being in a different table.
+    NOT `WithPosition`, and not one of the logs. That is the place a change
+    took in the stream, and taking a snapshot changes nothing: `position` here
+    is the place of the newest change it could have seen.
     """
 
-    snapshot: ID = Field(index=True, nullable=False)
-    """The transaction that took it. Repeats across this snapshot's rows."""
-
-    entry_id: ID = ForeignKeyField(Entry)
     user_id: ID = ForeignKeyField(USERS)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
 
-    name_version: ID
-    parent_version: ID
-    deleted_version: ID
-    content_version: ID | None = Field(default=None, nullable=True)
-    """Null for a folder, which has no content and never had."""
+    position: int = Field(nullable=False)
+    """The workspace's position when this was recorded: 0 before any change."""
 
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        UniqueConstraint("snapshot", "entry_id"),
+
+class SnapshotDifference(name_table("snapshot_differences"), table=True):
+    """One file a snapshot had otherwise than the server did at its position.
+
+    THE FOUR TOKENS, not just the content one. Together they ARE the entry:
+    what it is called, where it lives, whether it is gone, and what it holds.
+    Any may name a draft or a write that was refused, which is why none is a
+    foreign key: a version lives in one of ten tables.
+
+    ALL FOUR NULL when the server had the file and the snapshot did not name
+    it: a file made elsewhere that had not arrived yet.
+    """
+
+    snapshot_id: ID = Field(
+        primary_key=True, foreign_key="wsfs_snapshots.id", ondelete="CASCADE", nullable=False
     )
-    """One row per entry per snapshot. Naming an entry twice in one
-    snapshot would be claiming it was at two versions at once."""
+    entry_id: ID = Field(
+        primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", index=True, nullable=False
+    )
+
+    name_version: ID | None = Field(default=None, nullable=True)
+    parent_version: ID | None = Field(default=None, nullable=True)
+    deleted_version: ID | None = Field(default=None, nullable=True)
+    content_version: ID | None = Field(default=None, nullable=True)
 
 
 class Execution(ActedRow, name_table("executions"), table=True):
@@ -692,7 +817,7 @@ class Execution(ActedRow, name_table("executions"), table=True):
     claim attached.
     """
 
-    snapshot: ID = Field(index=True, nullable=False)
+    snapshot: ID = ForeignKeyField(WorkspaceSnapshot)
 
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     """Named directly, unlike the logs, which reach it through their entry.
@@ -789,7 +914,7 @@ class WatchedFile(WithID, name_table("watched_files"), table=True):
     Derived: rebuilt by checking the file again, never by reading this. The
     row is what an editor shows; nothing decides anything by it."""
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     name: str = Field(nullable=False)
     checked_version: UUID | None = Field(default=None, nullable=True)
     """The content version last checked. Null when there was no such file,
@@ -822,12 +947,15 @@ TABLES: tuple[type[SQLModel], ...] = (
     UnknownEntry,
     TakenId,
     TextContentCache,
+    Head,
+    WorkspaceHead,
     RefusedTextCache,
     StreamToken,
     Room,
     LocalRoom,
     RoomsGeneration,
     WorkspaceSnapshot,
+    SnapshotDifference,
     Execution,
     EntryClone,
     LooseBlob,
