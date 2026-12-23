@@ -309,7 +309,7 @@ export async function change(name: string, input: Record<string, any>, path: str
       return {
         ok: outcome.ok,
         text: `${outcome.messages.join("\n")}\n\nThe document now:\n${describeDocumentNow(handle)}`,
-        data: { messages: outcome.messages },
+        data: { entry: handle.entry },
       };
     }
     const board = boards.all.find((one) => one.path === path);
@@ -317,7 +317,7 @@ export async function change(name: string, input: Record<string, any>, path: str
     switch (name) {
       case "add_to_board": {
         const newItems = await board.add(input.items);
-        return { ok: true, text: `Added: ${JSON.stringify(newItems)}`, data: { added_items: newItems } };
+        return { ok: true, text: `Added: ${JSON.stringify(newItems)}` };
       }
       case "update_board_items": {
         const missing = board.update(input.changes);
@@ -343,10 +343,7 @@ export async function change(name: string, input: Record<string, any>, path: str
 }
 
 /** A document's text and description, as the model reads them after a change. */
-const describeDocumentNow = (handle: DocumentHandle) => {
-  const text = handle.text();
-  return `${handle.describe()}\n\nJSON:\n${text.length > 30_000 ? `${text.slice(0, 30_000)}\n…(cut)` : text}`;
-};
+const describeDocumentNow = (handle: DocumentHandle) => `${handle.describe()}\n\nJSON:\n${handle.text()}`;
 
 async function storePicture(workspace: Workspace, picture: Blob | undefined, purpose: string) {
   if (!picture) return null;
@@ -355,5 +352,5 @@ async function storePicture(workspace: Workspace, picture: Blob | undefined, pur
 
 async function viewDocument(workspace: Workspace, handle: DocumentHandle): Promise<ToolAnswer> {
   const digest = await storePicture(workspace, await handle.picture().catch(() => undefined), "document-view");
-  return { ok: true, text: describeDocumentNow(handle), images: digest ? [digest] : [] };
+  return { ok: true, text: describeDocumentNow(handle), images: digest ? [digest] : [], data: { entry: handle.entry } };
 }

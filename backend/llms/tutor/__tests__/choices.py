@@ -16,6 +16,7 @@ from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import kept
+from llms.tutor.__tests__.kept import find_nothing
 from llms.tutor import models as tutor
 from wsfs import models as wsfs
 
@@ -57,7 +58,7 @@ async def _record_answer(session: TestSession, message_id: UUID, user: UUID, wor
     """Its answer, offering `PART`, written as an answer is when it ends."""
     session.add(
         tutor.ChatAnswer(
-            message_id=message_id, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=kept.keep([WORDS, PART])
+            message_id=message_id, workspace_id=workspace.id, user_id=user, text="Here is a fix.", parts=await kept.keep([WORDS, PART], find_nothing)
         )
     )
     await session.commit()

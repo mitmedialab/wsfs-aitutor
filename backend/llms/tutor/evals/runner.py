@@ -261,12 +261,17 @@ async def run_scenario(
             ).first()
             await session.refresh(row) if row is not None else None
             prefilled = await reading.prefill_of(await session.connection(), row.id) if row is not None else None
+            # A long file the tutor wrote is kept as its version, not in the
+            # call (`kept.py`); the checks read what the call said.
+            said = {one["id"]: one["input"] for one in events if one.get("type") == "tool"}
+            parts = (kept.unkeep(row.parts, row.text) or []) if row is not None else []
+            parts = [{**one, "input": said[one["id"]]} if one.get("name") == "write_file" else one for one in parts]
             trace = TurnTrace(
                 turn_index=index,
                 turn=turn,
                 answer=row.text if row is not None else generation.text,
                 failure=row.failure if row is not None else "no answer was recorded",
-                parts=(kept.unkeep(row.parts, row.text) or []) if row is not None else [],
+                parts=parts,
                 rounds=meter.rounds[first_round:],
                 events=events,
                 files_before=files_before,

@@ -14,8 +14,18 @@ and are kept here only as a way back to them:
     first line of what it said (`head`), and what it read by id (`data`),
     and `routes.read_tool_again` makes it again for the person who asked.
 
+  - the text of a file inside what a tool showed or was given: a document's
+    JSON (`SHOWS_A_FILE`), a file the tutor wrote. The part keeps the version
+    of the file that has that text, and what was said around it. Which
+    version is found by comparing, character by character (`find_text`), so
+    what is put back is always exactly what was taken out, and a text no
+    version has is kept as it is.
+
 Every other result is kept as it was: short (an edit's outcome, a refusal),
-or not kept anywhere else (what a board held as its editor showed it).
+or not kept anywhere else. That is what the tutor's own Python printed, what
+a board held as its editor listed it, and a document as its editor put it in
+words: those come from the editor's code, which may put them another way by
+the time somebody reads this.
 
 `keep` is what is written; `unkeep` is what the transcript and the model's
 replay of earlier answers are given back.
@@ -23,14 +33,47 @@ replay of earlier answers are given back.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import logging
+import os
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 BY_REFERENCE = frozenset({"read_file", "read_run_output"})
 """The reads whose results are had again from the workspace rather than kept."""
 
+SHOWS_A_FILE = frozenset({"read_document", "view_document", "edit_document"})
+"""The tools whose results have a file's text inside them. Each names the
+file in its `data` (`entry`)."""
+
 KEPT_WHOLE = 400
 """A result this short is kept as it is: a reference would save nothing."""
+
+
+@dataclass(frozen=True)
+class SavedText:
+    """The part of a text that is a version of a file, from its beginning."""
+
+    version: UUID
+    at: int
+    length: int
+
+
+FindSaved = Callable[[UUID, str], Awaitable[SavedText | None]]
+"""Which version of a file, by its entry, a text has in it
+(`workspace.TutorView.find_saved_text`)."""
+
+
+def find_text(version: UUID, body: str, text: str) -> SavedText | None:
+    """Where `text` has the text of a version in it, as far as the two agree:
+    a tool cuts a long file short. None when that is too little to matter."""
+    if len(body) <= KEPT_WHOLE:
+        return None
+    at = text.find(body[: KEPT_WHOLE + 1])
+    if at < 0:
+        return None
+    return SavedText(version, at, len(os.path.commonprefix([text[at:], body])))
 
 
 def _head(name: str, text: str) -> str:
@@ -44,8 +87,9 @@ def _head(name: str, text: str) -> str:
     return lines[0][:KEPT_WHOLE]
 
 
-def keep(parts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """`parts` as they are written: words by length, reads by reference."""
+async def keep(parts: Sequence[Mapping[str, Any]], find_saved: FindSaved) -> list[dict[str, Any]]:
+    """`parts` as they are written: words by length, reads and the text of
+    files by reference."""
     kept: list[dict[str, Any]] = []
     for part in parts:
         if part.get("type") == "text":
@@ -61,8 +105,36 @@ def keep(parts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "data": result.get("data"),
                 "by_reference": True,
             }
+        elif part.get("name") in SHOWS_A_FILE and (saved := await _find(find_saved, result, text)):
+            result = {
+                "ok": result.get("ok", True),
+                "head": text[: saved.at],
+                "tail": text[saved.at + saved.length :],
+                "images": list(result.get("images") or []),
+                "data": {**result["data"], "version": str(saved.version), "length": saved.length},
+                "by_reference": True,
+            }
+        elif part.get("name") == "write_file":
+            content = str((part.get("input") or {}).get("content") or "")
+            saved = await _find(find_saved, result, content)
+            if saved is not None and saved.length == len(content):
+                part = {**part, "input": {key: value for key, value in part["input"].items() if key != "content"}}
+                result["data"] = {**result["data"], "version": str(saved.version), "length": saved.length}
         kept.append({**part, "result": result})
     return kept
+
+
+async def _find(find_saved: FindSaved, result: Mapping[str, Any], text: str) -> SavedText | None:
+    """`find_saved`, for the file a result names. An answer is never lost for
+    want of this: whatever goes wrong, the text is kept as it is."""
+    entry = (result.get("data") or {}).get("entry")
+    if entry is None or len(text) <= KEPT_WHOLE:
+        return None
+    try:
+        return await find_saved(UUID(str(entry)), text)
+    except Exception:  # noqa: BLE001 -- reported, and the text kept
+        logging.getLogger(__name__).exception("a tool's result is kept whole")
+        return None
 
 
 def unkeep(parts: Sequence[Mapping[str, Any]] | None, text: str) -> list[dict[str, Any]] | None:
@@ -85,6 +157,7 @@ def unkeep(parts: Sequence[Mapping[str, Any]] | None, text: str) -> list[dict[st
         result = dict(part.get("result") or {})
         if result.get("by_reference"):
             result = {**result, "text": result.pop("head", "")}
+            result.pop("tail", None)
         given.append({**part, "result": result})
     if text[at:]:
         given.append({"type": "text", "text": text[at:]})

@@ -33,7 +33,7 @@ from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from llms.tutor import mounts
+from llms.tutor import kept, mounts
 from llms.tutor import workspace as workspace_kit
 from llms.tutor import models as tutor_models
 from routes import filesystems
@@ -196,12 +196,34 @@ async def test_a_read_of_a_folder_is_had_again_though_the_file_has_since_gone(te
     assert again["ok"] and again["text"] == read["text"]
 
 
+async def test_a_long_file_the_tutor_wrote_is_kept_as_the_version_it_made(test_session: TestSession):
+    """Not in the call as well: an answer that wrote two versions of its plan
+    keeps which is which, and later questions do not carry either."""
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
+    plans = [f"# Plan {n}\n" + "- one more step\n" * 60 for n in (1, 2)]
+    calls = [{"path": "/tutor/plan.md", "content": plan} for plan in plans]
+    written = [await writer.write_file(call) for call in calls]
+    parts = await kept.keep(
+        [
+            {"type": "tool", "id": str(n), "name": "write_file", "input": call, "result": result}
+            for n, (call, result) in enumerate(zip(calls, written))
+        ],
+        view.find_saved_text,
+    )
+    for part, plan in zip(parts, plans):
+        assert part["input"] == {"path": "/tutor/plan.md"}
+        data = part["result"]["data"]
+        version = UUID(data["version"])
+        assert (await view.texts_of(UUID(data["entry"]), [version]))[version] == plan
+
+
 async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_session: TestSession):
     here = await _Here.create(test_session)
     view, writer = await here.prepare_question(test_session)
 
     write_result = await writer.write_file({"path": "/tutor/progress.md", "content": "- 12/17 (I saw) divides by len\n"})
-    assert write_result == {"ok": True, "text": "Wrote /tutor/progress.md (31 characters)."}, len("- 12/17 (I saw) divides by len\n")
+    assert write_result["ok"] and write_result["text"] == "Wrote /tutor/progress.md (31 characters).", len("- 12/17 (I saw) divides by len\n")
     tutor_workspace = await filesystems.find(test_session, "tutor", for_workspace_id=here.work.id, user_id=here.student.id)
     assert tutor_workspace is not None and writer.mounts[2].workspace == tutor_workspace
     # The read tools see it at once.

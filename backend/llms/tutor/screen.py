@@ -344,13 +344,14 @@ class ScreenContents:
         file = self.find(path) if path is not None else None
         if file is None:
             return _refuse(why)
-        return _add_picture(
+        answer = _add_picture(
             self.text_of(file),
             file.editor.picture_sha256,
             bool(tool_input.get("picture")),
             "their editor",
             "it could not be drawn",
         )
+        return {**answer, "data": {"entry": str(file.entry)}}
 
 
 def select_up_front(contents: ScreenContents) -> UpFrontSelection:

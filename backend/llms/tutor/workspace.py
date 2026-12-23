@@ -52,6 +52,7 @@ from wsfs.models import (
 )
 from wsfs.service import Workspaces
 
+from . import kept
 from . import tutor as tutoring
 from .kit import Kit
 
@@ -324,6 +325,10 @@ MOST_OUTPUT_SHOWN = 6_000
 
 MOST_PATHS_LISTED = 300
 """How many paths one `list_files` answers with at most."""
+
+MOST_VERSIONS_COMPARED = 10
+"""How many of a file's newest versions are compared with what a tool showed
+of it, to keep the version rather than the text (`find_saved_text`)."""
 
 MOST_VERSIONS_LISTED = 20
 """How many versions one `file_history` answers with at most."""
@@ -691,17 +696,55 @@ class TutorView:
         """What `read_file` answered for `tool_input`, from what was kept of
         it (`kept.py`): its first line, and the version it read. By id alone,
         so a file since moved, changed or deleted reads as it did."""
+        body = (await self.texts_of(entry, [version])).get(version)
+        if body is None:
+            return _refuse("That file's contents could not be recovered.")
+        numbered, _ = _number_lines(body, tool_input)
+        return _ok(f"{head}\n{numbered}")
+
+    async def texts_of(self, entry: UUID, versions: Sequence[UUID]) -> dict[UUID, str]:
+        """A file's text at each of `versions`, whichever workspace it is in
+        and whatever has become of it since."""
         async with self.backend.database.session() as session:
             holder = await session.get(Entry, entry)
             if holder is None:
-                return _refuse("That file's contents could not be recovered.")
-            [one] = await reconstruct.reconstruct_filesystem(
-                session, self.backend.schema.text, holder.workspace_id, [Versions(id=entry, content_version=version)]
+                return {}
+            rebuilt = await reconstruct.reconstruct_filesystem(
+                session,
+                self.backend.schema.text,
+                holder.workspace_id,
+                [Versions(id=entry, content_version=version) for version in versions],
             )
-        if not isinstance(one.content, TextBody):
-            return _refuse("That file's contents could not be recovered.")
-        numbered, _ = _number_lines(one.content.content, tool_input)
-        return _ok(f"{head}\n{numbered}")
+        return {
+            version: one.content.content
+            for version, one in zip(versions, rebuilt)
+            if isinstance(one.content, TextBody)
+        }
+
+    async def find_saved_text(self, entry: UUID, text: str) -> kept.SavedText | None:
+        """Which saved version of a file `text` has in it, and where. Looked
+        for among the version the question was asked with, which may be a
+        draft, and the newest few: an answer ends moments after its tools."""
+        asked_with = {file.entry: file.content_version for file in (await self.student_files()).files.values()}
+        async with self.backend.database.session() as session:
+            newest = await session.exec(
+                select(TextContent.id)
+                .where(col(TextContent.entry_id) == entry)
+                .order_by(col(TextContent.position).desc())
+                .limit(MOST_VERSIONS_COMPARED)
+            )
+            versions = [version for version in (asked_with.get(entry), *newest) if version is not None]
+        best: kept.SavedText | None = None
+        # One at a time: the first or second is nearly always it, and each
+        # is folded from the file's whole history.
+        for version in versions:
+            body = (await self.texts_of(entry, [version])).get(version, "")
+            found = kept.find_text(version, body, text)
+            if found is not None and found.length == len(body):
+                return found
+            if found is not None and (best is None or found.length > best.length):
+                best = found
+        return best
 
     async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""

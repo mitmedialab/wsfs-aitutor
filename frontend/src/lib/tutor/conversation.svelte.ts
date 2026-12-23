@@ -15,6 +15,7 @@
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
 import type { ScreenFile, SentRead, Turn as TurnRecord, Workspace } from "../wsfs/";
 import { buildQuestionScreen, type QuestionScreen } from "./screen-files";
+import { fitAnswer } from "./fit-answer";
 import { carryOut, type ToolAnswer } from "./tools";
 
 /** What the person did with a change the tutor offered as a card: Apply (and it worked), or Dismiss. */
@@ -529,7 +530,7 @@ export class Conversation {
           // is posted, because the server is waiting for it.
           void carryOut(workspace, tool.name, tool.input, screen).then((answer) =>
             workspace.tutor
-              .submitToolAnswer(token, tool.id, answer)
+              .submitToolAnswer(token, tool.id, fitAnswer(answer))
               .catch(() => undefined),
           );
         continue;

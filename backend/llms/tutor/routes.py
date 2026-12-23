@@ -225,6 +225,14 @@ async def ask(
         than by the database, so both are known here and neither has to be
         flushed before the other is built.
         """
+        view = workspace_kit.TutorView(
+            backend=backend,
+            workspace_id=workspace_id,
+            user_id=user,
+            workspace_snapshot_id=query.workspace_snapshot_id,
+            authorize=authorize_workspace_access,
+        )
+        parts = await kept.keep(result.parts, view.find_saved_text) if result.parts else None
         async with backend.database.session() as answer_session:
             answer = ChatAnswer(
                 message_id=query.message_id,
@@ -234,7 +242,7 @@ async def ask(
                 model=result.model,
                 thinking_level=result.thinking_level,
                 failure=result.failure,
-                parts=kept.keep(result.parts) if result.parts else None,
+                parts=parts,
             )
             answer_session.add(answer)
             answer_session.add(
@@ -554,6 +562,12 @@ async def read_tool_again(
     data = result["data"]
     if part["name"] == "read_run_output":
         again = await view.read_runs_again([UUID(one) for one in data["execution_ids"]])
+    elif part["name"] in kept.SHOWS_A_FILE:
+        version = UUID(data["version"])
+        body = (await view.texts_of(UUID(data["entry"]), [version])).get(version)
+        if body is None:
+            raise HTTPException(404, "that version of the file could not be read")
+        again = {**result, "text": result["head"] + body[: data["length"]] + result["tail"]}
     else:
         again = await view.read_file_again(part["input"], result["head"], UUID(data["entry"]), UUID(data["version"]))
     return ToolAnswer.model_validate({**again, "text": str(again.get("text") or "")[:32_000]})

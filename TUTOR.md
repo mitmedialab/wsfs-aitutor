@@ -235,8 +235,16 @@ answer that opens the same way, to what its tool gave back
 (`ToolPart.svelte`). A read of a file or a run is kept by reference, not
 copied: the answer keeps the call, its first line and what it read by id,
 and opening it makes it again (`GET .../chat/{message_id}/tools/{call}`,
-`backend/llms/tutor/kept.py`). So what the tutor saw is always one click
-away, and none of it is stored twice.
+`backend/llms/tutor/kept.py`). A document's JSON inside a result
+(`read_document`, `view_document`, `edit_document`), and a long file the
+tutor wrote inside its call (`write_file`), are kept as the version of the
+file that has that text, found by comparing the two when the answer ends; a
+text no version has is kept as it is. So what the tutor saw is always one
+click away, and no file's text is stored twice. What is kept as it was said
+is what nothing else has: a document as its editor put it in words, a
+board's items, what the tutor's own Python printed, and the short lists
+(`list_files`, `search_files`, `file_history`), which read other folders as
+they were at that moment.
 
 **The prefill** (`backend/llms/tutor/prefill.py`) makes the reads the tutor
 would make, before it asks. A read costs a round, and a round sends the
