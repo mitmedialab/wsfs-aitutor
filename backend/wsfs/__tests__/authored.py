@@ -4,7 +4,7 @@ A file's text is a delta chain folded through every row of it, whoever wrote
 it. With ON DELETE CASCADE from `users`, deleting somebody who had written in
 another person's file took their deltas with them and left the file
 unreadable (audit F8). The database now refuses to delete them, and refuses
-the same for whatever else holds work (migration 0008_work_is_not_deleted). What
+the same for whatever else holds work (`database/__tests__/migrations.py`). What
 does delete it is `scripts/delete_people.py`, on purpose.
 """
 

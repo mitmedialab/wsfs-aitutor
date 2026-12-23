@@ -119,7 +119,7 @@ them; the backend runs `alembic upgrade head` every time it starts.
 **The history starts at `initial`,** which builds every table at once, with
 the one row `wsfs_rooms_generation` starts with. The migrations written while
 the app was being built were squashed into it before its first release (last
-on 2026-12-22).
+on 2026-12-23).
 
 **To change a table,** change its model, then run:
 
@@ -140,9 +140,11 @@ the way down.
 to nothing and up again. A migration that rewrites stored rows also gets a
 test there of its own.
 
-**A dev database made before `initial`** stops the backend at start with
-`Can't locate revision identified by '...'`: its revision is one alembic no
-longer has. Start it again empty. `./dev.sh down`, then remove
+**A dev database made before 2026-12-23** has to be made again. Most stop the
+backend at start with `Can't locate revision identified by '...'`: their
+revision is one alembic no longer has. One that was at an older `initial` does
+start, since the revision has the same name, and then answers 500 with
+`column ... does not exist`. Start it again empty. `./dev.sh down`, then remove
 `backend/docker/.local_db/`, or, with `AI_TUTOR_DB_DATA=ai_tutor_db` (the
 devcontainer sets it), the stack's volume: `docker volume rm
 wsfs-aitutor_ai_tutor_db`, or `wsfs-aitutor-<id>_ai_tutor_db` for a stack with

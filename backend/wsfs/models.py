@@ -523,8 +523,8 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
     packs a board's text in a quarter of the time Postgres's own pglz takes,
     and a quarter smaller; a code file's comes out a tenth larger, a couple of
     hundred bytes. SQLAlchemy cannot say so here and `alembic check` cannot
-    see it: a migration sets it (`0001_indexes_that_are_asked`), and the migrations test holds
-    it there. ONLY HERE: edits are too small to compress, and runs came out a
+    see it: a migration sets it (`initial`), and the migrations test holds it
+    there. ONLY HERE: edits are too small to compress, and runs came out a
     quarter larger."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
