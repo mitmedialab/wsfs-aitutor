@@ -45,8 +45,9 @@ from wsfs.limits import RETRY_AFTER_SECONDS, WorkspaceBusy
 from llms.tutor.routes import router as tutor_router
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.requests import ClientDisconnect
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from contextlib import asynccontextmanager
@@ -163,6 +164,13 @@ async def database_away(request: Request, error: Exception) -> JSONResponse:
         content={"detail": "The server can't reach its database. Try again shortly."},
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
+
+
+@app.exception_handler(ClientDisconnect)
+async def hung_up(request: Request, error: ClientDisconnect) -> Response:
+    """The browser went while it was sending: a tab closed, or its network.
+    Nobody reads this answer. 499 is what proxies log for it, and is no error."""
+    return Response(status_code=499)
 
 
 @app.exception_handler(ServiceAway)
