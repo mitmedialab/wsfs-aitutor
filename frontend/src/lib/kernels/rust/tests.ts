@@ -51,7 +51,8 @@ export const listed = (output: string) =>
  * an entry, the first one found.
  */
 export const shouldPanic = (sources: string[]) => {
-  const found: Record<string, string> = {};
+  // Nothing of its own to begin with: a test may be called `constructor`.
+  const found: Record<string, string> = Object.create(null);
   const attribute =
     /#\[\s*should_panic(?:\s*\(\s*expected\s*=\s*"((?:[^"\\]|\\.)*)"\s*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/g;
   for (const source of sources)

@@ -28,7 +28,7 @@ import {
 } from "tldraw";
 import { editState, graphChange, specOf, stateFrom, type GraphSpec } from "./desmos";
 import { ASSET, digestIn, objectUrlFor, type AssetHost } from "./assets";
-import { planEdit } from "./board-edits";
+import { planEdit, writtenOver } from "./board-edits";
 import type { EditResult } from "../../documents/registry.svelte";
 import type { DocEdit } from "../../json/document";
 import { pathText, parsePath } from "../../json/paths";
@@ -558,44 +558,107 @@ async function update(editor: Editor, id: string, fields: Fields) {
       toOpen: one.toOpen === true,
     }));
   if (fields.expressions || fields.viewport) props.state = await editState(had.state, graphChange(specOf(had.state), fields));
-  editor.updateShape({
-    id: shape.id,
-    type: shape.type,
-    ...(fields.x !== undefined ? { x: fields.x } : {}),
-    ...(fields.y !== undefined ? { y: fields.y } : {}),
-    props,
-  } as never);
+  editor.updateShape({ id: shape.id, type: shape.type, ...moved(editor, shape, fields), props } as never);
 }
 
-/** Why some of `edits` could not be made on the board as it is, a line each; undefined when all could. */
-export function problemWith(editor: Editor, edits: DocEdit[]): string | undefined {
-  if (editor.getIsReadonly()) return "this file is read-only";
-  const { items } = summarize(editor);
-  const problems = edits.flatMap((one) => {
-    try {
-      planEdit(one, items);
-      return [];
-    } catch (reason) {
-      return [`${say(one)}: ${(reason as Error).message}`];
-    }
-  });
-  return problems.length > 0 ? problems.join("\n") : undefined;
+/**
+ * Where `shape` goes to be at `x`, `y` as the tutor reads them: its bounds'
+ * corner on the page. A shape's own x and y are from its frame's corner, and
+ * an arrow's or a drawing's are not its bounds'.
+ */
+function moved(editor: Editor, shape: TLShape, { x, y }: { x?: number; y?: number }) {
+  const bounds = editor.getShapePageBounds(shape);
+  if (!bounds || (x === undefined && y === undefined)) return {};
+  const at = editor.getShapePageTransform(shape).point();
+  const to = editor.getPointInParentSpace(shape, { x: at.x + ((x ?? bounds.x) - bounds.x), y: at.y + ((y ?? bounds.y) - bounds.y) });
+  return { x: to.x, y: to.y };
+}
+
+/** What `edit` comes to on the board as it is. Throws, saying why, when it cannot be made. */
+function plan(editor: Editor, edit: DocEdit, items: Summary["items"]) {
+  const change = planEdit(edit, items);
+  const shape = change.op === "add" ? undefined : editor.getShape(change.id as TLShapeId);
+  // The editor would leave a locked shape as it is, and say nothing.
+  if (shape && editor.isShapeOrAncestorLocked(shape)) throw new Error("the student locked this item");
+  return change;
 }
 
 const say = (edit: DocEdit) => `${edit.op} ${pathText(parsePath(edit.path ?? []))}`;
 
-/** The items the tutor asked to change, changed one after another as one step a person can undo: what each did, and those items as they now are. */
-export async function edit(editor: Editor, assets: AssetHost, edits: DocEdit[]): Promise<EditResult> {
-  if (editor.getIsReadonly()) return { ok: false, messages: ["this file is read-only"] };
-  editor.markHistoryStoppingPoint("tutor changes the board");
+/** A short mark of `text`: small enough to keep with every card. */
+const digestOf = async (text: string) => {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...digest.slice(0, 8)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * A board as the tutor reads and changes it (`DocumentHandle`): it remembers
+ * what it last told the tutor each item says.
+ *
+ * AN EDIT WRITES WHOLE FIELDS, a list of steps included, so one worked out
+ * from what the tutor read a minute ago would write over what the student
+ * did since. `problemWith` refuses it, and says how the item reads now, for
+ * the tutor to edit again. A card is pressed later still, on another day
+ * perhaps: `stampOf` is what it keeps, to be refused if that has changed.
+ */
+export function tutorsBoard(editor: Editor, assets: AssetHost, mostText: number) {
+  const told = new Map<unknown, Summary["items"][number]>();
+  const tell = (items: Summary["items"]) => items.forEach((item) => told.set(item.id, item));
+
+  return {
+    text: () => {
+      const summary = summarize(editor);
+      tell(summary.items);
+      return textOf(summary, mostText);
+    },
+
+    /** Why some of `edits` could not be made on the board as it is, a line each; undefined when all could. */
+    problemWith: (edits: DocEdit[]): string | undefined => {
+      if (editor.getIsReadonly()) return "this file is read-only";
+      const { items } = summarize(editor);
+      const problems = edits.flatMap((one) => {
+        try {
+          plan(editor, one, items);
+        } catch (reason) {
+          return [`${say(one)}: ${(reason as Error).message}`];
+        }
+        const id = parsePath(one.path ?? [])[1];
+        const now = items.find((item) => item.id === id);
+        const before = told.get(id);
+        if (!now || !before || JSON.stringify(writtenOver([one], [before])) === JSON.stringify(writtenOver([one], [now]))) return [];
+        return [`${say(one)}: the student has changed this since you read it. Edit it as it is now: ${JSON.stringify(now)}`];
+      });
+      if (problems.length === 0) return undefined;
+      tell(items.filter((item) => edits.some((one) => parsePath(one.path ?? [])[1] === item.id)));
+      return problems.join("\n");
+    },
+
+    stampOf: (edits: DocEdit[]) => digestOf(JSON.stringify(writtenOver(edits, summarize(editor).items))),
+
+    edit: async (edits: DocEdit[]): Promise<EditResult> => {
+      const result = await edit(editor, assets, edits);
+      tell(result.changed);
+      return result;
+    },
+  };
+}
+
+/**
+ * The items the tutor asked to change, changed one after another as one step
+ * a person can undo: what each did, and those items as they now are. ALL OR
+ * NONE: when one cannot be made the others are taken back, so that asking
+ * again does not make them twice.
+ */
+async function edit(editor: Editor, assets: AssetHost, edits: DocEdit[]): Promise<EditResult & { changed: Summary["items"] }> {
+  if (editor.getIsReadonly()) return { ok: false, messages: ["this file is read-only"], changed: [] };
+  const before = editor.markHistoryStoppingPoint("tutor changes the board");
   const messages: string[] = [];
   const touchedIds = new Set<string>();
   const added: AddedShape[] = [];
-  let ok = true;
   for (const one of edits) {
     let outcome = "done";
     try {
-      const change = planEdit(one, summarize(editor).items);
+      const change = plan(editor, one, summarize(editor).items);
       if (change.op === "add") {
         const shape = await create(editor, assets, change.item, TUTOR);
         added.push(shape);
@@ -607,12 +670,13 @@ export async function edit(editor: Editor, assets: AssetHost, edits: DocEdit[]):
         touchedIds.add(change.id);
       }
     } catch (reason) {
-      ok = false;
-      outcome = reason instanceof Error ? reason.message : String(reason);
+      editor.bailToMark(before);
+      const why = reason instanceof Error ? reason.message : String(reason);
+      return { ok: false, messages: [`${say(one)}: ${why}`, "None of these changes was made."], now: "", changed: [] };
     }
     messages.push(`${say(one)}: ${outcome}`);
   }
   reveal(editor, added.map((one) => new Box(one.x, one.y, one.w, one.h)));
-  const now = summarize(editor).items.filter((item) => touchedIds.has(item.id as string));
-  return { ok, messages, now: now.length > 0 ? `The items you changed, as they now are:\n${JSON.stringify(now)}` : "" };
+  const changed = summarize(editor).items.filter((item) => touchedIds.has(item.id as string));
+  return { ok: true, messages, now: changed.length > 0 ? `The items you changed, as they now are:\n${JSON.stringify(changed)}` : "", changed };
 }

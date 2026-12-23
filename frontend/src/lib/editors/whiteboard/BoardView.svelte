@@ -77,11 +77,9 @@
               entry,
               path,
               format: "board",
-              text: () => board.textOf(board.summarize(editor), MOST_DOCUMENT_TEXT),
+              ...board.tutorsBoard(editor, assets, MOST_DOCUMENT_TEXT),
               describe: () => "",
               picture: () => board.picture(editor),
-              problemWith: (edits) => board.problemWith(editor, edits),
-              edit: (edits) => board.edit(editor, assets, edits),
               addItem: (item) => board.add(editor, assets, [item], {}),
             });
           },

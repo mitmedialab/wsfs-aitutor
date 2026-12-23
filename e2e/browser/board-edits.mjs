@@ -9,8 +9,11 @@
  *   2. each is changed in place: text, a line of worked steps, a point, an
  *      expression of a graph
  *   3. what could not be made is refused, saying why, before it is offered
- *   4. one call is one Ctrl-Z
- *   5. an item is removed
+ *   4. one call is one Ctrl-Z, and one that cannot all be made is not made at all
+ *   5. what the student did since the tutor read an item is not written over;
+ *      an item they locked is left alone; one in a frame goes where it is put
+ *   6. LaTeX too deep to draw is shown as text, never as markup
+ *   7. an item is removed
  *
  * The graph needs Desmos (`DESMOS_API_KEY` in the backend); without it, that
  * part is skipped and says so.
@@ -119,7 +122,66 @@ try {
   await a.keyboard.press("Control+z");
   check(await until(a, async () => JSON.stringify(await items()) === before, 5_000), "one undo takes all of it back", JSON.stringify(await only("note")));
 
+  const half = await edit([add({ type: "note", text: "one" }), { op: "set", path: "items[shape:gone].text", value: "x" }]);
+  check(!half.ok && /no such item/.test(half.messages[0]), "a call that cannot all be made says why", half.messages.join(" | "));
+  check(JSON.stringify(await items()) === before, "and none of it is");
+
   // ── 5 ───────────────────────────────────────────────────────────────────
+  console.log("\nwhat the student did since");
+  /** Click the middle of an item, as it is on the screen: twice to type in it. */
+  const click = async (item, clickCount = 1) => {
+    const { viewport } = await a.evaluate(() => JSON.parse(window.__documents.current.text()));
+    const zoom = box.width / viewport.w;
+    await a.mouse.click(box.x + (item.x + item.w / 2 - viewport.x) * zoom, box.y + (item.y + item.h / 2 - viewport.y) * zoom, { clickCount });
+  };
+  const rewrite = [{ op: "set", path: `items[${note.id}].text`, value: "the tutor's" }];
+  const stampOf = (edits) => a.evaluate((edits) => window.__documents.current.stampOf(edits), edits);
+  const offered = await stampOf(rewrite);
+  // Everything in view, to click on it: adding items slid the view down.
+  await a.keyboard.press("Shift+Digit1");
+  await a.waitForTimeout(800);
+  await click(note, 2);
+  await a.locator('[data-region="board"] [contenteditable="true"]').first().waitFor({ timeout: 5_000 });
+  await a.keyboard.press("Control+End");
+  await a.keyboard.type(" and mine");
+  await a.keyboard.press("Escape");
+  const refused = await refusal(rewrite);
+  check(/changed this since you read it/.test(refused) && /and mine/.test(refused), "an edit to what they typed in is refused, saying how it reads now", String(refused));
+  check((await stampOf(rewrite)) !== offered, "and a card offered before no longer applies");
+  check((await refusal([{ op: "set", path: `items[${note.id}].x`, value: note.x }])) === null, "moving it is no matter");
+  check((await refusal(rewrite)) === null, "told how it reads, the tutor may change it");
+
+  await a.keyboard.press("Shift+L");
+  check(/locked/.test(await refusal(rewrite)), "an item they locked is refused", String(await refusal(rewrite)));
+  await a.keyboard.press("Control+z");
+  check((await refusal(rewrite)) === null, "until they unlock it");
+  await a.keyboard.press("Escape");
+
+  const [inside] = await only("ellipse");
+  await a.evaluate(() => JSON.parse(window.__documents.current.text()));
+  await click(inside);
+  await a.keyboard.press("Escape");
+  const { viewport } = await a.evaluate(() => JSON.parse(window.__documents.current.text()));
+  const zoom = box.width / viewport.w;
+  const at = (x, y) => [box.x + (x - viewport.x) * zoom, box.y + (y - viewport.y) * zoom];
+  await a.keyboard.press("f");
+  await a.mouse.move(...at(inside.x - 15, inside.y - 15));
+  await a.mouse.down();
+  await a.mouse.move(...at(inside.x + inside.w + 15, inside.y + inside.h + 15), { steps: 8 });
+  await a.mouse.up();
+  check(await until(a, async () => (await records()).some((one) => one.type === "geo" && one.parentId.startsWith("shape:")), 10_000), "an item is in a frame");
+  await edit([{ op: "set", path: `items[${inside.id}].x`, value: inside.x + 8 }]);
+  check(Math.abs((await only("ellipse"))[0].x - inside.x - 8) < 2, "moved, it is where it was put", JSON.stringify([inside, (await only("ellipse"))[0]]));
+
+  // ── 6 ───────────────────────────────────────────────────────────────────
+  console.log("\nLaTeX too deep to draw");
+  const deep = await edit([add({ type: "math", latex: `<img src=x onerror="window.__ran = true">${"{".repeat(20_000)}` })]);
+  const shown = () => a.locator(".wsfs-board-math").filter({ hasText: "onerror" });
+  check(await until(a, async () => (await shown().count()) === 1, 10_000), "is shown as it was written");
+  check((await a.locator(".wsfs-board-math img").count()) === 0 && !(await a.evaluate(() => window.__ran ?? false)), "and nothing in it is markup");
+  await edit([{ op: "remove", path: `items[${deep.messages[0].split("as ")[1]}]` }]);
+
+  // ── 7 ───────────────────────────────────────────────────────────────────
   console.log("\nan item removed");
   await edit([{ op: "remove", path: `items[${rect.id}]` }]);
   check((await only("rect")).length === 0, "the rectangle is gone");

@@ -65,13 +65,13 @@
     /** The call, and its result once the tutor has it. */
     part: Extract<Part, { type: "tool" }>;
     /** What makes the change. The named document's, open here ({@link editDocument}), when not given. */
-    make?: (edits: DocEdit[], path: string) => Promise<ChangeOutcome>;
+    make?: (edits: DocEdit[], path: string, stamp?: string) => Promise<ChangeOutcome>;
     /** Told when the student applies it (and it worked) or dismisses it. */
     recordChoice?: (choice: Choice) => void;
   };
   let { part, make = editDocument, recordChoice }: Props = $props();
 
-  const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string });
+  const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string; stamp?: string });
   const path = $derived(String(data.path ?? ""));
   const why = $derived(String(part.input.why ?? "").trim());
   const lines = $derived(changeLines(part.input?.edits));
@@ -89,14 +89,11 @@
 
   const apply = async () => {
     choice = "applying";
-    const result = await make((part.input?.edits ?? []) as DocEdit[], path);
-    if (result.ok) {
-      choice = "applied";
-      recordChoice?.("applied");
-    } else {
-      choice = "failed";
-      failure = result.text;
-    }
+    const result = await make((part.input?.edits ?? []) as DocEdit[], path, data.stamp);
+    if (!result.ok) failure = result.problems ?? result.text;
+    // Applied in part is applied: pressed again, what was made would be made twice.
+    choice = result.ok || result.partly ? "applied" : "failed";
+    if (choice === "applied") recordChoice?.("applied");
   };
 
   const dismiss = () => {
@@ -108,7 +105,9 @@
     stage === "applied"
       ? wasMadeAtOnce && !choice
         ? "Made without asking, as you allow."
-        : "Applied."
+        : failure
+          ? `Applied in part. Not made: ${failure}`
+          : "Applied."
       : stage === "failed"
         ? `Not applied: ${failure}`
         : stage === "applying"
@@ -241,6 +240,25 @@
     expect(h.stateOf(pocket.card)).toBe("failed");
     expect(h.statusOf(pocket.card)).toBe("Not applied: deck.cards is not open here.");
     expect(recorder.choices).toEqual([]);
+  })}
+{/snippet}
+
+{#snippet appliedInPartIsNotOfferedAgain(
+  ProposedAction: typeof Self,
+  pocket: { card: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const recorder = h.makeRecorder({ ok: false, text: "…", problems: "remove cards[4]: nothing there", partly: true })}
+  <div bind:this={pocket.card}>
+    <ProposedAction part={h.EDIT} make={recorder.make} recordChoice={recorder.recordChoice} />
+  </div>
+  {test(async ({ expect }) => {
+    h.press(pocket.card, "proposal-apply");
+    await h.settle();
+    expect(h.offers(pocket.card)).toBe(false);
+    expect(h.statusOf(pocket.card)).toBe("Applied in part. Not made: remove cards[4]: nothing there");
+    expect(recorder.choices).toEqual(["applied"]);
   })}
 {/snippet}
 

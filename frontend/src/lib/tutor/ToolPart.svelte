@@ -20,7 +20,7 @@
   worked on.
 -->
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { documents } from "../documents/registry.svelte";
   import { loadDesmos } from "../editors/whiteboard/desmos";
   import type { Workspace } from "../wsfs/";
@@ -122,14 +122,15 @@
   // -- run_python ---------------------------------------------------------------
 
   const figures = $derived(
-    ((part.result?.data as { figures?: string[] } | null | undefined)?.figures ?? []) as string[],
+    // Each once: two plots alike are one stored picture, and a list keyed by picture may not name one twice.
+    [...new Set((part.result?.data as { figures?: string[] } | null | undefined)?.figures ?? [])],
   );
   /** The pictures a read or a look gave the tutor: a board, a document, an image file. */
-  const pictures = $derived(part.name === "run_python" || part.name === "run_file" ? [] : (part.result?.images ?? []));
+  const pictures = $derived(part.name === "run_python" || part.name === "run_file" ? [] : [...new Set(part.result?.images ?? [])]);
   let urls = $state<Record<string, string>>({});
   $effect(() => {
     for (const digest of [...figures, ...pictures]) {
-      if (urls[digest] || !workspace) continue;
+      if (untrack(() => urls[digest]) || !workspace) continue;
       void workspace.assets
         .get(digest)
         .then((blob) => (urls = { ...urls, [digest]: URL.createObjectURL(blob) }))

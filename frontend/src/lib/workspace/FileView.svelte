@@ -45,6 +45,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { dialectOf } from "../json/dialect";
   import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
+  import { documents } from "../documents/registry.svelte";
   import { isAllowed, viewFor } from "../documents/views";
   import { atRoot, watchedFiles, type WatchedFiles } from "../editors/settings/watched.svelte";
   import type { Lease } from "./pool";
@@ -285,6 +286,9 @@
     dialect: () => dialect,
     panel: () => panelElement,
   });
+
+  /** The tutor finds an open document by its path, which a rename changes. */
+  $effect(() => documents.rename(params.openFile.id, params.openFile.path));
 
   /** Every write this tab makes into a drawn file's text is stored. See `structured.svelte.ts`. */
   storeLocalWrites({ openFile: () => params.openFile, visual: () => visual });

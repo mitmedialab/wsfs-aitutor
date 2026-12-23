@@ -57,6 +57,12 @@ export type DocumentHandle = {
   edit: (edits: DocEdit[]) => EditResult | Promise<EditResult>;
   /** Why these edits could not be made, asked before the person is offered them: the tutor can put them right. */
   problemWith?: (edits: DocEdit[]) => string | undefined;
+  /**
+   * A mark of what these edits would write over, as it is now, for a card
+   * that offers them to keep: once it is something else, the card no longer applies.
+   * Without one, `edit` merges with whatever was done since ({@link readThenEdit}).
+   */
+  stampOf?: (edits: DocEdit[]) => Promise<string>;
   /** On a whiteboard: put something from the chat on it, as the person's own. */
   addItem?: (item: BoardItem) => Promise<unknown>;
 };
@@ -130,6 +136,15 @@ class Documents {
     this.#open = now.map((o) => (o.handle.entry === entry ? { ...o, active: at } : o));
   }
 
+  /** Follow a file that was renamed or moved while open: its editor stays, and so does its handle. */
+  rename(entry: string, path: string) {
+    const now = untrack(() => this.#open);
+    const renamed = now.find((o) => o.handle.entry === entry);
+    if (!renamed || renamed.handle.path === path) return;
+    renamed.handle.path = path;
+    this.#open = [...now];
+  }
+
   /**
    * Forget a document. Given `handle`, only that handle goes: a panel
    * remounted for the same file has registered its own by then, and keeps it.
@@ -163,7 +178,7 @@ export const pictureOf = async (element: HTMLElement | undefined): Promise<Blob 
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { closeByEntry, closeWithItsHandle, registerThenFind, remountPanel, editBeforeAndAfterRead, registerThenMarkActive } from "./registry.harness";
+import type { closeByEntry, closeWithItsHandle, registerThenFind, renameWhileOpen, remountPanel, editBeforeAndAfterRead, registerThenMarkActive } from "./registry.harness";
 
 declare namespace documents {
   /** the most recently opened or touched document is the current one, and first in the list */
@@ -183,6 +198,9 @@ declare namespace documents {
 
   /** an editor closing with the handle it registered takes it away */
   export type CloseWithItsHandle = Expect<Invoke<typeof closeWithItsHandle, []>, "=", 0>;
+
+  /** a file renamed while open is found by its new path only, and still closes with its handle */
+  export type Rename = Expect<Invoke<typeof renameWhileOpen, []>, "=", { byOldPath: null; byNewPath: "week-2/deck.cards"; openAfterClosing: 0 }>;
 
   /** closing by the file's id alone forgets that file, whatever registered it */
   export type CloseByEntry = Expect<Invoke<typeof closeByEntry, []>, "=", ["song.beat"]>;

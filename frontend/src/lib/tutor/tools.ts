@@ -230,7 +230,7 @@ export async function carryOut(
             `Offered to the student as a card with Apply and Dismiss: nothing in ${path} has changed yet. ` +
             "If they apply it, you will see it in what is on their screen with their next message; until then, do not build on it.",
           images: [],
-          data: { status: "proposed", path },
+          data: { status: "proposed", path, stamp: await match.handle.stampOf?.(input.edits) },
         };
       const result = await editDocument(input.edits, path);
       return {
@@ -249,21 +249,33 @@ export async function carryOut(
 }
 
 /** What a change did: what the tutor is told, and what its card shows. */
-export type ChangeOutcome = { ok: boolean; text: string; data?: Record<string, unknown> };
+export type ChangeOutcome = {
+  ok: boolean;
+  text: string;
+  data?: Record<string, unknown>;
+  /** When not every change was made: which were not and why, and whether the others were. */
+  problems?: string;
+  partly?: boolean;
+};
 
 /**
  * Make the changes `edit_document` asks for, in the document open here at
  * `path` -- whichever of the open ones that is, not the one in front: at once
  * when the student lets the tutor (`consent.svelte.ts`), or when they press
- * Apply on its card (`ProposedAction.svelte`). Never rejects.
+ * Apply on its card (`ProposedAction.svelte`), which gives the `stamp` it was
+ * offered with (`DocumentHandle.stampOf`). Never rejects.
  */
-export async function editDocument(edits: DocEdit[], path: string): Promise<ChangeOutcome> {
+export async function editDocument(edits: DocEdit[], path: string, stamp?: string): Promise<ChangeOutcome> {
   try {
     const handle = documents.all.find((one) => one.path === path);
     if (!handle) return { ok: false, text: `${path} is not open here.` };
+    if (stamp !== undefined && handle.stampOf && (await handle.stampOf(edits)) !== stamp)
+      return { ok: false, text: "what it would change is not as it was when the tutor suggested this. Ask the tutor again." };
     const { ok, messages, now } = await handle.edit(edits);
+    const failed = messages.filter((line) => !line.endsWith(": done"));
     return {
       ok,
+      ...(ok ? {} : { problems: failed.join("\n"), partly: failed.length < messages.length }),
       text: `${messages.join("\n")}\n\n${now ?? `The document now:\n${describeDocumentNow(handle)}`}`.trim(),
       data: fileShownBy(handle),
     };
