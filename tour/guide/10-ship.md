@@ -35,7 +35,7 @@ from: @router.get("/readyz", include_in_schema=False)
 to: ready = False
 ```
 
-When something is wrong, [DEPLOY.md](DEPLOY.md#when-something-is-wrong) says where to look first. Since this tour was made, that includes the workspace hold limits from the saving chapter. A wedged workspace now answers 503 and the browser retries, instead of hanging every save behind it:
+When something is wrong, [DEPLOY.md](DEPLOY.md#when-something-is-wrong) says where to look first. One entry is the workspace hold limits from the saving chapter. A wedged workspace answers 503 and the browser retries, instead of hanging every save behind it:
 
 ```snippet
 file: DEPLOY.md
@@ -49,7 +49,7 @@ Everything is in `tour/`:
 
 | Path | What |
 | --- | --- |
-| `tour/demo.sh` | `up`, `state`, `record`, `build`, `down` |
+| `tour/demo.sh` | `up`, `state`, `record`, `build`, `pdf`, `down` |
 | `tour/stand-in-model/` | the scripted model, and the compose file that points the backend at it |
 | `tour/lib/` | the world (course, lab, teacher), and calling the API from Node |
 | `tour/states/` | one script per place you can drop into |
@@ -60,6 +60,7 @@ Everything is in `tour/`:
 ```run
 tour/demo.sh record student-asks-the-tutor     # re-record one video (the stack must be up)
 tour/demo.sh build                             # rebuild tour/dist/index.html
+tour/demo.sh pdf                               # and as a black-and-white PDF, to read on paper
 ```
 
 A snippet names its file and the text it starts and ends at, never line numbers. When code moves, the snippet follows it. When the text it quotes is gone, the build stops and names the chapter. Keeping the guide true is then part of changing the code, like keeping a test passing.

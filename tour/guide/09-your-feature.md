@@ -1,13 +1,15 @@
 # Your first feature, end to end: a new tutor tool
 <!-- nav: Add a feature -->
 
-This chapter is a feature done properly, on a branch you can check out: **`example/find-definition`**. It gives the tutor a server tool, `find_definition(name)`, that answers where a Python function or class is defined. It is small, but it goes through every step a real change does: the code, the model-facing description, the test, the docs, a way to watch it work in the app, and the commit.
+This chapter is a feature done properly, on a branch you can merge and try: **`example/find-definition`**. It gives the tutor a server tool, `find_definition(name)`, that answers where a Python function or class is defined. It is small, but it goes through every step a real change does: the code, the model-facing description, the test, the docs, a way to watch it work in the app, and the commit.
 
 ```run
-git switch example/find-definition          # or: git worktree add .worktrees/find-definition example/find-definition
-git log --oneline -1
-git diff main --stat
+git switch -c try-find-definition main            # a branch of your own to try it on
+git merge origin/example/find-definition
+git diff main --stat                              # four files
 ```
+
+The branch was cut from an older `main`, before this tour was in it. That's why you merge it into today's rather than switch to it.
 
 ## 1. Find where it belongs
 
@@ -47,7 +49,6 @@ file: backend/llms/tutor/__tests__/briefing.py
 ```
 
 ```run
-git switch example/find-definition
 DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/__tests__/workspace_tools.py -k definition
 DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/__tests__/briefing.py
 DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/                 # the whole tutor package
@@ -64,7 +65,7 @@ file: TUTOR.md
 
 ## 5. Watch it work in the app
 
-You don't need a real model to see the tool run. The stand-in already has a scenario for it. On `main` the tool isn't offered, so the stand-in skips the call. On the branch it calls it:
+You don't need a real model to see the tool run. The stand-in already has a scenario for it. On `main` the tool isn't offered, so the stand-in skips the call. With the branch merged it makes it:
 
 ```snippet
 file: tour/stand-in-model/script.json
@@ -72,10 +73,9 @@ from: "example": "Where is average defined?"
 to: ]
 ```
 
-The dev backend runs from an image built from your checkout when the stack starts (`up --build`). So after switching branches, restart the stack, then open the lab and ask:
+The dev backend runs from an image built from your checkout when the stack starts (`up --build`). So after merging, restart the stack, then open the lab and ask:
 
 ```run
-git switch example/find-definition
 tour/demo.sh down && tour/demo.sh up
 tour/demo.sh state student        # open the link, then ask: Where is average defined?
 ```

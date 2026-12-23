@@ -10,6 +10,7 @@ and every test it names with the line that runs it.
 tour/demo.sh up               # the app at http://localhost:5173, with the stand-in model and Y-Sweet
 tour/demo.sh state            # the places you can drop into; `state student` prints a sign-in link
 tour/demo.sh build            # the guide, into tour/dist/index.html (needs the recordings: below)
+tour/demo.sh pdf              # the same in black and white, tour/dist/a-tour-of-wsfs-aitutor.pdf
 tour/demo.sh down
 ```
 
@@ -24,7 +25,7 @@ tour/demo.sh down
 | `states/` | one script per place to drop into: a fresh student, one with tutor notes and their teacher, the teacher, the admin |
 | `record/` | one Playwright script per video, on `stage.mjs` (a drawn pointer, captions, moves slow enough to follow) |
 | `guide/` | the chapters: Markdown with `snippet`, `run`, `video` and `branch-diff` blocks (`build/build.mjs` says what each takes) |
-| `build/` | the build: Shiki highlighting, snippets read from the repository at build time |
+| `build/` | the build: Shiki highlighting, snippets read from the repository at build time; how it prints is `@media print` in `page.html`, and `pdf.mjs` prints it |
 
 The worked example in the "Add a feature" chapter is the branch
 `example/find-definition`.

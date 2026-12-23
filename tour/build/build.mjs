@@ -36,6 +36,9 @@
  *   file: frontend/src/lib/kernels/cpp/CppKernel.ts   GitHub's compare shows it
  *   ```
  *
+ * The page prints in black and white (`page.html`, `@media print`), with each
+ * recording's still in its place; `pdf.mjs` makes that a file.
+ *
  * A snippet whose file or text is gone FAILS THE BUILD, naming the chapter:
  * the guide quotes the code as it is, or does not build.
  */
@@ -108,6 +111,10 @@ const fields = (text) => {
 };
 const list = (value) => (value === undefined ? [] : [].concat(value));
 
+/** The most lines a listing has and is still kept on one printed page. */
+const KEPT_WHOLE = 22;
+const long = (code) => (code.trimEnd().split("\n").length > KEPT_WHOLE ? " long" : "");
+
 const highlight = (code, lang, marks = [], firstLine = 1) =>
   highlighter.codeToHtml(code, {
     lang,
@@ -162,7 +169,7 @@ const snippet = (spec) => {
   const code = picked.map((l) => l.slice(indent)).join("\n");
   const language = lang ?? LANGS[path.extname(file)] ?? LANGS[path.basename(file)] ?? "text";
   const range = start === end ? `L${start + 1}` : `L${start + 1}-L${end + 1}`;
-  return `<figure class="code snippet">
+  return `<figure class="code snippet${long(code)}">
 <figcaption><a href="${REPO}/${escape(file)}#${range}" title="Open on GitHub">${escape(file)}<span>:${start + 1}${end > start ? `–${end + 1}` : ""}</span></a>${COPY}</figcaption>
 ${highlight(code, language, marks, start + 1)}
 </figure>`;
@@ -180,7 +187,7 @@ const branchDiff = (spec) => {
   }
   if (!diff.trim()) failures.push(`${chapter}: ${branch} does not change ${file} (against ${base})`);
   const body = diff.split("\n").filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line)).join("\n").trimEnd();
-  return `<figure class="code diff">
+  return `<figure class="code diff${long(body)}">
 <figcaption><a href="${REPO.replace("/blob/main", `/compare/${escape(base)}...`)}${escape(branch)}" title="The branch">${escape(file)}<span> on ${escape(branch)}${base === "main" ? "" : `, against ${escape(base)}`}</span></a>${COPY}</figcaption>
 ${highlight(body, "diff")}
 </figure>`;
@@ -200,13 +207,13 @@ const commitDiff = (spec) => {
   }
   if (!diff.trim()) failures.push(`${chapter}: ${commits} does not change ${file}`);
   const body = diff.split("\n").filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line)).join("\n").trimEnd();
-  return `<figure class="code diff">
+  return `<figure class="code diff${long(body)}">
 <figcaption><a href="${REPO.replace("/blob/main", "/compare/")}${escape(from)}...${escape(to)}" title="The commits">${escape(file)}<span> in ${escape(from)}..${escape(to)}</span></a>${COPY}</figcaption>
 ${highlight(body, "diff")}
 </figure>`;
 };
 
-const run = (code) => `<figure class="code run">
+const run = (code) => `<figure class="code run${long(code)}">
 <figcaption><b>Try it</b><span>from the repository's root</span>${COPY}</figcaption>
 ${highlight(code.trimEnd(), "bash")}
 </figure>`;
@@ -216,6 +223,7 @@ const video = (spec) => {
   usedVideos.set(name, poster ?? "0.5");
   return `<figure class="video">
 <video controls muted playsinline preload="metadata" poster="videos/${escape(name)}.jpg" src="videos/${escape(name)}.webm"></video>
+<img class="still" src="videos/${escape(name)}.jpg" alt="">
 ${caption ? `<figcaption>${escape(caption)}</figcaption>` : ""}
 </figure>`;
 };
@@ -228,7 +236,7 @@ const marked = new Marked({
       if (lang === "video") return video(text);
       if (lang === "branch-diff") return branchDiff(text);
       if (lang === "commit-diff") return commitDiff(text);
-      return `<figure class="code">${highlight(text, lang || "text")}</figure>`;
+      return `<figure class="code${long(text)}">${highlight(text, lang || "text")}</figure>`;
     },
     heading({ tokens, depth }) {
       const text = this.parser.parseInline(tokens);
@@ -302,11 +310,16 @@ for (const [name, second] of usedVideos) {
 }
 
 const nav = chapters.map((c) => `<a href="#${c.id}">${escape(c.short)}</a>`).join("");
+const contents = chapters.map((c) => `<li><a href="#${c.id}">${c.title}</a><span data-page-of="${c.id}"></span></li>`).join("");
+/** On paper, each chapter's name at the top of its pages. */
+const running = chapters.map((c) => `@page ${c.id}{@top-left{content:${JSON.stringify(c.short)}}}#${c.id}{page:${c.id}}`).join("\n");
 const body = chapters.map((c) => `<section id="${c.id}"><h1>${c.title}</h1>${c.html}</section>`).join("\n");
 const page = fs
   .readFileSync(path.join(HERE, "page.html"), "utf8")
   .replace("<!--nav-->", nav)
-  .replace("<!--body-->", body)
+  .replace("<!--contents-->", contents)
+  .replace("/*running*/", () => running)
+  .replace("<!--body-->", () => body)
   .replace("<!--built-->", escape(execFileSync("git", ["-C", ROOT, "log", "-1", "--format=%h, %cs"]).toString().trim()));
 fs.writeFileSync(path.join(DIST, "index.html"), page);
 console.log(`built tour/dist/index.html: ${chapters.length} chapters, ${usedVideos.size} recordings`);

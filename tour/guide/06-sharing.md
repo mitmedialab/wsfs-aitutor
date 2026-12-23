@@ -4,7 +4,7 @@
 ```video
 name: teacher-joins-a-student
 poster: 38
-caption: Left, the student: they run the lab, ask the tutor to keep notes, and share the workspace. Right, their teacher opens the link, sees the same files and runs, and asks the tutor how the student is getting on.
+caption: The student (left, or above on paper) runs the lab, asks the tutor to keep notes, and shares the workspace. Their teacher (right, or below) opens the link, sees the same files and runs, and asks the tutor how the student is getting on.
 ```
 
 Two people, side by side. Put yourself in either seat with `tour/demo.sh state student-with-notes`. It drives a headless browser through the student's half, so the run and the tutor's notes are real. Then it prints one link for the student and one for the teacher, already pointed at the student's workspace.
@@ -83,7 +83,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here and in production. The room is for live typing. The file system is still the record: the browser stores what its person typed through the same outbox as always, and a write that came from elsewhere (a script, a restore, a tutor's applied change) is carried into the room by the server. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. The two rules that are easy to break from outside the room code are these:
+When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is still the record: the browser stores what its person typed through the same outbox as always, and a write that came from elsewhere (a script, a restore, a tutor's applied change) is carried into the room by the server. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. The two rules that are easy to break from outside the room code are these:
 
 ```snippet
 file: COLLABORATION.md

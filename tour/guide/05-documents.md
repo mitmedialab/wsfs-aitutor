@@ -45,10 +45,10 @@ Each editor registers the same few functions when it opens, and the tutor's tool
 file: frontend/src/lib/editors/whiteboard/BoardView.svelte
 from: documents.register({
 to: });
-mark: text: ()
-mark: edit: (edits)
-mark: problemWith
+mark: tutorsBoard
 ```
+
+Most of them come from `tutorsBoard`: the board's `text`, what is wrong with some edits (`problemWith`), and `edit`, which makes them.
 
 ## Changing: by path, by id
 
@@ -77,7 +77,22 @@ from: problemWith
 lines: 12
 ```
 
-Apply then makes the changes through the editor, as a person would. They merge with whatever the student is typing, reach everybody else on the board, and one Ctrl-Z takes them all back.
+Apply then makes the changes through the editor, as a person would. They reach everybody else on the board, and one Ctrl-Z takes them all back. On a board, if one of them can't be made, none is.
+
+### Not over the student's own work
+
+A card can wait. While it does, the student may rewrite the very line it would change, and Apply must not write over that. So a card on a board carries a **stamp**: a hash of what its edits would write over, as it was when they were offered. If that has changed by the time Apply is pressed, nothing is made, and the student is told to ask again. Moving an item doesn't count, because where it is isn't what it says.
+
+```snippet
+file: frontend/src/lib/tutor/tools.ts
+from: export async function editDocument(
+to: Ask the tutor again."
+mark: handle.stampOf
+```
+
+`problemWith` guards the time before that, between the tutor reading the board and offering the change. If the student changed the item meanwhile, the tutor gets the item as it now is and has another go.
+
+If you write an editor of your own, `stampOf` is optional. Without one, a card is applied to whatever is there.
 
 ```run
 cd frontend && npx vitest run src/lib/editors/whiteboard/board-edits.ts

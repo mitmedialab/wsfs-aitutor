@@ -91,7 +91,7 @@ cd frontend && npx vitest run src/lib/workspace/pool.ts       # the pool's rules
 cd frontend && npm test                                       # every frontend test, about a minute and a half
 ```
 
-A failure prints the expected value beside the one the helper returned. Ninety-odd modules under `frontend/src` test themselves this way. To find them, search for `declare namespace`.
+A failure prints the expected value beside the one the helper returned. About a hundred modules under `frontend/src` test themselves this way. To find them, search for `declare namespace`.
 
 When the run ends, the workspace writes it down. That's not a file write, but a transaction of its own (`execute`), sent through the same outbox as every save. It names the **snapshot** of the files it ran, which is how the tutor can later say "your last run used a different version of stats.py than the one on screen":
 
@@ -103,7 +103,7 @@ to: return { transaction, settled };
 
 ## Testing a component: snippet tests inside the component
 
-Components carry their tests at the bottom of their own file, as Svelte `{#snippet}`s (the vendored `suede.sweater-vest`). Each snippet renders the component in a pocket and runs a `test(...)` against it. `Runner.svelte` has eight. This one says every run is shown until somebody asks otherwise:
+Components carry their tests at the bottom of their own file, as Svelte `{#snippet}`s (the vendored `suede.sweater-vest`). Each snippet renders the component in a pocket and runs a `test(...)` against it. `Runner.svelte` has eleven. This one says every run is shown until somebody asks otherwise:
 
 ```snippet
 file: frontend/src/lib/workspace/Runner.svelte

@@ -32,7 +32,7 @@ mark: MOST_UP_FRONT
 
 ## The decider: a fast model with a deadline
 
-A decider answers one yes-or-no question per file, with a probability. It is told each file's path, kind and size, and never its text. It has one second. If it's late, or fails, the question goes with the rule's reads alone:
+A decider answers one yes-or-no question per file, with a probability. It is told the question, the last few lines of the conversation, and what the tutor is told of the screen: each file's path, kind and size, which lines are in view, and the last line a failed run printed. It is never sent a file's text, though a document's first two lines can be the student's own words. [THIRD_PARTY.md](THIRD_PARTY.md) has the whole list, for whoever has to approve it. It has one second. If it's late, or fails, the question goes with the rule's reads alone:
 
 ```snippet
 file: backend/llms/tutor/prefill.py

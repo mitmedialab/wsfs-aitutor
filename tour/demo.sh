@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # The tour's stack: the app as `./dev.sh` runs it, with live collaboration
-# (Y-Sweet, as in production) and the stand-in model in place of a real one,
+# (Y-Sweet, which needs no account) and the stand-in model in place of a real one,
 # and the tour's course, lab and teacher made in it.
 #
 #   tour/demo.sh up              start it all; the app is at http://localhost:5173
@@ -10,6 +10,7 @@
 #                                and print the link that signs you in as them
 #   tour/demo.sh record NAME     record one video again (tour/record/NAME.mjs)
 #   tour/demo.sh build           build the guide into tour/dist/index.html
+#   tour/demo.sh pdf             and that as a black-and-white PDF, for paper or an e-ink tablet
 #   tour/demo.sh down            stop it all (the data is kept)
 #
 # STATES (tour/states/*.mjs): student, student-with-notes, teacher, admin.
@@ -90,12 +91,17 @@ case "${1:-}" in
         need_modules
         (cd "$TOUR" && node build/build.mjs)
         ;;
+    pdf)
+        need_modules
+        [ -d e2e/node_modules/playwright-core ] || (cd e2e && npm install --no-audit --no-fund >/dev/null)
+        (cd "$TOUR" && node build/build.mjs && node build/pdf.mjs)
+        ;;
     down)
         if [ -f "$STAND_IN_PID" ]; then kill "$(cat "$STAND_IN_PID")" 2>/dev/null; rm -f "$STAND_IN_PID"; fi
         ./dev.sh down --id "$DEV_ID"
         ;;
     *)
-        sed -n '3,24p' "$0" | sed 's/^# \?//'
+        sed -n '3,25p' "$0" | sed 's/^# \?//'
         exit 1
         ;;
 esac

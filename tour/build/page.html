@@ -7,7 +7,7 @@
 <meta name="claude:search" content="A contributor's guide to the wsfs-aitutor codebase: recordings of a student, a teacher and a platform admin using the app, each followed by the real code that drives it: running code, saving, the AI tutor and what it sees, whiteboards, sharing, settings, syntax highlighted and linked to its file and lines. Every demo and test comes with the commands to reproduce it locally. A dark navy technical handbook with a section bar, videos and code listings.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Text:ital,wght@0,400;0,500;0,700;1,400&family=Red+Hat+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@800&family=Red+Hat+Text:ital,wght@0,400;0,500;0,700;1,400&family=Red+Hat+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--bg:#0b1433;--band:#101b42;--card:#13204d;--line:#24336b;--ink:#e9edfb;--soft:#a9b3d6;--blue:#3b4fd8;--teal:#4fc1c6;--sun:#f7e463;--red:#e8452c;--code:#011627}
 :root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
@@ -91,6 +91,70 @@ figure.video figcaption{background:var(--band);padding:10px 14px;font-size:15px;
 .broken{color:var(--red);font-weight:700}
 footer{max-width:1240px;margin:0 auto;padding:30px 20px 60px;color:var(--soft);font-size:14px}
 @media(max-width:600px){body{font-size:16px}figure.code pre{font-size:12.5px}figure.snippet .line::before{width:2.6em;margin-right:8px}}
+.contents,.still,.on-paper{display:none}
+
+/* On paper, and on an e-ink tablet (the page is the shape of a reMarkable's
+   screen): black on white, a still for each recording, long lines wrapped. */
+@media print{
+@page{size:157.8mm 210.4mm;margin:13mm 9mm 12mm 11mm;
+  @top-left{font:500 8pt "Red Hat Text",sans-serif;content:""}
+  @bottom-right{font:500 8.5pt "Red Hat Text",sans-serif;content:counter(page)}}
+@page:first{@bottom-right{content:""}}
+/*running*/
+:root,:root[data-theme]{color-scheme:light;--bg:#fff;--band:#fff;--card:#fff;--line:#000;--ink:#000;--soft:#000;--blue:#000;--teal:#000;--sun:#000;--red:#000;--code:#fff}
+*,*::before,*::after{color:#000!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{font-size:10.5pt;line-height:1.45}
+nav.chapters,.copy,video,script,footer{display:none!important}
+.on-paper,.still{display:block;max-width:100%;max-height:146mm;margin:0 auto}
+main{max-width:none;padding:0}
+section{padding:0;border:0;break-before:page}
+section>*,p,li{max-width:none}
+p,li{orphans:2;widows:2}
+h1,h2,h3,figcaption{break-after:avoid}
+section h1{font-size:21pt;margin:0 0 10pt}
+h2{font-size:14.5pt;margin:18pt 0 5pt}
+h3{font-size:11.5pt;margin:13pt 0 4pt}
+code{border:0;padding:0;background:none;font-weight:500;font-size:.92em}
+b code,strong code,h2 code,h3 code{font-weight:700}
+blockquote,tr{break-inside:avoid}
+blockquote{margin:10pt 0;padding:1pt 0 1pt 10pt;border-left:2.5pt solid #000;border-radius:0}
+table{font-size:9pt;margin:8pt 0}
+th{font-weight:700}
+th,td{padding:4pt 6pt 4pt 0;border-bottom:.5pt solid #000}
+
+header.hero{background:none;padding:0}
+.hero .in{display:block}
+.hero h1{font-size:27pt;margin:6mm 0 5mm}
+.hero p{font-size:11pt;margin:0 0 6pt}
+.hero .built{font-size:8.5pt}
+.map{gap:5pt;margin-top:6mm;font-size:8.5pt}
+.map div{padding:6pt 8pt;border:.75pt solid #000!important;border-radius:5pt}
+.map .arrow{border:0!important;padding:0;font-size:8.5pt}
+.map b{font-size:10.5pt}
+.contents{display:block;break-before:page}
+.contents h1{font:800 21pt/1.1 "Red Hat Display",sans-serif;margin:0 0 8mm}
+.contents ol{margin:0;padding:0 0 0 18pt}
+.contents li{margin:0 0 9pt;padding-left:4pt}
+.contents li a{text-decoration:none;font-weight:500}
+.contents li span{float:right;padding-left:8pt;font-weight:700}
+
+figure{margin:9pt 0;break-inside:avoid}
+figure.long{break-inside:auto}
+figure.code,figure.video{border:.75pt solid #000;border-radius:4pt;background:#fff;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+figure.code figcaption,figure.video figcaption{background:none;padding:4pt 7pt;font-size:8pt;border-bottom:.5pt solid #000}
+figure.video figcaption{border:0;border-top:.5pt solid #000;font-size:9pt}
+figure.code pre{padding:4pt 0;font-size:7.35pt;line-height:1.45;overflow:visible;background:#fff!important;font-weight:500}
+figure.code pre code{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:1em}
+/* A line too long for the page goes on under itself, set in. */
+figure.code .line{vertical-align:top;padding:0 2pt 0 calc(5pt + 2em);text-indent:-2em;border-left:3pt solid transparent}
+figure.snippet .line{position:relative;padding-left:calc(2.9em + 2em)}
+figure.snippet .line::before{position:absolute;left:0;width:2.3em;margin:0;text-indent:0;font-weight:400}
+figure.code .line.marked{background:#e8e8e8;border-left-color:#000}
+/* The highlighter's colors, as weight and slant: comments, keywords, a diff's added lines. */
+pre span{font-style:normal!important}
+pre span[style*="#637777"]{font-style:italic!important;font-weight:400}
+pre span[style*="#C792EA"],pre span[style*="#ADDB67"]{font-weight:700}
+}
 </style>
 </head>
 <body>
@@ -101,18 +165,20 @@ footer{max-width:1240px;margin:0 auto;padding:30px 20px 60px;color:var(--soft);f
       <p>Each chapter starts with <b>someone using the app</b> (a student, a teacher or the platform admin), recorded against a real stack. Then it follows the click into <b>the code that answered it</b>, quoted from the files as they are, line numbers and all.</p>
       <p>Every demo has the commands that put you in the same place, and every test named here has the line that runs it. By the end you should be able to change the app, prove your change works, and ship it.</p>
       <p class="built">Built from commit <!--built-->. Snippets are read from the repository at build time, so if one moves the build fails.</p>
+      <p class="on-paper built">Here each recording is a single picture, and its caption tells the rest.<span id="plays-at"></span> The tutor's words in them come from a stand-in model; everything else on screen is the real app.</p>
     </div>
     <div class="map" aria-label="How the parts talk to each other">
       <div class="browser"><b>The browser</b><span>SvelteKit 2 and Svelte 5. The workspace page: file tree, Monaco and the structured editors, the tutor's chat. Python runs here, in Pyodide.</span></div>
       <div class="arrow">HTTP and server-sent events through <code>/backend</code> &nbsp;·&nbsp; Yjs over a websocket</div>
       <div class="api"><b>The backend</b><span>FastAPI. <code>wsfs</code> (every file and every version), courses and roles, settings files, the tutor's tool loop.</span></div>
-      <div class="yjs"><b>Y-Sweet</b><span>Live rooms for files two people have open at once.</span></div>
+      <div class="yjs"><b>Y-Sweet or Liveblocks</b><span>Live rooms for files two people have open at once.</span></div>
       <div class="db"><b>Postgres</b><span>pgvector image, SQLModel and Alembic. Append-only logs and heads.</span></div>
       <div class="model"><b>A model</b><span>Anthropic, OpenAI, Gemini or OpenRouter, streamed back with tool calls.</span></div>
       <div class="py"><b>Pyodide</b><span>From a CDN, in a worker: the student's runs never touch the server.</span></div>
     </div>
   </div>
 </header>
+<div class="contents"><h1>Contents</h1><ol><!--contents--></ol></div>
 <nav class="chapters" aria-label="Chapters"><div class="scroll"><!--nav--></div></nav>
 <main>
 <!--body-->

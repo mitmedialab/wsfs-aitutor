@@ -80,7 +80,7 @@ mark: limits.bound_the_hold(session)
 mark: Positions.lock(
 ```
 
-The limits are four numbers, each explained where it is set. A write that would wait or hold longer is answered **503 with Retry-After**, the transport above retries it, and the outbox loses nothing. These limits are new, added the night this tour was made, so read them before you deploy:
+The limits are four numbers, each explained where it is set. A write that would wait or hold longer is answered **503 with Retry-After**, the transport above retries it, and the outbox loses nothing. Read them before you deploy:
 
 ```snippet
 file: backend/wsfs/limits.py
@@ -102,6 +102,22 @@ from: async def adjudicate(submission: Submission, request: SubmittedRequest) ->
 to: return await _APPLICATION[request.op](submission, request)
 mark: _find_earlier_outcome
 mark: Refusal.READ_ONLY
+```
+
+### Text the database can't hold
+
+Two characters fit in a browser's string and in no Postgres column: U+0000, which a C program prints by printing one byte too many, and half of an emoji, which JavaScript makes by cutting a string in the wrong place. A save holding one used to fail with a 500. The outbox did its job and sent it again, for ever, and the workspace could not be opened. So text is made storable as it comes in, before anything else looks at it:
+
+```snippet
+file: backend/utils/storable.py
+from: def storable(value: Any) -> Any:
+to: request that fails on one is a request the client sends again for ever.
+```
+
+If you add a field that takes a client's text, give it the same validator (`TextBody.content` in `backend/wsfs/contract.py` shows how).
+
+```run
+DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/unstorable.py
 ```
 
 ### What proves it
@@ -154,7 +170,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/history.py
 
 ### A bug this tour found, and how it was fixed
 
-The video above was the first thing recorded that restores a version in the only tab that has the file open, with Y-Sweet running, as production does. The first recording showed the bug: after **Restore**, the editor still read `# oops`. A reload showed the restored text, so the server had it. And whatever was typed next was typed into `# oops` and saved over the restore.
+The video above was the first thing recorded that restores a version in the only tab that has the file open, with live collaboration running, as production has it. The first recording showed the bug: after **Restore**, the editor still read `# oops`. A reload showed the restored text, so the server had it. And whatever was typed next was typed into `# oops` and saved over the restore.
 
 How it was tracked down, so you can do the same:
 

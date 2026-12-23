@@ -1,7 +1,7 @@
 # Get the tour's stack running
 <!-- nav: Start -->
 
-Everything in this guide was recorded against a stack you can start with one command. It's the ordinary development stack (`./dev.sh`) with two changes. Live collaboration runs on Y-Sweet, as it does in production. And the tutor's model is a **stand-in**, and so is the fast model that guesses what each question will need: one small local server that answers the Anthropic Messages API from a script. So the demos cost nothing, need no key, and play out the same way every time.
+Everything in this guide was recorded against a stack you can start with one command. It's the ordinary development stack (`./dev.sh`) with two changes. Live collaboration runs on Y-Sweet, which needs no account ([DEPLOY.md](DEPLOY.md) sets production up on Liveblocks, and either will do). And the tutor's model is a **stand-in**, and so is the fast model that guesses what each question will need: one small local server that answers the Anthropic Messages API from a script. So the demos cost nothing, need no key, and play out the same way every time.
 
 ```run
 tour/demo.sh up                  # the stack (id "tour"), the stand-in, the tour's course and lab

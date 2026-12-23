@@ -28,14 +28,26 @@ Asking is **two calls**. `POST /chat` writes the question down, starts the answe
 
 ## The route: check, record, brief, start
 
+`ask` in `backend/llms/tutor/routes.py` is long because it checks a lot, but it does four things in order. It checks that this person may ask this model at this level. It writes the question down, once, however many times the browser sends it:
+
 ```snippet
 file: backend/llms/tutor/routes.py
-from: async def ask(
+from: query = await tutoring.only_what_is_here(
+to: await session.commit()
+mark: tutoring.has_question(
+```
+
+If the course has the tutor off, or the asker isn't in the course, the answer is a sentence saying so. Otherwise it briefs the tutor and starts the answer, which goes on by itself:
+
+```snippet
+file: backend/llms/tutor/routes.py
+from: tutor_briefing = await briefing.brief_tutor(
 to: tutor_briefing.preparers,
-mark: refusal = (
 mark: briefing.brief_tutor(
 mark: generations.start_with_tools(
 ```
+
+`record`, which it hands over, is what writes the answer down at the end, with its timing, its tokens and what went with the question.
 
 The model and thinking level are the course's (`routes/tutor_settings.py`). A question may name another model only when the asker is staff trying models out. Standing instructions (`system`) are staff-only too, because how the tutor teaches is the course's `TUTOR.md`, which you'll see in the teacher's chapter.
 
@@ -95,6 +107,15 @@ mark: _may_read()
 ```
 
 Every server tool starts with `_may_read()`, the same rule the routes use. A student removed from the course mid-question gets nothing more.
+
+A tool's input is written by a model, so a tool that **runs** its input has to stop by itself. `search_files` takes a regular expression, and a short one can take hours to match. It is given two seconds for the whole search, off the event loop, and then the model is told to try a simpler one:
+
+```snippet
+file: backend/llms/tutor/workspace.py
+from: started = time.monotonic()
+to: seconds_left -=
+mark: except TimeoutError
+```
 
 ### A browser tool
 
