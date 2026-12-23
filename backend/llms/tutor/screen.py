@@ -824,10 +824,10 @@ async def read_sent_again(
     `shown` is the question's rows (`ChatAttachment`): each entry in front
     of the person, the editor that showed it, and the picture taken of it.
 
-    WHAT IS NOT KEPT IS SAID. A board's items and a document's text went as
-    its editor sent them, unsaved typing included, and are not kept: the
-    picture taken at the same moment is shown in their place, and the answer
-    says so."""
+    A document's text is its file's, so it is read at the snapshot like any
+    other, and shown with the picture taken as they asked. A board's file is
+    the drawing: the list of items the tutor was given is made from it by
+    the editor and not kept, so its picture is shown, and the answer says so."""
     student = await view.student_files()
     path = next((one for one, file in student.files.items() if file.entry == entry), None)
     if path is None:
@@ -861,17 +861,19 @@ async def read_sent_again(
             if taken is None:
                 return {"ok": False, "text": f"No picture of {path} was taken.", "images": [], "data": None}
             return {"ok": True, "text": f"{path}, as they had it when they asked.", "images": [taken], "data": {"path": path}}
+        if editor != BOARD:
+            answer = await view.read_file({"path": path})
+            return {**answer, "images": [taken] if taken else []}
         return {
             "ok": True,
             "text": (
-                f"Everything in {path} went, as its editor showed it when they asked. That is not kept"
+                f"Everything on {path} went, as a list of its items. That list is not kept"
                 + (": this is the picture taken at the same moment." if taken else ", and no picture was taken.")
             ),
             "images": [taken] if taken else [],
             "data": {"path": path},
         }
-    answer = await view.read_file({"path": path})
-    return {**answer, "data": {**(answer.get("data") or {}), "path": path}}
+    return await view.read_file({"path": path})
 
 
 async def load_owned_picture(

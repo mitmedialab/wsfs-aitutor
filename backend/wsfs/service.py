@@ -1105,11 +1105,13 @@ async def _record(
     if await records.is_recorded(session, request):
         return Outcome(Acknowledgment())  # a replay after a dropped response
 
-    reason = (
-        await records.refuses_snapshot(session, workspace_id, request)
-        if isinstance(request, Snapshot)
-        else await records.refuses_execution(session, workspace_id, request)
-    )
+    tree = submission.schema.tree
+    if isinstance(request, Snapshot):
+        differences = await records.differences_in(session, tree, workspace_id, request)
+        reason = await records.refuses_snapshot(session, workspace_id, request, differences)
+    else:
+        differences = []
+        reason = await records.refuses_execution(session, tree, workspace_id, request)
     if reason is not None:
         """Not through `decline`: that records what was asked in the refusal
         store, which is shaped around entry properties -- and neither of these
@@ -1117,8 +1119,9 @@ async def _record(
         return Outcome(Rejection(reason=reason, version=None))
 
     if isinstance(request, Snapshot):
-        for row in records.snapshot_rows(workspace_id, submission.user, request):
-            session.add(row)
+        session.add(records.snapshot_row(workspace_id, submission.user, request, submission.positions.at))
+        await session.flush()  # the row its differences name
+        session.add_all(differences)
     else:
         session.add(
             records.execution_row(workspace_id, submission.user, request)

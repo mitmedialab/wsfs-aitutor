@@ -40,7 +40,7 @@ from routes.tutor_settings import (
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
-from . import briefing, kept, mounts, prefill, screen
+from . import briefing, kept, prefill, screen
 from . import workspace as workspace_kit
 from . import tutor as tutoring
 from .contract import (
@@ -543,8 +543,6 @@ async def read_tool_again(
         result = dict(part.get("result") or {})
         if not result.get("by_reference"):
             return ToolAnswer.model_validate(result)
-        folders = await mounts.mounts_for(session, user, workspace_id)
-    versions, runs = kept.pins_of(part)
     view = workspace_kit.TutorView(
         backend=backend,
         workspace_id=workspace_id,
@@ -552,13 +550,10 @@ async def read_tool_again(
         workspace_snapshot_id=question.snapshot,
         authorize=authorize_workspace_access,
         asked_at=question.timestamp,
-        folders=folders,
-        pinned_versions=versions,
-        pinned_runs=runs,
     )
-    tools = workspace_kit.server_tools(view)
-    tool = tools.get(str(part.get("name")))
-    if tool is None:
-        raise HTTPException(404, "no such call")
-    again = await tool(dict(part.get("input") or {}))
+    data = result["data"]
+    if part["name"] == "read_run_output":
+        again = await view.read_runs_again([UUID(one) for one in data["execution_ids"]])
+    else:
+        again = await view.read_file_again(part["input"], result["head"], UUID(data["entry"]), UUID(data["version"]))
     return ToolAnswer.model_validate({**again, "text": str(again.get("text") or "")[:32_000]})

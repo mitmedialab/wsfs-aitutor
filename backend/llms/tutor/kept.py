@@ -11,8 +11,8 @@ and are kept here only as a way back to them:
   - what a read gave the tutor (`BY_REFERENCE`) is a file at the question's
     snapshot, or one of the tutor's own files at the version it read, or the
     runs it read -- each kept by the workspace. The part keeps the call, the
-    first line of what it said (`head`), and what it read by id (`data`), and
-    `remake` makes it again, as the tool made it, for the person who asked.
+    first line of what it said (`head`), and what it read by id (`data`),
+    and `routes.read_tool_again` makes it again for the person who asked.
 
 Every other result is kept as it was: short (an edit's outcome, a refusal),
 or not kept anywhere else (what a board held as its editor showed it).
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any
-from uuid import UUID
 
 BY_REFERENCE = frozenset({"read_file", "read_run_output"})
 """The reads whose results are had again from the workspace rather than kept."""
@@ -69,7 +68,10 @@ def keep(parts: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 def unkeep(parts: Sequence[Mapping[str, Any]] | None, text: str) -> list[dict[str, Any]] | None:
     """`parts` as they are read back: each stretch of words cut from `text`
     again, and each read kept by reference saying its first line, marked so
-    the panel can ask for the rest (`remake`)."""
+    the panel can ask for the rest (`routes.read_tool_again`).
+
+    Words after the last part are from an answer cut off while it was
+    writing. The student saw them, so they are given as a part of their own."""
     if parts is None:
         return None
     given: list[dict[str, Any]] = []
@@ -84,15 +86,6 @@ def unkeep(parts: Sequence[Mapping[str, Any]] | None, text: str) -> list[dict[st
         if result.get("by_reference"):
             result = {**result, "text": result.pop("head", "")}
         given.append({**part, "result": result})
+    if text[at:]:
+        given.append({"type": "text", "text": text[at:]})
     return given
-
-
-def pins_of(part: Mapping[str, Any]) -> tuple[dict[UUID, UUID], list[UUID] | None]:
-    """What a read kept by reference read, by id: each file's content version
-    by its entry, and the runs it read (None when it read none)."""
-    data = (part.get("result") or {}).get("data") or {}
-    versions: dict[UUID, UUID] = {}
-    if data.get("entry") and data.get("version"):
-        versions[UUID(str(data["entry"]))] = UUID(str(data["version"]))
-    runs = [UUID(str(one)) for one in data.get("execution_ids") or []] if "execution_ids" in data else None
-    return versions, runs

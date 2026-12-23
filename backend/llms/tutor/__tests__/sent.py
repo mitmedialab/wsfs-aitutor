@@ -15,6 +15,7 @@ from uuid import uuid4
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from llms.tutor import models as tutor
 from llms.tutor import tutor as tutoring
+from llms.tutor.contract import EditorView, ScreenFile
 from llms.tutor.__tests__.screen import _board, _code, _query  # pyright: ignore[reportPrivateUsage]
 from llms.tutor.__tests__.workspace_tools import _student  # pyright: ignore[reportPrivateUsage]
 
@@ -119,10 +120,12 @@ async def test_each_read_that_went_is_made_again_at_the_snapshot_for_the_asker_a
     """The panel shows what the tutor was given by asking for it again
     (`routes.read_sent_again`): the file's text as the question's snapshot
     has it, though it changed since; what one run printed; a board's
-    picture as they asked. A board's items are not kept, and it says so."""
+    picture as they asked. A document's text and picture both. The list of a
+    board's items is not kept, and it says so."""
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     main = await me.create("main.py", "print(1 / 0)\n")
     board = await me.create("left.board", "{}")
+    deck = await me.create("cells.cards", '{"cards": ["mitosis"]}')
     snapshot = await me.snapshot()
     run, answer = await me.submit(
         op="execute",
@@ -136,6 +139,7 @@ async def test_each_read_that_went_is_made_again_at_the_snapshot_for_the_asker_a
     query = _query(
         _code(main, "main.py", execution_ids=[run]),
         _board("left.board", {"items": []}, picture="b" * 64, entry=board),
+        ScreenFile(entry=deck, path="cells.cards", editor=EditorView(kind="cards", picture_sha256="c" * 64)),
         workspace_snapshot_id=snapshot,
     )
     question, *rows = tutoring.build_question_rows(test_workspace.id, test_student.id, query)
@@ -158,6 +162,8 @@ async def test_each_read_that_went_is_made_again_at_the_snapshot_for_the_asker_a
     assert pictured["ok"] and pictured["images"] == ["b" * 64], pictured
     whole = await read(entry=str(board))
     assert whole["images"] == ["b" * 64] and "not kept" in whole["text"], whole
+    document = await read(entry=str(deck))
+    assert document["images"] == ["c" * 64] and '{"cards": ["mitosis"]}' in document["text"], document
 
     nobody = await test_client.get(
         f"/wsfs/workspaces/{test_workspace.id}/chat/{uuid4()}/sent", params={"entry": str(main)}, headers=[test_student_header]

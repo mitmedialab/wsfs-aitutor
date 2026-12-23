@@ -6,9 +6,15 @@ file has. Text kept as a draft, and a write that was refused, are both what a
 client was showing, and both are rebuilt by `reconstruct` -- so a snapshot
 naming either is kept, and reads back as that text. A version nobody ever
 sent, or another workspace's draft, is still refused.
+
+What is stored is the workspace's position, and the files that were on screen
+otherwise than the server held them. What reads back is what was named, however
+the workspace has changed since.
 """
 
 from uuid import UUID
+
+from sqlmodel import col, select
 
 from conftest import (
     TestClient,
@@ -28,8 +34,10 @@ from llms.tutor.workspace import TutorView
 from routes.__tests__.filesystems import tables as filesystem_tables
 from routes.dependencies import authorize_workspace_access
 from wsfs import models as wsfs
+from wsfs import records
 from wsfs.backend import get_backend
 from wsfs.minted import mint
+from wsfs.tree import Node
 
 
 class _Client:
@@ -85,6 +93,18 @@ class _Client:
                 }
             ],
         )
+
+    async def snapshot_of(self, named: dict[UUID, dict]) -> UUID:
+        """A snapshot naming `named`: each file's four versions, by entry."""
+        entries = [{"id": str(entry), **versions} for entry, versions in named.items()]
+        snapshot, answer = await self.submit(op="snapshot", id=str(next(iter(named))), entries=entries)
+        assert answer["rejected"] is False, answer
+        return snapshot
+
+    async def named_in(self, snapshot: UUID) -> dict[UUID, dict]:
+        """What the snapshot reads back as, in the shape `snapshot_of` takes."""
+        response = await self.client.get(f"{self.at}/snapshots/{snapshot}", headers=[self.header])
+        return {UUID(one.pop("entry")): one for one in response.json()["entries"]}
 
     async def text_of(self, entry: UUID, content: UUID) -> str | None:
         response = await self.client.post(
@@ -223,3 +243,121 @@ async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(
         "- notes.md",
     ], description
     assert "return 1 / 0" not in description and "secret" not in description
+
+
+async def _tree(session: TestSession, workspace: UUID) -> list[Node]:
+    return sorted(await get_backend().schema.tree.nodes(session, workspace), key=lambda node: node.id)
+
+
+def _on_screen(nodes: list[Node]) -> dict[UUID, dict]:
+    """What a client that is up to date names: every file that is there."""
+    return {
+        node.id: {
+            "name_version": str(node.name_version),
+            "parent_version": str(node.parent_version),
+            "deleted_version": str(node.deleted_version),
+            "content_version": str(node.content_version),
+        }
+        for node in nodes
+        if not node.is_folder and not node.deleted
+    }
+
+
+async def _differences(session: TestSession, snapshot: UUID) -> set[UUID]:
+    of_it = col(wsfs.SnapshotDifference.snapshot_id) == snapshot
+    return set((await session.exec(select(wsfs.SnapshotDifference.entry_id).where(of_it))).all())
+
+
+async def test_a_screen_that_is_up_to_date_is_one_row_and_reads_back_whatever_changes_later(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    folder = mint()
+    folder_made, answer = await me.submit(op="create", id=str(folder), type="folder", name="src", content=None)
+    assert answer["rejected"] is False, answer
+    main, main_made = await me.create("main.py", "one")
+    notes, notes_made = await me.create("notes.md", "notes")
+    gone, gone_made = await me.create("gone.py", "x")
+
+    async def change(**request: object) -> UUID:
+        transaction, answer = await me.submit(**request)
+        assert answer["rejected"] is False, answer
+        return transaction
+
+    async def delete(entry: UUID, made: UUID, **later: str) -> UUID:
+        seen = {name: str(made) for name in ("name_version", "parent_version", "deleted_version", "content_version")}
+        return await change(op="delete", id=str(entry), seen_versions={**seen, **later})
+
+    await change(op="reparent", id=str(main), parent=str(folder), parent_version=str(main_made))
+    second, _ = await me.write(main, main_made, "two")
+    await delete(gone, gone_made)
+
+    before = await _tree(test_session, test_workspace.id)
+    named = _on_screen(before)
+    assert set(named) == {main, notes}
+    snapshot = await me.snapshot_of(named)
+    assert await _differences(test_session, snapshot) == set()
+    assert await me.named_in(snapshot) == named
+
+    # Everything a workspace can have happen to it.
+    await me.write(main, second, "three")
+    await change(op="rename", id=str(folder), name="lib", name_version=str(folder_made))
+    renamed = await change(op="rename", id=str(notes), name="old.md", name_version=str(notes_made))
+    await delete(notes, notes_made, name_version=str(renamed))
+    await me.create("later.py", "later")
+
+    assert await me.named_in(snapshot) == named
+    past = await records.workspace_at(test_session, get_backend().schema.tree, test_workspace.id, snapshot)
+    assert past is not None
+    assert sorted(past.nodes, key=lambda node: node.id) == before
+    # And the tutor, asked about it, finds the files where they were.
+    view = _view(test_workspace.id, test_student.id, snapshot)
+    assert set((await view.student_files()).files) == {"src/main.py", "notes.md"}
+    read = await view.read_file({"path": "src/main.py"})
+    assert read["text"].splitlines()[1:] == ["1\ttwo"], read
+
+
+async def test_a_file_on_screen_otherwise_than_the_server_has_it_is_a_row_of_its_own(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    same, _ = await me.create("same.py", "same")
+    typing, typing_made = await me.create("typing.py", "sent")
+    behind, behind_made = await me.create("behind.py", "old")
+    unseen, _ = await me.create("unseen.py", "made in another tab")
+    renamed, renamed_made = await me.create("before.py", "x")
+
+    draft, answer = await me.write(typing, typing_made, "not sent", draft=True)
+    assert answer.get("draft") is True, answer
+    await me.write(behind, behind_made, "new")
+    await me.submit(op="rename", id=str(renamed), name="after.py", name_version=str(renamed_made))
+
+    named = _on_screen(await _tree(test_session, test_workspace.id))
+    named[typing]["content_version"] = str(draft)
+    named[behind]["content_version"] = str(behind_made)
+    named[renamed]["name_version"] = str(renamed_made)
+    del named[unseen]
+    snapshot = await me.snapshot_of(named)
+
+    assert await _differences(test_session, snapshot) == {typing, behind, unseen, renamed}
+    assert await me.named_in(snapshot) == named
+    view = _view(test_workspace.id, test_student.id, snapshot)
+    texts = {}
+    for path in (await view.student_files()).files:
+        texts[path] = (await view.read_file({"path": path}))["text"].splitlines()[1]
+    assert texts == {
+        "same.py": "1\tsame",
+        "typing.py": "1\tnot sent",
+        "behind.py": "1\told",
+        "before.py": "1\tx",
+    }

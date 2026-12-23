@@ -228,9 +228,9 @@ a run's output (`Turn.sent` and `QueryReceipt.sent`, from the prefill's
 reads, by entry and run). The rest are dimmed: named to the tutor, not
 sent. A file that went opens to show exactly what the tutor was given, made
 again at the question's snapshot (`GET .../chat/{message_id}/sent`,
-`screen.read_sent_again`); a board's or a document's contents are not
-kept, so the picture taken with the question stands in for them, and says
-so. Each read the tutor makes for itself while answering is a line in the
+`screen.read_sent_again`): a document's text comes with the picture taken as
+they asked. A board's file is the drawing, and the list of its items the
+tutor was given is not kept, so its picture stands in, and says so. Each read the tutor makes for itself while answering is a line in the
 answer that opens the same way, to what its tool gave back
 (`ToolPart.svelte`). A read of a file or a run is kept by reference, not
 copied: the answer keeps the call, its first line and what it read by id,
@@ -289,8 +289,12 @@ two. Each answer keeps what its prefill did (`ChatPrefill`, the table
 the rule's budget; and a row per read that went or that a decider was asked
 about (`ChatPrefillRead`, `wsfs_chat_prefill_reads`), with its probability.
 Reads are kept by entry and run, never by path and never what they gave: the
-question's snapshot names the version of every file the person had, so the
-text that went is read back from there. What was in front of the person is
+question's snapshot says the version of every file the person had, so the
+text that went is read back from there. A snapshot is one row -- who, when,
+and the workspace's position in its stream of changes, from which the logs
+give back the whole tree -- and a row for each file that was on screen
+otherwise than the server held it, such as typing not yet sent
+(`WorkspaceSnapshot`, `backend/wsfs/models.py`). What was in front of the person is
 the question's own rows (`ChatAttachment`): each file on screen with its
 editor, which was focused and, for a board or a document, the picture taken
 as they asked; and the tabs behind. Each tool call in the answer's `parts`

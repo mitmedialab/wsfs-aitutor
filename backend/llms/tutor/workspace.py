@@ -39,7 +39,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from llms.providers.base import Tool
-from wsfs import place, reconstruct
+from wsfs import place, reconstruct, records
 from wsfs.backend import Backend
 from wsfs.contract import TextBody, Versions
 from wsfs.models import (
@@ -48,7 +48,6 @@ from wsfs.models import (
     Execution,
     RefusedBlob,
     RefusedText,
-    WorkspaceSnapshot,
     TextContent,
 )
 from wsfs.service import Workspaces
@@ -458,13 +457,6 @@ class TutorView:
     has made yet, which reads as empty), and what it is. See `mounts.py`."""
     author_label: AuthorLabel = _default_author
     """Who saved a version, for `file_history` (`mounts.author_label`)."""
-    pinned_versions: Mapping[UUID, UUID] = field(default_factory=dict)
-    """For a read made again (`kept.py`): the content version each file was
-    read at, by entry, whatever it holds now -- one of the tutor's other
-    folders is read as it is now, and may have changed since."""
-    pinned_runs: Sequence[UUID] | None = None
-    """For a read made again: the runs it read, by id, rather than the
-    latest -- later runs are not what the tutor was given."""
 
     _student_files: _FileSet | None = field(default=None, init=False, repr=False)
     _folder_files: dict[str, _File] | None = field(default=None, init=False, repr=False)
@@ -681,44 +673,35 @@ class TutorView:
                     f"{file.path} is too large to read ({file.content.size:,} bytes). Use"
                     " search_files to find the lines you need in it."
                 )
-            pinned = self.pinned_versions.get(file.entry)
-            body = await (self._read(file, pinned) if pinned else self.text(file))
-            read_version = pinned or file.content_version
+            body = await self.text(file)
+            read_version = file.content_version
         if body is None:
             return _refuse(f"{file.path}'s contents could not be recovered.")
-        lines = body.split("\n")
-        if lines and lines[-1] == "" and len(lines) > 1:
-            lines.pop()
-        total = len(lines)
-        start = max(1, _as_int(tool_input.get("start_line"), 1))
-        end = min(total, _as_int(tool_input.get("end_line"), total))
-        if total == 0 or body == "":
-            return _ok(f"{file.path} is empty, {as_of}.", path=file.path, lines=0, **_what_was_read(file, read_version))
+        total = len(_lines_of(body))
+        read = {"path": file.path, "entry": str(file.entry), "version": read_version and str(read_version)}
+        if body == "":
+            return _ok(f"{file.path} is empty, {as_of}.", lines=0, **read)
+        start = _first_line_asked(tool_input)
         if start > total:
             return _refuse(f"{file.path} has only {_count(total, 'line')}.")
-        width = len(str(end))
-        numbered_lines: list[str] = []
-        characters = 0
-        last_line = start - 1
-        for number in range(start, max(start, end) + 1):
-            line = f"{number:>{width}}\t{lines[number - 1]}"
-            if len(numbered_lines) >= MOST_LINES_SHOWN or characters + len(line) + 1 > MOST_CHARACTERS_SHOWN:
-                break
-            numbered_lines.append(line)
-            characters += len(line) + 1
-            last_line = number
-        head = f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:"
-        tail = (
-            f"\n(Stopped at line {last_line} to keep this short. Read on with start_line={last_line + 1}.)"
-            if last_line < end
-            else ""
-        )
-        return _ok(
-            f"{head}\n" + "\n".join(numbered_lines) + tail,
-            path=file.path,
-            lines=total,
-            **_what_was_read(file, read_version),
-        )
+        numbered, last_line = _number_lines(body, tool_input)
+        return _ok(f"{file.path}, lines {start}-{last_line} of {total}, {as_of}:\n{numbered}", lines=total, **read)
+
+    async def read_file_again(self, tool_input: dict[str, Any], head: str, entry: UUID, version: UUID) -> dict[str, Any]:
+        """What `read_file` answered for `tool_input`, from what was kept of
+        it (`kept.py`): its first line, and the version it read. By id alone,
+        so a file since moved, changed or deleted reads as it did."""
+        async with self.backend.database.session() as session:
+            holder = await session.get(Entry, entry)
+            if holder is None:
+                return _refuse("That file's contents could not be recovered.")
+            [one] = await reconstruct.reconstruct_filesystem(
+                session, self.backend.schema.text, holder.workspace_id, [Versions(id=entry, content_version=version)]
+            )
+        if not isinstance(one.content, TextBody):
+            return _refuse("That file's contents could not be recovered.")
+        numbered, _ = _number_lines(one.content.content, tool_input)
+        return _ok(f"{head}\n{numbered}")
 
     async def search_files(self, tool_input: dict[str, Any]) -> dict[str, Any]:
         """`search_files`: path:line: text for each matching line."""
@@ -827,11 +810,8 @@ class TutorView:
         student = await self.student_files()
         run_count = max(1, min(MOST_RUNS, _as_int(tool_input.get("runs"), 1)))
         path = tool_input.get("path")
-        by_entry = {file.entry: file for file in student.files.values()}
 
         query = select(Execution).where(col(Execution.workspace_id) == self.workspace_id)
-        if self.pinned_runs is not None:
-            query = query.where(col(Execution.id).in_(list(self.pinned_runs)))
         if path:
             file = _resolve(student, path, ())
             if isinstance(file, str):
@@ -841,11 +821,24 @@ class TutorView:
             rows = (
                 await session.exec(query.order_by(col(Execution.timestamp).desc()).limit(run_count))
             ).all()
-            run_versions = await _read_run_versions(session, self.workspace_id, rows)
-
         if not rows:
             where = f" of {path}" if path else ""
             return _ok(f"No runs{where} have been recorded.", runs=0)
+        return await self._describe_runs(rows)
+
+    async def read_runs_again(self, execution_ids: Sequence[UUID]) -> dict[str, Any]:
+        """What `read_run_output` answered when these were the latest runs."""
+        chosen = select(Execution).where(
+            col(Execution.workspace_id) == self.workspace_id, col(Execution.id).in_(execution_ids)
+        )
+        async with self.backend.database.session() as session:
+            rows = (await session.exec(chosen.order_by(col(Execution.timestamp).desc()))).all()
+        return await self._describe_runs(rows)
+
+    async def _describe_runs(self, rows: Sequence[Execution]) -> dict[str, Any]:
+        by_entry = {file.entry: file for file in (await self.student_files()).files.values()}
+        async with self.backend.database.session() as session:
+            run_versions = await _read_run_versions(session, self.backend.schema, self.workspace_id, rows)
         blocks: list[str] = []
         for number, row in enumerate(rows, start=1):
             file = by_entry.get(row.entry_id)
@@ -873,10 +866,34 @@ class TutorView:
 NO_ACCESS = "The student may no longer read this workspace, so nothing in it can be read."
 
 
-def _what_was_read(file: _File, version: UUID | None) -> dict[str, str]:
-    """Which file a read read, and at which content version: what lets it be
-    made again exactly (`kept.py`), whatever the file holds later."""
-    return {"entry": str(file.entry), **({"version": str(version)} if version else {})}
+def _lines_of(body: str) -> list[str]:
+    """A text's lines. The end of the last one does not start another."""
+    return body.removesuffix("\n").split("\n")
+
+
+def _first_line_asked(tool_input: Mapping[str, Any]) -> int:
+    return max(1, _as_int(tool_input.get("start_line"), 1))
+
+
+def _number_lines(body: str, tool_input: Mapping[str, Any]) -> tuple[str, int]:
+    """The lines a `read_file` asks for, numbered, and the last one given:
+    fewer than asked when that is long, and then it says where to read on."""
+    lines = _lines_of(body)
+    start = _first_line_asked(tool_input)
+    end = max(start, min(len(lines), _as_int(tool_input.get("end_line"), len(lines))))
+    width = len(str(end))
+    numbered: list[str] = []
+    characters = 0
+    for number in range(start, end + 1):
+        line = f"{number:>{width}}\t{lines[number - 1]}"
+        characters += len(line) + 1
+        if len(numbered) >= MOST_LINES_SHOWN or characters > MOST_CHARACTERS_SHOWN:
+            break
+        numbered.append(line)
+    last = start - 1 + len(numbered)
+    if last < end:
+        numbered.append(f"(Stopped at line {last} to keep this short. Read on with start_line={last + 1}.)")
+    return "\n".join(numbered), last
 
 
 def server_tools(view: TutorView) -> Mapping[str, ServerTool]:
@@ -902,60 +919,36 @@ async def _files_at_snapshot(
     snapshot: UUID | None,
 ) -> _FileSet | None:
     """The files a snapshot the asking person took names, or None if there is
-    no such snapshot.
-
-    A snapshot names files only, so folders -- which hold the names of the
-    folders a path is made of -- are read as they are now, tombstoned ones
-    included: a folder renamed since the question is a rare thing, and a
-    path with the new name in it still finds the file.
-    """
-    if snapshot is None:
+    no such snapshot. A snapshot names files only, so a path's folders are
+    the server's as they were at that moment."""
+    past = None if snapshot is None else await records.workspace_at(session, schema.tree, workspace_id, snapshot)
+    if past is None or past.user_id != user_id:
         return None
-    rows = (
-        await session.exec(
-            select(WorkspaceSnapshot).where(
-                col(WorkspaceSnapshot.snapshot) == snapshot,
-                col(WorkspaceSnapshot.workspace_id) == workspace_id,
-                col(WorkspaceSnapshot.user_id) == user_id,
-            )
-        )
-    ).all()
-    if not rows:
-        return None
-    entries = await reconstruct.reconstruct_filesystem(
-        session,
-        schema.text,
-        workspace_id,
-        [
-            Versions(
-                id=row.entry_id,
-                name_version=row.name_version,
-                parent_version=row.parent_version,
-                deleted_version=row.deleted_version,
-            )
-            for row in rows
-        ],
-    )
-    content_version_of = {row.entry_id: row.content_version for row in rows}
+    placed = {node.id: (node.name, node.parent) for node in past.nodes}
+    folders = {node.id: placed[node.id] for node in past.nodes if node.is_folder}
+    named = past.files()
+    # Only a file that differed may be somewhere, or gone, by a version the
+    # tree does not have.
+    differed = [one.model_copy(update={"content_version": None}) for one in named.values() if one.id in past.differences]
+    gone: set[UUID] = set()
+    if differed:
+        for one in await reconstruct.reconstruct_filesystem(session, schema.text, workspace_id, differed):
+            if one.deleted or one.name is None:
+                gone.add(one.id)
+            else:
+                placed[one.id] = (one.name, one.parent)
     contents = await _content_infos(
-        session, workspace_id, user_id, {one for one in content_version_of.values() if one is not None}
+        session, workspace_id, user_id, {one.content_version for one in named.values() if one.content_version}
     )
-    folders = {
-        node.id: (node.name, node.parent)
-        for node in await schema.tree.nodes(session, workspace_id)
-        if node.is_folder
-    }
     files: dict[str, _File] = {}
-    for one in entries:
-        if one.deleted or one.name is None:
-            continue
-        path = _path_of(one.name, one.parent, folders)
+    for entry, versions in named.items():
+        path = None if entry in gone else _path_of(*placed[entry], folders)
         if path is None:
             continue
-        version = content_version_of.get(one.id)
+        version = versions.content_version
         files[path] = _File(
             path=path,
-            entry=one.id,
+            entry=entry,
             content_version=version,
             content=_Content("text", 0, "text/plain") if version is None else contents.get(version),
         )
@@ -1085,19 +1078,15 @@ async def _content_infos(
 
 
 async def _read_run_versions(
-    session: AsyncSession, workspace_id: UUID, runs: Any
+    session: AsyncSession, schema: Workspaces, workspace_id: UUID, runs: Any
 ) -> dict[tuple[UUID, UUID], UUID | None]:
     """For each run, the content version of the file it ran, by (snapshot, entry)."""
-    snapshots = {row.snapshot for row in runs}
-    if not snapshots:
-        return {}
-    rows = await session.exec(
-        select(WorkspaceSnapshot.snapshot, WorkspaceSnapshot.entry_id, WorkspaceSnapshot.content_version).where(
-            col(WorkspaceSnapshot.workspace_id) == workspace_id,
-            col(WorkspaceSnapshot.snapshot).in_(snapshots),
-        )
-    )
-    return {(snapshot, entry): version for snapshot, entry, version in rows}
+    versions: dict[tuple[UUID, UUID], UUID | None] = {}
+    for snapshot in {row.snapshot for row in runs}:
+        past = await records.workspace_at(session, schema.tree, workspace_id, snapshot)
+        if past is not None:
+            versions |= {(snapshot, entry): one.content_version for entry, one in past.files().items()}
+    return versions
 
 
 def _path_of(

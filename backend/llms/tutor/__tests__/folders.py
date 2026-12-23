@@ -179,6 +179,23 @@ async def test_the_read_tools_read_the_folders_by_their_whole_path(test_session:
 # -- writing --------------------------------------------------------------------------------
 
 
+async def test_a_read_of_a_folder_is_had_again_though_the_file_has_since_gone(test_session: TestSession):
+    """These folders are read as they are now, so by the time a student opens
+    what the tutor read (`routes.read_tool_again`) the file may be another."""
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
+    long = "".join(f"- lesson {n}\n" for n in range(80))
+    await writer.write_file({"path": "/tutor/plan.md", "content": long})
+    asked = {"path": "/tutor/plan.md", "start_line": 5}
+    read = await view.read_file(asked)
+    await writer.write_file({"path": "/tutor/plan.md", "content": "rewritten\n"})
+
+    later, _ = await here.prepare_question(test_session)
+    head = read["text"].split("\n")[0]
+    again = await later.read_file_again(asked, head, UUID(read["data"]["entry"]), UUID(read["data"]["version"]))
+    assert again["ok"] and again["text"] == read["text"]
+
+
 async def test_the_tutor_writes_its_own_folders_made_on_its_first_write(test_session: TestSession):
     here = await _Here.create(test_session)
     view, writer = await here.prepare_question(test_session)

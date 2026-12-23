@@ -12,21 +12,28 @@ one beside the stream and the text.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime
-from typing import cast, final
+from typing import Any, cast, final
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, func, true
+from sqlalchemy.orm import Mapped
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Kind, Metadata, Occurrence
 from .minted import minted_at
 from .models import (
+    BlobContent,
+    Deletion,
     Entry,
     Head,
+    Name,
+    Parent,
+    TextContent,
     TransactionRow,
     Type,
 )
@@ -45,6 +52,10 @@ def build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetim
 
 def occurrence_of(row: TransactionRow) -> Occurrence:
     return build_occurrence(row.id, row.utc_offset, row.timestamp)
+
+
+def _position(row: Any) -> int:
+    return row.position
 
 
 Lookup = Callable[[UUID], Awaitable["Node | None"]]
@@ -142,10 +153,48 @@ def node_of(entry: Entry, head: Head) -> Node:
     )
 
 
+Segments = tuple[str, ...]
+"""One path, taken apart. The tuple is the key everything here is indexed by:
+a path is only ever compared to another path segment by segment, and comparing
+the strings would make `a/b` and `a//b` two different files."""
+
+
+def held_paths(nodes: list[Node]) -> dict[Segments, Node]:
+    """Every live entry's path, walked DOWN from the root.
+
+    Down rather than up, and that is what makes reachability free: an entry
+    under a tombstoned folder is never reached, so it never gets a path, so
+    nothing here can find it or write to it -- which is right, because a
+    caller naming `attic/notes.md` means the folder it can see, not the one
+    somebody deleted last week. Creating a fresh `attic` is the correct answer
+    and the one that falls out.
+
+    Names are unique among LIVE siblings -- the controller settles collisions
+    -- so a path names at most one entry and this map cannot lose one.
+    """
+    live = {node.id: node for node in nodes if not node.deleted}
+    below: dict[UUID | None, list[Node]] = {}
+    for node in live.values():
+        if node.parent is None or node.parent in live:
+            below.setdefault(node.parent, []).append(node)
+
+    paths: dict[Segments, Node] = {}
+    queue: deque[tuple[Segments, Node]] = deque(
+        ((node.name,), node) for node in below.get(None, [])
+    )
+    while queue:
+        at, node = queue.popleft()
+        paths[at] = node
+        for child in below.get(node.id, []):
+            queue.append((at + (child.name,), child))
+    return paths
+
+
 @final
 class Tree:
     """Reads of the current tree, off `models.Head`: one row per entry,
-    maintained by the choke point in the same transaction as the logs."""
+    maintained by the choke point in the same transaction as the logs. And of
+    the tree as it was at a position (`nodes_at`), off the logs themselves."""
 
     def _current(self, workspace_id: UUID, entry_id: UUID | None = None):
         statement = (
@@ -171,6 +220,80 @@ class Tree:
         """Every entry INCLUDING tombstones -- reconciliation depends on them,
         so tombstones must outlive the longest offline session a client has."""
         return [node_of(*row) for row in await session.exec(self._current(workspace_id))]
+
+    async def nodes_at(
+        self, session: AsyncSession, workspace_id: UUID, position: int
+    ) -> list[Node]:
+        """`nodes`, as they were once the change at `position` had landed.
+
+        The newest row of each log no later than `position`, each an index
+        seek (`build_log_constraints`), so the cost is the number of entries
+        and not the length of their histories. Entries made later have no
+        such row, and are left out."""
+        names = await self._newest(session, workspace_id, position, Name, col(Name.name))
+        parents = await self._newest(session, workspace_id, position, Parent, col(Parent.parent_entry_id))
+        deletions = await self._newest(session, workspace_id, position, Deletion, col(Deletion.deleted))
+        texts = await self._newest(session, workspace_id, position, TextContent)
+        blobs = await self._newest(session, workspace_id, position, BlobContent)
+        entries = await session.exec(select(Entry).where(col(Entry.workspace_id) == workspace_id))
+
+        nodes: list[Node] = []
+        for entry in entries:
+            if entry.id not in names:
+                continue  # made later
+            name, parent, deletion = names[entry.id], parents[entry.id], deletions[entry.id]
+            text, blob = texts.get(entry.id), blobs.get(entry.id)
+            content = max((one for one in (text, blob) if one is not None), key=_position, default=None)
+            changed = [one for one in (name, parent, deletion, content) if one is not None]
+            nodes.append(
+                Node(
+                    entry=entry,
+                    name=name.name,
+                    name_version=name.id,
+                    name_position=name.position,
+                    parent=parent.parent_entry_id,
+                    parent_version=parent.id,
+                    deleted=deletion.deleted,
+                    deleted_version=deletion.id,
+                    content=(
+                        None
+                        if content is None
+                        else HoldingWrite(
+                            content.id,
+                            content.position,
+                            Kind.TEXT if content is text else Kind.BINARY,
+                            occurrence_of(content),
+                        )
+                    ),
+                    modified_at=occurrence_of(max(changed, key=_position)),
+                )
+            )
+        return nodes
+
+    async def _newest(
+        self,
+        session: AsyncSession,
+        workspace_id: UUID,
+        position: int,
+        log: type[TransactionRow],
+        *values: Mapped[Any],
+    ) -> dict[UUID, Any]:
+        """Each entry's newest row in `log` no later than `position`: who and
+        when it was, and `values`. Never a whole row, which for text is a
+        delta nobody here reads."""
+        newest = (
+            select(col(log.id), col(log.position), col(log.timestamp), col(log.utc_offset), *values)  # pyright: ignore[reportCallIssue, reportArgumentType]
+            .where(col(log.entry_id) == col(Entry.id), col(log.position) <= position)
+            .order_by(col(log.position).desc())
+            .limit(1)
+            .lateral()
+        )
+        rows = await session.exec(
+            select(col(Entry.id).label("entry_id"), *newest.c)  # pyright: ignore[reportCallIssue, reportArgumentType]
+            .join(newest, true())
+            .where(col(Entry.workspace_id) == workspace_id)
+        )
+        return {row.entry_id: row for row in rows}
 
     def _live_children(self, workspace_id: UUID, holder: UUID | None):
         return select(col(Head.entry_id)).where(

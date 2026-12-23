@@ -49,6 +49,12 @@ def test_words_are_kept_by_length_and_long_reads_by_reference():
     assert "not kept" in replayed.text, "the model is told the rest is not kept"
 
 
+def test_words_an_answer_was_cut_off_in_are_given_back_too():
+    stored = kept.keep([{"type": "text", "text": "Let me look. "}])
+    back = kept.unkeep(stored, "Let me look. It div")
+    assert back == [{"type": "text", "text": "Let me look. "}, {"type": "text", "text": "It div"}]
+
+
 async def test_a_read_kept_by_reference_says_again_what_it_said_then(
     test_session: TestSession,
     test_client: TestClient,
@@ -74,6 +80,8 @@ async def test_a_read_kept_by_reference_says_again_what_it_said_then(
     await test_session.commit()
     view = replace(_make_view(test_workspace, test_student.id, snapshot), asked_at=question.timestamp)
     read = await view.read_file({"path": "main.py"})
+    some_lines = {"path": "main.py", "start_line": 9, "end_line": 50}
+    some = await view.read_file(some_lines)
     runs = await view.read_run_output({"path": "main.py"})
     words = "Here is why."
     test_session.add(
@@ -86,6 +94,7 @@ async def test_a_read_kept_by_reference_says_again_what_it_said_then(
                 [
                     {"type": "tool", "id": "r1", "name": "read_file", "input": {"path": "main.py"}, "result": read},
                     {"type": "tool", "id": "r2", "name": "read_run_output", "input": {"path": "main.py"}, "result": runs},
+                    {"type": "tool", "id": "r3", "name": "read_file", "input": some_lines, "result": some},
                     {"type": "text", "text": words},
                 ]
             ),
@@ -108,11 +117,12 @@ async def test_a_read_kept_by_reference_says_again_what_it_said_then(
     [turn] = transcript.json()["turns"]
     assert turn["parts"][0]["result"]["text"].startswith("main.py, lines 1-60 of 60")
     assert turn["parts"][1]["result"]["text"].startswith("Run 1: main.py")
-    assert turn["parts"][2] == {"type": "text", "text": words}
+    assert turn["parts"][3] == {"type": "text", "text": words}
 
     at = f"/wsfs/workspaces/{test_workspace.id}/chat/{message_id}/tools"
     again = (await test_client.get(f"{at}/r1", headers=[test_student_header])).json()
     assert again["text"] == read["text"], "the file as the question's snapshot had it"
+    assert (await test_client.get(f"{at}/r3", headers=[test_student_header])).json()["text"] == some["text"]
     printed = (await test_client.get(f"{at}/r2", headers=[test_student_header])).json()
     assert printed["text"] == runs["text"] and "a later run" not in printed["text"], "the runs it read, not the latest"
 

@@ -41,7 +41,6 @@ only way to reach them is to already be inside the process. See `PlaceFiles`.
 from __future__ import annotations
 
 import enum
-from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import final
@@ -66,19 +65,13 @@ from .minted import mint
 from .models import BlobContent, Type
 from .service import Submission, Workspaces
 from .stream import CommittedEvent
-from .tree import Node
+from .tree import Node, Segments, held_paths
 
 SEPARATOR = "/"
 
 Content = str | BinaryBody
 """What a placed file holds: text, or bytes already in the blob store, named
 by their hash (a copy of another file's, say). Bytes are never sent here."""
-
-Segments = tuple[str, ...]
-"""One path, taken apart. The tuple is the key everything here is indexed by:
-a path is only ever compared to another path segment by segment, and comparing
-the strings would make `a/b` and `a//b` two different files."""
-
 
 def join_path(path: Segments) -> str:
     return SEPARATOR.join(path)
@@ -160,37 +153,6 @@ def folders_of(paths: Iterable[Segments]) -> list[Segments]:
 
 
 # -- what the workspace has ------------------------------------------------------------
-
-
-def held_paths(nodes: list[Node]) -> dict[Segments, Node]:
-    """Every live entry's path, walked DOWN from the root.
-
-    Down rather than up, and that is what makes reachability free: an entry
-    under a tombstoned folder is never reached, so it never gets a path, so
-    nothing here can find it or write to it -- which is right, because a
-    caller naming `attic/notes.md` means the folder it can see, not the one
-    somebody deleted last week. Creating a fresh `attic` is the correct answer
-    and the one that falls out.
-
-    Names are unique among LIVE siblings -- the controller settles collisions
-    -- so a path names at most one entry and this map cannot lose one.
-    """
-    live = {node.id: node for node in nodes if not node.deleted}
-    below: dict[UUID | None, list[Node]] = {}
-    for node in live.values():
-        if node.parent is None or node.parent in live:
-            below.setdefault(node.parent, []).append(node)
-
-    paths: dict[Segments, Node] = {}
-    queue: deque[tuple[Segments, Node]] = deque(
-        ((node.name,), node) for node in below.get(None, [])
-    )
-    while queue:
-        at, node = queue.popleft()
-        paths[at] = node
-        for child in below.get(node.id, []):
-            queue.append((at + (child.name,), child))
-    return paths
 
 
 async def text_of(

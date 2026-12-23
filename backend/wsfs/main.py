@@ -1315,20 +1315,12 @@ async def read_snapshot(
 ) -> SnapshotRecord:
     """Which entries a snapshot named, and at which versions."""
     async with backend.database.session() as session:
-        rows = await records.entries_in(session, workspace_id, snapshot_id)
-        return SnapshotRecord(
-            snapshot=snapshot_id,
-            entries=[
-                SnapshotEntry(
-                    entry=row.entry_id,
-                    name_version=row.name_version,
-                    parent_version=row.parent_version,
-                    deleted_version=row.deleted_version,
-                    content_version=row.content_version,
-                )
-                for row in rows
-            ],
-        )
+        past = await records.workspace_at(session, backend.schema.tree, workspace_id, snapshot_id)
+    files = past.files().values() if past is not None else ()
+    return SnapshotRecord(
+        snapshot=snapshot_id,
+        entries=[SnapshotEntry(entry=one.id, **one.model_dump(exclude={"id"})) for one in files],
+    )
 
 
 @router.get("/workspaces/{workspace_id}/drafts")

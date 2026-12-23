@@ -45,7 +45,7 @@ from routes.dependencies import authorize_workspace_access
 from utils.time import now
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
-from wsfs.models import Execution
+from wsfs.models import Execution, WorkspaceHead, WorkspaceSnapshot
 
 from . import reading
 from .browser import Browser
@@ -113,9 +113,15 @@ async def _entries(work: UUID, student: UUID) -> dict[str, UUID]:
 
 async def _record_runs(session: Any, seeded: _Seeded, runs: tuple[Run, ...], entries: dict[str, UUID]) -> dict[str, list[UUID]]:
     by_file: dict[str, list[UUID]] = {}
+    position = (
+        await session.exec(select(WorkspaceHead.position).where(col(WorkspaceHead.workspace_id) == seeded.work))
+    ).one()
+    snapshot = WorkspaceSnapshot(id=uuid4(), workspace_id=seeded.work, user_id=seeded.student, position=position)
+    session.add(snapshot)
+    await session.flush()
     for run in runs:
         row = Execution(
-            id=uuid4(), snapshot=uuid4(), entry_id=entries[run.file], user_id=seeded.student,
+            id=uuid4(), snapshot=snapshot.id, entry_id=entries[run.file], user_id=seeded.student,
             workspace_id=seeded.work, outputs=[{"text": run.output}], ok=run.ok,
         )
         session.add(row)

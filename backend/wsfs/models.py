@@ -743,44 +743,54 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     index is what makes "everything that came out of that clone" a seek."""
 
 
-class WorkspaceSnapshot(WithID, WithTime, name_table("snapshots"), table=True):
-    """One entry, at the versions a snapshot found it at.
+class WorkspaceSnapshot(WithMintedID, WithTime, name_table("snapshots"), table=True):
+    """The workspace as one person had it on screen, at one moment: for a run,
+    the code that ran; for a question, the code it was about. Keyed by the
+    transaction that took it.
 
-    MANY ROWS PER SNAPSHOT, one per entry, rather than one row holding a list.
-    The question worth asking of these is "which snapshots named this
-    version", and that is an index on a column -- inside a JSON blob it is a
-    scan of every snapshot ever taken.
+    ONE NUMBER, NOT A LIST OF FILES. The logs keep every version of every
+    entry and no row of them is ever deleted, so "the workspace at position
+    812" is already on record (`tree.Tree.nodes_at`). What the logs cannot
+    say is where a screen differed from the server at that moment -- typing
+    kept as a draft, somebody else's change not yet received. Each such file
+    is a `SnapshotDifference`, and there are usually none: so a snapshot of a
+    thousand files costs one row. `records.workspace_at` puts the two together.
 
-    THE FOUR TOKENS, not just the content one. Together they ARE the entry:
-    what it is called, where it lives, whether it is gone, and what it holds.
-    A snapshot that recorded only content could not say the file was called
-    something else at the time, which is exactly the sort of thing somebody
-    reading an old execution needs to know.
-
-    NOT `WithPosition`, and not one of the logs. Taking a snapshot changes
-    nothing about any entry, so it is not in the event stream and not in the
-    delta chain -- a subscriber replaying the workspace must not see these,
-    and it cannot, by their being in a different table.
+    NOT `WithPosition`, and not one of the logs. That is the place a change
+    took in the stream, and taking a snapshot changes nothing: `position` here
+    is the place of the newest change it could have seen.
     """
 
-    snapshot: ID = Field(nullable=False)  # its unique index with the entry leads with it
-    """The transaction that took it. Repeats across this snapshot's rows."""
-
-    entry_id: ID = ForeignKeyField(Entry)
     user_id: ID = ForeignKeyField(USERS)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
 
-    name_version: ID
-    parent_version: ID
-    deleted_version: ID
-    content_version: ID | None = Field(default=None, nullable=True)
-    """Null for a folder, which has no content and never had."""
+    position: int = Field(nullable=False)
+    """The workspace's position when this was recorded: 0 before any change."""
 
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        UniqueConstraint("snapshot", "entry_id"),
+
+class SnapshotDifference(name_table("snapshot_differences"), table=True):
+    """One file a snapshot had otherwise than the server did at its position.
+
+    THE FOUR TOKENS, not just the content one. Together they ARE the entry:
+    what it is called, where it lives, whether it is gone, and what it holds.
+    Any may name a draft or a write that was refused, which is why none is a
+    foreign key: a version lives in one of ten tables.
+
+    ALL FOUR NULL when the server had the file and the snapshot did not name
+    it: a file made elsewhere that had not arrived yet.
+    """
+
+    snapshot_id: ID = Field(
+        primary_key=True, foreign_key="wsfs_snapshots.id", ondelete="CASCADE", nullable=False
     )
-    """One row per entry per snapshot. Naming an entry twice in one
-    snapshot would be claiming it was at two versions at once."""
+    entry_id: ID = Field(
+        primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", index=True, nullable=False
+    )
+
+    name_version: ID | None = Field(default=None, nullable=True)
+    parent_version: ID | None = Field(default=None, nullable=True)
+    deleted_version: ID | None = Field(default=None, nullable=True)
+    content_version: ID | None = Field(default=None, nullable=True)
 
 
 class Execution(ActedRow, name_table("executions"), table=True):
@@ -807,7 +817,7 @@ class Execution(ActedRow, name_table("executions"), table=True):
     claim attached.
     """
 
-    snapshot: ID = Field(index=True, nullable=False)
+    snapshot: ID = ForeignKeyField(WorkspaceSnapshot)
 
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     """Named directly, unlike the logs, which reach it through their entry.
@@ -945,6 +955,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     LocalRoom,
     RoomsGeneration,
     WorkspaceSnapshot,
+    SnapshotDifference,
     Execution,
     EntryClone,
     LooseBlob,

@@ -608,6 +608,31 @@ def upgrade() -> None:
     op.create_index('ix_wsfs_deletions_entry_position', 'wsfs_deletions', ['entry_id', 'position'], unique=True)
     op.create_index(op.f('ix_wsfs_deletions_timestamp'), 'wsfs_deletions', ['timestamp'], unique=False)
     op.create_index(op.f('ix_wsfs_deletions_user_id'), 'wsfs_deletions', ['user_id'], unique=False)
+    op.create_table('wsfs_snapshots',
+    sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
+    sa.Column('id', sa.Uuid(), nullable=False),
+    sa.Column('user_id', sa.Uuid(), nullable=False),
+    sa.Column('workspace_id', sa.Uuid(), nullable=False),
+    sa.Column('position', sa.Integer(), nullable=False),
+    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_snapshots_user_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_snapshots_workspace_id_fkey'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_snapshots_pkey'))
+    )
+    op.create_index(op.f('ix_wsfs_snapshots_timestamp'), 'wsfs_snapshots', ['timestamp'], unique=False)
+    op.create_index(op.f('ix_wsfs_snapshots_user_id'), 'wsfs_snapshots', ['user_id'], unique=False)
+    op.create_index(op.f('ix_wsfs_snapshots_workspace_id'), 'wsfs_snapshots', ['workspace_id'], unique=False)
+    op.create_table('wsfs_snapshot_differences',
+    sa.Column('snapshot_id', sa.Uuid(), nullable=False),
+    sa.Column('entry_id', sa.Uuid(), nullable=False),
+    sa.Column('name_version', sa.Uuid(), nullable=True),
+    sa.Column('parent_version', sa.Uuid(), nullable=True),
+    sa.Column('deleted_version', sa.Uuid(), nullable=True),
+    sa.Column('content_version', sa.Uuid(), nullable=True),
+    sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_snapshot_differences_entry_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['snapshot_id'], ['wsfs_snapshots.id'], name=op.f('wsfs_snapshot_differences_snapshot_id_fkey'), ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('snapshot_id', 'entry_id', name=op.f('wsfs_snapshot_differences_pkey'))
+    )
+    op.create_index(op.f('ix_wsfs_snapshot_differences_entry_id'), 'wsfs_snapshot_differences', ['entry_id'], unique=False)
     op.create_table('wsfs_executions',
     sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.Column('id', sa.Uuid(), nullable=False),
@@ -619,6 +644,7 @@ def upgrade() -> None:
     sa.Column('outputs', postgresql.JSONB(astext_type=sa.Text()), nullable=False),
     sa.Column('ok', sa.Boolean(), nullable=False),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_executions_entry_id_fkey'), ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['snapshot'], ['wsfs_snapshots.id'], name=op.f('wsfs_executions_snapshot_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_executions_user_id_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_executions_workspace_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_executions_pkey'))
@@ -699,27 +725,6 @@ def upgrade() -> None:
     )
     op.create_index(op.f('ix_wsfs_refused_text_cache_refusal_id'), 'wsfs_refused_text_cache', ['refusal_id'], unique=False)
     op.create_index(op.f('ix_wsfs_refused_text_cache_user_id'), 'wsfs_refused_text_cache', ['user_id'], unique=False)
-    op.create_table('wsfs_snapshots',
-    sa.Column('timestamp', sa.TIMESTAMP(timezone=True), nullable=False),
-    sa.Column('id', sa.Uuid(), nullable=False),
-    sa.Column('snapshot', sa.Uuid(), nullable=False),
-    sa.Column('entry_id', sa.Uuid(), nullable=False),
-    sa.Column('user_id', sa.Uuid(), nullable=False),
-    sa.Column('workspace_id', sa.Uuid(), nullable=False),
-    sa.Column('name_version', sa.Uuid(), nullable=False),
-    sa.Column('parent_version', sa.Uuid(), nullable=False),
-    sa.Column('deleted_version', sa.Uuid(), nullable=False),
-    sa.Column('content_version', sa.Uuid(), nullable=True),
-    sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_snapshots_entry_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_snapshots_user_id_fkey'), ondelete='CASCADE'),
-    sa.ForeignKeyConstraint(['workspace_id'], ['workspaces.id'], name=op.f('wsfs_snapshots_workspace_id_fkey'), ondelete='CASCADE'),
-    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_snapshots_pkey')),
-    sa.UniqueConstraint('snapshot', 'entry_id', name=op.f('wsfs_snapshots_snapshot_key'))
-    )
-    op.create_index(op.f('ix_wsfs_snapshots_entry_id'), 'wsfs_snapshots', ['entry_id'], unique=False)
-    op.create_index(op.f('ix_wsfs_snapshots_timestamp'), 'wsfs_snapshots', ['timestamp'], unique=False)
-    op.create_index(op.f('ix_wsfs_snapshots_user_id'), 'wsfs_snapshots', ['user_id'], unique=False)
-    op.create_index(op.f('ix_wsfs_snapshots_workspace_id'), 'wsfs_snapshots', ['workspace_id'], unique=False)
     op.create_table('wsfs_text_content',
     sa.Column('size', sa.Integer(), nullable=False),
     sa.Column('mime', sqlmodel.sql.sqltypes.AutoString(), nullable=False),
@@ -864,11 +869,6 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_wsfs_text_content_timestamp'), table_name='wsfs_text_content')
     op.drop_index('ix_wsfs_text_content_entry_position', table_name='wsfs_text_content')
     op.drop_table('wsfs_text_content')
-    op.drop_index(op.f('ix_wsfs_snapshots_workspace_id'), table_name='wsfs_snapshots')
-    op.drop_index(op.f('ix_wsfs_snapshots_user_id'), table_name='wsfs_snapshots')
-    op.drop_index(op.f('ix_wsfs_snapshots_timestamp'), table_name='wsfs_snapshots')
-    op.drop_index(op.f('ix_wsfs_snapshots_entry_id'), table_name='wsfs_snapshots')
-    op.drop_table('wsfs_snapshots')
     op.drop_index(op.f('ix_wsfs_refused_text_cache_user_id'), table_name='wsfs_refused_text_cache')
     op.drop_index(op.f('ix_wsfs_refused_text_cache_refusal_id'), table_name='wsfs_refused_text_cache')
     op.drop_table('wsfs_refused_text_cache')
@@ -889,6 +889,12 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_wsfs_executions_snapshot'), table_name='wsfs_executions')
     op.drop_index('ix_wsfs_executions_entry_time', table_name='wsfs_executions')
     op.drop_table('wsfs_executions')
+    op.drop_index(op.f('ix_wsfs_snapshot_differences_entry_id'), table_name='wsfs_snapshot_differences')
+    op.drop_table('wsfs_snapshot_differences')
+    op.drop_index(op.f('ix_wsfs_snapshots_workspace_id'), table_name='wsfs_snapshots')
+    op.drop_index(op.f('ix_wsfs_snapshots_user_id'), table_name='wsfs_snapshots')
+    op.drop_index(op.f('ix_wsfs_snapshots_timestamp'), table_name='wsfs_snapshots')
+    op.drop_table('wsfs_snapshots')
     op.drop_index(op.f('ix_wsfs_deletions_user_id'), table_name='wsfs_deletions')
     op.drop_index(op.f('ix_wsfs_deletions_timestamp'), table_name='wsfs_deletions')
     op.drop_index('ix_wsfs_deletions_entry_position', table_name='wsfs_deletions')
