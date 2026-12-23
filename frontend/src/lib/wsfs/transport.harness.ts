@@ -356,14 +356,17 @@ const spellOut = (value: unknown): unknown =>
  * How a call reads the answers it is given, in order: how many requests it
  * sent, and what it resolved to or the message it threw. `reauthorizes` is
  * what a re-authorization reports when asked; absent, there is none to ask.
+ * `oldPage` is how often the page was told that it is one.
  */
 export const answerWith = async (call: CallName, script: ScriptStep[], reauthorizes?: boolean) => {
   const requests = fetchScripted(...script.map(toAnswer));
+  let oldPage = 0;
   const wire = http(
     "/wsfs",
     async () => ({}),
     reauthorizes === undefined ? undefined : async () => reauthorizes,
     IMPATIENT,
+    () => void (oldPage += 1),
   );
   try {
     // Awaited before `requests` is counted: an object literal reads its fields
@@ -371,7 +374,8 @@ export const answerWith = async (call: CallName, script: ScriptStep[], reauthori
     const result = spellOut(await CALLS[call](wire));
     return { requests: requests.length, result };
   } catch (reason) {
-    return { requests: requests.length, error: reason instanceof Error ? reason.message : String(reason) };
+    const error = reason instanceof Error ? reason.message : String(reason);
+    return { requests: requests.length, error, ...(oldPage ? { oldPage } : {}) };
   }
 };
 

@@ -3,7 +3,8 @@ import * as Y from "yjs";
 import type { RestoredOutbox } from "../wsfs/kept";
 import type { Persist } from "./room-types";
 import { CONTENT } from "./room-text";
-import { handOverUnsent } from "./unsent-rooms";
+import type { Transaction } from "../wsfs/contract";
+import { handOverUnsent, keptInHistoryOnly, withOldRoomsSaves } from "./unsent-rooms";
 
 /**
  * A visit that finds saves of the files in `unsent`, one each time a file is
@@ -39,6 +40,28 @@ export const comeBackTo = async ({
     if (text === "unanswered") return new Promise<void>(() => {});
     given[entry] = text;
   };
-  await handOverUnsent(outbox, { persist, handOver, patienceMs: 50 });
-  return { given, stopped };
+  const withoutCopy = (await handOverUnsent(outbox, { persist, handOver, patienceMs: 50 })).map(({ transaction }) => transaction);
+  return { given, stopped, withoutCopy };
+};
+
+/** Which saves of A and B still say that their room holds them, where A's were made in a room of an earlier generation. */
+export const savesFromBeforeTheChange = async () => {
+  const save = (id: string, n: number) => ({ request: { op: "write", id, shared: true, transaction: `${id}-${n}` } });
+  const outbox = { entries: [save("A", 1), save("B", 1), save("A", 2)], answeredTransactions: [] } as unknown as RestoredOutbox;
+  const restored = await withOldRoomsSaves(outbox, async (entry) => entry === "A");
+  return restored.entries.map(({ request }) => `${request.transaction} ${(request as { shared?: boolean }).shared}`);
+};
+
+/** One save sent from an old room's queue: what the server made of it, and what the file says now. */
+export const savesOfAnOldRoom = ({ standing, typed, now }: { standing: "refused" | "applied" | "unanswered"; typed: string; now: string }) => {
+  const save = "T-1" as Transaction;
+  const client = {
+    at: async (_: string, version: string) => ({ kind: "text", text: version === save ? typed : now }),
+    answered: async () => {
+      if (standing === "unanswered") throw new Error("not answered");
+    },
+    history: async () => ({ versions: [{ transaction: save, standing }], more: false, hasServerAnswered: true }),
+    entries: () => new Map([["A", { content_version: "V-9" }]]),
+  } as unknown as Parameters<typeof keptInHistoryOnly>[1];
+  return keptInHistoryOnly([{ entry: "A", transaction: save }], client);
 };

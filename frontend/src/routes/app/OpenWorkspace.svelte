@@ -45,8 +45,9 @@
   import { setHeaders } from "$lib/workspace/headers";
   import { merge, type Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
-  import { persist } from "$lib/workspace/collaborator";
-  import { handOverUnsent } from "$lib/workspace/unsent-rooms";
+  import { persist, wasInAnOldRoom } from "$lib/workspace/collaborator";
+  import { handOverUnsent, keptInHistoryOnly, withOldRoomsSaves } from "$lib/workspace/unsent-rooms";
+  import { reopener } from "$lib/workspace/old-page";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import { allowEditors } from "$lib/documents/views";
   import type { WorkspaceAddOn } from "$lib/addons";
@@ -187,23 +188,27 @@
       // Whichever service this deployment chose (`COLLABORATION`): its own
       // rooms under `none`, Y-Sweet or Liveblocks otherwise.
       enter = (await collaboration()).enter;
-      const transport = http(BACKEND, authorizedHeaders, reauthorize);
+      const transport = http(BACKEND, authorizedHeaders, reauthorize, undefined, reopener());
       // Before `connect`, which sends the saves these rooms made.
-      if (!readonly)
-        await handOverUnsent(persistence.database.restoredOutbox, {
-          persist,
-          handOver: (entry, update) => transport.handOver(response.raw_workspace_id, entry, update),
-        });
+      // Asked first: handing over looks for today's copies, and leaves empty ones behind.
+      const restoredOutbox = await withOldRoomsSaves(persistence.database.restoredOutbox, wasInAnOldRoom);
+      const withoutCopy = readonly
+        ? []
+        : await handOverUnsent(persistence.database.restoredOutbox, {
+            persist,
+            handOver: (entry, update) => transport.handOver(response.raw_workspace_id, entry, update),
+          });
       const client = connect({
         workspace: response.raw_workspace_id,
         transport,
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,
-        restoredOutbox: persistence.database.restoredOutbox,
+        restoredOutbox,
         onLoss: (entries) => cannotBeSent(entries.length),
         merge,
       });
       workspace = client;
+      void keptInHistoryOnly(withoutCopy, client).then((count) => count && wentToHistory(count));
       recoverWhatTheLastSessionLeft(client);
       if (onchange) unhear = client.watch(() => onchange());
     } catch (reason) {

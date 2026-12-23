@@ -259,6 +259,8 @@ const TOO_MANY = 429;
 const GONE = 410;
 /** Bytes the server won't keep: a file too large, or a day's allowance used up. */
 const TOO_LARGE = 413;
+/** This page was opened before the rooms were made anew (`backend/utils/old_pages.py`). */
+const OLD_PAGE = 412;
 
 /** Bytes the server refused to keep. Its message is for the person whose they are. */
 export class NotStored extends Error {}
@@ -512,6 +514,9 @@ const readWhileAlive = async function* (body: ReadableStream<Uint8Array>, silent
  * @param retryPolicy How transient failures (no answer, 408/425/429/502/503/504)
  *   are retried. Only GET, HEAD, PUT and the POSTs marked replayable are
  *   retried; 500 never is.
+ * @param onOldPage Called when a request is refused because this page was
+ *   opened under an earlier generation of rooms (412): nothing it asks will
+ *   be done, so it should be opened again.
  *
  * @example
  * const transport = http(API_BASE + "/wsfs", authorizedHeaders, reauthorize);
@@ -521,6 +526,7 @@ export const http = (
   authorize: Authorizer,
   reauthorize?: Reauthorizer,
   retryPolicy: RetryPolicy = RETRY_POLICY,
+  onOldPage?: () => void,
 ): Transport => {
   const at = (path: string) => `${base.replace(/\/$/, "")}${path}`;
   const workspaces = (workspace: Id) => `/workspaces/${workspace}`;
@@ -586,6 +592,7 @@ export const http = (
       if (response && (response.ok || [CONFLICT, GONE, readable].includes(response.status))) {
         return response;
       }
+      if (response?.status === OLD_PAGE) onOldPage?.();
       if (response && !TRANSIENT.has(response.status)) throw createRefusal();
 
       const sentence = response?.status === TOO_MANY ? await readSentence(response) : undefined;
@@ -1385,6 +1392,8 @@ declare namespace http {
        * identities, so it merges exactly once however many times it lands.
        */
       [args: [call: "handOver", script: ["unreachable", 204]], expected: { requests: 2; result: null }],
+      /** from a page of an earlier generation of rooms (412): thrown, and the page is told, once a request */
+      [args: [call: "handOver", script: [412]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1/updates: 412"; oldPage: 1 }],
       /** too large for the route (413) is thrown, and not sent again */
       [
         args: [call: "handOver", script: [413]],

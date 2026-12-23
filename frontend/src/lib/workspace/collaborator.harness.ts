@@ -8,7 +8,7 @@
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { onTestFinished } from "vitest";
 import * as Y from "yjs";
-import { copyName, keepCopiesOf, persist } from "./collaborator";
+import { copyName, keepCopiesOf, persist, wasInAnOldRoom } from "./collaborator";
 
 /** Put `value` where `name` was on `on`, and put the original back after the test. */
 const replaceProperty = (on: object, name: string, value: unknown) => {
@@ -66,6 +66,20 @@ export const acrossGenerations = async () => {
   keepCopiesOf(undefined);
   const back = await visit("E-1");
   return { first, next, nextAgain, back };
+};
+
+/** Whether a file typed in before a change of service is in an old room: before it, after it, and once typed in again. */
+export const inAnOldRoom = async () => {
+  disk();
+  onTestFinished(() => keepCopiesOf(""));
+  keepCopiesOf(null);
+  await visit("E-1", "typed before ");
+  const before = await wasInAnOldRoom("E-1");
+  keepCopiesOf("G-2");
+  const after = await wasInAnOldRoom("E-1");
+  const neverOpened = await wasInAnOldRoom("E-2");
+  await visit("E-1", "typed after");
+  return { before, after, neverOpened, typedAgain: await wasInAnOldRoom("E-1") };
 };
 
 /** The names copies are kept under, in the first generation and a later one. */

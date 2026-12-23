@@ -10,6 +10,13 @@
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 
+/** The open files of every workspace on the page. */
+const onThisPage = new Set<ReadonlyMap<Id, OpenFile>>();
+
+/** Queue what was typed in every open file, now: the page is about to be opened again (`old-page.ts`). */
+export const keepEverythingTyped = (): void =>
+  onThisPage.forEach((openFiles) => openFiles.forEach((open) => open.sharedText?.keepWhatWasTyped()));
+
 /**
  * Keep every open file's typing when the page is hidden or goes; returns what
  * stops listening. Nothing happens outside a browser.
@@ -62,9 +69,11 @@ export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>, afterwards: 
   };
 
   if (typeof window === "undefined") return () => {};
+  onThisPage.add(openFiles);
   window.addEventListener("pagehide", keepWhatNobodySaved);
   document.addEventListener("visibilitychange", keepBeforeHidden);
   return () => {
+    onThisPage.delete(openFiles);
     window.removeEventListener("pagehide", keepWhatNobodySaved);
     document.removeEventListener("visibilitychange", keepBeforeHidden);
     afterwards();

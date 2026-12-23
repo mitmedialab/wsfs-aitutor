@@ -6,7 +6,7 @@
  * service's module is loaded only when chosen, so a deployment on Y-Sweet
  * ships no Liveblocks code to the browser, and the other way round.
  */
-import { request } from "$lib/api";
+import { openedUnder, request } from "$lib/api";
 
 import { keepCopiesOf } from "../collaborator";
 import type { Enter } from "../room.svelte";
@@ -20,6 +20,7 @@ export const collaboration = async (): Promise<{ kind: Collaboration; enter: Ent
   // Before any file opens: a copy of a room from another generation would be
   // merged into this one's twice over (see `keepCopiesOf`).
   keepCopiesOf(generation);
+  openedUnder(generation);
   switch (kind) {
     case "y-sweet": {
       const { ysweet } = await import("./ysweet");

@@ -14,17 +14,22 @@
  * COLLABORATION.md, "When the service loses something", has the whole story.
  */
 import * as Y from "yjs";
+import type { Transaction } from "../wsfs/contract";
 import type { RestoredOutbox } from "../wsfs/kept";
+import type { Workspace } from "../wsfs/types";
 import type { Host, Persist } from "./room-types";
 
-/** The files whose rooms made a save that no server has answered. */
-const filesOfUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox): string[] => {
+/** A file whose room made a save that no server has answered, and the last of those saves. */
+export type UnsentStore = { entry: string; transaction: Transaction };
+
+const lastUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox): UnsentStore[] => {
   const answered = new Set<string>(answeredTransactions);
-  const files = entries
-    .map(({ request }) => request as { id?: string; shared?: boolean; transaction: string })
-    .filter(({ id, shared, transaction }) => id !== undefined && shared === true && !answered.has(transaction))
-    .map(({ id }) => id!);
-  return [...new Set(files)];
+  const last = new Map<string, Transaction>();
+  for (const { request } of entries) {
+    const { id, shared, transaction } = request as { id?: string; shared?: boolean; transaction: Transaction };
+    if (id !== undefined && shared === true && !answered.has(transaction)) last.set(id, transaction);
+  }
+  return [...last].map(([entry, transaction]) => ({ entry, transaction }));
 };
 
 /**
@@ -32,33 +37,92 @@ const filesOfUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox):
  * of. Awaited before `connect`; never rejects, and never takes longer than
  * `patienceMs`, because a workspace that does not open is worse than a line
  * that is there twice.
+ *
+ * Answers the files this machine has no copy of, whose saves are all there is
+ * of that typing: after a change of service the rooms are new ones, and the
+ * copy of an old one is never read. See `keptInHistoryOnly`.
  */
 export const handOverUnsent = async (
   outbox: RestoredOutbox,
   { persist, handOver, patienceMs = 5_000 }: { persist: Persist; handOver: Host["handOver"]; patienceMs?: number },
-): Promise<void> => {
-  const give = async (entry: string) => {
+): Promise<UnsentStore[]> => {
+  const withoutCopy: UnsentStore[] = [];
+  const give = async (store: UnsentStore) => {
+    const { entry } = store;
     const doc = new Y.Doc();
     const { whenLoaded, stop } = persist(entry, doc);
     try {
       await whenLoaded;
       if (Y.encodeStateVector(doc).length > 1) await handOver(entry, Y.encodeStateAsUpdate(doc));
+      else withoutCopy.push(store);
     } finally {
       await stop();
       doc.destroy();
     }
   };
-  const all = Promise.allSettled(filesOfUnsentStores(outbox).map(give));
+  const all = Promise.allSettled(lastUnsentStores(outbox).map(give));
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([all, new Promise((resolve) => (timer = setTimeout(resolve, patienceMs)))]);
   clearTimeout(timer);
+  return withoutCopy;
+};
+
+/**
+ * The outbox, with the saves an earlier generation's rooms made (`isOfOldRoom`)
+ * sent as what they now are: written by nobody's room. Said to be the room's
+ * own, the server would believe that the file's new room holds them. Where the
+ * service still had a room from an earlier time on it, that room's text then
+ * passed for typing nobody had stored, and was put beside the file's.
+ */
+export const withOldRoomsSaves = async (
+  outbox: RestoredOutbox,
+  isOfOldRoom: (entry: string) => Promise<boolean>,
+): Promise<RestoredOutbox> => {
+  const old = new Set<string>();
+  await Promise.all(
+    lastUnsentStores(outbox).map(async ({ entry }) => {
+      if (await isOfOldRoom(entry)) old.add(entry);
+    }),
+  );
+  const entries = outbox.entries.map((one) => {
+    const { id, shared } = one.request as { id?: string; shared?: boolean };
+    return shared && id !== undefined && old.has(id) ? { ...one, request: { ...one.request, shared: false } } : one;
+  });
+  return { ...outbox, entries: entries as RestoredOutbox["entries"] };
+};
+
+/**
+ * Of these saves, the ones the server took into their file's history and not
+ * into the file, somebody else having written it since: how many files hold
+ * words that are on nobody's screen, for the person to be told. Asked right
+ * after `connect`, which sends the saves. Never rejects.
+ */
+export const keptInHistoryOnly = async (
+  stores: UnsentStore[],
+  client: Pick<Workspace, "answered" | "at" | "entries" | "history">,
+  patienceMs = 60_000,
+): Promise<number> => {
+  const isOnlyThere = async ({ entry, transaction }: UnsentStore) => {
+    const read = async (version: Transaction) => {
+      const said = await client.at(entry, version);
+      return said.kind === "text" ? said.text : undefined;
+    };
+    const typed = await read(transaction);
+    await client.answered(transaction, patienceMs);
+    const { versions } = await client.history(entry);
+    if (versions.find((version) => version.transaction === transaction)?.standing !== "refused") return false;
+    const now = client.entries().get(entry)?.content_version;
+    return now == null || (await read(now)) !== typed;
+  };
+  const found = await Promise.all(stores.map((store) => isOnlyThere(store).catch(() => false)));
+  return found.filter(Boolean).length;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `unsent-rooms.harness.ts`.
-import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { comeBackTo } from "./unsent-rooms.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { comeBackTo, savesFromBeforeTheChange, savesOfAnOldRoom } from "./unsent-rooms.harness";
 
 declare namespace handOverUnsent {
   /**
@@ -70,12 +134,38 @@ declare namespace handOverUnsent {
   export type ComingBack = Table<
     typeof comeBackTo,
     [
-      [args: [{ unsent: ["A", "A", "B"]; copies: { A: "typed offline"; B: "and here" } }], expected: { given: { A: "typed offline"; B: "and here" }; stopped: 2 }],
-      [args: [{ unsent: ["A"]; answered: ["A"]; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0 }],
-      [args: [{ unsent: ["A"]; shared: false; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0 }],
-      [args: [{ unsent: ["A"]; copies: {} }], expected: { given: {}; stopped: 1 }],
-      [args: [{ unsent: ["A", "B"]; copies: { A: "refused"; B: "and here" } }], expected: { given: { B: "and here" }; stopped: 2 }],
-      [args: [{ unsent: ["A"]; copies: { A: "unanswered" } }], expected: { given: {}; stopped: 0 }],
+      [args: [{ unsent: ["A", "A", "B"]; copies: { A: "typed offline"; B: "and here" } }], expected: { given: { A: "typed offline"; B: "and here" }; stopped: 2; withoutCopy: [] }],
+      [args: [{ unsent: ["A"]; answered: ["A"]; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
+      [args: [{ unsent: ["A"]; shared: false; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
+      [args: [{ unsent: ["A", "A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-1"] }],
+      [args: [{ unsent: ["A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-0"] }],
+      [args: [{ unsent: ["A", "B"]; copies: { A: "refused"; B: "and here" } }], expected: { given: { B: "and here" }; stopped: 2; withoutCopy: [] }],
+      [args: [{ unsent: ["A"]; copies: { A: "unanswered" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
+    ]
+  >;
+}
+
+declare namespace withOldRoomsSaves {
+  /** Every save of the file whose room was an older one, and no other file's. */
+  export type BeforeTheChange = Expect<
+    Invoke<typeof savesFromBeforeTheChange, []>,
+    "=",
+    ["A-1 false", "B-1 true", "A-2 false"]
+  >;
+}
+
+declare namespace keptInHistoryOnly {
+  /**
+   * Told of: what the server refused, unless the file says the same by now.
+   * Not of what it took, or of what it could not be asked about.
+   */
+  export type SavesOfAnOldRoom = Table<
+    typeof savesOfAnOldRoom,
+    [
+      [args: [{ standing: "refused"; typed: "mine"; now: "theirs" }], expected: 1],
+      [args: [{ standing: "refused"; typed: "the same"; now: "the same" }], expected: 0],
+      [args: [{ standing: "applied"; typed: "mine"; now: "mine, and more" }], expected: 0],
+      [args: [{ standing: "unanswered"; typed: "mine"; now: "theirs" }], expected: 0],
     ]
   >;
 }

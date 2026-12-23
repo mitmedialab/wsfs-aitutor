@@ -54,6 +54,21 @@ export const copyName = (entry: string) =>
   generation ? `wsfs:${generation}:${entry}` : `wsfs:${entry}`;
 
 /**
+ * Whether this file was typed in here in a room of another generation: this
+ * machine has a copy of that one, and none of today's. No, where the browser
+ * can't list its databases.
+ */
+export const wasInAnOldRoom = async (entry: string): Promise<boolean> => {
+  try {
+    const names = (await indexedDB.databases()).map(({ name }) => name ?? "");
+    const copies = names.filter((name) => name.startsWith("wsfs:") && name.endsWith(`:${entry}`));
+    return copies.length > 0 && !copies.includes(copyName(entry));
+  } catch {
+    return false;
+  }
+};
+
+/**
  * WHAT WAS TYPED AS THE PAGE WENT. The copy is in IndexedDB, which has
  * committed nothing until a later turn of the event loop, and a page that is
  * closing gets none. With a network the last words go to the server in a
@@ -199,7 +214,7 @@ export const createHost = (workspace: Pick<Workspace, "room">): Host => ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { acrossGenerations, clearUnderACopy, closeBeforeTheDisk, namesOf, openWithoutADisk, stopTwice } from "./collaborator.harness";
+import type { acrossGenerations, clearUnderACopy, closeBeforeTheDisk, inAnOldRoom, namesOf, openWithoutADisk, stopTwice } from "./collaborator.harness";
 
 declare namespace keepCopiesOf {
   /**
@@ -212,6 +227,14 @@ declare namespace keepCopiesOf {
     Invoke<typeof acrossGenerations, []>,
     "=",
     { first: "typed before "; next: ""; nextAgain: "typed after"; back: "typed before " }
+  >;
+}
+
+declare namespace wasInAnOldRoom {
+  export type AcrossAReset = Expect<
+    Invoke<typeof inAnOldRoom, []>,
+    "=",
+    { before: false; after: true; neverOpened: false; typedAgain: false }
   >;
 }
 

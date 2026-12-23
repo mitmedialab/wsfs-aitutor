@@ -455,9 +455,19 @@ export const authorize = async (): Promise<boolean> => {
  */
 export const authorizedHeaders = async (): Promise<HeadersInit> => {
   await fresh();
-  return typeof OpenAPI.TOKEN === "string"
-    ? { Authorization: `Bearer ${OpenAPI.TOKEN}` }
-    : {};
+  return {
+    ...(typeof OpenAPI.TOKEN === "string" ? { Authorization: `Bearer ${OpenAPI.TOKEN}` } : {}),
+    ...(OpenAPI.HEADERS as Record<string, string> | undefined),
+  };
+};
+
+/**
+ * Have every request say which generation of rooms this page was opened under
+ * (`collaboration/index.ts`). The server does nothing for a page of another
+ * one (412): see `workspace/old-page.ts`.
+ */
+export const openedUnder = (generation: string | null | undefined): void => {
+  OpenAPI.HEADERS = { "X-Rooms-Generation": generation ?? "" };
 };
 
 const encoder = new TextEncoder();

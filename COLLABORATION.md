@@ -54,13 +54,13 @@ On the production host, from the repository's root, with
 production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
 
 1. **Get the new service ready, and empty.** Use a Y-Sweet store with nothing in
-   it, or a Liveblocks project never used with this database. If the new service
-   already holds a room for a file (from an earlier time on it), the file's text
-   goes into it a second time. Switching back to a service you used before also
-   needs a fresh store or project.
-2. **Pick a time and tell everyone.** At that time, everyone closes their tabs.
-   A tab left open keeps editing the old room until it is reloaded, and its
-   saves and other people's overwrite each other.
+   it, or a Liveblocks project never used with this database. A room the new
+   service already holds for a file, from an earlier time on it, is brought to
+   the file's text when the file is next opened, with a line in the log. An
+   empty one leaves nothing to go wrong.
+2. **Pick a time and tell everyone,** and ask them to close their tabs. A tab
+   left open does no harm: when the app is back it reloads by itself, and what
+   was typed in it meanwhile is saved ([below](#a-tab-left-open-through-the-change)).
 3. **Stop the backend:** `compose stop app`. The database keeps running.
 4. **Back up the database:** `./backend/cli/backup.sh`, which says where it
    put the dump (`~/wsfs-aitutor-backups/` unless `BACKUP_DIR` says otherwise).
@@ -99,23 +99,41 @@ production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
    service it is given; the next start under any other is refused until the
    next reset.
 9. **Try it.** Open a file in two windows: its text appears once, and typing in
-   one reaches the other. Everyone else reloads, or simply opens the app again.
+   one reaches the other.
 10. **Later, delete the old service's rooms.** Nothing reads them any more. Keep
-    them until you're sure you won't go back. Going back (with another reset)
-    is safe: a file whose old room is still there is brought to the file's
-    text when it's next opened, not added to it.
+    them until you're sure you won't go back.
 
 **To go back soon after,** before much has been saved: put the old settings
 back, restore the backup (`./backend/cli/restore.sh <the dump>`), and start
 (`./backend/cli/prod.sh`). The old rooms and their generation return together, so browsers' copies of them are good again. Anything saved since the
 switch is lost. **To go back later,** follow the steps again in the other
-direction. Step 1 still applies: delete the old service's rooms first, or start
-in a fresh store or project.
+direction.
 
-**What is lost.** Only typing that never reached the server: whatever the check
-in step 5 listed and you chose not to open, and whatever a browser typed while
-offline and still held at the reset. That stays in the browser's old copy,
-which is never read again.
+**What is lost.** Only typing that is in a room and was never sent to the
+backend: whatever the check in step 5 listed and you chose not to open.
+
+**What a browser typed offline** and still held at the reset is sent when it
+comes back, as saves. If nobody has written the file since, it is in the file.
+If somebody has, it is in the file's history, marked "not accepted", where it
+can be read and put back, and a message on the page says so. (Within one
+service it would be merged: the browser's copy of the room does that, and a copy
+of an old room is never read.)
+
+### A tab left open through the change
+
+Every page tells the backend, with each request, which generation of rooms it
+was opened under. The backend answers a page of an earlier one 412 to anything
+about a file or a room (`backend/utils/old_pages.py`), so it can neither save
+over anybody nor put its old document into a new room. Told so, the page takes
+no more keys, writes what was typed to its queue on the disk, and reloads
+(`frontend/src/lib/workspace/old-page.ts`); the queue is sent as above.
+
+**Rehearsed** from Liveblocks itself to a Y-Sweet server over TLS, and back by
+the backup, with browsers that held copies of the old rooms, one that had typed
+offline, one tab open throughout, and typing in it while the app was stopped.
+Every file had its text once in each of them, and nothing in the database but
+the rooms had changed. The check read 1,000 rooms from Liveblocks in 18
+seconds, and none was refused.
 
 **In development** it is simpler to start from an empty database: `./dev.sh
 down`, then remove `backend/docker/.local_db/` (or the `wsfs-aitutor_ai_tutor_db`

@@ -30,6 +30,7 @@ from routes.admin import (
 )
 from mode import test_mode, dev_mode
 from routes.dependencies import holds_access_token
+from utils import old_pages
 from utils.base58 import NotAnId
 from utils.big_bodies import BigBodies
 from utils.frontend import Frontend
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI):
     # "Changing service").
     async with db.session() as session:
         await rooms_generation.claim(session, collaboration_chosen())
+        old_pages.serving = await rooms_generation.current(session)
     if dev_mode:
         from dev import populate_for_development
 
@@ -241,6 +243,9 @@ not the point past which something breaks.
 
 app.add_middleware(BigBodies, is_signed_in=holds_access_token)
 """Before CORS too, so that a page can read the 401 and renew its token."""
+
+app.add_middleware(old_pages.OldPages)
+"""And so that an old page can read that it is one."""
 
 # Only development has a page on another origin (Vite's, Storybook's): in
 # production the frontend is served by this same backend, so no origin is
