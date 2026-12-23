@@ -66,7 +66,9 @@ does.
 ## Before you start: the services
 
 - **Liveblocks.** A project of its own for this deployment, not the one used
-  in development, and its secret key (`sk_...`). See
+  in development, and its secret key (`sk_...`). Look up two limits of its plan:
+  rooms in a month (each text file is one), and people in one room (20 in the
+  project this was tried with), which matters for a file a whole class opens. See
   [COLLABORATION.md](COLLABORATION.md#liveblocks-hosted).
 - **An S3 bucket.** Private (block all public access), with versioning on, so
   that an overwritten or deleted object can be recovered. Browsers never reach
@@ -538,7 +540,10 @@ wsfs_text_content_pkey`, in `psql`.
 
 To change collaboration service later (to Y-Sweet, say), follow
 [COLLABORATION.md](COLLABORATION.md#changing-service): it is more than a
-setting.
+setting. Y-Sweet runs on a server of its own, from the files in
+[`backend/docker/y-sweet-server/`](backend/docker/y-sweet-server/). `Y_SWEET_STORE`
+stays empty for it: the backups on this host cannot reach its rooms, and need
+not.
 
 ### Deleting somebody's work
 

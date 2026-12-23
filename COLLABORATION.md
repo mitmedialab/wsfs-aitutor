@@ -128,8 +128,9 @@ over anybody nor put its old document into a new room. Told so, the page takes
 no more keys, writes what was typed to its queue on the disk, and reloads
 (`frontend/src/lib/workspace/old-page.ts`); the queue is sent as above.
 
-**Rehearsed** from Liveblocks itself to a Y-Sweet server over TLS, and back by
-the backup, with browsers that held copies of the old rooms, one that had typed
+**Rehearsed** from Liveblocks itself to a Y-Sweet server over TLS, back by the
+backup, and back by the steps onto a project that still had the old rooms, with
+browsers that held copies of the old rooms, one that had typed
 offline, one tab open throughout, and typing in it while the app was stopped.
 Every file had its text once in each of them, and nothing in the database but
 the rooms had changed. The check read 1,000 rooms from Liveblocks in 18
@@ -239,6 +240,12 @@ other way (checked with 0.9.1):
 - **`--max-body-size 100000000`**. It otherwise refuses any update over 2 MB, and
   a larger file (the app takes 64 MB) can't be opened.
 
+These files have been tried with the app's backend and browsers on one machine,
+over TLS with a certificate of Caddy's own: every browser check that concerns
+rooms, and two people typing while Y-Sweet was killed, started again, and given
+an empty store. No line was lost or doubled. What has not been tried is a server
+elsewhere, with a public certificate.
+
 **Looking after it.** The rooms need no backup: the app's database keeps a copy
 of each and puts back what is missing. To update, change the image's digest here
 and in `backend/docker/dev.compose.yml` together, run the browser checks, copy
@@ -272,8 +279,20 @@ one room, with the same rule about who may have one. A reader's token has
 rooms of the starter files each student is given are made ahead, whether or not
 anybody opens them: ten files for each of 50 students are 500 rooms on the first
 day. Plans limit how many rooms are used in a month, and tests count too, so
-test in a project of its own. They also limit how many people can be in one
-room, which matters for a file a whole class opens.
+test in a project of its own.
+
+**Plans also limit how many people can be in one room.** In the project this was
+tried with it was 20. That matters for a file a whole class opens at once, and
+not for students each in their own workspace. Whoever comes after the last place
+is taken sees the file, and can type in it; the file's bar says "Not saved yet:
+keep this page open". What they type is kept as a draft on the server, and goes
+into the file, once, when somebody leaves. Look up your plan's number before a
+class shares a file.
+
+**What a class asks of it.** Thirty students who all opened the app and a file
+within a minute made some five calls each to its API, 47 in the busiest second.
+Half had their file live within 1.7 seconds and all within 3.6, and none was
+refused.
 
 ## When the service loses something
 
@@ -369,10 +388,13 @@ much (429), whatever needs it is answered 503 with a line in the log, and no
 room is made anew. The browser asks again until the service is back.
 
 **What this relies on from the service**, whichever it is. Y-Sweet is tested on
-all of it, by killing it, stopping it and removing its store. For Liveblocks it
-is taken from their documentation and tested against a stub of it
-(`backend/wsfs/__tests__/lost_rooms.py`); it has not been tried on Liveblocks
-itself.
+all of it, by killing it, stopping it and removing its store. Liveblocks was
+tried on it by hand in December 2026, with its connections cut and with rooms
+deleted there, closed and in use; the test suite uses a stub of it
+(`backend/wsfs/__tests__/lost_rooms.py`). The tests of what each service must do
+(`backend/wsfs/__tests__/collaboration.py`) run on Liveblocks itself when
+`LIVEBLOCKS_TEST_SECRET_KEY`, in `backend/.test.env`, is the key of a project for
+testing.
 
 1. It is a Yjs server: it merges updates, and keeps the client ids and clocks of
    the characters in them.
@@ -388,6 +410,11 @@ itself.
 6. Y-Sweet alone: it asks a tab for what it lacks before it confirms anything.
    A file closed while the service is away stays connected until all of it is
    confirmed, and leaves then (`collaboration/ysweet.ts`).
+7. Liveblocks alone: with every change it sends everybody in the room, whoever
+   made it, the hash of its document. A tab's typing is confirmed when that is
+   the hash of the tab's own document (`collaboration/liveblocks.ts`). Their
+   client works this out too, but only 200 ms after the last change, which is
+   too late for a tab that is being closed.
 
 It does not rely on the service keeping anything from one day to the next.
 Under `none` the rooms are in the same database as the files, and typing is
