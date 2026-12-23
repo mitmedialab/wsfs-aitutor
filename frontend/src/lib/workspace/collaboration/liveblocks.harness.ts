@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 
 import { vi } from "vitest";
+import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 
 import { liveblocks } from "./liveblocks";
@@ -70,7 +71,8 @@ const serve = () => {
           this.#sayDocument(missing, encode(Y.encodeStateVector(this.doc)));
         } else if (message.type === UPDATE) {
           Y.applyUpdate(this.doc, decode(message.update));
-          this.#sayDocument(decode(message.update), null);
+          // To everybody in the room, whoever sent it: that is how it is confirmed.
+          for (const socket of service.sockets) if (socket.room === this.room) socket.#sayDocument(decode(message.update), null);
         }
       }
     }
@@ -90,14 +92,19 @@ const serve = () => {
 
 /** Run `visit` with the service there and time standing still but for what it asks. */
 const visiting = async <T>(
-  visit: (enter: ReturnType<typeof liveblocks>, service: ReturnType<typeof serve>["service"]) => Promise<T>,
+  visit: (
+    enter: ReturnType<typeof liveblocks>,
+    service: ReturnType<typeof serve>["service"],
+    another: () => ReturnType<typeof liveblocks>,
+  ) => Promise<T>,
 ): Promise<T> => {
   const { service, Socket } = serve();
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", Socket);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const another = () => liveblocks({ token: async () => ({ token: accessToken() }) });
   try {
-    return await visit(liveblocks({ token: async () => ({ token: accessToken() }) }), service);
+    return await visit(another(), service, another);
   } finally {
     vi.restoreAllMocks();
     vi.useRealTimers();
@@ -166,4 +173,86 @@ export const losesTheConnection = () =>
     service.sockets.at(-1)!.drop();
     await passes(10);
     return { told, synced: provider.synced };
+  });
+
+/** One key pressed: what is said of it at once, and once the service has it. */
+export const pressesAKey = () =>
+  visiting(async (enter) => {
+    const doc = new Y.Doc();
+    const { provider } = enter("E-1", doc);
+    await passes(2_000);
+    const told: boolean[] = [];
+    provider.watch(() => told.push(provider.ahead()));
+    let handedOver = false;
+    type(doc, "a");
+    const atOnce = provider.ahead();
+    void provider.waitForHandOver().then(() => (handedOver = true));
+    await Promise.resolve(); // for `then`, and too soon for any answer
+    const handedOverAtOnce = handedOver;
+    await passes(150);
+    return { atOnce, handedOverAtOnce, handedOver, told };
+  });
+
+/**
+ * Somebody types a key every 120 ms for six seconds, and never stops for as
+ * long as the provider waits before it looks. How many of 50 looks found the
+ * typist's file, and another's who only watches, handed over.
+ */
+export const typesWithoutStopping = () =>
+  visiting(async (enter, _service, another) => {
+    const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
+    const typist = enter("E-1", mine).provider;
+    const reader = another()("E-1", theirs).provider;
+    await passes(2_000);
+    const handedOver = { typist: 0, reader: 0 };
+    for (let key = 0; key < 50; key += 1) {
+      type(mine, "x");
+      await passes(119);
+      if (!typist.ahead()) handedOver.typist += 1;
+      if (!reader.ahead()) handedOver.reader += 1;
+      await passes(1);
+    }
+    return { ...handedOver, theReaderHas: theirs.getText(CONTENT).length };
+  });
+
+/** This computer's own copy is read into the document after its room was joined: the disk was slow. */
+export const readsItsCopyLate = () =>
+  visiting(async (enter, service) => {
+    const doc = new Y.Doc();
+    const { provider } = enter("E-1", doc);
+    await passes(2_000);
+    const copy = new Y.Doc();
+    type(copy, "typed yesterday");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(copy), Object.create(IndexeddbPersistence.prototype));
+    await passes(2_000);
+    return { theServiceHas: service.docs.get("E-1")!.getText(CONTENT).toString(), ahead: provider.ahead() };
+  });
+
+/** A document that holds more than the room does joins it: is that said to be handed over before it is? */
+export const joinsWithTyping = () =>
+  visiting(async (enter, service) => {
+    const doc = new Y.Doc();
+    type(doc, "typed offline");
+    const { provider } = enter("E-1", doc);
+    let atTheJoin: boolean | undefined;
+    provider.once("synced", () => (atTheJoin = provider.ahead()));
+    await passes(2_000);
+    return { atTheJoin, ahead: provider.ahead(), theServiceHas: service.docs.get("E-1")!.getText(CONTENT).toString() };
+  });
+
+/** Typing that the service never confirmed, and the provider put down: whoever waited is let go. */
+export const isPutDownWaiting = () =>
+  visiting(async (enter, service) => {
+    const doc = new Y.Doc();
+    const { provider } = enter("E-1", doc);
+    await passes(2_000);
+    service.slow.set("E-1", []);
+    type(doc, "typed");
+    let outcome = "waiting";
+    void provider.waitForHandOver().then(() => (outcome = "let go"));
+    await passes(1_000);
+    const before = outcome;
+    provider.destroy();
+    await passes(10);
+    return { before, after: outcome };
   });
