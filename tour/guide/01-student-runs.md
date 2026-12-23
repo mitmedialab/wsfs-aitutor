@@ -3,6 +3,7 @@
 
 ```video
 name: student-runs-code
+poster: 28
 caption: A new student follows the lab's link, opens main.py, and runs it. Sections A and B print; Section C, with no scores, raises ZeroDivisionError.
 ```
 
@@ -53,7 +54,7 @@ The terminal under each file is `Runner.svelte`. Run takes a Pyodide kernel from
 
 ```snippet
 file: frontend/src/lib/workspace/Runner.svelte
-from: export const run = async () => {
+from: export const run = async (
 to: runningJob = job;
 mark: onRun?.(
 mark: kernel.run({

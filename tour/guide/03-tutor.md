@@ -3,24 +3,28 @@
 
 ```video
 name: student-asks-the-tutor
-caption: The student asks why the program crashes. The tutor reads the last run and stats.py on the server, highlights line 3 in the browser, and answers with a hint. Asked to fix it, the tutor offers a change on a card; the student applies it and the lab runs to the end.
+poster: 35
+caption: The student asks why the program crashes. The code on screen and the run's output go with the question, so the tutor reads one more file, stats.py, highlights line 3 in the browser, and answers with a hint. Asked to fix it, the tutor offers a change on a card; the student applies it and the lab runs to the end.
 ```
 
 Do it yourself: run `tour/demo.sh state student`, press Run, then ask *Why does my program crash?* and *Can you fix it?* The words come from the stand-in (`tour/stand-in-model/script.json`). Everything else is the real app: the route, the tool loop, both kinds of tools, the card, and the undo.
 
-## What a question carries
+This chapter follows one question through the loop. The next two look closer at what goes with it, and at files that aren't code.
 
-The chat (`Assistant.svelte`) hands the question to the conversation's `ask`. Besides the text, it sends **what is on screen**: which files are open, which lines are in view, the cursor, and a **snapshot id**, the versions of every file at the moment the student pressed Submit. The tutor reads exactly what the student was looking at, unsaved typing included, even if the files change while it thinks.
+## Asking
+
+The chat (`Assistant.svelte`) hands the question to the conversation's `ask`. Besides the text, it sends **what is on screen**: which files are open, which lines are in view, the cursor, the tabs behind, and the id of a **snapshot**, the workspace as this student had it when they pressed Submit.
 
 ```snippet
 file: frontend/src/lib/tutor/conversation.svelte.ts
-from: const { message_id: messageId, token } = await workspace.tutor.ask({
+from: const { message_id: messageId, token, sent } = await workspace.tutor.ask({
 to: await this.#hear(workspace, token, messageId, screen);
 mark: workspace_snapshot_id
 mark: files_on_screen
+mark: background_tab_paths
 ```
 
-Asking is **two calls**. `POST /chat` writes the question down, starts the answer, and returns at once with a token. Then the browser follows the answer as a server-sent stream (`#hear`). A student who closes the tab has still asked, and the answer is still written down.
+Asking is **two calls**. `POST /chat` writes the question down, starts the answer, and returns at once with a token, and with what went to the tutor (`sent`). Then the browser follows the answer as a server-sent stream (`#hear`). A student who closes the tab has still asked, and the answer is still written down.
 
 ## The route: check, record, brief, start
 
@@ -37,7 +41,7 @@ The model and thinking level are the course's (`routes/tutor_settings.py`). A qu
 
 ## The briefing: which tools, run where
 
-There is one tutor. What is on screen decides which **kits** of tools a question gets. A whiteboard brings the board's kit, a structured document the document kit, and code the workspace kit. The activity's settings decide whether tools that change the student's files are offered at all:
+There is one tutor. What is on screen decides which **kits** of tools a question gets. Every question gets the workspace's kit, for reading files and offering changes to code. A structured document on screen (a deck, a notebook, a whiteboard) adds the document kit. The activity's settings decide whether tools that change the student's files are offered at all:
 
 ```snippet
 file: backend/llms/tutor/briefing.py
@@ -52,7 +56,8 @@ A tool is a name, a description the model reads, and a JSON Schema for its input
 ```snippet
 file: backend/llms/tutor/workspace.py
 from:         name="read_file",
-to:     ),
+to: "required": ["path"],
+mark: "picture": {
 ```
 
 Some tools run **on the server**: `read_file` and `read_run_output` read the snapshot from the database. Others run **in the browser**: `show_lines` highlights lines, `propose_edit` draws a card. A tool with a server function is a server tool. The server tools are bound to this one question's view of the workspace:
@@ -85,7 +90,7 @@ Note the guard: **only what was offered is carried out**. A model can name a too
 ```snippet
 file: backend/llms/tutor/workspace.py
 from: async def read_run_output(self, tool_input: dict[str, Any]) -> dict[str, Any]:
-to: return _ok("Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows))
+to: "Newest first.
 mark: _may_read()
 ```
 

@@ -22,6 +22,7 @@
  *   ```video                            a recording from tour/videos/
  *   name: student-asks-the-tutor
  *   caption: What you see
+ *   poster: 35                          the second whose picture shows before it plays
  *   ```
  *
  *   ```branch-diff                      what a branch changed in one file, against main
@@ -126,7 +127,8 @@ const COPY = `<button class="copy" type="button" aria-label="Copy">Copy</button>
 
 let chapter = "";
 const failures = [];
-const usedVideos = new Set();
+/** Each recording the guide shows, and the second of it that stands for it before it plays. */
+const usedVideos = new Map();
 
 const snippet = (spec) => {
   const { file, from, to, lang, lines: count } = fields(spec);
@@ -211,9 +213,9 @@ ${highlight(code.trimEnd(), "bash")}
 
 const video = (spec) => {
   const { name, caption, poster } = fields(spec);
-  usedVideos.add(name);
+  usedVideos.set(name, poster ?? "0.5");
   return `<figure class="video">
-<video controls muted playsinline preload="metadata" src="videos/${escape(name)}.webm#t=${escape(poster ?? "0.5")}"></video>
+<video controls muted playsinline preload="metadata" poster="videos/${escape(name)}.jpg" src="videos/${escape(name)}.webm"></video>
 ${caption ? `<figcaption>${escape(caption)}</figcaption>` : ""}
 </figure>`;
 };
@@ -268,7 +270,7 @@ if (failures.length) {
 
 // ---- The recordings: one file each; people recorded together, side by side. ----
 fs.mkdirSync(path.join(DIST, "videos"), { recursive: true });
-for (const name of usedVideos) {
+for (const name of usedVideos.keys()) {
   const single = path.join(VIDEOS, `${name}.webm`);
   const target = path.join(DIST, "videos", `${name}.webm`);
   const together = path.join(VIDEOS, `${name}.json`);
@@ -291,6 +293,12 @@ for (const name of usedVideos) {
   } else {
     console.warn(`no recording ${name} yet: run node tour/record/${name}.mjs`);
   }
+}
+
+for (const [name, second] of usedVideos) {
+  const recording = path.join(DIST, "videos", `${name}.webm`);
+  if (!fs.existsSync(recording)) continue;
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", second, "-i", recording, "-frames:v", "1", "-q:v", "4", path.join(DIST, "videos", `${name}.jpg`)]);
 }
 
 const nav = chapters.map((c) => `<a href="#${c.id}">${escape(c.short)}</a>`).join("");

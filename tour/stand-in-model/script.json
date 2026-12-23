@@ -1,4 +1,16 @@
 {
+  "decider": [
+    {
+      "when": "crash|error|break|stops?\\b|wrong with",
+      "read": "what the latest run of",
+      "probability": 0.94
+    },
+    {
+      "when": "supposed to|the exercise|the assignment|the lab",
+      "read": "as its instructions",
+      "probability": 0.91
+    }
+  ],
   "scenarios": [
     {
       "example": "How is this student getting on?",
@@ -26,13 +38,7 @@
       "when": "crash|error|break|stops?\\b|wrong with",
       "rounds": [
         {
-          "say": "Let me look at what your last run printed.",
-          "tool": "read_run_output",
-          "input": {
-            "path": "main.py"
-          }
-        },
-        {
+          "say": "Your last run stopped inside `average`. Let me look at it.",
           "tool": "read_file",
           "input": {
             "path": "stats.py"
@@ -73,6 +79,42 @@
         },
         {
           "say": "I've offered a change to `stats.py`: nothing happens until you press **Apply**. It returns `0.0` when there are no scores. Is 0 really what you want to show for Section C, or would something like \"no scores yet\" be clearer?"
+        }
+      ]
+    },
+    {
+      "example": "Where did I go wrong in my steps?",
+      "when": "go wrong|which (line|step)",
+      "rounds": [
+        {
+          "say": "Your first two lines hold up: taking 3 from both sides gives $2x = 4$.\n\nLook at how you got from there to your last line. What do you do to *both* sides of $2x = 4$ to leave $x$ alone, and what does that make the right side?"
+        }
+      ]
+    },
+    {
+      "example": "Put a note next to my steps to check line 3",
+      "when": "\\bnote\\b.*(next to|beside|by) my",
+      "rounds": [
+        {
+          "tool": "edit_document",
+          "input": {
+            "edits": [
+              {
+                "op": "insert",
+                "path": "items",
+                "value": {
+                  "type": "note",
+                  "text": "Check line 3: what is 4 ÷ 2?",
+                  "near": "{{item:steps}}",
+                  "side": "right"
+                }
+              }
+            ],
+            "why": "A reminder beside your steps"
+          }
+        },
+        {
+          "say": "I've offered a sticky note beside your steps. It goes on the board when you press **Apply**."
         }
       ]
     },

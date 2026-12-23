@@ -3,6 +3,7 @@
 
 ```video
 name: teacher-shapes-the-activity
+poster: 25
 caption: The course's instructor opens the lab's own files from the admin page. settings.json opens as a form; they name the tutor's chat and watch the server put it into effect. Then the course's TUTOR.md.
 ```
 

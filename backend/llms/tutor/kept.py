@@ -3,7 +3,7 @@ is had again.
 
 NOTHING IS KEPT TWICE. An answer that used tools is kept as its words
 (`ChatAnswer.text`) and its parts in order -- each stretch of words, each tool
-call with its result. Two things in those parts are already kept elsewhere,
+call with its result. Three things in those parts are already kept elsewhere,
 and are kept here only as a way back to them:
 
   - a stretch of words is the next `length` characters of `ChatAnswer.text`:
@@ -12,21 +12,19 @@ and are kept here only as a way back to them:
     snapshot, or one of the tutor's own files at the version it read, or the
     runs it read -- each kept by the workspace. The part keeps the call, the
     first line of what it said (`head`), and what it read by id (`data`),
-    and `routes.read_tool_again` makes it again for the person who asked.
-
+    and `routes.read_tool_again` makes it again for the person who asked;
   - the text of a file inside what a tool showed or was given: a document's
     JSON, a file the tutor wrote. The result names the file (`data.entry`),
-    and the part keeps the version
-    of the file that has that text, and what was said around it. Which
-    version is found by comparing, character by character (`find_text`), so
-    what is put back is always exactly what was taken out, and a text no
-    version has is kept as it is.
+    and the part keeps the version of the file that has that text, and what
+    was said around it. Which version is found by comparing, character by
+    character (`find_text`), so what is put back is always exactly what was
+    taken out, and a text no version has is kept as it is.
 
 Every other result is kept as it was: short (an edit's outcome, a refusal),
 or not kept anywhere else. That is what the tutor's own Python printed, what
-a whiteboard held as its editor listed it, and a document as its editor put it in
-words: those come from the editor's code, which may put them another way by
-the time somebody reads this.
+a whiteboard held as its editor listed it, and a document as its editor put
+it in words: those come from the editor's code, which may put them another
+way by the time somebody reads this.
 
 `keep` is what is written; `unkeep` is what the transcript and the model's
 replay of earlier answers are given back.

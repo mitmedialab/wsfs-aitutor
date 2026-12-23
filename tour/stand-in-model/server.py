@@ -31,7 +31,15 @@ that matches nothing gets `fallback`, which says what it is and lists the
 questions it knows.
 
 `{{offered}}` in any `say` is replaced with the tools the backend offered on
-that request -- a quick way to see which kits a question got.
+that request -- a quick way to see which kits a question got. `{{item:steps}}`
+in a tool's input is the id of the first item of that type on the whiteboard
+the question carried, as a real model would name it.
+
+IT PLAYS THE DECIDER TOO: the fast model asked, before the tutor is, which
+reads a question will need (`backend/llms/tutor/prefill.py`). That request is
+told by its system prompt, and answered from `decider` in the script: a
+question of the student's and a read that both match a row are given its
+probability, and every other read a low one.
 """
 
 from __future__ import annotations
@@ -91,6 +99,8 @@ def _text(message: dict[str, Any]) -> str:
 
 def what_to_do(body: dict[str, Any]) -> dict[str, Any]:
     """This request's round: `{"say": ...}` or `{"tool": ..., "input": ...}`."""
+    if str(body.get("system", "")).find("You judge yes-or-no questions") >= 0:
+        return {"say": judge(_text(body["messages"][-1]))}
     script = load_script()
     question, round_index = question_and_round(body.get("messages", []))
     offered = [tool["name"] for tool in body.get("tools") or []]
@@ -107,11 +117,45 @@ def what_to_do(body: dict[str, Any]) -> dict[str, Any]:
         # The backend took the tool away (a last round, a kit not given):
         # skip to the answer, as a model told "no tools" would.
         step = next((dict(r) for r in rounds[round_index:] if "tool" not in r), {"say": "I can't do that here."})
+    if "tool" in step:
+        step["input"] = _with_item_ids(step.get("input", {}), question)
     known = "\n".join(f"- {s['example']}" for s in script["scenarios"] if s.get("example"))
     for key in ("say",):
         if key in step:
             step[key] = step[key].replace("{{offered}}", ", ".join(offered) or "none").replace("{{known}}", known)
     return step
+
+
+def judge(text: str) -> str:
+    """The decider's reply: each candidate read's probability, by its key
+    (`backend/llms/deciders.py`, `ChatDecider`)."""
+    situation, _, questions = text.partition("\n\nThe questions:\n")
+    asked = json.loads(situation.split("\n", 1)[1])["the student's latest message"]
+    rows = load_script()["decider"]
+    return json.dumps(
+        {
+            key: next(
+                (
+                    row["probability"]
+                    for row in rows
+                    if re.search(row["when"], asked, re.IGNORECASE) and re.search(row["read"], read, re.IGNORECASE)
+                ),
+                0.04,
+            )
+            for key, read in json.loads(questions).items()
+        }
+    )
+
+
+def _with_item_ids(tool_input: dict[str, Any], question: str) -> dict[str, Any]:
+    """`tool_input` with each `{{item:TYPE}}` the id of the first item of that
+    type in the whiteboard's list, which the question carries."""
+
+    def id_of(match: re.Match[str]) -> str:
+        found = re.search(r'"id":\s*"([^"]+)",\s*"type":\s*"' + match.group(1) + '"', question)
+        return found.group(1) if found else match.group(0)
+
+    return json.loads(re.sub(r"\{\{item:(\w+)\}\}", id_of, json.dumps(tool_input)))
 
 
 def _last_paragraph(question: str) -> str:

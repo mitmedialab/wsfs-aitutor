@@ -22,9 +22,9 @@ try {
   await runFile(me);
   await me.pause(1200);
 
-  await me.caption("She asks the tutor. The question carries what is on her screen: the file, the lines in view, her runs", 2400);
+  await me.caption("She asks the tutor. main.py is on her screen, so its text goes with the question, and so does what her run printed", 2800);
   await askTutor(me, "Why does my program crash?");
-  await me.caption("The tutor called <b>read_run_output</b> and <b>read_file</b> on the server, then <b>show_lines</b> in her browser", 3400);
+  await me.caption("The tutor called <b>read_file</b> on the server, for stats.py, then <b>show_lines</b> in her browser", 3400);
   await me.point(page.locator('section[data-region="assistant"]'), { dy: -100 });
   await me.caption("It answers with a hint and a question, as the course's <b>TUTOR.md</b> asks", 3200);
 

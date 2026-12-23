@@ -3,6 +3,7 @@
 
 ```video
 name: teacher-joins-a-student
+poster: 38
 caption: Left, the student: they run the lab, ask the tutor to keep notes, and share the workspace. Right, their teacher opens the link, sees the same files and runs, and asks the tutor how the student is getting on.
 ```
 

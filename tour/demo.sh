@@ -17,12 +17,14 @@
 #
 # The stack is called `tour` (backend/cli/instance.sh): its containers, ports
 # and database are its own, so it runs beside nothing else but the frontend's
-# port, 5173. Nothing here reads or changes backend/.env; the stand-in is laid
-# over it (tour/stand-in-model/compose.yml).
+# port, 5173. `TOUR_ID=<another>` gives it another name, and with it a new,
+# empty database: for one made before the migrations changed, say. Nothing here
+# changes backend/.env; the stand-in is laid over it
+# (tour/stand-in-model/compose.yml).
 
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
-export DEV_ID=tour
+export DEV_ID="${TOUR_ID:-tour}"
 TOUR="$(pwd)/tour"
 STATE_DIR="$(git rev-parse --absolute-git-dir)/dev-sh"
 mkdir -p "$STATE_DIR"
@@ -59,7 +61,7 @@ case "${1:-}" in
         stand_in_up
         if ! curl -sf http://localhost:5173/backend/readyz >/dev/null 2>&1; then
             DEV_COMPOSE_OVERRIDE="$TOUR/stand-in-model/compose.yml" COLLABORATION="${COLLABORATION:-y-sweet}" \
-                nohup ./dev.sh --id tour --skip-api >"$DEV_LOG" 2>&1 &
+                nohup ./dev.sh --id "$DEV_ID" --skip-api >"$DEV_LOG" 2>&1 &
             wait_ready || exit 1
         fi
         node "$TOUR/lib/world.mjs"
@@ -90,10 +92,10 @@ case "${1:-}" in
         ;;
     down)
         if [ -f "$STAND_IN_PID" ]; then kill "$(cat "$STAND_IN_PID")" 2>/dev/null; rm -f "$STAND_IN_PID"; fi
-        ./dev.sh down --id tour
+        ./dev.sh down --id "$DEV_ID"
         ;;
     *)
-        sed -n '3,21p' "$0" | sed 's/^# \?//'
+        sed -n '3,24p' "$0" | sed 's/^# \?//'
         exit 1
         ;;
 esac

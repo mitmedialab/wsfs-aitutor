@@ -3,6 +3,7 @@
 
 ```video
 name: admin-sets-up-a-course
+poster: 28
 caption: The platform admin makes a course, adds three students to it in one go, and gives it an activity, each through one panel of /admin. Each answer is listed on the right.
 ```
 

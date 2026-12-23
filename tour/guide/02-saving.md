@@ -3,6 +3,7 @@
 
 ```video
 name: student-restores-a-version
+poster: 17
 caption: A student deletes a file's body by mistake, opens the file's history, views the version the lab started with, and restores it.
 ```
 

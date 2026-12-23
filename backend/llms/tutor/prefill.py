@@ -11,14 +11,15 @@ round it would have cost anyway, so the answer is never worse for it.
 TWO PARTS, AT ONCE, UNDER ONE DEADLINE (`screen.build_up_front_context`):
 
   THE RULE    Instant and fixed, and always applied. Small documents go
-              whole, and a board's picture when it holds handwriting (`screen.select_up_front`). And the text files on
-              screen, the focused one first, while they fit in
-              `MOST_TEXT_UP_FRONT`: nearly every question about code reads
-              the file it is about.
+              whole, and a board's picture when it holds handwriting
+              (`screen.select_up_front`). And the text files on screen, the
+              focused one first, while they fit in `MOST_TEXT_UP_FRONT`:
+              nearly every question about code reads the file it is about.
   A DECIDER   Optional (`TUTOR_PREFILL_MODEL`; `llms/deciders.py`). Asked,
               of everything else the tutor could read here (`candidates`),
-              whether the answer will need it: a document's picture, a file open in a tab behind, the assignment shown
-              above a starter file, what a run printed, a file not open.
+              whether the answer will need it: a document's picture, a file
+              open in a tab behind, the assignment shown above a starter
+              file, what a run printed, a file not open.
               One yes/no question for each, answered with a probability.
 
 The rule's reads are carried out while the decider thinks. A decider that
@@ -35,8 +36,9 @@ it, and the files on screen as the tutor is told of them
 path and length, what its editor shows (the lines in view, the cursor), how
 its latest run ended (its error line), a board's items by kind, a
 document's format and the first lines of its description. And what each
-candidate is: its path, its kind and its size. Never a file's text. It may only pick from the candidates, and every read
-goes through the tutor's own tools, which check who may read what.
+candidate is: its path, its kind and its size. Never a file's text. It may
+only pick from the candidates, and every read goes through the tutor's own
+tools, which check who may read what.
 
 KEPT FOR EVERY ANSWER (`Record`, as `ChatPrefill` and a `ChatPrefillRead`
 per read): which decider, what became of it, how long it took, and each

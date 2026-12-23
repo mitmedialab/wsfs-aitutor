@@ -18,7 +18,7 @@ tour/demo.sh down
 | Path | What |
 | --- | --- |
 | `demo.sh` | starts and stops the tour's stack (`./dev.sh --id tour`), puts people in states, records, builds |
-| `stand-in-model/server.py` | the Anthropic Messages API, streaming and tool calls, answered from `script.json`: no key, no cost, the same answer every time |
+| `stand-in-model/server.py` | the Anthropic Messages API, streaming and tool calls, answered from `script.json`: no key, no cost, the same answer every time. It plays the decider too, the fast model asked what each question will need |
 | `stand-in-model/compose.yml` | laid over the dev stack (`DEV_COMPOSE_OVERRIDE`, read by `backend/cli/dev.sh`) to point the backend at the stand-in |
 | `lib/` | calling the API from Node as anybody (`api.mjs`, through `/backend/dev/session`); the tour's course, lab and teacher (`world.mjs`) |
 | `states/` | one script per place to drop into: a fresh student, one with tutor notes and their teacher, the teacher, the admin |
@@ -52,6 +52,12 @@ Each writes `tour/videos/<name>.webm`; one with two people writes a video
 each and `<name>.json`, saying when each began, and the build puts them side
 by side (ffmpeg). Let vite finish optimizing dependencies first (open the app
 once and run a file), or a recording may catch the page reloading.
+
+## If the tour's database is from before the migrations changed
+
+`TOUR_ID=tour2 tour/demo.sh up` starts the same tour under another name, with a
+new, empty database, and leaves the old one alone. Give the other `demo.sh`
+commands the same `TOUR_ID`, and the guide's commands `DEV_ID=tour2`.
 
 ## If the tour's stack was first started without Y-Sweet
 
