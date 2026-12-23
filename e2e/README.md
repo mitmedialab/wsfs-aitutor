@@ -142,6 +142,9 @@ cut off while another writes the same file, and files of 1 and 5 MB. Each time a
 browser that has never seen the file must find every line in it, once. `ONLY=` picks among `closing`, `cut`,
 `pause`, `silent`, `elsewhere` and `big`:
 
+All of it at once is some fifteen pages: on a machine with 8 GB run two or three
+at a time, or tabs are killed for want of memory ("Page crashed").
+
 ```bash
 node e2e/browser/service-away.mjs
 ONLY=closing,cut node e2e/browser/service-away.mjs

@@ -217,7 +217,11 @@ export const editorText = async (page) =>
             .join("\n"),
         ),
       )
-      .catch(() => [])
+      .catch((reason) => {
+        // A tab the machine had no memory left for is not a file that says nothing.
+        if (/crashed/i.test(String(reason))) throw reason;
+        return [];
+      })
   )
     .join("\n")
     .replace(/\u00a0/g, " ");
