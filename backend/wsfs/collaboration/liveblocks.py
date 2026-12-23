@@ -74,10 +74,13 @@ class Liveblocks:
         self._client = None
 
     async def create(self, room: str) -> None:
+        """Nobody may enter by default: a browser's token names the room and
+        what it may do there. With a default of `room:write`, whoever had the
+        project's public key could have opened any file."""
         await self._send(
             "POST",
             "/v2/rooms?idempotent=true",
-            json={"id": room, "defaultAccesses": ["room:write"]},
+            json={"id": room, "defaultAccesses": []},
         )
 
     async def document(self, room: str) -> bytes:

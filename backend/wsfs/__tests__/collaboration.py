@@ -126,12 +126,35 @@ async def test_updates_sent_at_once_all_land(test_session: TestSession, test_db:
 #
 # Over the in-process `InMemory`, `Local` on the test database, and -- when
 # `Y_SWEET_TEST_CONNECTION_STRING` names one (`ys://127.0.0.1:8080`, say) -- a
-# real Y-Sweet server. Without it that case is not generated, rather than
-# generated and skipped.
+# real Y-Sweet server, and, when `LIVEBLOCKS_TEST_SECRET_KEY` is a project's
+# secret key, Liveblocks itself, where it deletes the rooms it made. Without
+# them those cases are not generated, rather than generated and skipped.
 
 CONTRACTED = ["in-memory", "local"] + (
     ["y-sweet, live"] if os.environ.get("Y_SWEET_TEST_CONNECTION_STRING") else []
+) + (
+    ["liveblocks, live"] if os.environ.get("LIVEBLOCKS_TEST_SECRET_KEY") else []
 )
+
+
+class _TidyLiveblocks:
+    """Liveblocks, and the rooms made there through this, which `tidy` deletes."""
+
+    def __init__(self, secret: str) -> None:
+        self._secret = secret
+        self._blocks = Liveblocks(secret)
+        self._made: set[str] = set()
+        self.document, self.send = self._blocks.document, self._blocks.send
+
+    async def create(self, room: str) -> None:
+        self._made.add(room)
+        await self._blocks.create(room)
+
+    async def tidy(self) -> None:
+        await self._blocks.aclose()
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {self._secret}"}) as client:
+            for room in self._made:
+                (await client.delete(f"https://api.liveblocks.io/v2/rooms/{room}")).raise_for_status()
 
 
 @pytest.fixture(params=CONTRACTED)
@@ -141,6 +164,10 @@ async def service(request: pytest.FixtureRequest, test_session: TestSession, tes
     elif request.param == "local":
         await create_tables_for_models(test_session, LocalRoom)
         yield Local(test_db)
+    elif request.param == "liveblocks, live":
+        blocks = _TidyLiveblocks(os.environ["LIVEBLOCKS_TEST_SECRET_KEY"])
+        yield blocks
+        await blocks.tidy()
     else:
         sweet = YSweet(os.environ["Y_SWEET_TEST_CONNECTION_STRING"])
         yield sweet

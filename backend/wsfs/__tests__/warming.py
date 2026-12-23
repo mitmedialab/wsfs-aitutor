@@ -324,7 +324,7 @@ async def test_requests_are_unchanged_by_keeping_the_client() -> None:
     create_request, read_request, missing_request, send_request = recorder.requests
     assert str(create_request.url) == "https://api.liveblocks.io/v2/rooms?idempotent=true"
     assert create_request.method == "POST"
-    assert json.loads(create_request.content) == {"id": "r1", "defaultAccesses": ["room:write"]}
+    assert json.loads(create_request.content) == {"id": "r1", "defaultAccesses": []}
     assert str(read_request.url) == "https://api.liveblocks.io/v2/rooms/r1/ydoc-binary"
     assert str(missing_request.url) == "https://api.liveblocks.io/v2/rooms/missing/ydoc-binary"
     assert send_request.method == "PUT"
