@@ -199,7 +199,7 @@ try {
     JSON.stringify(second.files),
   );
   check(second.focused === RIGHT, "with the right one in focus", second.focused);
-  const toBoard = b.locator('[data-region="tool-proposal"][data-tool="add_to_board"]');
+  const toBoard = b.locator('[data-region="tool-proposal"][data-tool="edit_document"]');
   check(await until(b, async () => (await toBoard.count()) >= 1, 30_000), "it offers a note as a card");
   check((await toBoard.first().getAttribute("data-path")) === LEFT, "the card names the left board", await toBoard.first().getAttribute("data-path"));
   for (let n = 0; n < 4 && (await b.locator('[data-region="tool-proposal"][data-state="offered"]').count()) > 0; n++) {

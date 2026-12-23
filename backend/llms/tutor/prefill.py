@@ -10,16 +10,14 @@ round it would have cost anyway, so the answer is never worse for it.
 
 TWO PARTS, AT ONCE, UNDER ONE DEADLINE (`screen.build_up_front_context`):
 
-  THE RULE    Instant and fixed, and always applied. Small boards and
-              documents go whole, and a board's picture when it holds
-              handwriting (`screen.select_up_front`). And the text files on
+  THE RULE    Instant and fixed, and always applied. Small documents go
+              whole, and a board's picture when it holds handwriting (`screen.select_up_front`). And the text files on
               screen, the focused one first, while they fit in
               `MOST_TEXT_UP_FRONT`: nearly every question about code reads
               the file it is about.
   A DECIDER   Optional (`TUTOR_PREFILL_MODEL`; `llms/deciders.py`). Asked,
               of everything else the tutor could read here (`candidates`),
-              whether the answer will need it: a board's or a document's
-              picture, a file open in a tab behind, the assignment shown
+              whether the answer will need it: a document's picture, a file open in a tab behind, the assignment shown
               above a starter file, what a run printed, a file not open.
               One yes/no question for each, answered with a probability.
 
@@ -57,7 +55,6 @@ from uuid import UUID
 
 from llms.deciders import Decider, DecisionError, Judgment, Question
 
-from . import board
 from . import tutor as tutoring
 from . import workspace as workspace_kit
 from .contract import SentRead, UserQuery
@@ -112,7 +109,7 @@ MOST_RECENT_LINES = 4
 MOST_RECENT_CHARACTERS = 400
 """How much of each of those lines."""
 
-ReadTool = Literal["read_file", "read_board", "read_document", "read_run_output"]
+ReadTool = Literal["read_file", "read_run_output"]
 Outcome = Literal["rule", "nothing to decide", "decided", "late", "failed"]
 
 
@@ -123,23 +120,23 @@ class Read:
     tool: ReadTool
     path: str
     picture: bool = False
-    """For a board or a document: its picture, rather than its contents."""
+    """For a document on screen: its picture, rather than its contents."""
 
     @property
     def key(self) -> str:
-        """How the read is named in the record: `read_file main.py`."""
-        return f"{self.tool} {self.path}" + (" picture" if self.picture else "")
+        """How the read is named in the record: `read_file main.py`, or
+        `picture deck.cards`."""
+        return f"{'picture' if self.picture else self.tool} {self.path}"
 
     @staticmethod
     def from_key(key: str) -> Read | None:
-        """The read a record names by `key`, or None for a key that names no
-        read tool. Only a board's or a document's read can be of its picture,
-        so a file whose own name ends in " picture" stays itself."""
+        """The read a record names by `key`, or None for a key that names none."""
         tool, _, path = key.partition(" ")
-        if tool not in get_args(ReadTool) or not path:
+        if not path:
             return None
-        picture = tool in ("read_board", "read_document") and path.endswith(" picture")
-        return Read(cast(ReadTool, tool), path.removesuffix(" picture") if picture else path, picture)
+        if tool == "picture":
+            return Read("read_file", path, picture=True)
+        return Read(cast(ReadTool, tool), path) if tool in get_args(ReadTool) else None
 
 
 @dataclass(frozen=True)
@@ -169,8 +166,7 @@ RULE_ONLY = Settings()
 """No decider: the rule alone."""
 
 BEFORE_PREFILL = Settings(most_text=0)
-"""What went before there was a prefill: small boards and documents, and no
-text file. For an evaluation to measure the rule against."""
+"""What went before there was a prefill: small documents, and no text file. For an evaluation to measure the rule against."""
 
 
 def settings_named(name: str) -> Settings:
@@ -396,25 +392,30 @@ def _characters(size: int) -> str:
 
 
 @dataclass(frozen=True)
+class ShownDocument:
+    """A structured document on screen, as a decider is told of it."""
+
+    path: str
+    about: str
+    """What it is: `a whiteboard, 3 items: 2 math, 1 note`."""
+    size: int
+    """How much reading it adds, in characters; 0 when there is nothing in it."""
+    has_picture: bool
+
+
+@dataclass(frozen=True)
 class Inputs:
-    """What the candidates are made from: the question, what of it the rule
+    """What the candidates are made from: the question, what the rule
     already sends, and the workspace's files (path to kind, mime and size)."""
 
     query: UserQuery
-    boards: Sequence[tuple[str, dict[str, Any], str | None]] = ()
-    """Each board on screen: its path, its items (`screen.board_summary`), its picture's digest."""
-    documents: Sequence[tuple[str, str, int, str | None]] = ()
-    """Each document on screen: its path, what it is (`document.brief`), its size, its picture's digest."""
+    documents: Sequence[ShownDocument] = ()
     files: Mapping[str, tuple[str, str, int]] = field(default_factory=dict)
     """The workspace's files as the question sees them: path to (`text` or
     another kind, mime, size in bytes)."""
     starter_metadata: Mapping[str, str] = field(default_factory=dict)
-    whole: frozenset[str] = frozenset()
-    """Boards and documents the rule sends whole."""
-    pictures: frozenset[str] = frozenset()
-    """Boards whose picture the rule sends."""
-    texts: frozenset[str] = frozenset()
-    """Text files the rule sends whole."""
+    sent: frozenset[Read] = frozenset()
+    """The rule's reads."""
 
 
 def candidates(inputs: Inputs) -> list[Candidate]:
@@ -426,24 +427,12 @@ def candidates(inputs: Inputs) -> list[Candidate]:
     focused = (query.focused_path or "").strip()
     out: list[Candidate] = []
 
-    for path, summary, digest in inputs.boards:
-        brief = board.brief(summary)
-        if brief == "empty":
-            continue
-        if path not in inputs.whole:
-            size = len(board.describe_board(path, summary))
-            out.append(Candidate(Read("read_board", path), f"everything on the whiteboard {path} ({brief})", size))
-        if digest is not None and path not in inputs.pictures:
-            out.append(
-                Candidate(Read("read_board", path, picture=True), f"the picture of the whiteboard {path}, as they see it", pictures=1)
-            )
-    for path, brief, size, digest in inputs.documents:
-        if path not in inputs.whole:
-            out.append(Candidate(Read("read_document", path), f"the document {path} ({brief}), in words and as its JSON", size))
-        if digest is not None:
-            out.append(
-                Candidate(Read("read_document", path, picture=True), f"the picture of their editor showing {path}", pictures=1)
-            )
+    for one in inputs.documents:
+        text, picture = Read("read_file", one.path), Read("read_file", one.path, picture=True)
+        if one.size and text not in inputs.sent:
+            out.append(Candidate(text, f"everything in {one.path} ({one.about})", one.size))
+        if one.has_picture and picture not in inputs.sent:
+            out.append(Candidate(picture, f"the picture of {one.path} ({one.about}), as they see it", pictures=1))
 
     seen: set[str] = set()
     on_screen = [one for one in query.files_on_screen if one.editor.kind == "code"]
@@ -453,7 +442,7 @@ def candidates(inputs: Inputs) -> list[Candidate]:
             continue
         seen.add(one.path)
         kind, mime, size = inputs.files[one.path]
-        if one.path in inputs.texts:
+        if Read("read_file", one.path) in inputs.sent:
             continue
         if kind == "text" and 0 < size <= workspace_kit.MOST_BYTES_READ:
             shown = min(size, workspace_kit.MOST_CHARACTERS_SHOWN)

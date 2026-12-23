@@ -35,7 +35,7 @@ async def test_words_are_kept_by_length_and_long_reads_by_reference():
     parts = [
         {"type": "text", "text": "Let me look. "},
         {"type": "tool", "id": "c1", "name": "read_file", "input": {"path": "main.py"},
-         "result": {"ok": True, "text": "main.py, lines 1-60 of 60:\n" + LONG, "images": [], "data": {"entry": "e"}}},
+         "result": {"ok": True, "text": "main.py, lines 1-60 of 60:\n" + LONG, "images": [], "data": {"entry": "e", "version": "v"}}},
         {"type": "tool", "id": "c2", "name": "read_file", "input": {"path": "x.py"},
          "result": {"ok": True, "text": "x.py is empty.", "images": [], "data": None}},
         {"type": "tool", "id": "c3", "name": "write_file", "input": {"path": "tutor/a.md"},
@@ -165,7 +165,7 @@ async def test_a_document_in_a_result_is_kept_as_the_version_that_has_it_and_put
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    """As it was when they asked, unsent typing included (`read_document`);
+    """As it was when they asked, unsent typing included (`read_file`, of a document on screen);
     as it was after a change (`edit_document`); cut short for being long; and,
     when nobody saved it, whole."""
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
@@ -183,7 +183,7 @@ async def test_a_document_in_a_result_is_kept_as_the_version_that_has_it_and_put
         return {"ok": True, "text": before + document + after, "images": [], "data": {"entry": str(deck)}}
 
     results = {
-        "asked": ("read_document", result("In words 🧬.\n```json\n", asked, "\n```\nThe picture is with this.")),
+        "asked": ("read_file", result("In words 🧬.\n```json\n", asked, "\n```\nThe picture is with this.")),
         "changed": ("edit_document", result("set cards[3].front: done\n\nJSON:\n", changed)),
         "cut": ("view_document", result("JSON:\n", changed[:900], "\n…(cut)")),
         "unsaved": ("view_document", result("JSON:\n", unsaved)),

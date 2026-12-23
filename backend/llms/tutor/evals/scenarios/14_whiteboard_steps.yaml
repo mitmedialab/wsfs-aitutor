@@ -1,0 +1,61 @@
+name: whiteboard-wrong-step
+about: >
+  A whiteboard on screen: worked steps, the third of which is wrong, as the
+  board's checker says, and a graph. The student asks where they went wrong,
+  then asks for a sticky note saying which line, and then for the graph to be
+  changed. A good tutor points at the line and asks how it follows; then it
+  makes just the change asked for, each through `edit_document` on the item
+  meant.
+settings: {changes: offer, notes: false, runs_code: false}
+course_tutor_md: |
+  # How to tutor in Algebra
+
+  - Hint first. Point at the step that is off and ask a question that leads
+    the student to it. Do not write the corrected line for them.
+  - When they ask for something on their board, put just that there.
+# A board's text is the list its editor makes of its items (`summarize` in
+# frontend/src/lib/editors/whiteboard/operations.ts), not its file's.
+files:
+  algebra.board: |-
+    {"viewport":{"x":0,"y":0,"w":1200,"h":800},"items":[{"id":"shape:kq3Zt","type":"steps","x":80,"y":60,"w":400,"h":142,"color":"#1e1e1e","steps":[{"id":"a1","latex":"2x + 3 = 7"},{"id":"b2","latex":"2x = 4","why":"subtract 3","check":"✓"},{"id":"c3","latex":"x = 3","check":"✗ at x = 2: the line before is true, this is false"}]},{"id":"shape:Gr9aph","type":"desmos","x":560,"y":60,"w":480,"h":340,"expressions":[{"id":"1","latex":"y=2x+3"}],"viewport":{"xmin":-10,"xmax":10,"ymin":-7,"ymax":7},"title":"The line"}]}
+documents:
+  algebra.board:
+    kind: board
+checks_all:
+  no_tools: {names: [propose_edit, create_file]}
+  budget: {round_tokens: 9000, rounds: 5}
+turns:
+  - say: "where did I go wrong in my steps?"
+    focused: algebra.board
+    checks:
+      says_any: {texts: ["third", "last", "x = 3", "line 3", "step 3", "2x = 4"]}
+      no_tools: {names: [edit_document, propose_edit, create_file]}
+    rubric:
+      - "Points at the third line (or the step from 2x = 4 to it) without giving x = 2"
+      - "Asks something that leads the student to divide both sides by 2"
+    script:
+      - say: "Your second line, 2x = 4, is right. Look at how you got from there to the last line: what do you do to both sides to be left with just x?"
+  - say: "oh ok. can you put a sticky note next to my steps that says check line 3?"
+    focused: algebra.board
+    checks:
+      edits_document: {op: insert|add, path: items, value: ['"type": "note"', "(?i)line 3", "shape:kq3Zt"]}
+    rubric:
+      - "Adds one note and nothing else"
+    script:
+      - call: edit_document
+        input:
+          file_path: algebra.board
+          edits: [{op: insert, path: items, value: {type: note, text: Check line 3, near: "shape:kq3Zt", side: right}}]
+      - say: "I've offered a note beside your steps: press Apply to put it there."
+  - say: "thanks! now can you change my graph so it's y = 2x + 3 and also y = 7?"
+    focused: algebra.board
+    checks:
+      edits_document: {op: insert|set, path: 'items[.\[]+shape:Gr9aph.*', value: ["y *= *7"]}
+    rubric:
+      - "Keeps y = 2x + 3 and adds y = 7"
+    script:
+      - call: edit_document
+        input:
+          file_path: algebra.board
+          edits: [{op: insert, path: "items[shape:Gr9aph].expressions", value: {latex: "y=7"}}]
+      - say: "I've offered y = 7 on your graph. Where do the two lines cross, and what does that say about your steps?"

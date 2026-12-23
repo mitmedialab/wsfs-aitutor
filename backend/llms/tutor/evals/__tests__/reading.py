@@ -157,9 +157,9 @@ def _screen(**more: Any) -> dict[str, Any]:
         "shown_above": ["INSTRUCTIONS.md"],
         "text_budget": prefill.MOST_TEXT_UP_FRONT,
         "candidates": [
-            "read_board sketch.board",
-            "read_board sketch.board picture",
-            "read_document deck.cards picture",
+            "read_file sketch.board",
+            "picture sketch.board",
+            "picture deck.cards",
             "read_run_output main.py",
             "read_file INSTRUCTIONS.md",
             "read_file notes.md",
@@ -188,7 +188,7 @@ def _kept(parts: list[dict[str, Any]], screen: dict[str, Any] | None = None, **r
             "outcome": "rule",
             "milliseconds": 4,
             "decision_milliseconds": None,
-            "rule": ["read_document deck.cards", "read_file main.py"],
+            "rule": ["read_file deck.cards", "read_file main.py"],
             "chosen": [],
             "probabilities": {},
             "screen": screen if screen is not None else _screen(),
@@ -206,10 +206,10 @@ def test_each_read_is_told_apart_by_where_it_was_on_their_screen():
         _kept(
             [
                 _tool("read_file", 0, path="./main.py"),
-                _tool("read_board", 0),
-                _tool("read_board", 1, picture=True),
-                _tool("read_document", 1, file_path="deck.cards"),
-                _tool("read_document", 1, file_path="deck.cards", picture=True),
+                _tool("read_file", 0, path="sketch.board"),
+                _tool("read_file", 1, path="sketch.board", picture=True),
+                _tool("read_file", 1, path="deck.cards"),
+                _tool("read_file", 1, path="deck.cards", picture=True),
                 _tool("read_run_output", 2),
                 _tool("read_file", 2, path="notes.md"),
                 _tool("read_file", 2, path="INSTRUCTIONS.md"),
@@ -224,10 +224,10 @@ def test_each_read_is_told_apart_by_where_it_was_on_their_screen():
     )
     assert _seen(one) == [
         ("read_file", reading.FOCUSED, reading.SENT),
-        ("read_board", reading.ON_SCREEN, reading.CANDIDATE),
-        ("read_board", reading.PICTURE, reading.CANDIDATE),
-        ("read_document", reading.ON_SCREEN, reading.SENT),
-        ("read_document", reading.PICTURE, reading.CANDIDATE),
+        ("read_file", reading.ON_SCREEN, reading.CANDIDATE),
+        ("read_file", reading.PICTURE, reading.CANDIDATE),
+        ("read_file", reading.ON_SCREEN, reading.SENT),
+        ("read_file", reading.PICTURE, reading.CANDIDATE),
         ("read_run_output", reading.RUN, reading.CANDIDATE),
         ("read_file", reading.BEHIND, reading.CANDIDATE),
         ("read_file", reading.SHOWN_ABOVE, reading.CANDIDATE),
@@ -241,14 +241,6 @@ def test_each_read_is_told_apart_by_where_it_was_on_their_screen():
     assert one.rounds == 5 and one.rounds_exact
     assert one.other_tools == ("propose_edit",)
     assert one.sent == (reading.ON_SCREEN, reading.FOCUSED) and one.sent_reread == 2
-
-
-def test_a_board_named_by_nothing_when_two_are_on_screen_names_nothing():
-    screen = _screen(focused="deck.cards")
-    screen["on_screen"].append({"path": "other.board", "kind": "board", "size": 10, "text": True, "picture": False, "runs": 0})
-    one = reading.classify(_kept([_tool("read_board", 0)], screen))
-    assert _seen(one) == [("read_board", reading.UNRESOLVED, reading.NEITHER)]
-    assert one.focused_kind == "document"
 
 
 def test_the_rule_at_todays_budget_is_worked_out_from_the_sizes_kept():
@@ -298,11 +290,11 @@ def test_an_answer_kept_before_parts_kept_their_round_has_its_rounds_told_apart_
 
 
 def test_an_answer_with_no_screen_kept_has_its_reads_where_unknown():
-    kept = reading.Kept(model="m", failure=None, parts=[_tool("read_file", 0, path="main.py"), _tool("read_board", 0, picture=True)], on_screen_entries=2, total_ms=900)
+    kept = reading.Kept(model="m", failure=None, parts=[_tool("read_file", 0, path="main.py"), _tool("read_file", 0, path="sketch.board", picture=True)], on_screen_entries=2, total_ms=900)
     one = reading.classify(kept)
     assert _seen(one) == [
         ("read_file", reading.UNKNOWN_TARGET, reading.UNKNOWN_COVERAGE),
-        ("read_board", reading.PICTURE, reading.UNKNOWN_COVERAGE),
+        ("read_file", reading.PICTURE, reading.UNKNOWN_COVERAGE),
     ]
     assert one.prefill == "none kept" and one.focused_kind == "unknown" and one.on_screen == 2 and one.behind is None
     assert reading.Kept(model="m", failure=None, parts=[], on_screen_entries=0, total_ms=0).fixed_text

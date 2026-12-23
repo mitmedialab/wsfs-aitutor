@@ -7,7 +7,6 @@
  * React) is loaded by `BoardView` the first time a board opens.
  */
 export { default as BoardView } from "./BoardView.svelte";
-export { boards, type BoardHandle } from "./registry.svelte";
 export {
   setDesmosScript,
   setDesmosAvailable,

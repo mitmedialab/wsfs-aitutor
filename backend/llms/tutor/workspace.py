@@ -1,8 +1,8 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
 The workspace's KIT (`kit.py`): every question to a tutor that can use tools
-is offered these (`briefing.py`), after the boards' and the documents' own
-tools when any is on screen -- the reads always, and `propose_edit` and
+is offered these (`briefing.py`), after the documents' own tools when any is
+on screen -- the reads always, and `propose_edit` and
 `create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
 nothing (`TutorSettings.changes`). The same list every time for each kind of
 question, so a provider can serve the prompt's start from its cache.
@@ -13,10 +13,11 @@ The tools are carried out in two places:
            -- reads, done here against the files as they stood when the
            question was asked (`TutorView`). Each one checks first that the
            asking person may still read the workspace, by the same rule the
-           routes use.
+           routes use. `read_file` answers for a document on screen from what
+           its editor sent instead (`screen.read_file`).
   BROWSER  show_lines, propose_edit, create_file -- the student's screen. The
-           call goes to the browser in the answer stream, like the board's
-           tools; see `frontend/src/lib/tutor/code.svelte.ts`.
+           call goes to the browser in the answer stream, like the
+           document's tools; see `frontend/src/lib/tutor/code.svelte.ts`.
 
 THE STUDENT'S FILES ARE THEIRS TO WRITE. No tool here changes one.
 `propose_edit` and `create_file` put a card in the chat, answer at once, and
@@ -130,6 +131,10 @@ TOOLS: list[Tool] = [
                 "version": {
                     "type": "integer",
                     "description": "A version number from file_history. Default: the version the question sees.",
+                },
+                "picture": {
+                    "type": "boolean",
+                    "description": "For a document on their screen: also show it.",
                 },
             },
             "required": ["path"],
@@ -566,6 +571,11 @@ class TutorView:
         self.open(str(path or ""))
         files = await self.all_files()
         return files, _resolve(files, path, self.roots)
+
+    async def entry_named(self, path: Any) -> UUID | None:
+        """The file a model's path names, by its id; None when it names none."""
+        _, file = await self._find_file(path)
+        return None if isinstance(file, str) else file.entry
 
     # -- the tools --------------------------------------------------------------------
 

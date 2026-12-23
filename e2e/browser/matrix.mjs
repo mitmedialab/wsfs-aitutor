@@ -123,6 +123,8 @@ try {
     "6. what the tutor is told matches the panel",
     told,
   );
+  check(errors.length === 0, "no page errors", errors.join(" | "));
 } finally {
-  await finish(browser, errors);
+  await browser.close();
 }
+process.exit(finish());

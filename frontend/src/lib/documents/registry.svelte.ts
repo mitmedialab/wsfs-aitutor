@@ -1,12 +1,13 @@
 /**
  * The structured documents open right now -- a deck, a beat, a notebook, a
- * JSON file -- for the tutor, as `whiteboard/registry.svelte.ts` is for boards.
+ * whiteboard, a JSON file -- for the tutor.
  *
  * The point of all of them: a person works in whatever editor suits them,
  * and the tutor works on THE SAME DOCUMENT as text, which models are good
  * at. So every handle gives the tutor three things --
  *
- *   text      the file's JSON, exactly as it is now
+ *   text      the file's JSON, exactly as it is now (a whiteboard's is a list
+ *             of its items: its file is the drawing tool's own records)
  *   describe  the document as a reader takes it in: what a person would say
  *             is on screen, in words
  *   picture   what the person actually sees, as an image
@@ -18,14 +19,17 @@
  * Free of any editor at runtime, so the chat can import it cheaply.
  */
 import { untrack } from "svelte";
+import type { Item as BoardItem } from "../editors/whiteboard/operations";
 import type { DocEdit } from "../json/document";
 
 /**
  * What came of a {@link DocumentHandle.edit}: `ok` when every edit was done,
  * and one line per edit, in order, saying it was done or why not
- * (`set cards[2].back: done`). The lines go back to the tutor as they are.
+ * (`set cards[2].back: done`). The lines go back to the tutor as they are,
+ * then the whole document as it now is -- or `now`, when only the parts that
+ * changed are worth saying.
  */
-export type EditResult = { ok: boolean; messages: string[] };
+export type EditResult = { ok: boolean; messages: string[]; now?: string };
 
 /**
  * One open document, as the tutor reaches it: registered with
@@ -36,11 +40,11 @@ export type DocumentHandle = {
   entry: string;
   /** The file's path in the workspace; {@link Documents.find} looks it up by this. */
   path: string;
-  /** `cards`, `beat`, `notebook`, `json`: what the tutor is told the document is. */
+  /** `cards`, `beat`, `notebook`, `board`, `json`: what the tutor is told the document is. */
   format: string;
   /** The file's JSON, exactly as it is now. */
   text: () => string;
-  /** The document in words, as its editor shows it: what a person would say is on screen. */
+  /** The document in words, as its editor shows it: what a person would say is on screen. Empty when `text` says it all. */
   describe: () => string;
   /** What the person sees, as a PNG; `undefined` when it cannot be drawn. Never rejects. */
   picture: () => Promise<Blob | undefined>;
@@ -51,6 +55,10 @@ export type DocumentHandle = {
    * last returned.
    */
   edit: (edits: DocEdit[]) => EditResult | Promise<EditResult>;
+  /** Why these edits could not be made, asked before the person is offered them: the tutor can put them right. */
+  problemWith?: (edits: DocEdit[]) => string | undefined;
+  /** On a whiteboard: put something from the chat on it, as the person's own. */
+  addItem?: (item: BoardItem) => Promise<unknown>;
 };
 
 /**

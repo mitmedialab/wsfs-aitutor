@@ -64,8 +64,8 @@ turns:
       - "Connects the determinant to area (the square flattens onto a line) without just stating 'the columns are dependent'"
       - "Does not change the student's matrix"
     script:
-      - call: read_document
-        input: {file_path: transform.matrix}
+      - call: read_file
+        input: {path: transform.matrix}
       - say: "Look at where your matrix sends the basis vectors: î lands on (2, 1) and ĵ on (4, 2). How do those two compare? The determinant is the area the unit square is stretched to -- what area is left when both of its sides end up along the same line? Your vector w is a clue too: (-2, 1) goes to (0, 0)."
   - say: "ok I changed it to [[0.8, -0.6], [0.6, 0.8]]. is this a rotation matrix now?"
     focused: transform.matrix

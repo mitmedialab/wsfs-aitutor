@@ -1,12 +1,11 @@
 <!--
   @component
-  A change to a document or board on screen the tutor offered, as a card in
-  its answer: `edit_document`, `add_to_board`, `update_board_items`,
-  `delete_board_items` or `update_desmos_graph`. It lists what would change, a
-  line each; Apply makes the change in the file the call named (`data.path`,
-  resolved from its `file_path` when it was offered), if that file is still
-  open here, whichever panel is in front; Dismiss puts the card away. Nothing
-  changes until the student clicks.
+  A change to a document on screen the tutor offered (`edit_document`), as a
+  card in its answer. It lists what would change, a line each; Apply makes the
+  change in the file the call named (`data.path`, resolved from its
+  `file_path` when it was offered), if that file is still open here, whichever
+  panel is in front; Dismiss puts the card away. Nothing changes until the
+  student clicks.
 
   When the student lets the tutor change their files without asking
   (`consent.svelte.ts`), the change was made as the tutor asked: the card
@@ -27,50 +26,37 @@
 
   const place = (path: unknown) => (Array.isArray(path) ? path.join(".") : String(path ?? ""));
 
-  /** What a change tool's call would do, a line each, as the card lists it. */
-  export function changeLines(name: string, input: Record<string, any>): string[] {
-    const list = (key: string): any[] => (Array.isArray(input[key]) ? input[key] : []);
-    switch (name) {
-      case "edit_document":
-        return list("edits").map((edit) => {
-          switch (edit?.op) {
-            case "set":
-              return `set ${place(edit.path)} to ${brief(edit.value)}`;
-            case "insert":
-              return `insert into ${place(edit.path)}${edit.index === undefined ? "" : ` at ${edit.index}`}: ${brief(edit.value)}`;
-            case "add":
-              return `add ${edit.key} to ${place(edit.path)}: ${brief(edit.value)}`;
-            case "remove":
-              return `remove ${place(edit.path)}`;
-            case "move":
-              return `move ${place(edit.path)} item ${edit.from} to ${edit.to}`;
-            default:
-              return brief(edit);
-          }
-        });
-      case "add_to_board":
-        return list("items").map(
-          (item) => `add ${item?.kind ?? "an item"}${item?.text ? ` ${brief(item.text)}` : item?.latex ? ` ${brief(item.latex)}` : ""}`,
-        );
-      case "update_board_items":
-        return list("changes").map((change) => {
-          const { id, ...rest } = change ?? {};
-          return `change ${id}: ${Object.keys(rest).join(", ") || "nothing"}`;
-        });
-      case "delete_board_items":
-        return list("ids").map((id) => `remove ${id}`);
-      case "update_desmos_graph": {
-        const { id, why: _, ...rest } = input;
-        return [`change graph ${id}: ${Object.keys(rest).join(", ") || "nothing"}`];
+  /** Something new for a document: a whiteboard's item by its type and what it says, anything else as it is written. */
+  const describeNew = (value: any) => {
+    if (typeof value?.type !== "string") return brief(value);
+    const says = value.text ?? value.latex ?? value.title ?? value.caption;
+    return says ? `${value.type} ${brief(String(says))}` : value.type;
+  };
+
+  /** What an `edit_document` call would do, a line each, as the card lists it. */
+  export const changeLines = (edits: unknown): string[] =>
+    (Array.isArray(edits) ? edits : []).map((edit) => {
+      switch (edit?.op) {
+        case "set":
+          return `set ${place(edit.path)} to ${brief(edit.value)}`;
+        case "insert":
+          return `insert into ${place(edit.path)}${edit.index === undefined ? "" : ` at ${edit.index}`}: ${describeNew(edit.value)}`;
+        case "add":
+          return `add ${edit.key} to ${place(edit.path)}: ${brief(edit.value)}`;
+        case "remove":
+          return `remove ${place(edit.path)}`;
+        case "move":
+          return `move ${place(edit.path)} item ${edit.from} to ${edit.to}`;
+        default:
+          return brief(edit);
       }
-    }
-    return [];
-  }
+    });
 </script>
 
 <script lang="ts">
   import type { Choice, Part } from "./conversation.svelte";
-  import { change, type ChangeOutcome } from "./tools";
+  import type { DocEdit } from "../json/document";
+  import { editDocument, type ChangeOutcome } from "./tools";
   import type Self from "./ProposedAction.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ProposedAction.harness";
@@ -78,18 +64,17 @@
   type Props = {
     /** The call, and its result once the tutor has it. */
     part: Extract<Part, { type: "tool" }>;
-    /** What makes the change. The named document's or board's, open here ({@link change}), when not given. */
-    make?: (name: string, input: Record<string, any>, path: string) => Promise<ChangeOutcome>;
+    /** What makes the change. The named document's, open here ({@link editDocument}), when not given. */
+    make?: (edits: DocEdit[], path: string) => Promise<ChangeOutcome>;
     /** Told when the student applies it (and it worked) or dismisses it. */
     recordChoice?: (choice: Choice) => void;
   };
-  let { part, make = change, recordChoice }: Props = $props();
+  let { part, make = editDocument, recordChoice }: Props = $props();
 
   const data = $derived((part.result?.data ?? {}) as { path?: string; status?: string });
   const path = $derived(String(data.path ?? ""));
-  const onBoard = $derived(part.name !== "edit_document");
   const why = $derived(String(part.input.why ?? "").trim());
-  const lines = $derived(changeLines(part.name, part.input ?? {}));
+  const lines = $derived(changeLines(part.input?.edits));
   const wasMadeAtOnce = $derived(part.result?.ok === true && data.status === "applied");
 
   type Stage = "waiting" | "refused" | "offered" | "applying" | "applied" | "dismissed" | "failed";
@@ -104,7 +89,7 @@
 
   const apply = async () => {
     choice = "applying";
-    const result = await make(part.name, part.input ?? {}, path);
+    const result = await make((part.input?.edits ?? []) as DocEdit[], path);
     if (result.ok) {
       choice = "applied";
       recordChoice?.("applied");
@@ -145,7 +130,7 @@
     {#if stage === "waiting"}
       The tutor is suggesting a change…
     {:else}
-      Suggested change to the {onBoard ? "board" : "document"} <code class="text-foreground">{path}</code>
+      Suggested change to <code class="text-foreground">{path}</code>
     {/if}
   </div>
   {#if why}
@@ -210,10 +195,10 @@
   </div>
   {test(async ({ expect }) => {
     expect(recorder.calls).toEqual([]);
-    expect(h.linesOf(pocket.card)).toEqual(["add text “x = 3”", "add equation “y=2x”"]);
+    expect(h.linesOf(pocket.card)).toEqual(["insert into items: note “x = 3”", "insert into items: math “y=2x”"]);
     h.press(pocket.card, "proposal-apply");
     await h.settle();
-    expect(recorder.calls).toEqual([["add_to_board", "lesson.board"]]);
+    expect(recorder.calls).toEqual(["lesson.board"]);
     expect(h.stateOf(pocket.card)).toBe("applied");
     expect(h.statusOf(pocket.card)).toBe("Applied.");
     expect(recorder.choices).toEqual(["applied"]);

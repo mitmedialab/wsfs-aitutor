@@ -562,7 +562,7 @@ async def read_tool_again(
     data = result["data"]
     if part["name"] == "read_run_output":
         again = await view.read_runs_again([UUID(one) for one in data["execution_ids"]])
-    elif part["name"] in kept.SHOWS_A_FILE:
+    elif "tail" in result:  # a version of a file, with words around it (`kept.keep`)
         version = UUID(data["version"])
         body = (await view.texts_of(UUID(data["entry"]), [version])).get(version)
         if body is None:

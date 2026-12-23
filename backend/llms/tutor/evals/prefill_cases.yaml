@@ -4,7 +4,7 @@
 # decider; anything else that goes was sent for nothing.
 #
 # A candidate is written as its read's key (`prefill.Read.key`): the tool and
-# the path, and ` picture` for a picture. `about` is what the decider is told.
+# the path, or `picture` and the path for a picture. `about` is what the decider is told.
 
 - name: crash
   question: why does it crash?
@@ -12,7 +12,7 @@
     On their screen: main.py (focused), 4 lines; its text is below.
       its terminal shows 1 run; the latest raised: ZeroDivisionError: division by zero
     Open in tabs behind those: notes.md
-  already: [the text of main.py]
+  already: [everything in main.py]
   candidates:
     read_run_output main.py: what the latest run of main.py printed
     read_file notes.md: the text of notes.md (240 characters), open in a tab behind
@@ -25,7 +25,7 @@
     On their screen: main.py (focused), 12 lines -- cursor on line 3; its text is below.
       its terminal shows 1 run; the latest ran without error
     Open in tabs behind those: utils.py
-  already: [the text of main.py]
+  already: [everything in main.py]
   candidates:
     read_run_output main.py: what the latest run of main.py printed
     read_file README.md: README.md (1,200 characters), shown above main.py as its instructions
@@ -37,7 +37,7 @@
   question: what am I supposed to do for this one?
   where: |
     On their screen: main.py (focused), 3 lines (its metadata, shown above it: README.md); its text is below.
-  already: [the text of main.py]
+  already: [everything in main.py]
   candidates:
     read_file README.md: README.md (1,200 characters), shown above main.py as its instructions
     read_file solution_check.py: the text of solution_check.py (400 characters), not open
@@ -46,11 +46,11 @@
 - name: sketch-of-a-parabola
   question: is my sketch of the parabola right?
   where: |
-    On their screen: graph.board (focused), a whiteboard, 3 items: 1 geo, 1 arrow, 1 text. Everything on it is below, as they had it.
+    On their screen: graph.board (focused), a whiteboard, 3 items: 1 arrow, 1 ellipse, 1 text. It is below, as they had it; read_file with picture: true also shows it.
   already: [everything in graph.board]
   candidates:
-    read_board graph.board picture: the picture of the whiteboard graph.board, as they see it
-  needed: [read_board graph.board picture]
+    picture graph.board: "the picture of graph.board (a whiteboard, 3 items: 1 arrow, 1 ellipse, 1 text), as they see it"
+  needed: [picture graph.board]
 
 - name: worksheet-too-long-to-send
   question: can you check my answer to question 2?
@@ -66,7 +66,7 @@
   question: how do I use the mean function I wrote in my helpers?
   where: |
     On their screen: main.py (focused), 10 lines; its text is below.
-  already: [the text of main.py]
+  already: [everything in main.py]
   candidates:
     read_file helpers.py: the text of helpers.py (300 characters), not open
     read_file data.csv: the text of data.csv (2,000 characters), not open
@@ -77,7 +77,7 @@
   where: |
     On their screen: main.py (focused), 10 lines; its text is below.
       its terminal shows 1 run; the latest ran without error
-  already: [the text of main.py]
+  already: [everything in main.py]
   candidates:
     read_run_output main.py: what the latest run of main.py printed
     read_file notes.md: the text of notes.md (240 characters), open in a tab behind
@@ -90,7 +90,7 @@
     - "tutor: range(1, n) stops before n. What should the end be?"
   where: |
     On their screen: loop.py (focused), 6 lines; its text is below.
-  already: [the text of loop.py]
+  already: [everything in loop.py]
   candidates:
     read_run_output loop.py: what the latest run of loop.py printed
     read_file README.md: the text of README.md (600 characters), not open
@@ -101,7 +101,7 @@
   where: |
     On their screen: lib.rs (focused), 40 lines; its text is below.
       its terminal shows 2 runs; the latest raised: TestsFailed: 1 of 3 tests failed
-  already: [the text of lib.rs]
+  already: [everything in lib.rs]
   candidates:
     read_run_output lib.rs: what the latest run of lib.rs printed
     read_file notes.md: the text of notes.md (500 characters), not open
@@ -110,22 +110,22 @@
 - name: a-deck-too-big-to-send
   question: does my deck cover mitosis well enough for the quiz?
   where: |
-    On their screen: biology.cards (focused), a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards. read_document reads it.
+    On their screen: biology.cards (focused), a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards. read_file reads it; with picture: true, it also shows it.
   already: []
   candidates:
-    read_document biology.cards: the document biology.cards (a deck, 80 cards), in words and as its JSON
-    read_document biology.cards picture: the picture of their editor showing biology.cards
-  needed: [read_document biology.cards]
-  optional: [read_document biology.cards picture]
+    read_file biology.cards: "everything in biology.cards (a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards)"
+    picture biology.cards: "the picture of biology.cards (a structured document (cards), 31,000 characters of JSON -- Deck: Cells; 80 cards), as they see it"
+  needed: [read_file biology.cards]
+  optional: [picture biology.cards]
 
 - name: how-it-looks
   question: why does my matrix look squashed in the editor?
   where: |
-    On their screen: rotation.matrix (focused), a structured document (matrix), 300 characters of JSON -- 3x3 matrix. It is below, in words and as its JSON.
+    On their screen: rotation.matrix (focused), a structured document (matrix), 300 characters of JSON -- 3x3 matrix. It is below, as they had it; read_file with picture: true also shows it.
   already: [everything in rotation.matrix]
   candidates:
-    read_document rotation.matrix picture: the picture of their editor showing rotation.matrix
-  needed: [read_document rotation.matrix picture]
+    picture rotation.matrix: "the picture of rotation.matrix (a structured document (matrix), 300 characters of JSON -- 3x3 matrix), as they see it"
+  needed: [picture rotation.matrix]
 
 - name: said-earlier
   question: I did, and I'm still confused
@@ -135,7 +135,7 @@
   where: |
     On their screen: countdown.py (focused), 8 lines; its text is below.
     Open in tabs behind those: notes.md
-  already: [the text of countdown.py]
+  already: [everything in countdown.py]
   candidates:
     read_file notes.md: the text of notes.md (1,800 characters), open in a tab behind
     read_run_output countdown.py: what the latest run of countdown.py printed
@@ -147,7 +147,7 @@
   where: |
     On their screen: stats.py (focused), 25 lines; its text is below.
       its terminal shows 3 runs; the latest ran without error
-  already: [the text of stats.py]
+  already: [everything in stats.py]
   candidates:
     read_run_output stats.py: what the latest run of stats.py printed
     read_file data.csv: the text of data.csv (2,000 characters), not open
@@ -171,7 +171,7 @@
   where: |
     On their screen: parse.py (focused), 30 lines; its text is below.
       its terminal shows 1 run; the latest raised: ValueError: could not convert string to float: 'n/a'
-  already: [the text of parse.py]
+  already: [everything in parse.py]
   candidates:
     read_file data.csv: the text of data.csv (2,000 characters), not open
     read_run_output parse.py: what the latest run of parse.py printed

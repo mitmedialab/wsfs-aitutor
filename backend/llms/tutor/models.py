@@ -400,8 +400,7 @@ class ChatPrefillRead(WithID, name_table("chat_prefill_reads"), table=True):
 
     WHICH READ, from three columns: `execution_id` set, what that run
     printed (`read_run_output`); `picture`, a board's or a document's
-    picture, or an image file; otherwise the file's contents (`read_file`,
-    `read_board`, `read_document`).
+    picture, or an image file; otherwise the file's contents (`read_file`).
 
     ONLY READS THAT WENT OR WERE ASKED ABOUT: the rule's, and every
     candidate a decider was put (`prefill.candidates`). What a decider was

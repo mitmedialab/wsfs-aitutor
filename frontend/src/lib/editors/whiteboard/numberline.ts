@@ -150,9 +150,10 @@ export function itemsAfter<T extends { id?: string }>(raw: unknown, list: T[], j
   return all;
 }
 
-/** The line as the tutor reads it. */
+/** The line as the tutor reads it, and as it writes one; `reads` is each interval said both ways. */
 export const describeLine = (line: Line) => ({
-  range: [line.min, line.max],
+  min: line.min,
+  max: line.max,
   step: line.step,
   variable: line.variable,
   points: line.points.map((one) => ({ id: one.id, x: one.x, open: one.open, ...(one.label ? { label: one.label } : {}) })),

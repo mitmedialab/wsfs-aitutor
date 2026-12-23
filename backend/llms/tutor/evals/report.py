@@ -70,7 +70,7 @@ def as_markdown(results: list[ScenarioResult]) -> str:
     return "\n".join(lines)
 
 
-READS = frozenset({"read_file", "read_board", "read_document", "read_run_output"})
+READS = frozenset({"read_file", "read_run_output"})
 """The tools a prefill makes the calls of."""
 
 

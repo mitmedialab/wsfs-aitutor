@@ -56,20 +56,18 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from llms.tutor import mounts, prefill
-from llms.tutor.screen import BOARD, CODE, resolve_file_path
+from llms.tutor.screen import BOARD, CODE
 
 READ_TOOLS = (
     "read_file",
-    "read_board",
-    "read_document",
     "read_run_output",
     "search_files",
     "list_files",
     "file_history",
 )
-"""The tools that read what the student had when they asked. `view_board`
-and `view_document` look at the present, which nothing could have sent
-ahead, so they are counted among the other tools."""
+"""The tools that read what the student had when they asked. `view_document`
+looks at the present, which nothing could have sent ahead, so it is counted
+among the other tools."""
 
 ROOTS = tuple(sorted({*mounts.AT.values(), mounts.OTHER_ACTIVITIES}))
 """The tutor's own folders, by the first part of a path."""
@@ -85,10 +83,9 @@ PICTURE = "board/document picture"
 RUN = "run output"
 FOLDERS = "tutor's own folders"
 WORKSPACE = "workspace as a whole"
-UNRESOLVED = "names nothing on screen"
 UNKNOWN_TARGET = "where unknown (no prefill kept)"
 
-TARGETS = (FOCUSED, ON_SCREEN, BEHIND, SHOWN_ABOVE, NOT_OPEN, PICTURE, RUN, FOLDERS, WORKSPACE, UNRESOLVED, UNKNOWN_TARGET)
+TARGETS = (FOCUSED, ON_SCREEN, BEHIND, SHOWN_ABOVE, NOT_OPEN, PICTURE, RUN, FOLDERS, WORKSPACE, UNKNOWN_TARGET)
 
 # -- whether the prefill could have made it -------------------------------------------
 
@@ -230,10 +227,11 @@ def _match(path: str, known: Iterable[str]) -> str:
 def parse_key(key: str) -> tuple[str, str, bool]:
     """A `prefill.Read.key` taken apart: its tool, its path, and whether it
     is a picture."""
-    tool, _, rest = key.partition(" ")
-    if tool in ("read_board", "read_document") and rest.endswith(" picture"):
-        return tool, rest[: -len(" picture")], True
-    return tool, rest, False
+    read = prefill.Read.from_key(key)
+    if read is not None:
+        return read.tool, read.path, read.picture
+    tool, _, path = key.partition(" ")
+    return tool, path, False
 
 
 @dataclass(frozen=True)
@@ -260,9 +258,6 @@ class _Screen:
             text_budget=int(kept.get("text_budget") or 0),
             candidates=frozenset(kept.get("candidates") or ()),
         )
-
-    def of_kind(self, kind: str) -> list[str]:
-        return [path for path, one in self.files.items() if kind_of(one.get("kind")) == kind]
 
     def rule_would_send(self) -> frozenset[str]:
         """The text files the rule sends at today's budget
@@ -318,23 +313,15 @@ def _target_and_key(
             return RUN, None, None
         ran = _resolve_run(screen, tool_input, known)
         return RUN, (f"read_run_output {ran}" if ran else None), None
-    if tool in ("read_board", "read_document"):
-        picture = bool(tool_input.get("picture"))
-        if screen is None:
-            return (PICTURE if picture else UNKNOWN_TARGET), None, None
-        noun, kind = ("whiteboard", "board") if tool == "read_board" else ("document", "document")
-        resolved, _ = resolve_file_path(screen.of_kind(kind), noun, tool_input.get("file_path"), screen.focused)
-        if resolved is None:
-            return UNRESOLVED, None, None
-        key = f"{tool} {resolved}" + (" picture" if picture else "")
-        return (PICTURE if picture else _where(screen, resolved)), key, None
     # read_file, file_history
     if _in_folders(path):
         return FOLDERS, None, "in the tutor's own folders"
     if screen is None:
-        return UNKNOWN_TARGET, None, None
+        return (PICTURE if tool_input.get("picture") else UNKNOWN_TARGET), None, None
     resolved = _match(path, known)
     why = "a file's history" if tool == "file_history" else ("an earlier version" if tool_input.get("version") is not None else None)
+    if why is None and tool_input.get("picture"):
+        return PICTURE, prefill.Read("read_file", resolved, picture=True).key, None
     return _where(screen, resolved), (None if why else f"read_file {resolved}"), why
 
 
@@ -399,7 +386,7 @@ def classify(kept: Kept) -> Reading:
         tool_input = part.get("input") or {}
         target, key, why = _target_and_key(name, tool_input, screen, known)
         probability = probabilities.get(key) if key is not None else None
-        if why is not None or target in (FOLDERS, WORKSPACE, UNRESOLVED):
+        if why is not None or target in (FOLDERS, WORKSPACE):
             coverage = NEITHER
         elif screen is None:
             coverage = UNKNOWN_COVERAGE
@@ -429,7 +416,7 @@ def classify(kept: Kept) -> Reading:
     read_keys: set[str] = set()
     for part in tool_parts:
         name = str(part.get("name") or "")
-        if name in ("read_file", "read_board", "read_document", "read_run_output"):
+        if name in ("read_file", "read_run_output"):
             _, key, why = _target_and_key(name, part.get("input") or {}, screen, known)
             if key is not None and why is None:
                 read_keys.add(key)
@@ -853,14 +840,11 @@ class _Files:
 
 def _key(path: str, editor: str | None, run: bool, picture: bool, image: bool) -> str:
     """The `prefill.Read.key` a kept read names, from what its row and the
-    screen say: a run's output, a board's or a document's contents or
-    picture, or a file read whole."""
+    screen say: a run's output, a document's picture, or a file read whole."""
     if run:
         return f"read_run_output {path}"
-    tool = "read_board" if editor == BOARD else ("read_document" if editor not in (None, CODE) else "read_file")
-    if tool == "read_file":
-        return f"read_file {path}"
-    return f"{tool} {path}" + (" picture" if picture and not image else "")
+    is_document = editor not in (None, CODE)
+    return prefill.Read("read_file", path, picture=is_document and picture and not image).key
 
 
 async def load(connection: AsyncConnection, since: datetime | None = None, until: datetime | None = None) -> list[Kept]:

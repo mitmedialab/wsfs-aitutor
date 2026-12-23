@@ -19,12 +19,11 @@ import pytest
 from llms.deciders import DecisionError, Judgment
 from llms.tutor import prefill
 from llms.tutor.contract import EditorView, ScreenFile, UserQuery
-from llms.tutor.prefill import Candidate, Inputs, Read
+from llms.tutor.prefill import Candidate, Inputs, Read, ShownDocument
 from llms.tutor.tutor import ChatMessage
 from wsfs.minted import mint
 
 INK = {"id": "shape:i", "type": "ink", "x": 0, "y": 0, "w": 10, "h": 10}
-NOTE = {"id": "shape:n", "type": "note", "text": "y = 2x + 1"}
 
 
 def _code(path: str, runs: int = 0) -> ScreenFile:
@@ -43,11 +42,11 @@ def test_the_rule_sends_text_files_whole_while_they_fit_the_focused_one_first():
 
 def test_what_a_decider_says_yes_to_goes_most_probable_first_while_it_fits():
     files = [Candidate(Read("read_file", f"{name}.py"), name, characters=6_000) for name in ("a", "b", "c", "d")]
-    picture = Candidate(Read("read_board", "x.board", picture=True), "picture", pictures=1)
+    picture = Candidate(Read("read_file", "x.board", picture=True), "picture", pictures=1)
     probabilities = {"read_file a.py": 0.4, "read_file b.py": 0.9, "read_file c.py": 0.2, "read_file d.py": 0.8, picture.read.key: 0.5}
 
     chosen = prefill.pick([*files, picture], probabilities, threshold=0.35, most_characters=13_000)
-    assert [one.read.key for one in chosen] == ["read_file b.py", "read_file d.py", "read_board x.board picture"], (
+    assert [one.read.key for one in chosen] == ["read_file b.py", "read_file d.py", "picture x.board"], (
         "c is below the threshold, a no longer fits"
     )
     assert prefill.pick([picture], {picture.read.key: 0.9}, 0.35, most_pictures=0) == ()
@@ -64,8 +63,11 @@ def test_a_decider_is_asked_about_what_the_rule_does_not_send_most_likely_first(
     )
     inputs = Inputs(
         query=query,
-        boards=[("graph.board", {"items": [NOTE]}, "a" * 64), ("blank.board", {"items": []}, "b" * 64)],
-        documents=[("deck.cards", "a deck", 900, None)],
+        documents=[
+            ShownDocument("graph.board", "a whiteboard, 1 item: 1 note", 300, has_picture=True),
+            ShownDocument("blank.board", "a whiteboard, empty", 0, has_picture=False),
+            ShownDocument("deck.cards", "a deck", 900, has_picture=False),
+        ],
         files={
             "main.py": ("text", "text/x-python", 400),
             "big.py": ("text", "text/x-python", 40_000),
@@ -76,13 +78,12 @@ def test_a_decider_is_asked_about_what_the_rule_does_not_send_most_likely_first(
             **{f"lib/{n}.py": ("text", "text/x-python", 100 + n) for n in range(10)},
         },
         starter_metadata={"main.py": "README.md"},
-        whole=frozenset({"graph.board"}),
-        texts=frozenset({"main.py"}),
+        sent=frozenset({Read("read_file", "graph.board"), Read("read_file", "main.py")}),
     )
     keys = [one.read.key for one in prefill.candidates(inputs)]
     assert keys[:7] == [
-        "read_board graph.board picture",
-        "read_document deck.cards",
+        "picture graph.board",
+        "read_file deck.cards",
         "read_file big.py",
         "read_run_output main.py",
         "read_file README.md",
@@ -147,14 +148,14 @@ class _Decider:
 
 CANDIDATES = [
     Candidate(Read("read_file", "notes.md"), "notes"),
-    Candidate(Read("read_board", "graph.board", picture=True), "picture", pictures=1),
+    Candidate(Read("read_file", "graph.board", picture=True), "picture", pictures=1),
 ]
 
 
 async def test_a_judgment_comes_back_by_read_and_a_key_nobody_asked_is_dropped():
     outcome, judgment, error = await prefill.decide(_Decider({"q0": 0.9, "q1": 0.1, "q7": 1.0, "x": 1.0}), {}, CANDIDATES, 1.0)
     assert (outcome, error) == ("decided", None)
-    assert judgment is not None and judgment.probabilities == {"read_file notes.md": 0.9, "read_board graph.board picture": 0.1}
+    assert judgment is not None and judgment.probabilities == {"read_file notes.md": 0.9, "picture graph.board": 0.1}
 
 
 async def test_a_decider_past_the_deadline_is_late_and_one_that_fails_has_failed():
@@ -179,9 +180,7 @@ def test_by_default_there_is_no_decider_and_the_rule_alone_goes(setting: prefill
     [
         Read("read_file", "main.py"),
         Read("read_file", "notes/a b.md"),
-        Read("read_board", "left.board"),
-        Read("read_board", "left.board", picture=True),
-        Read("read_document", "deck.cards", picture=True),
+        Read("read_file", "left.board", picture=True),
         Read("read_run_output", "main.py"),
     ],
 )
@@ -189,7 +188,7 @@ def test_a_read_is_known_again_by_the_key_its_record_keeps(read: Read):
     assert Read.from_key(read.key) == read
 
 
-def test_a_key_that_names_no_read_is_no_read_and_only_a_board_or_document_has_a_picture():
+def test_a_key_that_names_no_read_is_no_read_and_a_file_called_picture_is_a_file():
     assert Read.from_key("write_file main.py") is None
     assert Read.from_key("read_file") is None
     assert Read.from_key("read_file my picture") == Read("read_file", "my picture")
@@ -203,11 +202,11 @@ def test_what_is_kept_is_each_read_by_entry_and_run_the_rules_first_and_what_wen
     main, board, photo, notes, helpers, run = (uuid4() for _ in range(6))
     record = prefill.Record(
         outcome="decided",
-        rule=("read_file main.py", "read_board left.board", "read_board left.board picture"),
+        rule=("read_file main.py", "read_file left.board", "picture left.board"),
         asked=("read_file photo.png", "read_run_output main.py", "read_file notes.md", "read_file helpers.py", "read_file gone.py"),
         probabilities={"read_file photo.png": 0.9, "read_run_output main.py": 0.8, "read_file notes.md": 0.7, "read_file helpers.py": 0.1},
         chosen=("read_file photo.png", "read_run_output main.py", "read_file notes.md"),
-        made=frozenset({"read_file main.py", "read_board left.board", "read_file photo.png", "read_run_output main.py", "read_file notes.md"}),
+        made=frozenset({"read_file main.py", "read_file left.board", "read_file photo.png", "read_run_output main.py", "read_file notes.md"}),
         entries={"main.py": main, "left.board": board, "photo.png": photo, "notes.md": notes, "helpers.py": helpers},
         images=frozenset({"photo.png"}),
         runs={"main.py": run},

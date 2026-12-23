@@ -185,7 +185,7 @@ async def test_a_document_on_screen_goes_as_its_editor_sends_it_and_its_picture_
     (`buildFilesOnScreen`): its kind, its text, the description its editor
     gives at that turn, and a picture stored as the workspace's loose blob.
     The tutor is told a small one whole, so it reads nothing; asked for the
-    picture, `read_document` shows the stored one."""
+    picture, `read_file` shows the stored one."""
     from PIL import Image
 
     picture = io.BytesIO()
@@ -199,7 +199,7 @@ async def test_a_document_on_screen_goes_as_its_editor_sends_it_and_its_picture_
     looking = replace(
         base.turns[0],
         script=(
-            {"call": "read_document", "input": {"file_path": "transform.matrix", "picture": True}},
+            {"call": "read_file", "input": {"path": "transform.matrix", "picture": True}},
             {"say": "Look at where î lands, (2, 1), and where ĵ lands, (4, 2)."},
         ),
     )

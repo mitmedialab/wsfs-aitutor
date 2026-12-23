@@ -8,11 +8,11 @@
     underneath.
   - `propose_edit`, `create_file`: a card with the change, and Apply (or
     Create) and Dismiss. See `ProposedChange.svelte`.
-  - `edit_document` and the board's changes: a card listing what would
-    change, and Apply and Dismiss. See `ProposedAction.svelte`.
+  - `edit_document`: a card listing what would change, and Apply and
+    Dismiss. See `ProposedAction.svelte`.
   - `show_lines`: which lines it pointed at; clicking shows them again.
-  - any other tool -- the board's, the document's, the workspace's reads,
-    its writes in its own folders: a short line saying what it did. A read
+  - any other tool -- a look at a document, the workspace's reads, its
+    writes in its own folders: a short line saying what it did. A read
     or a look opens to show exactly what the tutor was given back: the text
     and the pictures, as its tool answered (`Turn.parts`).
 
@@ -21,14 +21,14 @@
 -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { boards } from "../editors/whiteboard/registry.svelte";
+  import { documents } from "../documents/registry.svelte";
   import { loadDesmos } from "../editors/whiteboard/desmos";
   import type { Workspace } from "../wsfs/";
   import type { Choice, Part } from "./conversation.svelte";
   import { code } from "./code.svelte";
   import ProposedAction from "./ProposedAction.svelte";
   import ProposedChange from "./ProposedChange.svelte";
-  import { CHANGE_TOOLS, type ToolAnswer } from "./tools";
+  import type { ToolAnswer } from "./tools";
   import type Self from "./ToolPart.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./ToolPart.harness";
@@ -56,7 +56,8 @@
   const PALETTE = ["#c74440", "#2d70b3", "#388c46", "#6042a6", "#fa7e19", "#000000"];
 
   let boardPath = $state<string>();
-  const canAdd = $derived(boards.current !== undefined);
+  /** The whiteboard last worked on, of those open. */
+  const board = $derived(documents.all.find((one) => one.addItem));
 
   // -- show_graph --------------------------------------------------------------
 
@@ -111,14 +112,11 @@
   onDestroy(() => calculator?.destroy());
 
   const addGraph = async () => {
-    const board = boards.current;
-    if (!board || !calculator) return;
+    if (!board?.addItem || !calculator) return;
+    const { path } = board;
     // What is on screen now, including anything the student changed.
-    await board.add(
-      [{ kind: "desmos", state: calculator.getState(), title: part.input.title ?? "" }],
-      "student",
-    );
-    boardPath = board.path;
+    await board.addItem({ type: "desmos", state: calculator.getState(), title: part.input.title ?? "" });
+    boardPath = path;
   };
 
   // -- run_python ---------------------------------------------------------------
@@ -140,22 +138,18 @@
   });
 
   const addFigure = async (digest: string) => {
-    const board = boards.current;
-    if (!board) return;
-    await board.add([{ kind: "image", image: digest, caption: part.input.caption ?? "" }], "student");
-    boardPath = board.path;
+    if (!board?.addItem) return;
+    const { path } = board;
+    await board.addItem({ type: "image", image: digest, caption: part.input.caption ?? "" });
+    boardPath = path;
   };
 
-  // -- the board ------------------------------------------------------------------
+  // -- everything else ------------------------------------------------------------
 
   const toolLabels: Record<string, string> = {
-    view_board: "Looked at the board",
     view_document: "Looked at your document",
   };
   const progressLabels: Record<string, string> = {
-    view_board: "Looking at the board…",
-    read_board: "Reading your board…",
-    read_document: "Reading your document…",
     run_python: "Running Python…",
     view_document: "Looking at your document…",
     list_files: "Looking at your files…",
@@ -189,7 +183,7 @@
         return input.path ? `Looked in ${input.path}` : "Looked at your files";
       case "read_file":
         return (
-          `Read ${input.path ?? "a file"}` +
+          `Read ${input.path ?? "a file"}${input.picture ? ", and looked at it as you had it" : ""}` +
           (input.version ? ` as it was at version ${input.version}` : "") +
           (input.start_line ? `, from line ${input.start_line}` : "")
         );
@@ -199,10 +193,6 @@
         return `Searched your files for “${input.pattern ?? ""}”`;
       case "read_run_output":
         return input.path ? `Read what ${input.path} printed` : "Read what your program printed";
-      case "read_board":
-        return input.picture ? "Read your board, and looked at it as you had it" : "Read your board as you had it";
-      case "read_document":
-        return input.picture ? "Read your document, and looked at it as you had it" : "Read your document as you had it";
     }
   };
 
@@ -233,8 +223,8 @@
       <button
         type="button"
         class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
-        disabled={!canAdd}
-        title={canAdd ? "Put this graph on your whiteboard" : "Open a .board file to add this to it"}
+        disabled={!board}
+        title={board ? "Put this graph on your whiteboard" : "Open a .board file to add this to it"}
         onclick={addGraph}
         data-region="tool-graph-add"
       >
@@ -264,8 +254,8 @@
           <button
             type="button"
             class="hover:bg-muted rounded border px-2 py-0.5 text-xs disabled:opacity-50"
-            disabled={!canAdd}
-            title={canAdd ? "Put this figure on your whiteboard" : "Open a .board file to add this to it"}
+            disabled={!board}
+            title={board ? "Put this figure on your whiteboard" : "Open a .board file to add this to it"}
             onclick={() => addFigure(digest)}
             data-region="tool-figure-add"
           >
@@ -294,7 +284,7 @@
   </div>
 {:else if part.name === "propose_edit" || part.name === "create_file"}
   <ProposedChange {part} {recordChoice} />
-{:else if CHANGE_TOOLS.has(part.name)}
+{:else if part.name === "edit_document"}
   <ProposedAction {part} {recordChoice} />
 {:else if part.name === "show_lines"}
   <p class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs" data-region="tool-lines">
@@ -319,7 +309,7 @@
   {@const readSummary = describeRead(part.name, part.input ?? {})}
   <details
     class="text-muted-foreground group my-1 text-xs"
-    data-region={readSummary ? "tool-read" : "tool-board"}
+    data-region={readSummary ? "tool-read" : "tool-look"}
     data-tool={part.name}
     ontoggle={opened}
   >
@@ -356,7 +346,7 @@
   {@const writeSummary = describeWrite(part.name, part.input ?? {})}
   <p
     class="text-muted-foreground my-1 flex items-center gap-1.5 text-xs"
-    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-board"}
+    data-region={readSummary ? "tool-read" : writeSummary ? "tool-write" : "tool-look"}
     data-tool={part.name}
   >
     <span aria-hidden="true">{readSummary ? "⌕" : "✎"}</span>
@@ -467,8 +457,8 @@
       part={{
         type: "tool",
         id: "r2",
-        name: "read_board",
-        input: { picture: true },
+        name: "read_file",
+        input: { path: "sketch.board", picture: true },
         result: { ok: true, text: '{"items":[]}', images: ["sha-board"] },
       }}
     />
@@ -477,7 +467,7 @@
   {test(async ({ expect }) => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const reads = [...pocket.el.querySelectorAll<HTMLDetailsElement>('details[data-region="tool-read"]')];
-    expect(reads.map((one) => one.dataset.tool)).toEqual(["read_file", "read_board"]);
+    expect(reads.map((one) => one.dataset.tool)).toEqual(["read_file", "read_file"]);
     expect(reads[0].querySelector("summary")?.textContent).toContain("Read main.py");
     expect(reads[0].querySelector('[data-region="tool-read-result"] pre')?.textContent).toBe("1\tprint(1 / 0)");
     expect(reads[1].querySelector('[data-region="tool-read-result"] img')?.getAttribute("src")).toMatch(/^blob:/);

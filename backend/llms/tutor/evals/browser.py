@@ -11,7 +11,11 @@ runner saves it so the next question's snapshot has it.
 code a model wrote is not run on a CI host by default. Without it the tool
 answers as a browser that could not run it, which the model can work around.
 With it, `run_python` runs in a subprocess with CPU and memory limits and a
-timeout -- not a sandbox. Board and document tools are not simulated.
+timeout -- not a sandbox.
+
+`edit_document` is offered, as the page offers it to a student who has not let
+the tutor change their files; making the edits is the editors' own code, which
+the browser scripts test. `view_document` is not simulated.
 """
 
 from __future__ import annotations
@@ -81,6 +85,8 @@ class Browser:
     def carry_out(self, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
         if name == "create_file":
             return self._create(tool_input)
+        if name == "edit_document":
+            return self._offer_edits(tool_input)
         if name in ("show_lines", "propose_edit"):
             match = _resolve(self.files, tool_input.get("path"))
             if isinstance(match, dict):
@@ -92,6 +98,23 @@ class Browser:
         if name in ("run_python", "run_file"):
             return self._run(name, tool_input)
         return _fail(f"Unknown tool: {name}")
+
+    def _offer_edits(self, tool_input: dict[str, Any]) -> dict[str, Any]:
+        path = str(tool_input.get("file_path") or "") or (next(iter(self.files)) if len(self.files) == 1 else "")
+        match = _resolve(self.files, path)
+        if isinstance(match, dict):
+            return match
+        if not tool_input.get("edits"):
+            return _fail("No edits were given.")
+        if self.consent:
+            return _fail("The stand-in browser cannot make a document's changes, only offer them.")
+        return {
+            "ok": True,
+            "text": f"Offered to the student as a card with Apply and Dismiss: nothing in {match} has changed yet. "
+            "If they apply it, you will see it in what is on their screen with their next message; until then, do not build on it.",
+            "images": [],
+            "data": {"status": "proposed", "path": match},
+        }
 
     def _show(self, path: str, text: str, tool_input: dict[str, Any]) -> dict[str, Any]:
         total = 0 if text == "" else len(text.rstrip("\n").split("\n"))

@@ -1,31 +1,29 @@
 """The structured-document kit: its tools, and how to read each format.
 
 A person works on a flashcard deck, a beat, a circuit, a molecule, a notebook,
-a reading, a matrix or a JSON file in an editor made for it -- cards to flip, a grid to
-click, parts to wire, atoms to bond, cells to run. Every one of those is a
-FILE OF JSON TEXT underneath, and the editor is a view of that text. Models
-are good at exactly that text, so the tutor is given the same document twice:
-the JSON itself, to read and change by path, and what the person sees -- the
-document in words, and a picture of the editor.
+a reading, a matrix, a whiteboard or a JSON file in an editor made for it --
+cards to flip, a grid to click, parts to wire, atoms to bond, cells to run, a
+canvas to draw on. Every one of those is JSON underneath, and the editor is a
+view of it. Models are good at exactly that text, so the tutor is given the
+same document twice: the JSON itself, to read and change by path, and what the
+person sees -- the document in words, and a picture of the editor.
 
 Offered with a question that has a structured document among its files on
 screen (`UserQuery.files_on_screen`, `EditorView.kind` its format), beside
-every other kit (`briefing.py`) -- the board's too, when a board is on screen
-beside it. It says how to read and change each format -- never how to teach,
-or what the subject is.
+every other kit (`briefing.py`). It says how to read and change each format --
+never how to teach, or what the subject is.
 
 The question says what each document is and how big (`brief`), and carries
-small ones whole. The tutor reads the rest with `read_document`
-(`describe_document`, and the picture taken when the person asked), carried
-out on the server from what the question carried: see `screen.py`. When
-more than one document is on screen, each tool here takes the one it means
-as `file_path`, as the board's do (`screen.resolve_file_path`). Every
-other tool here is carried out in the browser, through the document's own
-model, so a change the tutor makes merges with the person's typing exactly
-as a second person's would, appears in their editor as it is made, and can
-be taken back on its own with one button. See `frontend/src/lib/documents/registry.svelte.ts`.
-`edit_document` is offered only when the tutor may change the student's work
-(`TutorSettings.changes`).
+small ones whole. The tutor reads the rest as it reads any file, with
+`read_file`: one on screen answers with the document as the question carried
+it (`describe_document`, `screen.read_file`), and the picture taken when the
+person asked. When more than one document is on screen, the tools here take
+the one they mean as `file_path`. They are carried out in the browser, through
+the document's own model, so a change the tutor makes merges with the person's
+typing exactly as a second person's would, appears in their editor as it is
+made, and can be taken back on its own. See
+`frontend/src/lib/documents/registry.svelte.ts`. `edit_document` is offered
+only when the tutor may change the student's work (`TutorSettings.changes`).
 """
 
 from __future__ import annotations
@@ -34,23 +32,23 @@ from collections.abc import Iterable
 
 from llms.providers.base import Tool
 
+from . import board
 from .kit import Kit
 
 INTRODUCTION = """\
 A STRUCTURED DOCUMENT IS ON THEIR SCREEN, in an editor made for it. Each \
 question lists the files on their screen, and says which each document is and \
-how big; a small one comes with it whole, as read_document gives it: do not \
-read it again. When more than one document is on their screen, name the one \
-you mean with file_path in every document tool.
-- read_document: the document as it was when they asked -- described in words \
-the way its editor shows it, and the file's JSON text (which is the document \
--- the editor only draws it); with picture: true, also the picture of the \
-editor exactly as the student saw it.
+how big; a small one comes with it whole, as read_file gives it, and a board \
+with handwriting comes with its picture: do not read again what came with it.
+- read_file gives a document on their screen as it was when they asked: in \
+words, the way its editor shows it, and its JSON; with picture: true, also the \
+picture of the editor exactly as the student saw it.
 - view_document: the same, as it is now, with a fresh picture (after you or \
-they changed it).
+they changed it). When more than one document is on their screen, name the one \
+you mean with file_path.
 
 Talk about the document the way the student sees it ("your third card", "the \
-hi-hat on the off-beats", "the second cell"), not in paths or JSON, unless \
+hi-hat on the off-beats", "your second line"), not in ids, paths or JSON, unless \
 they are looking at the JSON themselves.
 
 The formats:"""
@@ -113,6 +111,7 @@ vector is drawn where it starts and where the matrix sends it. The \
 description gives the determinant, the trace, the eigenvalues and \
 eigenvectors, the inverse and every vector's image, all computed: use those \
 numbers. A vector you add needs a fresh short id and "by": "tutor".""",
+    "board": board.FORMAT,
     "json": """\
 - json: any JSON; edit what they ask about, keep its shape.""",
 }
@@ -141,11 +140,12 @@ SYSTEM = system()
 CHANGES_SYSTEM = """\
 To change the document:
 - edit_document: change it, by JSON path -- `cards[2].back`, \
-`tracks[0].steps[4]`, `cells[1].source`. Each edit is one of: set (a value), \
+`tracks[0].steps[4]`, `cells[1].source` -- naming it with file_path when more \
+than one is on their screen. Each edit is one of: set (a value), \
 insert (into a list, at `index`, default the end), add (a key to an object), \
 remove, move (a list item `from` an index `to` another). Made, your changes \
 appear in their editor, merge with whatever they are typing, and they can \
-undo yours with one button. Make one call with all the edits that belong \
+undo yours. Make one call with all the edits that belong \
 together; once made, you get back what each did and the document as it now \
 is.
 - Only edit_document changes the document; writing that you changed it does \
@@ -174,24 +174,6 @@ _PATH = {
 }
 
 TOOLS: list[Tool] = [
-    Tool(
-        name="read_document",
-        description=(
-            "A document on their screen as it was when the student asked: the document in words, as their "
-            "editor showed it, and its JSON text. With picture: true, also the picture of their "
-            "editor taken then."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                **_FILE_PATH,
-                "picture": {
-                    "type": "boolean",
-                    "description": "Also the picture of their editor taken when they asked. Default false.",
-                },
-            },
-        },
-    ),
     Tool(
         name="view_document",
         description=(
@@ -236,29 +218,34 @@ TOOLS: list[Tool] = [
 ]
 
 
-
 def kit(changes: bool, formats: Iterable[str] | None = None) -> Kit:
     """The document's tools, and what the tutor is told about them: with
     `edit_document`, or without; told how to read `formats` (the kinds of
     the documents on screen), or every format with None."""
+    formats = tuple(FORMATS) if formats is None else tuple(formats)
     told = system(formats)
-    if changes:
-        return Kit(system=f"{told}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
-    return Kit(system=told, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
+    if not changes:
+        return Kit(system=told, tools=tuple(tool for tool in TOOLS if tool.name not in CHANGE_TOOLS))
+    if "board" in formats:
+        return Kit(system=f"{told}\n\n{CHANGES_SYSTEM}\n{board.CHANGES}", tools=tuple(TOOLS))
+    return Kit(system=f"{told}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
 
 
 MOST_TEXT = 60_000
-"""How much of the document's JSON text `read_document` answers with."""
+"""How much of a document's JSON text `read_file` answers with."""
 
 MOST_WORDS = 20_000
-"""How much of the document's description `read_document` answers with."""
+"""How much of a document's description `read_file` answers with."""
 
 
 def describe_document(path: str, format: str, text: str, description: str) -> str:
-    """What `read_document` answers with: the document in words and as its
+    """What `read_file` answers with: the document in words and as its
     JSON text, as the question carried it. Named by its whole path, as the
     question lists it: two documents on screen may share a name."""
-    body = text if len(text) <= MOST_TEXT else text[:MOST_TEXT] + "\n…(cut)"
+    body = text
+    if len(text) > MOST_TEXT:
+        body = text[:MOST_TEXT]
+        body += f"\n…(cut in line {body.count(chr(10)) + 1}: read_file with start_line reads on)"
     editor_view = description.strip()
     return (
         f"`{path or 'the document'}` ({format}) as it was when they asked.\n"

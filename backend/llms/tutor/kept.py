@@ -8,14 +8,15 @@ and are kept here only as a way back to them:
 
   - a stretch of words is the next `length` characters of `ChatAnswer.text`:
     the words between the calls, in order, ARE the answer's text;
-  - what a read gave the tutor (`BY_REFERENCE`) is a file at the question's
+  - what a read gave the tutor (`_is_by_reference`) is a file at the question's
     snapshot, or one of the tutor's own files at the version it read, or the
     runs it read -- each kept by the workspace. The part keeps the call, the
     first line of what it said (`head`), and what it read by id (`data`),
     and `routes.read_tool_again` makes it again for the person who asked.
 
   - the text of a file inside what a tool showed or was given: a document's
-    JSON (`SHOWS_A_FILE`), a file the tutor wrote. The part keeps the version
+    JSON, a file the tutor wrote. The result names the file (`data.entry`),
+    and the part keeps the version
     of the file that has that text, and what was said around it. Which
     version is found by comparing, character by character (`find_text`), so
     what is put back is always exactly what was taken out, and a text no
@@ -23,7 +24,7 @@ and are kept here only as a way back to them:
 
 Every other result is kept as it was: short (an edit's outcome, a refusal),
 or not kept anywhere else. That is what the tutor's own Python printed, what
-a board held as its editor listed it, and a document as its editor put it in
+a whiteboard held as its editor listed it, and a document as its editor put it in
 words: those come from the editor's code, which may put them another way by
 the time somebody reads this.
 
@@ -40,12 +41,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-BY_REFERENCE = frozenset({"read_file", "read_run_output"})
-"""The reads whose results are had again from the workspace rather than kept."""
-
-SHOWS_A_FILE = frozenset({"read_document", "view_document", "edit_document"})
-"""The tools whose results have a file's text inside them. Each names the
-file in its `data` (`entry`)."""
+READS = frozenset({"read_file", "read_run_output"})
+"""The tools whose whole result can be had again, when it names what it read."""
 
 KEPT_WHOLE = 400
 """A result this short is kept as it is: a reference would save nothing."""
@@ -76,6 +73,13 @@ def find_text(version: UUID, body: str, text: str) -> SavedText | None:
     return SavedText(version, at, len(os.path.commonprefix([text[at:], body])))
 
 
+def _is_by_reference(result: Mapping[str, Any]) -> bool:
+    """Whether a result is a read that can be made again from what it names:
+    one version of a file, or runs."""
+    data = result.get("data") or {}
+    return bool(data.get("version") or data.get("execution_ids"))
+
+
 def _head(name: str, text: str) -> str:
     """What a read said it was of, and as of when: its first line, or for the
     runs it read, the line that names each."""
@@ -97,7 +101,7 @@ async def keep(parts: Sequence[Mapping[str, Any]], find_saved: FindSaved) -> lis
             continue
         result = dict(part.get("result") or {})
         text = str(result.get("text") or "")
-        if part.get("name") in BY_REFERENCE and result.get("ok", True) and len(text) > KEPT_WHOLE:
+        if part.get("name") in READS and _is_by_reference(result) and result.get("ok", True) and len(text) > KEPT_WHOLE:
             result = {
                 "ok": True,
                 "head": _head(str(part.get("name")), text),
@@ -105,7 +109,7 @@ async def keep(parts: Sequence[Mapping[str, Any]], find_saved: FindSaved) -> lis
                 "data": result.get("data"),
                 "by_reference": True,
             }
-        elif part.get("name") in SHOWS_A_FILE and (saved := await _find(find_saved, result, text)):
+        elif part.get("name") != "write_file" and (saved := await _find(find_saved, result, text)):
             result = {
                 "ok": result.get("ok", True),
                 "head": text[: saved.at],

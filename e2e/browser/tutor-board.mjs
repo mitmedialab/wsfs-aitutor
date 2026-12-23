@@ -2,14 +2,17 @@
  * The tutor and a whiteboard, for real: a real model, the real chat, a board
  * the person drew on. A question carries a line about the board -- how many
  * items of each kind -- and, the board being small, every item on it, as
- * `read_board` gives them; with handwriting on it, the picture of the board
+ * `read_file` gives them; with handwriting on it, the picture of the board
  * taken when the person asked, the only place handwriting can be read
  * (`select_up_front` in `backend/llms/tutor/screen.py`). A large board would
- * be the line alone, read with `read_board`.
+ * be the line alone, read with `read_file`.
  *
  *   1. worked steps with a wrong line: asked which line is wrong, it names
  *      it, from the checker's marks in the board's items
- *   2. a triangle drawn by hand: asked what shape it is, it says a
+ *   2. asked to put a note beside the steps and to fix the wrong line, it
+ *      offers each as a change to the board's items (`edit_document`), and
+ *      Apply makes it
+ *   3. a triangle drawn by hand: asked what shape it is, it says a
  *      triangle, which only the picture shows
  *
  * Needs the stack up and a real model key in the backend. Answers vary, so
@@ -70,6 +73,33 @@ try {
   check(/x\s*=\s*3|third|line 3|last line/i.test(stepsAnswer), "it names the wrong line", stepsAnswer.slice(0, 200));
 
   // ── 2 ───────────────────────────────────────────────────────────────────
+  console.log("\na note beside them, and the wrong line put right");
+  const applyAll = async () => {
+    const offered = a.locator('[data-region="tool-proposal"][data-tool="edit_document"][data-state="offered"]');
+    for (let n = 0; n < 4 && (await offered.count()) > 0; n++) {
+      console.log("  offered:", JSON.stringify(await offered.first().locator('[data-region="proposal-lines"] li').allTextContents()));
+      await offered.first().locator('[data-region="proposal-apply"]').click();
+      await a.waitForTimeout(400);
+    }
+    const refused = await a.locator('[data-region="tool-proposal"][data-state="failed"]').count();
+    check(refused === 0, "nothing it offered failed to apply");
+  };
+  await ask(a, "Put a sticky note next to my steps that says: check line 3");
+  await applyAll();
+  check(
+    await until(a, async () => (await shapes()).some((one) => one.type === "note" && /line 3/i.test(JSON.stringify(one.props))), 20_000),
+    "Apply puts the note on the board",
+    JSON.stringify((await shapes()).map((one) => one.type)),
+  );
+  await ask(a, "I see it now, x should be 2. Please correct line 3 of my worked steps on the board to x = 2, and leave the other lines alone.");
+  await applyAll();
+  const lines = async () => {
+    const steps = (await shapes()).find((one) => one.type === "steps")?.props.steps ?? {};
+    return Object.values(steps).filter((one) => !one.gone).sort((x, y) => (x.index < y.index ? -1 : 1)).map((one) => one.text.replace(/\s/g, ""));
+  };
+  check(await until(a, async () => (await lines()).join() === "2x+3=7,2x=4,x=2", 20_000), "Apply corrects that line and no other", (await lines()).join());
+
+  // ── 3 ───────────────────────────────────────────────────────────────────
   console.log("\na triangle, drawn by hand");
   const box = await canvas.boundingBox();
   // Empty canvas, clear of the steps and of tldraw's menus, to give the board the keyboard.

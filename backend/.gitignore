@@ -9,3 +9,6 @@ backend_logs/**
 backend_logs
 **/__pycache__
 /blobs
+
+# What the tutor evaluations write (EVAL_REPORT_DIR)
+evals-out/

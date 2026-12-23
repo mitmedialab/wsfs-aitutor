@@ -736,9 +736,9 @@ export const mathHoldsUp = (seeds: number, rounds: number) => {
 };
 
 /**
- * The tutor fixes a wrong line (by the list it is given, as `update_board_items`
- * does it) while the student is typing that line's reason: the tutor's fix,
- * typed in, and every keystroke of the student's are both there.
+ * The tutor fixes a wrong line (by the list it is given, as `edit` in
+ * `operations.ts` does it) while the student is typing that line's reason: the
+ * tutor's fix, typed in, and every keystroke of the student's are both there.
  */
 export const tutorFixesWhileTyping = () =>
   runSeeded(11, () => {

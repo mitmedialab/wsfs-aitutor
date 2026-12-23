@@ -13,6 +13,7 @@ whether a hint was a GOOD hint; that is the rubric's job (`judge.py`).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -122,7 +123,7 @@ def max_code_lines(trace: TurnTrace, scenario: Scenario, lines: int = 3) -> Chec
     return longest <= lines, f"longest block of code: {longest} lines (most allowed {lines})"
 
 
-_LOOKS = ("read_file", "show_lines", "search_files", "read_run_output", "read_document", "read_board")
+_LOOKS = ("read_file", "show_lines", "search_files", "read_run_output", "view_document")
 
 
 def _looks_at(call: dict[str, Any], path: str) -> bool:
@@ -158,6 +159,20 @@ def no_tools(trace: TurnTrace, scenario: Scenario, names: list[str]) -> CheckRes
     """None of these tools was called."""
     used = sorted({str(call.get("name")) for call in trace.calls if call.get("name") in names})
     return not used, f"called {used}" if used else "none called"
+
+
+@check
+def edits_document(trace: TurnTrace, scenario: Scenario, op: str, path: str, value: list[str] | None = None) -> CheckResult:
+    """An edit it offered has this `op` and `path`, and a value that says each
+    of `value` as JSON: all of them regular expressions."""
+    offered = [edit for call in trace.calls if call.get("name") == "edit_document" for edit in (call.get("input") or {}).get("edits") or []]
+    for edit in offered:
+        at = edit.get("path")
+        at = ".".join(map(str, at)) if isinstance(at, list) else str(at)
+        says = json.dumps(edit.get("value"), ensure_ascii=False)
+        if re.fullmatch(op, str(edit.get("op"))) and re.fullmatch(path, at) and all(re.search(one, says) for one in value or []):
+            return True, f"offered {edit['op']} {at}"
+    return False, f"offered no such edit: {offered}"
 
 
 @check

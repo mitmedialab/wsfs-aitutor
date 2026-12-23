@@ -497,8 +497,7 @@ Each refusal tells the model why.
 **The student's files are theirs to write.** The tutor never writes them
 itself. A change it wants is a card the student applies or dismisses:
 - `propose_edit` and `create_file` for code;
-- `edit_document` for a document;
-- the board tools for the whiteboard.
+- `edit_document` for a document, a whiteboard among them.
 
 A student who would rather it just did it switches on "let the tutor change
 my files without asking", in the chat's heading. The switch is kept in their

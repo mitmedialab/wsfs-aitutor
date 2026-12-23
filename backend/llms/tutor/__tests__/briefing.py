@@ -100,11 +100,10 @@ def _names(tutor_briefing: briefing.Briefing) -> list[str]:
     return [tool.name for tool in tutor_briefing.tools]
 
 
-def _call(tutor_briefing: briefing.Briefing, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
-    """A server tool's result: the reads of what the question carried answer at once."""
-    result = tutor_briefing.server[name](tool_input)
-    assert isinstance(result, dict)
-    return result
+async def _read(tutor_briefing: briefing.Briefing, **tool_input: Any) -> dict[str, Any]:
+    """What the question's own `read_file` answers."""
+    answer = tutor_briefing.server["read_file"](tool_input)
+    return answer if isinstance(answer, dict) else await answer
 
 
 # -- settings ----------------------------------------------------------------------
@@ -274,24 +273,24 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     here = await _Here.create(test_session)
     summary = {"items": [{"id": "shape:a", "type": "math", "latex": "x^2 = 49"}]}
     on_board = await _brief(test_session, here, files_on_screen=[_board("sketch.tldr", summary, picture="b" * 64)])
-    assert _names(on_board)[:7] == ["show_graph", "read_board", "view_board", *board.CHANGE_TOOLS]
-    assert _systems(on_board)[1] == board.kit(True).system
-    assert {"show_graph", "read_board"} <= set(on_board.server)
+    assert _names(on_board)[:4] == ["view_document", "edit_document", "show_graph", "list_files"]
+    assert _systems(on_board)[1:3] == [document.kit(True, {"board"}).system, board.GRAPH_KIT.system]
+    assert {"show_graph", "read_file"} <= set(on_board.server)
     # A small board goes whole (`screen.select_up_front`), its picture only on
-    # request; read_board is offered all the same.
+    # request.
     question = on_board.conversation[-1]
     assert "- sketch.tldr, a whiteboard, 1 item: 1 math." in question.text
     assert '"latex":"x^2 = 49"' in question.text and question.images == ()
-    read_result = _call(on_board, "read_board", {"picture": True})
+    read_result = await _read(on_board, path="sketch.tldr", picture=True)
     assert "x^2 = 49" in read_result["text"] and read_result["images"] == ["b" * 64]
 
     await _set(test_session, here, course=TutorConfig(changes="never"))
     empty_board = await _brief(test_session, here, files_on_screen=[_board("sketch.tldr", {"items": []})])
-    assert _names(empty_board)[:4] == ["show_graph", "read_board", "view_board", "list_files"]
+    assert _names(empty_board)[:3] == ["view_document", "show_graph", "list_files"]
     with_document = await _brief(test_session, here, files_on_screen=[_deck()])
-    assert _names(with_document)[:3] == ["read_document", "view_document", "list_files"]
+    assert _names(with_document)[:2] == ["view_document", "list_files"]
     assert _systems(with_document)[1] == document.kit(False, {"cards"}).system
-    assert "read_document" in with_document.server and "read_board" not in with_document.server
+    assert "show_graph" not in with_document.server
     question = with_document.conversation[-1]
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question.text
     assert '{"cards": []}' in question.text  # small, so whole
@@ -301,7 +300,7 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     assert _names(await _brief(test_session, here, files_on_screen=[code]))[0] == "list_files"
 
 
-async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_session: TestSession):
+async def test_a_board_beside_a_deck_is_one_more_document(test_session: TestSession):
     here = await _Here.create(test_session)
     summary = {"items": [{"id": "shape:a", "type": "math", "latex": "x^2 = 49"}]}
     both = await _brief(
@@ -310,40 +309,17 @@ async def test_a_board_beside_a_deck_brings_both_kits_and_both_are_listed(test_s
         files_on_screen=[_board("sketch.board", summary), _deck()],
         focused_path="sketch.board",
     )
-    names = _names(both)
-    assert names[:9] == [
-        "show_graph",
-        "read_board",
-        "view_board",
-        *board.CHANGE_TOOLS,
-        "read_document",
-        "view_document",
-    ]
-    assert "edit_document" in names
-    assert _systems(both)[1:3] == [board.kit(True).system, document.kit(True, {"cards"}).system]
-    assert {"show_graph", "read_board", "read_document"} <= set(both.server)
+    assert _names(both)[:4] == ["view_document", "edit_document", "show_graph", "list_files"]
+    assert _systems(both)[1] == document.kit(True, {"cards", "board"}).system
     question = both.conversation[-1].text
     assert "- sketch.board (focused), a whiteboard, 1 item: 1 math." in question
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question
-    # One of each kind: no tool needs file_path, so the lines name none.
-    assert "file_path" not in question
-    assert "x^2 = 49" in _call(both, "read_board", {})["text"]
-    assert "`cells.cards` (cards)" in _call(both, "read_document", {})["text"]
-
-    # Two boards: each line names its board for read_board, and a read that
-    # names none, with neither focused, is refused, naming both.
-    two = await _brief(test_session, here, files_on_screen=[_board("a.board", summary), _board("b.board", summary)])
-    assert 'read_board with file_path "a.board"' in two.conversation[-1].text
-    assert 'read_board with file_path "b.board"' in two.conversation[-1].text
-    refusal = _call(two, "read_board", {})
-    assert refusal["ok"] is False and "a.board, b.board" in refusal["text"]
-    for tool in two.tools:
-        if tool.name in ("read_board", "view_board", *board.CHANGE_TOOLS):
-            assert "file_path" in tool.input_schema["properties"], tool.name
+    assert "x^2 = 49" in (await _read(both, path="sketch.board"))["text"]
+    assert "`cells.cards` (cards)" in (await _read(both, path="cells.cards"))["text"]
 
 
 async def test_no_kit_says_how_to_teach_or_what_the_subject_is():
-    for kit in (board.kit(True), document.kit(True), workspace_kit.kit(True), scratch.KIT, mounts.kit(True, True)):
+    for kit in (board.GRAPH_KIT, document.kit(True), workspace_kit.kit(True), scratch.KIT, mounts.kit(True, True)):
         assert "calculus" not in kit.system and "answer key" not in kit.system
         assert "Be a tutor" not in kit.system and "Keep chat replies short" not in kit.system
     assert "coding workspace" not in tutoring.SYSTEM and "Be direct" not in tutoring.SYSTEM

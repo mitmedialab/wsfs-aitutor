@@ -30,7 +30,7 @@ RUN_PYTHON = Tool(
         "kernel of your own, to make a figure or check a computation. Show figures with "
         "plt.show(). You get back what it printed and the figures. The student sees the figures "
         "in the chat, with the code folded away. On a whiteboard, they can add a figure to it, and "
-        "so can you (add_to_board, kind 'image', image = the figure id you are given)."
+        "so can you (edit_document: insert an item of type 'image', image = the figure id you are given)."
     ),
     input_schema={
         "type": "object",

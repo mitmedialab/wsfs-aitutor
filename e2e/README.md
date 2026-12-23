@@ -417,14 +417,25 @@ hold. See `frontend/src/lib/documents`.
 node e2e/browser/tutor-documents.mjs
 ```
 
+`browser/board-edits.mjs` is how the tutor changes a whiteboard, without a
+tutor: every edit by path (`items[shape:a1].steps[1].latex`) made on a real
+board through its open document, and what the board's file then holds. An item
+of each type is added and changed; a call is one Ctrl-Z; an edit that could not
+be made is refused before it is offered, saying why.
+
+```bash
+node e2e/browser/board-edits.mjs
+```
+
 `browser/tutor-board.mjs` is the tutor and a whiteboard, for real -- a real
 model through the real chat. The board is small, so a question carries its
 items whole, beside a line about it (how many items of each kind); once it
 holds handwriting, the picture of the board taken when the person asked
 goes too. Asked which line of some worked steps is wrong, it names the line
-the checker marks wrong. Asked what shape a triangle drawn by hand is, it
-says a triangle, which only the picture shows. Each answer's tools are
-printed: neither should need `read_board`. See "What a question carries" in
+the checker marks wrong. Asked for a note beside them, and for that line to be
+put right, it offers each as a change to the board, and Apply makes it. Asked
+what shape a triangle drawn by hand is, it says a triangle, which only the picture shows. Each answer's tools are
+printed: neither should need `read_file`. See "What a question carries" in
 `TUTOR.md`.
 
 ```bash
