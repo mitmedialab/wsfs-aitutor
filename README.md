@@ -140,8 +140,7 @@ containers. The database is kept for next time.
 
 [DEPLOY.md](DEPLOY.md) says how to run it for real people, on one host with
 Docker. [THIRD_PARTY.md](THIRD_PARTY.md) lists what this depends on and what to
-read before deploying. [EXTRACTION-NOTES.md](EXTRACTION-NOTES.md) records how this
-repository was taken from the app it came from.
+read before deploying.
 
 ## Tests
 

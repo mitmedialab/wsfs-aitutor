@@ -194,6 +194,13 @@ const config = defineConfig({
         test: {
           setupFiles: ["./src/lib/testing/settle-timers.ts"],
           server: { deps: { inline: [/katex/, /streamdown-svelte/] } },
+          /**
+           * OFF, as for `nests` below, and for a like reason: a component
+           * served from the disk skips the compiler, which is what remembers
+           * its styles, and Tailwind is then given the component's source as
+           * CSS ("CssSyntaxError", and none of the file's tests run).
+           */
+          fsModuleCache: false,
         },
       }),
       /**
