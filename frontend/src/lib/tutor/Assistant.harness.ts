@@ -41,7 +41,7 @@ export const makeLimited = () => {
   return attach({
     ask: async (): Promise<QueryReceipt> => {
       asked += 1;
-      if (asked === 1) throw new Refusal("POST /chat: 429", "Ask again in 10 minutes.");
+      if (asked === 1) throw new Refusal("POST /chat: 429", { sentence: "Ask again in 10 minutes." });
       return { message_id: `M-${asked}`, token: "K" };
     },
     hear: () => say("Because."),

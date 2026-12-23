@@ -12,6 +12,7 @@
 import * as Y from "yjs";
 
 import type { contract } from "../wsfs";
+import { Refusal } from "../wsfs/transport";
 import type { Room } from "./room.svelte";
 import type { HeldWrite, OutgoingWrite } from "./room-types";
 
@@ -26,6 +27,8 @@ const REFUSALS = 5;
  * toolbar calls late (`saved.ts`).
  */
 const QUIET_MS = 2_000;
+/** How long after a hand-over the host did not take to try again, in ms, twice as long each time, up to the second. */
+const HAND_OVER_AGAIN_MS = [1_000, 30_000] as const;
 /** Times one text is stored for want of a file that says it: two pages that disagree would otherwise go on for ever. */
 const SAME_TEXT = 3;
 
@@ -176,7 +179,9 @@ export class RoomStore {
      * them, so that whoever opens the file next finds the same words there,
      * and not a second set beside the ones this browser brings back.
      */
-    if (this.room.isHandingOver) void this.#carryThroughHost();
+    const isAhead = this.room.isHandingOver;
+    if (isAhead) void this.#carryThroughHost();
+    const handOver = this.#handOver;
 
     /**
      * Taken back here rather than by whoever awaits, so that a caller which
@@ -192,6 +197,8 @@ export class RoomStore {
         this.#noteStored(turn);
         this.#refusals = 0;
         this.room.base = transaction;
+        // The store was tried until it landed, and what goes with it may not have.
+        if (isAhead && this.#taken < handOver && !this.#serviceHasAll) void this.#carryThroughHost();
         // No `markStored` note: the host moved the room's standing in the
         // request that landed the write, whether `/transactions` or a
         // reconnect's Initialize did (`wsfs/main.py` `_room_holds`).
@@ -252,6 +259,14 @@ export class RoomStore {
     return { held: true, why, draft: transaction, settled };
   }
 
+  /** How many hand-overs were begun, and the latest of them that the host took. */
+  #handOver = 0;
+  #taken = 0;
+
+  get #serviceHasAll(): boolean {
+    return this.room.isLive && !this.room.isHandingOver;
+  }
+
   /**
    * Ask the host to put what this document holds into the room.
    *
@@ -259,25 +274,32 @@ export class RoomStore {
    * only losing the direct route to it. Sent as an update rather than as
    * text, so it merges exactly once however many ways it arrives, including
    * this client's own connection when that comes back.
+   *
+   * UNTIL THE HOST TAKES IT, or the service has it. The two are usually lost
+   * at once, being behind the same network. The store goes when the host is
+   * back, since the outbox keeps trying, and what the host has then is the
+   * text and not whose characters they are: some seconds later it fills the
+   * room from the text, and this browser's own stand beside that. So also for
+   * a file closed meanwhile, whose store is still to land. A later hand-over
+   * holds all that this one does, and takes its place.
    */
   async #carryThroughHost(): Promise<void> {
-    if (this.room.replacement !== undefined) return;
-    try {
-      await this.room.rooms.host.handOver(this.room.entry, Y.encodeStateAsUpdate(this.room.doc));
-    } catch {
-      /**
-       * BEST EFFORT, and nothing is lost when it fails.
-       *
-       * This is the route round a collaboration server this client cannot
-       * reach. When the HOST cannot be reached either there is no route left
-       * -- and the work is already where it needs to be: in the document, and
-       * in the draft that was just kept. It goes when a connection comes
-       * back, by whichever road returns first.
-       *
-       * Uncaught, this was an unhandled rejection every time a client lost
-       * both at once, which is not a rare pairing: they are usually the same
-       * network.
-       */
+    const mine = (this.#handOver += 1);
+    const { room } = this;
+    const [first, longest] = HAND_OVER_AGAIN_MS;
+    let wait: number = first;
+    while (room.replacement === undefined) {
+      try {
+        await room.rooms.host.handOver(room.entry, Y.encodeStateAsUpdate(room.doc));
+        this.#taken = Math.max(this.#taken, mine);
+        return;
+      } catch (reason) {
+        // Nothing is lost meanwhile: it is in the document, and on this computer's disk.
+        if (reason instanceof Refusal && reason.isFinal) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      wait = Math.min(wait * 2, longest);
+      if (mine !== this.#handOver || this.#serviceHasAll) return;
     }
   }
 
@@ -333,7 +355,7 @@ export class RoomStore {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { unstoredThrough } from "./room-store.harness";
+import type { handsOver, unstoredThrough } from "./room-store.harness";
 
 declare namespace isStoredAs {
   /** A character no column holds is kept as the replacement character: the file still says what the room does. */
@@ -362,4 +384,25 @@ declare namespace RoomStore {
     Expect<Invoke<typeof unstoredThrough, [["refused", "written by somebody else"]]>, "=", [true, false]>,
     Expect<Invoke<typeof unstoredThrough, [["sent", "held", "answered"]]>, "=", [true, true, true]>,
   ];
+
+  /**
+   * What a store holds that the service has not got follows it to the host,
+   * however the first try went. Seconds after a store lands without it the
+   * host fills the room from the file's text, and what this browser brings
+   * back later stands beside that: the lines typed while both were away were
+   * there twice. A file closed meanwhile is no different: its store still
+   * lands. Once the service has it, or the host will never take it, nobody
+   * asks any more.
+   */
+  export type HandsOver = Table<
+    typeof handsOver,
+    [
+      [args: [{ hostBackAt: 0 }], expected: { asked: 1; takenWithin: [0] }],
+      [args: [{ hostBackAt: 10_000 }], expected: { asked: 5; takenWithin: [0] }],
+      [args: [{ hostBackAt: 2_000; isFirstNeverAnswered: true }], expected: { asked: 2; takenWithin: [0] }],
+      [args: [{ hostBackAt: 10_000; then: "the service has it" }], expected: { asked: 2; takenWithin: [] }],
+      [args: [{ hostBackAt: 10_000; then: "the file is closed" }], expected: { asked: 5; takenWithin: [0] }],
+      [args: [{ hostBackAt: 10_000; then: "the host refuses it" }], expected: { asked: 4; takenWithin: [] }],
+    ]
+  >;
 }

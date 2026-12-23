@@ -241,15 +241,18 @@ export type Transport = {
  * Its `message` is for whoever reads a log: the method, the path, the status.
  * `sentence` is the server's own, for the person, where it wrote one: a limit
  * on what the tutor may be asked (`backend/llms/tutor/limits.py`), the only
- * thing here that is answered 429.
+ * thing here that is answered 429. `isFinal`: the same request would be
+ * refused again, where a server that was only busy may take it later.
  */
 export class Refusal extends Error {
   readonly sentence: string | undefined;
+  readonly isFinal: boolean;
 
-  constructor(message: string, sentence?: string) {
+  constructor(message: string, { sentence, isFinal = false }: { sentence?: string; isFinal?: boolean } = {}) {
     super(message);
     this.name = "Refusal";
     this.sentence = sentence;
+    this.isFinal = isFinal;
   }
 }
 
@@ -565,8 +568,8 @@ export const http = (
   const send = async (path: string, { replayable, readable, ...init }: SendOptions = {}) => {
     const method = (init.method ?? "GET").toUpperCase();
     const mayReplay = replayable ?? REPLAYABLE_BY_METHOD.has(method);
-    const createRefusal = (sentence?: string) =>
-      new Refusal(`${method} ${path}: ${status ?? "no answer"}`, sentence);
+    const createRefusal = (how: { sentence?: string; isFinal?: boolean } = {}) =>
+      new Refusal(`${method} ${path}: ${status ?? "no answer"}`, how);
 
     let hasReauthorized = false;
     let attempts = 0;
@@ -593,7 +596,7 @@ export const http = (
         return response;
       }
       if (response?.status === OLD_PAGE) onOldPage?.();
-      if (response && !TRANSIENT.has(response.status)) throw createRefusal();
+      if (response && !TRANSIENT.has(response.status)) throw createRefusal({ isFinal: true });
 
       const sentence = response?.status === TOO_MANY ? await readSentence(response) : undefined;
       // Nothing else will read this body. Canceling it hands the connection back
@@ -604,7 +607,7 @@ export const http = (
       attempts += 1;
       // A server that said why to a person was not merely busy, and will say it again.
       if (!mayReplay || sentence !== undefined || attempts >= retryPolicy.attempts || isAborted(init.signal)) {
-        throw response ? createRefusal(sentence) : failure;
+        throw response ? createRefusal({ sentence }) : failure;
       }
 
       const backoff = Math.min(

@@ -8,6 +8,10 @@
  *   cut       the browser loses the service, then the backend too, types
  *             through both, gets the backend back, then the service, and
  *             reloads. Typing done without the service is saved meanwhile
+ *   pause     the browser loses both, types, stops, and gets the backend back
+ *             ten seconds before the service: the backend must have been given
+ *             the document with the save, or it fills the room from the text,
+ *             and everything typed is there twice
  *   silent    the connection stays open and carries nothing, as on a bad
  *             network; what is typed is saved all the same
  *   elsewhere the service is away for one browser, which types and closes;
@@ -200,6 +204,28 @@ scenarios.cut = async (browser) => {
   check(same(rowsOf(await editorText(page)), all), "and so after a reload", differs(rowsOf(await editorText(page)), all));
   const { rows } = await elsewhere(user);
   check(same(rows, all), "and in another browser", differs(rows, all));
+};
+
+scenarios.pause = async (browser) => {
+  const user = await cuttable("pause", browser);
+  const { page, network, has, stored } = user;
+  const [before, alone] = ["before", "alone"].map((tag) => lines(`${tag}-`, 3));
+  await type(page, before);
+  check(await has(before), "what is typed is stored");
+  await page.waitForTimeout(6000); // and the backend has its copy of the room
+  network.service("closed");
+  network.backend(true);
+  await type(page, alone);
+  await page.waitForTimeout(6000);
+  network.backend(false);
+  const all = [...before, ...alone];
+  check(await has(all, 45_000), "typing done without both is stored once the backend is back", differs(await stored(), all));
+  await page.waitForTimeout(10_000);
+  network.service("");
+  await page.waitForTimeout(8000);
+  check(same(rowsOf(await editorText(page)), all), "the service is back later: the editor says each line once", differs(rowsOf(await editorText(page)), all));
+  const { rows } = await elsewhere(user);
+  check(same(rows, all), "and so does another browser", differs(rows, all));
 };
 
 scenarios.silent = async (browser) => {

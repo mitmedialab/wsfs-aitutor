@@ -1,7 +1,9 @@
 /** What `room-store.ts`'s tests call: one room's stores, answered as the test says. Imported as a type only. */
 import { onTestFinished, vi } from "vitest";
+import * as Y from "yjs";
 import type { Room } from "./room.svelte";
 import { RoomStore } from "./room-store";
+import { Refusal } from "../wsfs/transport";
 
 type Step = "accepted" | "refused" | "held" | "sent" | "answered" | "written by somebody else";
 
@@ -49,4 +51,60 @@ export const unstoredThrough = async (steps: Step[]) => {
     unstored.push(store.unstoredSince() !== undefined);
   }
   return unstored;
+};
+
+/**
+ * A store made while the service is away, for a host that can't be reached
+ * either until `hostBackAt`, when the store lands. In ms: when each hand-over
+ * was asked of the host, and when it took one. `then`: what happens at 1500.
+ */
+export const handsOver = async ({
+  hostBackAt,
+  isFirstNeverAnswered = false,
+  then,
+}: {
+  hostBackAt: number;
+  isFirstNeverAnswered?: boolean;
+  then?: "the service has it" | "the file is closed" | "the host refuses it";
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const start = Date.now();
+  const at = () => Date.now() - start;
+  const doc = new Y.Doc();
+  doc.getText("text").insert(0, "typed while both were away");
+  const asked: number[] = [];
+  const taken: number[] = [];
+  let isRefused = false;
+  let land: (answer: { rejected: boolean }) => void = () => {};
+  const room = {
+    entry: "E-1",
+    doc,
+    text: doc.getText("text"),
+    isLive: false,
+    isHandingOver: true,
+    isClosing: false,
+    rooms: {
+      host: {
+        handOver: async () => {
+          asked.push(at());
+          if (isFirstNeverAnswered && asked.length === 1) return new Promise(() => {});
+          if (isRefused) throw new Refusal("POST /updates: 413", { isFinal: true });
+          if (at() < hostBackAt) throw new Error("the host is away");
+          taken.push(at());
+        },
+      },
+      workspace: { writeShared: () => ({ transaction: "TX", settled: new Promise((resolve) => (land = resolve)) }) },
+    },
+  };
+  new RoomStore(room as unknown as Room).send();
+  setTimeout(() => land({ rejected: false }), hostBackAt);
+  if (then !== undefined)
+    setTimeout(() => {
+      if (then === "the file is closed") Object.assign(room, { isClosing: true, isHandingOver: false });
+      else if (then === "the host refuses it") isRefused = true;
+      else Object.assign(room, { isLive: true, isHandingOver: false });
+    }, 1500);
+  await vi.advanceTimersByTimeAsync(60_000);
+  return { asked: asked.length, takenWithin: taken.map((one) => one - hostBackAt) };
 };

@@ -136,11 +136,11 @@ OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 
 `browser/service-away.mjs` is the collaboration service going away under
 somebody who types, for a stack on `y-sweet` or `liveblocks`: a tab closed right
-after a key, the service and then the backend out of reach, a connection that
-stays open and carries nothing, a person cut off while another writes the same
-file, and files of 1 and 5 MB. Each time a browser that has never seen the file
-must find every line in it, once. `ONLY=` picks among `closing`, `cut`,
-`silent`, `elsewhere` and `big`:
+after a key, the service and then the backend out of reach, the backend back well
+before the service, a connection that stays open and carries nothing, a person
+cut off while another writes the same file, and files of 1 and 5 MB. Each time a
+browser that has never seen the file must find every line in it, once. `ONLY=` picks among `closing`, `cut`,
+`pause`, `silent`, `elsewhere` and `big`:
 
 ```bash
 node e2e/browser/service-away.mjs

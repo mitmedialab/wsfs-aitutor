@@ -338,10 +338,12 @@ Opening a file never waits for the queue: its room is filled there and then.
 
 **While the service is away,** a browser that can still reach the backend goes
 on saving the file, and with each save the service has not confirmed it hands
-over its document, which the backend adds to its copy. Every tab does so once
-as its connection drops, too, unless the room is as the backend first filled
-it: the service may have lost the last changes it confirmed, and the backend's
-copy is seconds behind. Whoever opens the file next finds what was typed,
+over its document, which the backend adds to its copy. If the backend can't be
+reached either, the browser goes on trying, and sends it again when a save that
+waited has landed (`RoomStore` in `frontend/src/lib/workspace/room-store.ts`).
+Every tab does so once as its connection drops, too, unless the room is as the
+backend first filled it: the service may have lost the last changes it
+confirmed, and the backend's copy is seconds behind. Whoever opens the file next finds what was typed,
 though the tab that typed it is closed.
 
 **Nothing is said twice.** What comes from the copy has the identities the
@@ -354,13 +356,17 @@ hands the server its copies first (`handOverUnsent` in
 is opened), and sends the saves after. The other way round, the server would find
 the file ahead of its room, bring the room to the file's text in characters of its
 own, and the browser's would stand beside them.
-There is one exception: the service confirms the last words of a room and then
+There are two exceptions. The first: the service confirms the last words of a room and then
 loses them, within five seconds of their being saved and before the backend's
 copy, and the tab that typed them is closed by then. The next person to open the file finds those words
 (they are in the file), but as new characters. When the browser that typed them
 opens the file again, they are there twice, in sight, and the version before is
 in the file's history. With Y-Sweet's `--checkpoint-freq-seconds 1` that takes
-a stop within a second of the last save.
+a stop within a second of the last save. The second: with the service away, a
+browser is cut off from the backend too just after a save lands and before its
+document does, a fraction of a second later, and stays cut off for more than five
+seconds. The backend then has the text alone and fills the room from it, and
+what the browser brings back stands beside that.
 
 The browser does its half in `Room.joinTheWhole`
 (`frontend/src/lib/workspace/room.svelte.ts`): a write that lands while a file
