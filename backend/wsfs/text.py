@@ -17,24 +17,37 @@ remembered in this process. That is what keeps a client replaying a backlog
 cheap: a stream reconnect asks for every version an entry passed through, and
 walking back to each of them from the newest is quadratic in the length of the
 chain. Folding each one from the nearest version already in hand is linear.
+
+NO TEXT IS ANSWERED THAT DOESN'T MEASURE WHAT WAS WRITTEN. Every version row
+says how many bytes its text was, and what is folded is held to that. A delta
+gone bad cuts a chain in two, and each half still reads from its own end: the
+newest text, or the empty one. In a file found damaged a version is answered
+when one end reaches it, or both agree; anything else is `DamagedText`. A cache
+row that measures wrong is passed over, and the next write replaces it. A delta
+that fits, keeps every length and is still wrong can go unnoticed here:
+`scripts/check_history.py` finds it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import final
 from uuid import UUID, uuid4
 
+from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .diff import Delta, apply_deltas, recover_base
 from .models import SharedText, TextContent, TextContentCache
+
+_log = logging.getLogger(__name__)
 
 BEFORE_ANY_WRITE = 0
 
@@ -72,6 +85,18 @@ started from. Past this many writes, that query is worth it.
 """
 
 
+class DamagedText(Exception):
+    """A stored text that does not read back as the text that was stored.
+
+    Raised rather than answered: a wrong text looks like any other, and the
+    next save would be built on it."""
+
+
+def size_of(content: str) -> int:
+    """How many bytes a version row says this text is: its UTF-8."""
+    return len(content) if content.isascii() else len(content.encode())
+
+
 def digest_of(content: str) -> str:
     """The key `SharedText` keeps this text under: SHA-256 of its UTF-8, in hex."""
     return hashlib.sha256(content.encode()).hexdigest()
@@ -93,6 +118,33 @@ async def store_shared_text(session: AsyncSession, content: str) -> str:
     return digest
 
 
+async def store_shared_texts(session: AsyncSession, contents: Iterable[str]) -> dict[str, str]:
+    """`store_shared_text` for many at once: each text's digest, by the text.
+
+    Asks which are stored already and sends only the others, so a class given
+    the same files sends their text once and not once a student. A row is
+    never deleted, so one found is there for good."""
+    digests = {content: digest_of(content) for content in contents}
+    if not digests:
+        return digests
+    found = await session.exec(
+        select(SharedText.digest).where(col(SharedText.digest).in_(sorted(set(digests.values()))))
+    )
+    stored = set(found.all())
+    new_rows = [
+        {"digest": digest, "content": content, "size": len(content.encode())}
+        # In one order, so that two of these storing the same new texts at once
+        # wait for each other and never both at once.
+        for content, digest in sorted(digests.items(), key=lambda item: item[1])
+        if digest not in stored
+    ]
+    if new_rows:
+        await session.exec(
+            insert(SharedText).values(new_rows).on_conflict_do_nothing(index_elements=["digest"])
+        )
+    return digests
+
+
 def unseed(delta: Delta, seed_text: str | None) -> Delta:
     """A stored delta as the chain reads it.
 
@@ -107,6 +159,18 @@ def unseed(delta: Delta, seed_text: str | None) -> Delta:
 class _Anchor:
     text: str
     position: int
+
+
+_THE_BEGINNING = _Anchor(text="", position=BEFORE_ANY_WRITE)
+
+
+@dataclass(frozen=True)
+class _Write:
+    """One text write, as the chain reads it."""
+
+    position: int
+    size: int
+    delta: Delta
 
 
 @final
@@ -156,6 +220,10 @@ class _ReconstructionCache:
             (oldest_entry, at), _ = next(iter(self._texts.items()))
             self._forget(oldest_entry, at)
 
+    def forget(self, entry: UUID) -> None:
+        for position in tuple(self._positions.get(entry, ())):
+            self._forget(entry, position)
+
     def _forget(self, entry: UUID, position: int) -> None:
         text = self._texts.pop((entry, position), None)
         if text is None:
@@ -172,14 +240,20 @@ class _ReconstructionCache:
 class Text:
     def __init__(self, *, remember: int = REMEMBERED_CHARACTERS) -> None:
         self._reconstructions = _ReconstructionCache(budget=remember)
+        self._damaged: set[UUID] = set()
+        """Entries whose chain was found not to fit, by this process."""
 
     async def _anchor(self, session: AsyncSession, entry_id: UUID) -> _Anchor:
         """The cached text and the write it is as of; the empty text before
         any write when there is no cache row, as for a file not written since
-        it was created."""
+        it was created, or when the row doesn't measure what that write was."""
         row = (
             await session.exec(
-                select(col(TextContentCache.content), col(TextContent.position))
+                select(
+                    col(TextContentCache.content),
+                    col(TextContent.position),
+                    col(TextContent.size),
+                )
                 .join(
                     TextContent,
                     col(TextContent.id) == col(TextContentCache.content_id),
@@ -188,42 +262,48 @@ class Text:
             )
         ).first()
         if row is None:
-            return _Anchor(text="", position=BEFORE_ANY_WRITE)
-        content, position = row
+            return _THE_BEGINNING
+        content, position, size = row
+        if size_of(content) != size:
+            _log.error("entry %s: its cached text is not the %s bytes that were written", entry_id, size)
+            return _THE_BEGINNING
         return _Anchor(text=content, position=position)
 
-    async def _deltas(
+    async def _read_writes(
         self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
-    ) -> list[Delta]:
-        """Every text delta this entry gained in (after, through], oldest first.
+    ) -> list[_Write]:
+        """Every text write this entry gained in (after, through], oldest
+        first, and before them the one standing at `after`, if there is one:
+        it says what the text there measures.
 
         Binary writes in that span contribute nothing: an entry's text chain
         runs through its text writes alone, so a file that went text -> binary
         -> text still reconstructs.
         """
-        return [
-            unseed(delta, seed_text)
-            for delta, seed_text in await self._read_stored(
-                session, entry_id, after=after, through=through
-            )
-        ]
-
-    async def _read_stored(
-        self, session: AsyncSession, entry_id: UUID, *, after: int, through: int
-    ) -> list[tuple[Delta, str | None]]:
-        """The same span as stored: each row's delta, and its shared text when
-        it has a seed."""
+        standing = (
+            select(func.max(col(TextContent.position)))
+            .where(col(TextContent.entry_id) == entry_id, col(TextContent.position) <= after)
+            .scalar_subquery()
+        )
         rows = (
-            select(col(TextContent.delta), col(SharedText.content))
+            select(
+                col(TextContent.position),
+                col(TextContent.size),
+                col(TextContent.delta),
+                col(SharedText.content),
+            )
             .outerjoin(SharedText, col(SharedText.digest) == col(TextContent.seed))
             .where(
                 col(TextContent.entry_id) == entry_id,
-                col(TextContent.position) > after,
+                col(TextContent.position) >= func.coalesce(standing, BEFORE_ANY_WRITE),
                 col(TextContent.position) <= through,
             )
             .order_by(col(TextContent.position))
         )
-        return [(delta, seed_text) for delta, seed_text in await session.exec(rows)]
+        return [
+            _Write(position=position, size=size, delta=unseed(delta, seed_text))
+            for position, size, delta, seed_text in await session.exec(rows)
+        ]
 
     async def at(self, session: AsyncSession, entry_id: UUID, position: int) -> str:
         """The entry's text as of `position` -- empty if it held none by then.
@@ -233,7 +313,7 @@ class Text:
         session can see, and what they say is not yet true for anybody else.
         Reads of committed writes want `read_committed` instead.
         """
-        return await self._walk_to(
+        return await self._read(
             session, entry_id, position, await self._anchor(session, entry_id)
         )
 
@@ -254,6 +334,8 @@ class Text:
         cached_text = self._reconstructions.get(entry_id, position)
         if cached_text is not None:
             return cached_text
+        if entry_id in self._damaged:  # nothing in hand may be walked on from
+            return await self._read_from_both_ends(session, entry_id, position)
 
         origin = self._reconstructions.nearest(entry_id, position)
         if (
@@ -267,9 +349,58 @@ class Text:
             ):
                 origin = anchor
 
-        text = await self._walk_to(session, entry_id, position, origin)
+        text = await self._read(session, entry_id, position, origin)
         self._reconstructions.put(entry_id, position, text)
         return text
+
+    async def _read(
+        self, session: AsyncSession, entry_id: UUID, position: int, origin: _Anchor
+    ) -> str:
+        """`_walk_to` from `origin`, or from both ends where the chain is
+        damaged."""
+        if entry_id not in self._damaged:
+            try:
+                return await self._walk_to(session, entry_id, position, origin)
+            except DamagedText as damage:
+                _log.error("%s", damage)
+                self._damaged.add(entry_id)
+                self._reconstructions.forget(entry_id)
+        return await self._read_from_both_ends(session, entry_id, position)
+
+    async def _read_from_both_ends(
+        self, session: AsyncSession, entry_id: UUID, position: int
+    ) -> str:
+        """The text at `position` of a chain known to be damaged.
+
+        A delta that was moved still fits in one direction: an insertion put
+        elsewhere is noticed only going back, a deletion only going forward,
+        and what lies beyond is as long as it should be, and wrong. But one end
+        or the other reaches every version without passing the damage. So a
+        version that only one end reaches is right, and so is one they agree
+        on; where they differ, nobody can say which is.
+        """
+        newest = await self._anchor(session, entry_id)
+        if position == newest.position:
+            return newest.text  # stored as it is, not folded
+        readings: set[str] = set()
+        for end in {_THE_BEGINNING, newest}:
+            try:
+                readings.add(await self._walk_to(session, entry_id, position, end))
+            except DamagedText:
+                continue
+        if len(readings) != 1:
+            raise DamagedText(f"entry {entry_id}: position {position} is on the far side of damage from either end")
+        return readings.pop()
+
+    def keep_committed(self, entry_id: UUID, position: int, text: str) -> None:
+        """What `read_committed` would find that this write left, from whoever
+        committed it: a starter file's text is in hand as it is given, and
+        read by everybody who opens it. The files of a class then share the
+        one string.
+
+        AFTER THE COMMIT, and never before it: a write rolled back would be
+        remembered as one that landed."""
+        self._reconstructions.put(entry_id, position, text)
 
     async def _walk_to(
         self, session: AsyncSession, entry_id: UUID, position: int, origin: _Anchor
@@ -279,19 +410,33 @@ class Text:
         Correct from ANY version of this entry, not only from the anchor: the
         deltas in a span are a fact about the span, so folding them onto the
         text at one end reaches the other regardless of where the newest write
-        happens to be.
+        happens to be. `DamagedText` when they don't fit there, or lead to a
+        text that isn't as long as the one that was written.
         """
         if position == origin.position:
             return origin.text  # the span is empty: nothing to read
-        if position > origin.position:
-            forwards = await self._deltas(
-                session, entry_id, after=origin.position, through=position
+        forwards = position > origin.position
+        after, through = sorted((origin.position, position))
+        writes = await self._read_writes(session, entry_id, after=after, through=through)
+        standing = [write for write in writes if write.position <= after]
+        reached = writes if forwards else standing
+        size = reached[-1].size if reached else 0
+        try:
+            text = await self._fold(
+                apply_deltas if forwards else recover_base,
+                origin.text,
+                [write.delta for write in writes if write.position > after],
             )
-            return await self._fold(apply_deltas, origin.text, forwards)
-        backwards = await self._deltas(
-            session, entry_id, after=position, through=origin.position
-        )
-        return await self._fold(recover_base, origin.text, backwards)
+        except (ValueError, KeyError, TypeError):
+            # Without the misfit itself, which quotes what somebody wrote.
+            raise DamagedText(
+                f"entry {entry_id}: position {position} can't be read from {origin.position}: a delta doesn't fit"
+            ) from None
+        if size_of(text) != size:
+            raise DamagedText(
+                f"entry {entry_id}: position {position} read from {origin.position} is {size_of(text)} bytes, not {size}"
+            )
+        return text
 
     @staticmethod
     async def _fold(

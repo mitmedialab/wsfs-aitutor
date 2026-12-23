@@ -11,9 +11,10 @@ Run them with:
 
 import asyncio
 import time
+from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from conftest import TestClient, TestSession
 from routes.__tests__.filesystems import a_course, created, someone, tables, work_of
@@ -21,6 +22,7 @@ from wsfs import controller as controller_module
 from wsfs import limits, service
 from wsfs import main as wsfs_main
 from wsfs.backend import get_backend
+from wsfs.blobs import digest_of
 from wsfs.contract import BinaryBody, Create, TextBody, Type, Write
 from wsfs.controller import ControllerRegistry
 from wsfs.minted import mint
@@ -226,15 +228,65 @@ async def test_the_blob_store_is_asked_before_the_workspace_is_locked(
     monkeypatch.setattr(backend.blobs, "holds", holds)
     monkeypatch.setattr(wsfs_main.Positions, "lock", lock)
 
+    picture = BinaryBody(hash=digest, mime="image/png", size=4)
     request = Create(
-        transaction=mint(),
-        id=uuid4(),
-        type=Type.FILE,
-        name="picture.png",
-        parent=None,
-        content=BinaryBody(hash=digest, mime="image/png", size=4),
+        transaction=mint(), id=uuid4(), type=Type.FILE, name="picture.png", parent=None, content=picture
     )
     async with backend.registry.visit(workspace.id) as controller:
         outcome = await controller.submit(lambda: wsfs_main.apply_within(backend, controller, alice.id, request))
     assert not outcome.response.rejected, outcome.response
     assert order == ["blob store", "lock"]
+
+    # And a file the server places, as every student's starter files are.
+    order.clear()
+    placement = await wsfs_main.place(
+        workspace=workspace.id, files={"placed.png": picture}, user=alice.id, warm=False
+    )
+    assert placement.files and not placement.refused_paths
+    assert order == ["blob store", "lock"]
+
+
+async def test_a_connection_is_given_back_before_a_file_s_bytes_are_asked_for(
+    test_session: TestSession, test_client: TestClient, monkeypatch
+):
+    """The blob store is a network call in production, and the pool has no
+    overflow: a slow store must not use up everybody's connections."""
+    _, _, alices, entry, version, at = await a_file(test_session, test_client)
+    picture = b"a picture"
+    digest = digest_of(picture)
+    stored = await test_client.put(f"{at}/blobs/{digest}", headers=alices, content=picture)
+    assert stored.is_success, stored.text
+    write = a_write(entry, version, "")
+    write["content"] = {"type": "binary", "hash": digest, "mime": "image/png", "size": len(picture)}
+    answer = await test_client.post(f"{at}/transactions", headers=alices, json=write)
+    assert answer.json()["rejected"] is False, answer.text
+
+    backend = get_backend()
+    open_connections = 0
+    held: list[int] = []
+
+    def taken(*_: Any) -> None:
+        nonlocal open_connections
+        open_connections += 1
+
+    def given_back(*_: Any) -> None:
+        nonlocal open_connections
+        open_connections -= 1
+
+    real_stream = backend.blobs.stream
+
+    async def stream(asked: str) -> Any:
+        held.append(open_connections)
+        return await real_stream(asked)
+
+    monkeypatch.setattr(backend.blobs, "stream", stream)
+    engine = backend.database.engine.sync_engine
+    event.listen(engine, "checkout", taken)
+    event.listen(engine, "checkin", given_back)
+    try:
+        read = await test_client.get(f"{at}/entries/{entry}/content", headers=alices)
+    finally:
+        event.remove(engine, "checkout", taken)
+        event.remove(engine, "checkin", given_back)
+    assert read.content == picture
+    assert held == [0]

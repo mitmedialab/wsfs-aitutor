@@ -66,6 +66,12 @@ async def _list_applied_versions(
     Each names who saved it: every row records its writer (`user_id`), and
     the host says how to show them -- the same way a watched file's history
     does (`watch.SavedVersion`). Without `people`, nobody is named.
+
+    By `position`, which a file's rows are indexed by, and which is the order
+    of their `timestamp` too: both are given under the workspace's lock.
+    Ordered by `timestamp`, a page of a long file that was last changed weeks
+    ago walked everybody's saves since to find it. The two orders differ only
+    where the server's clock was set back.
     """
     found_rows: list[tuple[type[ContentRow], ContentRow]] = []
     for log in CONTENT:
@@ -74,7 +80,7 @@ async def _list_applied_versions(
             where.append(col(log.timestamp) < before)
         rows = (
             await session.exec(
-                select(log).where(*where).order_by(desc(col(log.timestamp))).limit(limit)
+                select(log).where(*where).order_by(desc(col(log.position))).limit(limit)
             )
         ).all()
         found_rows.extend((log, row) for row in rows)

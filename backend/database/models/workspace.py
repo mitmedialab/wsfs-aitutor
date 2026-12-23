@@ -206,6 +206,7 @@ class WithWorkspaceReference(SQLModel, IsAbstractClass):
         Workspace,
         nullable=False,
         description="The id of the associated workspace.",
+        ondelete="CASCADE",
     )
     """The id of the associated workspace."""
 

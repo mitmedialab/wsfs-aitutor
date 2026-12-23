@@ -26,6 +26,7 @@ from wsfs.collaboration import (
     Liveblocks,
     Local,
     RoomNotFound,
+    ServiceAway,
     YSweet,
     read_collaboration_kind,
     from_environment,
@@ -233,8 +234,21 @@ async def test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty
     """An empty read would be taken for an empty room: a carry built on it is
     sent to a room that holds the file's text, and the text is then there twice."""
     client = _services(status)[service]
-    with pytest.raises(RuntimeError, match=str(status)):
+    with pytest.raises((RuntimeError, ServiceAway), match=str(status)):
         await client.document("r1")
+    await client.aclose()
+
+
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+@pytest.mark.parametrize("service", ["y-sweet", "liveblocks"])
+async def test_a_service_that_was_asked_too_much_is_asked_again_later(service: str, status: int):
+    """429 is a service that is away for a minute. As an error it was a 500 for
+    whoever opened a file, and a member's typing handed over for it was dropped
+    rather than kept."""
+    client = _services(status)[service]
+    for asked in (client.document("r1"), client.create("r1"), client.send("r1", b"\0\0")):
+        with pytest.raises(ServiceAway, match=str(status)):
+            await asked
     await client.aclose()
 
 

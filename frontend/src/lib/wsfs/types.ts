@@ -81,6 +81,13 @@ export type Options = {
    * naming what the server has confirmed instead. See `snapshot`.
    */
   snapshotWaitMs?: number;
+  /**
+   * Two texts made from one, as one: how typing that no document holds is put
+   * into a file somebody else has written meanwhile. The consumer's, because
+   * its documents already merge this way and the two should agree. Without
+   * it, such typing is reported as contested rather than put in.
+   */
+  merge?: (base: string, ours: string, theirs: string) => string;
 };
 
 /**
@@ -267,12 +274,14 @@ export type Workspace = {
      * for the server to have heard of an entry created here.
      */
     settle: (entry: Id) => Promise<Version | null>;
+    /** `settle`, for joining the room: whatever the service lost of it is put back first. See `Transport.openRoom`. */
+    open: (entry: Id) => Promise<Version | null>;
     /** Have the server fill the room in the background. See `Transport.warmRoom`. */
     warm: (entry: Id) => Promise<void>;
     /** This room's member just wrote the file at `version`. See `Transport.reportRoomStore`. */
     reportStore: (entry: Id, version: Version) => Promise<void>;
     /** Put this client's own update into the room through the server. See `Transport.handOver`. */
-    handOver: (entry: Id, update: Uint8Array) => Promise<void>;
+    handOver: (entry: Id, update: Uint8Array, options?: { keepalive?: boolean }) => Promise<void>;
   };
   /**
    * The tutor: ask it something, hear the answer, read back what was said.
@@ -308,6 +317,11 @@ export type Workspace = {
     ask: (query: Omit<UserQuery, "message_id"> & { message_id?: Id }) => Promise<QueryReceipt>;
     /** The answer `ask` started, delta by delta; ends after the `ended` delta. */
     hear: (token: string) => AsyncIterable<AnswerEvent>;
+    /**
+     * Stop the answer to `message`: the tutor says no more, and everybody
+     * hearing it hears it end, with what was said. Harmless once it is over.
+     */
+    stop: (message: Id) => Promise<void>;
     /** Report on a tool the tutor asked this page to use. */
     submitToolAnswer: (token: string, call: string, answer: ToolAnswer) => Promise<void>;
     /**
@@ -360,12 +374,18 @@ export type Workspace = {
    *
    * Output is only evidence if you can say what it was evidence ABOUT, which
    * is what the snapshot is for.
+   *
+   * `transaction` names it, for a run named before it ended: recorded twice
+   * under one name, it is kept once. `leaving` is for a page that is going:
+   * one request that may outlive it, and no place in the outbox, which is
+   * written down too late for that.
    */
   recordExecution: (
     entry: Id,
     snapshot: Transaction,
     outputs: unknown[],
     ok: boolean,
+    options?: { transaction?: Transaction; leaving?: boolean },
   ) => Submission;
   /**
    * Make the file at `path` say this. Shows at once; sent after any write to
@@ -433,14 +453,33 @@ export type Workspace = {
    * an ordinary write, not a replacement for one: `store` remains what a
    * panel closing and an idle keyboard both use, and this runs after it.
    *
-   * A duplicate is harmless. The transaction is minted fresh and the server
-   * adjudicates writes against the version they claim to follow, so the worst
-   * case is a second version holding the text the first one already had.
+   * A duplicate is harmless. The note beside it names its transaction, and
+   * the server answers a transaction it has seen with the first answer.
+   *
+   * `base` is for text no document holds: what the file said when the typing
+   * began. The typing is then added to what the file says now, not put in its
+   * place; and where that cannot be known without waiting, only the note is
+   * left.
+   *
+   * `inRoom` is for the text of the file's own document, which this computer
+   * keeps a copy of (`y-indexeddb`). It leaves no note: whoever opens the file
+   * next has the document, and stores it if this did not. And nothing is sent
+   * if the write already on its way says the same.
    */
-  rescue: (entry: Id, text: string) => void;
+  rescue: (entry: Id, text: string, options?: { base?: string; inRoom?: boolean }) => void;
 
   /**
-   * Act on the notes the last session left behind. See `stash.ts`.
+   * Keep text that no document holds yet on this computer's disk, in place of
+   * the last such note about this file. `base` is what the file said when the
+   * typing began. For a page that dies: `recover` acts on it in the next one.
+   * See `aside.ts`.
+   */
+  setAside: (entry: Id, text: string, base: string) => void;
+  /** Take that note back: a document has the text now. Never rejects. */
+  takeBack: (entry: Id) => Promise<void>;
+
+  /**
+   * Act on the notes the last session left behind. See `stash.ts` and `aside.ts`.
    *
    * Called once the first snapshot is in, because every question it asks is
    * about what the server currently holds. Answers what it did, so a caller
@@ -481,6 +520,14 @@ export type Workspace = {
    * changed since this client last saw it. Throws if nothing is at `path`.
    */
   remove: (path: paths.Path) => Submission;
+  /**
+   * Bring a deleted entry back, a folder with what was deleted with it. By
+   * entry, because it has no path, and may not get the one it had: the server
+   * says where it goes (`contract.Undelete` on the wire), and the stream says
+   * when it is there. So nothing is shown before then, and nothing is queued:
+   * it rejects when the server can't be reached, for whoever asked to say so.
+   */
+  undelete: (entry: Id) => Promise<Response>;
 
   /**
    * Which of these transactions this client has not yet heard the server
@@ -495,6 +542,14 @@ export type Workspace = {
    * portable.
    */
   unsettled: (transactions: Iterable<Transaction>) => Transaction[];
+  /**
+   * When the oldest change to this entry that the server has not answered was
+   * made (Unix ms), or undefined when it has answered them all.
+   *
+   * An answer is enough: a change stays queued until the stream carries it,
+   * and somebody asking whether their work is saved is not asking that.
+   */
+  unansweredSince: (entry: Id) => number | undefined;
 
   /**
    * Close the stream and stop syncing, sending and warming. Queued work stays
@@ -520,5 +575,9 @@ export type Workspace = {
 export type Recovery = {
   replayedEntries: Id[];
   landedEntries: Id[];
-  contestedNotes: { entry: Id; text: string }[];
+  /**
+   * `inHistory`: the server has the text, as a version of the file it did not
+   * take, so it can be read there and is not kept here.
+   */
+  contestedNotes: { entry: Id; text: string; inHistory: boolean }[];
 };

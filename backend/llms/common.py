@@ -20,6 +20,11 @@ class Usage(NamedTuple):
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    thinking_tokens: int | None = None
+    """How many of `output_tokens` were thinking, where a provider says."""
+    cache_write_1h_tokens: int | None = None
+    """How many of `cache_write_tokens` were written to last an hour, which
+    Anthropic bills at more than the rest."""
 
     def merge(self, later: "Usage") -> "Usage":
         """This, with every field `later` reports taking precedence."""

@@ -113,13 +113,20 @@ async def get_collaboration_token(
     """Which service this deployment uses and, with `room` (an entry's id),
     what the browser needs to join that room. 403 unless the room is an
     entry in a workspace the caller may read; somebody who may only read it
-    gets a token that can't change the room."""
+    gets a token that can't change the room.
+
+    No token before the room holds everything its file says (`Keeper.check`).
+    A browser opening a file has asked for that already (`open_room`); this is
+    for the tabs that come back by themselves after the service was away."""
     kind = read_collaboration_kind()
     if room is None:
         async with db.session() as session:
             return CollaborationToken(provider=kind, generation=await generation.current(session))
     writable = await may_enter(user_id, room)
-    service = get_backend().keeper.collaboration
+    keeper = get_backend().keeper
+    service = keeper.collaboration
+    if isinstance(service, Liveblocks | YSweet):
+        await keeper.check(room)
     if isinstance(service, Liveblocks):
         return CollaborationToken(
             provider=kind, token=await service.token(str(user_id), room, writable=writable)

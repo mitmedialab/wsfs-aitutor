@@ -45,6 +45,7 @@
   import { ContextMenu, Tree, entries, fileDropsIn } from "../filetree";
   import { themes } from "../filetree/themes";
   import { appearance } from "./appearance.svelte";
+  import DeletedFiles from "./DeletedFiles.svelte";
   import MenuLayer from "./MenuLayer.svelte";
   import { Button } from "../components/ui/button";
   import DownloadIcon from "@lucide/svelte/icons/download";
@@ -334,6 +335,7 @@
             <UploadIcon />
             Upload
           </Button>
+          <DeletedFiles {workspace} />
         {/if}
       </div>
     {/if}
@@ -508,6 +510,89 @@
 
     expect(h.rows(pocket.panel).length).toBe(before + 1);
     expect(h.findRenameInput(pocket.panel)).not.toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A deletion is announced whoever made it, and says whether it was asked for
+  here. One of a folder says it of every file in it.
+-->
+{#snippet aDeletionSaysWhetherItWasOwn(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { model, removals, deleteElsewhere } = h.createDeletingModel()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree {model} />
+  </div>
+  {test(async ({ expect }) => {
+    await h.sleep(50);
+    deleteElsewhere("b");
+    model.tree.remove("mine.py");
+    await h.sleep(50);
+
+    expect(removals).toEqual(["lib/theirs.py, not own", "mine.py, own"]);
+  })}
+{/snippet}
+
+<!--
+  What was deleted is listed under the tree, once something is, and is brought
+  back from the keyboard: a folder with what was in it.
+-->
+{#snippet whatWasDeletedIsBroughtBack(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { model, deleteElsewhere } = h.createDeletingModel()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree {model} />
+  </div>
+  {test(async ({ expect, capture, user }) => {
+    await h.sleep(50);
+    const isOffered = () => pocket.panel.textContent?.includes("Deleted files");
+    expect(isOffered()).toBe(false);
+    deleteElsewhere("b");
+    await h.sleep(50);
+    expect(model.mapping.at("c")).toBe(undefined);
+
+    h.buttonNamed(pocket.panel, "Deleted files").focus();
+    await user.keyboard("{Enter}");
+    await h.sleep(300);
+    const list = document.querySelector<HTMLElement>('[data-region="deleted-files"]')!;
+    expect(list.textContent).toContain("lib/");
+    await capture(list);
+    list.querySelector<HTMLElement>('[aria-label="Bring back lib/"]')!.focus();
+    await user.keyboard("{Enter}");
+    await h.sleep(100);
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe("lib/ is back.");
+    expect(model.mapping.at("c")).toBe("lib/theirs.py");
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+    expect(isOffered()).toBe(false);
+  })}
+{/snippet}
+
+<!-- Whoever may only read is not offered what the server would refuse them. -->
+{#snippet whatWasDeletedIsNotOfferedToAReader(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { model, deleteElsewhere } = h.createDeletingModel()}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree {model} readonly />
+  </div>
+  {test(async ({ expect }) => {
+    deleteElsewhere("b");
+    await h.sleep(50);
+    expect(model.mapping.at("c")).toBe(undefined);
+    expect(pocket.panel.textContent).not.toContain("Deleted files");
   })}
 {/snippet}
 
@@ -900,6 +985,41 @@
     ]);
     for (const path of ["proj/sub/b.py", "proj/empty/", "lib-1/c.py"])
       expect(fixture.model.tree.item(path)).not.toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A file the server would not keep is in no workspace: its row goes, and the
+  person is told why, in the server's words. One that never reached the server
+  goes too, and says so.
+-->
+{#snippet uploadThatCouldNotBeStored(
+  FileTree: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const refusing = h.createRefusingModel(new h.NotStored("A file can be 64 MB at most."))}
+  {@const offline = h.createRefusingModel(new TypeError("Failed to fetch"))}
+  <div bind:this={pocket.panel} style="height: 320px; width: 260px">
+    <FileTree model={refusing} />
+  </div>
+  <div style="height: 320px; width: 260px">
+    <FileTree model={offline} />
+  </div>
+  {test(async ({ expect, note }) => {
+    await h.waitForRows();
+    h.dragFiles(h.hostIn(pocket.panel), "drop", h.transferOf({ "film.mov": "x" }));
+    h.dragFiles(h.hostIn(pocket.panel.nextElementSibling as HTMLElement), "drop", h.transferOf({ "tune.mp3": "x" }));
+    await h.sleep(150);
+
+    note(h.readToasts().join("\n"));
+    expect(refusing.tree.item("film.mov")).toBe(null);
+    expect(offline.tree.item("tune.mp3")).toBe(null);
+    expect(h.readToasts().sort()).toEqual([
+      "film.mov was not uploaded: A file can be 64 MB at most.",
+      "tune.mp3 was not uploaded: The server could not be reached. Upload it again in a moment.",
+    ]);
   })}
 {/snippet}
 

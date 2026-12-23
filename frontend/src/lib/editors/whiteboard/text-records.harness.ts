@@ -2,6 +2,7 @@
 import * as Y from "yjs";
 
 import { project } from "../../json/parse";
+import { parsesAs } from "./board-file";
 import { byLines, scan, TextRecords, type Change, type Recordlike } from "./text-records";
 
 type Shape = Recordlike & {
@@ -871,4 +872,78 @@ export const commasByLine = (records: string[]) => {
     sound: shape?.records?.sound ?? null,
     problems: (shape?.problems ?? []).map((one) => `${one.line}: ${one.message}`),
   };
+};
+
+/** A number line as a new one is, with nothing on it -- or as one was before `pointsJson([])` held something: `{}`. */
+const bareLine = (points: Record<string, unknown> = pointsJson([])): Shape => ({
+  ...lineShape("n"),
+  props: { ...lineShape("n").props, points },
+});
+
+/**
+ * Two people put the first point on a line at once, and one of them has
+ * heard the other's but not read it when they open their own: what the
+ * text was like at that moment, and whether the point is open for both.
+ */
+export const openBeforeRead = (points?: Record<string, unknown>) => {
+  const [a, b] = boards(2, [bareLine(points)]);
+  for (const one of [a, b])
+    change(one, "shape:n", (props) => ({ points: withItem(props.points, `p${one.doc.clientID}`, { x: 0, open: false, text: "" }) }));
+  exchange(b.doc, a.doc);
+  const parsed = scan(a.text.toString())!.records!.entries.every(({ key, value }) => parsesAs(key, a.text.toString().slice(value.offset, value.offset + value.length)));
+  change(a, "shape:n", (props) => ({ points: changeItem(props.points, `p${a.doc.clientID}`, { open: true }) }));
+  settle([a, b]);
+  return {
+    parsed,
+    same: a.text.toString() === b.text.toString(),
+    points: readLine(recordsIn(a.text.toString())["shape:n"].props).points.map((one) => (one.open ? "open" : "closed")),
+  };
+};
+
+/**
+ * Two to four people at once on a new number line, each changing ONLY the
+ * points they put there -- hearing the others at random and reading late,
+ * as a page does. Nobody else touches them, so at the end each is as its
+ * owner last left it: the ones that are not, and how many changes were
+ * turned away.
+ */
+export const ownPointsHold = (seeds: number, rounds: number) => {
+  const undone: string[] = [];
+  let refused = 0;
+  for (let seed = 1; seed <= seeds; seed++)
+    runSeeded(seed, () => {
+      const people = 2 + (seed % 3);
+      const replicas = boards(people, [bareLine()]);
+      const roll = random(seed);
+      const lefts = replicas.map(() => new Map<string, { x: number; open: boolean; text: string }>());
+      let made = 0;
+      for (let round = 0; round < rounds; round++) {
+        for (const [n, one] of replicas.entries()) {
+          if (roll() < 0.3) continue;
+          const ids = [...lefts[n].keys()];
+          const id = ids[Math.floor(roll() * ids.length)];
+          const pick = roll();
+          const was = id === undefined || pick < 0.2 ? undefined : lefts[n].get(id)!;
+          const point = was === undefined ? `p${made++}` : id;
+          const now = { ...(was ?? { x: 0, open: false, text: "" }) };
+          if (was === undefined || pick >= 0.75) now.x = Math.round(roll() * 10 - 5);
+          else if (pick < 0.5) now.open = !now.open;
+          else now.text += "abc"[Math.floor(roll() * 3)];
+          lefts[n].set(point, now);
+          const line = one.records.get("shape:n")!;
+          const points = was === undefined ? withItem(line.props.points, point, now) : changeItem(line.props.points, point, now);
+          refused += one.records.write((writer) => writer.put({ ...line, props: { ...line.props, points } })).refusedIds.length;
+        }
+        const [from, to] = [replicas[Math.floor(roll() * people)], replicas[Math.floor(roll() * people)]];
+        if (from !== to) exchange(from.doc, to.doc);
+        if (roll() < 0.5) to.records.flush();
+        if (roll() < 0.2) settle(replicas);
+      }
+      settle(replicas);
+      const points = recordsIn(replicas[0].text.toString())["shape:n"].props.points as Record<string, unknown>;
+      for (const left of lefts)
+        for (const [id, one] of left)
+          if (JSON.stringify(points[id]) !== JSON.stringify(one)) undone.push(`seed ${seed}, ${id}: ${JSON.stringify(points[id])}, left as ${JSON.stringify(one)}`);
+    });
+  return { undone, refused };
 };

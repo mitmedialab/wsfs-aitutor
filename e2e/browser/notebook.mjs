@@ -234,10 +234,10 @@ try {
   // ── 8 ───────────────────────────────────────────────────────────────────
   console.log("\nboth tabs moving one cell at once");
   const before = await allSources(a);
-  await Promise.all([
-    cell(a, 1).locator('[data-region="cell-up"]').click(),
-    cell(b, 1).locator('[data-region="cell-up"]').click(),
-  ]);
+  // Each tab's own button of that cell, pressed as it is: a click by place
+  // waits, or finds another cell there, once the other tab's move has come.
+  const ups = await Promise.all([a, b].map((page) => cell(page, 1).locator('[data-region="cell-up"]').elementHandle()));
+  await Promise.all(ups.map((up) => up.evaluate((button) => button.click())));
   check(
     await until(a, async () => {
       const [inA, inB] = [await allSources(a), await allSources(b)];

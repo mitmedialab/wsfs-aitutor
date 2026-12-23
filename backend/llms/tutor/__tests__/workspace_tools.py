@@ -401,6 +401,48 @@ async def test_the_latest_runs_are_read_with_what_they_printed_and_whether_the_c
     assert "```\nhi\n```" in both["text"]
 
 
+async def test_a_run_reads_the_same_whether_its_plot_is_in_it_or_held_beside_it(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """As runs were recorded, an output for each line and the picture as
+    base64, and as they are now (`frontend/src/lib/workspace/recording.ts`)."""
+
+    def line(text: str) -> dict[str, object]:
+        return {"output_type": "stream", "name": "stdout", "text": text}
+
+    def plot(data: dict[str, object]) -> dict[str, object]:
+        return {"output_type": "display_data", "metadata": {}, "data": data}
+
+    held = {"image/png": {"digest": "0" * 64, "size": 6, "encoding": "base64"}}
+    told = "the text is the program's own"
+    shapes = [
+        [line("loading"), line(""), line("drawing"), plot({"image/png": "YSBwbG90"}), plot({"image/png": "YSBwbG90", "text/plain": told})],
+        [
+            line("loading\n\ndrawing\n"),
+            plot(
+                {
+                    "text/plain": "[image/png, 1 KB, held in the workspace]",
+                    "application/vnd.wsfs.asset+json": {"held": held, "plain": "added"},
+                }
+            ),
+            plot({"text/plain": told, "application/vnd.wsfs.asset+json": {"held": held}}),
+        ],
+    ]
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", "print('hi')\n")
+    snapshot = await me.snapshot()
+    view = _make_view(test_workspace, test_student.id, snapshot)
+    for outputs in shapes:
+        await me.record_run(main, snapshot, outputs, ok=True)
+        read_result = await view.read_run_output({"path": "main.py"})
+        _, output, _ = read_result["text"].split("```")
+        assert output == f"\nloading\n\ndrawing\n(image/png output, not text)\n{told}\n"
+
+
 async def test_a_file_never_run_has_no_runs_to_read(
     test_session: TestSession,
     test_client: TestClient,
@@ -465,7 +507,7 @@ class _Reads:
     def messages(self, conversation: Any) -> list[Any]:
         return [{"role": one.role, "content": one.text} for one in conversation]
 
-    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any, tool_choice: str = "auto"):
+    async def converse(self, messages: list[Any], tools: Any, model: Any, thinking_level: Any, tool_choice: str = "auto", session: str | None = None):
         self.rounds.append(([tool.name for tool in tools], list(messages)))
         if len(self.rounds) == 1:
             yield ToolCall(id="c1", name="read_file", input={"path": "main.py"})
@@ -523,7 +565,7 @@ async def test_a_question_is_answered_whatever_its_screen_names_or_holds(
 ):
     """A run or a file the server does not hold (still on its way, or
     refused) is left out, and text no column holds is kept without it."""
-    from llms.tutor.__tests__.routes import _answer_with
+    from llms.tutor.__tests__.routes import _answer_with, _kept
 
     me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
     main = await me.create("main.c", BUGGY)
@@ -537,10 +579,11 @@ async def test_a_question_is_answered_whatever_its_screen_names_or_holds(
             {"entry": unknown, "path": "new.c", "editor": {"kind": "code"}},
         ],
     }
-    with _answer_with(_Reads()):
+    with _answer_with(_Reads()) as generations:
         asked = await test_client.post(f"{me.at}/chat", headers=[test_student_header], json=question)
         assert asked.status_code == 200, asked.text
         await test_client.get(f"{me.at}/chat/stream", params={"token": asked.json()["token"]}, headers=[test_student_header])
+        await _kept(generations)
     [turn] = (await test_client.get(f"{me.at}/chat", headers=[test_student_header])).json()["turns"]
     assert turn["text"] == "What does this print?\ufffd" and turn["answer"]
     assert [(file["entry"], file["executions"]) for file in turn["files_on_screen"]] == [(str(main), [])]

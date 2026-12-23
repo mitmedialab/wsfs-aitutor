@@ -46,7 +46,8 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from ..models import LocalRoom, Room, RoomsGeneration
-from ..rooms import standing_of
+from ..room_loss import clients_of, text_in
+from .protocol import UnreadableRoom
 
 if TYPE_CHECKING:
     from ..keeper import Files
@@ -153,14 +154,23 @@ async def find_unsaved_rooms(
     A room that says what its file says now loses nothing, and nor does one
     still saying what its base says: its file moved on while nobody had it
     open, and the new room is made from where it moved to. A file that is
-    gone, or is not text, has nothing to keep.
+    gone, or is not text, has nothing to keep; nor has a room nobody ever put
+    anything in, which is one the service lost. One the service can't read may
+    hold anything, and is listed.
     """
     at_risk: list[str] = []
     for entry, base in rooms:
         file = await files.now(entry)
         if file is None:
             continue
-        text = standing_of(await collaboration.document(entry), base).text
+        try:
+            document = await collaboration.document(entry)
+        except UnreadableRoom:
+            at_risk.append(entry)
+            continue
+        if not clients_of(document):
+            continue
+        text = text_in(document)
         if text != file.text and text != await files.at(entry, base):
             at_risk.append(entry)
     return at_risk

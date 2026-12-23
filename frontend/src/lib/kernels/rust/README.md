@@ -162,6 +162,6 @@ and itertools 0.8–0.9 s (`e2e/browser/run-rust.mjs` prints these).
 ## Requirements
 
 Cross-origin isolation (COOP and COEP, which `backend/main.py` sends) and a
-browser with WebAssembly threads and exception handling: current Chrome,
-Firefox and Safari. Peak memory is about 200 MB for rustc and up to 4 GB of
-reserved address space for a program.
+browser with WebAssembly threads, exception handling and `Atomics.waitAsync`:
+Chrome 95, Safari 16.4 or Firefox 145, or newer. Peak memory is about 200 MB
+for rustc and up to 4 GB of reserved address space for a program.

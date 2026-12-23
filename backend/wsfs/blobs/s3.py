@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import hashlib
+from collections.abc import AsyncIterator
 from typing import Any, final
 
-from .protocol import digest_of, names_bytes
+from .pieces import Upload, read_pieces
+from .protocol import is_named, names_bytes
 
 MISSING = {"404", "NoSuchKey", "NotFound"}
 
@@ -68,10 +69,14 @@ class S3Blobs:
         return names_bytes(digest) and await asyncio.to_thread(self._exists, digest)
 
     async def read(self, digest: str) -> bytes:
-        return await asyncio.to_thread(self._get, digest)
+        return await asyncio.to_thread(lambda: self._get(digest)["Body"].read())
 
-    async def store(self, digest: str, data: bytes) -> bool:
-        if not names_bytes(digest) or digest_of(data) != digest:
+    async def stream(self, digest: str) -> tuple[int, AsyncIterator[bytes]]:
+        response = await asyncio.to_thread(self._get, digest)
+        return response["ContentLength"], read_pieces(response["Body"])
+
+    async def store(self, digest: str, data: bytes | Upload) -> bool:
+        if not await is_named(digest, data):
             return False
         await asyncio.to_thread(self._put, digest, data)
         return True
@@ -87,20 +92,24 @@ class S3Blobs:
             raise
         return True
 
-    def _get(self, digest: str) -> bytes:
+    def _get(self, digest: str) -> Any:
         from botocore.exceptions import ClientError
 
         try:
-            response = self.client.get_object(Bucket=self.bucket, Key=self.key(digest))
+            return self.client.get_object(Bucket=self.bucket, Key=self.key(digest))
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") in MISSING:
                 raise FileNotFoundError(digest) from error
             raise
-        return response["Body"].read()
 
-    def _put(self, digest: str, data: bytes) -> None:
+    def _put(self, digest: str, data: bytes | Upload) -> None:
         # The service re-checks the hash on the way in, so a corrupted upload is refused.
-        checksum = base64.b64encode(hashlib.sha256(data).digest()).decode()
+        checksum = base64.b64encode(bytes.fromhex(digest)).decode()
+        if isinstance(data, Upload):
+            _ = data.file.seek(0)
         self.client.put_object(
-            Bucket=self.bucket, Key=self.key(digest), Body=data, ChecksumSHA256=checksum
+            Bucket=self.bucket,
+            Key=self.key(digest),
+            Body=data.file if isinstance(data, Upload) else data,
+            ChecksumSHA256=checksum,
         )

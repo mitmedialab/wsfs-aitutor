@@ -244,7 +244,7 @@ class ScriptedTutor:
 
     async def converse(
         self, messages: list[Any], tools: Sequence[Tool], model: str | None = None, thinking_level: Any = None,
-        tool_choice: str = "auto",
+        tool_choice: str = "auto", session: str | None = None,
     ) -> AsyncIterator[Any]:
         assert self._context is not None, "bind() before asking"
         scenario, turn_index, turn, files = self._context
@@ -253,7 +253,7 @@ class ScriptedTutor:
         plan = self.policy.round(
             RoundContext(scenario, turn_index, turn, self._round, offered, messages, files)
         )
-        calls = [] if not tools or tool_choice == "none" else plan.calls
+        calls = [] if not tools or tool_choice != "auto" else plan.calls
         if plan.say:
             yield plan.say
         made: list[ToolCall] = []
@@ -348,7 +348,7 @@ class Meter:
         record = RoundRecord(
             turn=self.turn,
             round=self._round,
-            offered=() if choice.get("tool_choice") == "none" else tuple(tool.name for tool in tools),
+            offered=() if choice.get("tool_choice", "auto") != "auto" else tuple(tool.name for tool in tools),
             system=system,
             history=history,
             question=question,
@@ -421,7 +421,7 @@ class Replayer(ScriptedTutor):
         super().__init__(policy=ScriptPolicy(), model=data["model"])
         self._rounds = list(data["rounds"])
 
-    async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice: str = "auto"):
+    async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice: str = "auto", session: str | None = None):
         if not self._rounds:
             yield "(the recording ran out: record again)"
             return

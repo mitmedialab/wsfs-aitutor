@@ -7,6 +7,7 @@ fixture. Nothing connects at import: `connect` runs in the app's lifespan, or
 on the first `session()` when `autoconnect` is left on.
 """
 
+from database.away import DatabaseAway, is_away_from_driver
 from database.config import Config, ConfigFromEnvironment, config_to_url, PostgresAddOn
 import database.models.metadata
 
@@ -15,33 +16,29 @@ from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, async_sessionmaker
 from sqlmodel import SQLModel, Session, text
 from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlalchemy import event
 from sqlalchemy.engine import make_url
-from sqlalchemy.pool import NullPool
+from sqlalchemy.exc import DisconnectionError
+from sqlalchemy.pool import NullPool, QueuePool
 
 extensions = ["vector"]
 """Postgres extensions made sure of on the first session."""
 
-POOL_SIZE = 10
-"""Connections kept open and reused."""
+POOL_SIZE = 50
+"""Connections, opened as they are first needed and then kept: the hard
+ceiling. Ask for connection 51 and you wait, then fail.
 
-MAX_OVERFLOW = 40
-"""Connections opened above `POOL_SIZE` under load, and CLOSED when returned.
+KEPT, EVERY ONE. Ten were, with forty more opened under load and closed as
+soon as each was returned. A class of a hundred typing has some 25 in use at
+a time, so most requests paid a handshake and planned their statements anew,
+which was much of what they cost: 26 saves a second with ten kept, 45 with
+all of them (2026-12).
 
-Which is why the two are not interchangeable: a burst served out of overflow
-pays a Postgres handshake per request and throws the connection away after,
-every time the burst repeats. Growing `POOL_SIZE` is what buys throughput;
-this is only what stops a spike being an error.
-"""
+Postgres takes 100 by default. The rest are for psql, a backup, a migration
+and whatever else reaches the same database. An idle one costs Postgres some
+5 MB.
 
-CAPACITY = POOL_SIZE + MAX_OVERFLOW
-"""The hard ceiling. Ask for connection 51 and you wait, then fail.
-
-Read by the admission gate, which is sized below it -- see
-`utils.admission`. It has to be a number this module states rather than one
-`connect` keeps to itself, because a limit nobody outside can read is a limit
-everybody outside has to guess.
-
-WHY NOT NEARER POSTGRES'S 100, measured rather than assumed (2026-12): 120
+WHY NOT NEARER THOSE 100, measured rather than assumed (2026-12): 120
 clients reconnecting at once, against a pool of 50 and one of 90. The larger
 pool refused fewer Initializes (42 against 67, all retried and served) and
 made every save slower to do it -- 1.0 s median instead of 0.64, 2.6 s at p99
@@ -50,9 +47,40 @@ CPU, not connections: more requests in flight only means each waits longer
 for the event loop. Raise this alongside more processes, not instead of them.
 """
 
+CAPACITY = POOL_SIZE
+"""What the admission gate is sized below -- see `utils.admission`. It has to
+be a number this module states rather than one `connect` keeps to itself,
+because a limit nobody outside can read is a limit everybody outside has to
+guess.
+"""
+
 extension_commands = [
     text(f"CREATE EXTENSION IF NOT EXISTS {extension}") for extension in extensions
 ]
+
+
+def _connect_or_say_away(dialect, connection_record, cargs, cparams):  # pyright: ignore[reportMissingParameterType, reportUnusedParameter]
+    """Make a connection, or raise `DatabaseAway` where Postgres refuses one.
+
+    Here because nothing else can tell: asyncpg raises a bare `OSError`, which
+    anywhere further out could be any file or socket's."""
+    try:
+        return dialect.connect(*cargs, **cparams)
+    except Exception as error:
+        if is_away_from_driver(error):
+            raise DatabaseAway(f"no connection to the database: {error!r}") from error
+        raise
+
+
+def _discard_if_closed(dbapi_connection, connection_record, connection_proxy) -> None:  # pyright: ignore[reportMissingParameterType, reportUnusedParameter]
+    """Have the pool replace a connection Postgres closed while it lay idle,
+    so a restart costs no request.
+
+    Asks asyncpg, which heard the socket close, and so costs nothing. The
+    usual `pool_pre_ping` asks Postgres, on every checkout: 0.3 to 0.6 ms of
+    each, measured, and a request makes several."""
+    if dbapi_connection.driver_connection.is_closed():
+        raise DisconnectionError("closed while it lay in the pool")
 
 
 class Database:
@@ -79,12 +107,7 @@ class Database:
         echo=False,
         addon: PostgresAddOn = "asyncpg",
         expire_on_commit=False,
-        # Default pool size
         pool_size=POOL_SIZE,
-        # Postgres allows 100 connections by default; this pool's ceiling is
-        # POOL_SIZE + MAX_OVERFLOW = 50, leaving room for psql, migrations and
-        # whatever else reaches the same database.
-        max_overflow=MAX_OVERFLOW,
         null_pool=False,
     ):
         """Make the engine and session makers. Connections are opened only as
@@ -95,16 +118,16 @@ class Database:
         whether committing expires what sessions hold (off by default, so
         attributes stay readable after a commit). `null_pool`: open a
         connection per checkout and close it after, as the tests do. A pooled
-        engine must total `CAPACITY`, or `ValueError`.
+        engine must have `CAPACITY` of them, or `ValueError`.
         """
         if self.__connected:
             return  # Should raise error? Or log? Currently helpful for testing, where the connection is made in a fixture
-        if not null_pool and pool_size + max_overflow != CAPACITY:
+        if not null_pool and pool_size != CAPACITY:
             # `CAPACITY` is what the admission gate is sized against. A pool
             # built to a different number would leave that gate quietly wrong,
             # which is worse than refusing to start.
             raise ValueError(
-                f"pool of {pool_size}+{max_overflow} contradicts CAPACITY={CAPACITY}; "
+                f"pool of {pool_size} contradicts CAPACITY={CAPACITY}; "
                 "change the constants together or the admission gate is mis-sized"
             )
         url = config_to_url(config, addon=addon)
@@ -112,12 +135,23 @@ class Database:
         safe_url = make_url(url).render_as_string(hide_password=True)
         print(f"Connecting to database at {safe_url}", null_pool)
         self.engine = (
-            create_async_engine(url, echo=echo, poolclass=NullPool)
+            # `hide_parameters`: a statement that fails is logged without its
+            # values, which are people's emails and what they wrote.
+            create_async_engine(url, echo=echo, hide_parameters=True, poolclass=NullPool)
             if null_pool
+            # The most recently used first: its statements are planned already.
             else create_async_engine(
-                url, echo=echo, pool_size=pool_size, max_overflow=max_overflow
+                url,
+                echo=echo,
+                hide_parameters=True,
+                pool_size=pool_size,
+                max_overflow=0,
+                pool_use_lifo=True,
             )
         )
+
+        event.listen(self.engine.sync_engine, "do_connect", _connect_or_say_away)
+        event.listen(self.engine.sync_engine, "checkout", _discard_if_closed)
 
         self.sessionmaker = async_sessionmaker(
             self.engine,
@@ -175,6 +209,17 @@ class Database:
             finally:
                 await session.close()
 
+    @asynccontextmanager
+    async def reading(self) -> AsyncGenerator[AsyncSession, None]:
+        """A session for ONE statement that reads, without the transaction
+        `session()` puts around it: its BEGIN and ROLLBACK are two of the three
+        round trips. Statements that have to agree with each other, or that
+        write, need `session()`.
+        """
+        async with self.session() as session:
+            _ = await session.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
+            yield session
+
     async def session_dependency(
         self, autoconnect=True
     ) -> AsyncGenerator[AsyncSession, None]:
@@ -187,10 +232,15 @@ class Database:
         async with self.session(autoconnect=autoconnect) as session:
             yield session
 
-    def pool_status(self):
-        """The pool's own one-line summary; None before `connect`."""
-        if hasattr(self, "engine"):
-            return self.engine.pool.status()
+    def pool_status(self) -> str | None:
+        """The pool, in one line; None before `connect`."""
+        if not hasattr(self, "engine"):
+            return None
+        pool = self.engine.pool
+        if not isinstance(pool, QueuePool):
+            return pool.status()
+        in_use = pool.checkedout()
+        return f"{in_use} in use, {in_use + pool.checkedin()} open, {pool.size()} at most"
 
 
 db = Database()

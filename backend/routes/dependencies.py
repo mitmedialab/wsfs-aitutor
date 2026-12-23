@@ -62,6 +62,13 @@ def refuse(request: Request, reason: str, detail: str) -> HTTPException:
     )
 
 
+def holds_access_token(authorization: str) -> bool:
+    """Whether an `Authorization` header holds a good access token, by its
+    signature alone: for `utils.big_bodies`, before a route is chosen."""
+    claims = decode_token(authorization.removeprefix(token_prefix))
+    return claims is not None and version_key not in claims
+
+
 async def get_token_claims(request: Request) -> dict:
     """What the access token in `Authorization: Bearer` says, or a 401."""
     token = request.headers.get("Authorization")
@@ -268,14 +275,14 @@ async def still_reaches(workspace_id: ID, user_id: ID) -> bool:
     """Whether somebody may still be in a workspace: what a live stream asks
     as it goes, since its credential was checked only when it connected. Its
     own connection, for the reasons `authorize_workspace_access` gives."""
-    async with db.session() as session:
+    async with db.reading() as session:
         return await filesystems.access(session, user_id, workspace_id) is not None
 
 
 async def _reach(workspace_id: ID, user_id: ID) -> filesystems.Access:
     """What the caller may do here, or the 403 for nothing. Its own
     connection, for the reasons `authorize_workspace_access` gives."""
-    async with db.session() as session:
+    async with db.reading() as session:
         level = await filesystems.access(session, user_id, workspace_id)
     if level is None:
         raise HTTPException(

@@ -79,6 +79,21 @@ export const mergeHistory = (
   return [...mine, ...versions.map((one): HistoryVersion => ({ ...one, size: one.size ?? null }))];
 };
 
+/**
+ * Each write once, as what became of it. The server has a row for every time
+ * it refused one, and a save that goes out again as its page goes (`rescue.ts`)
+ * can be refused then, for overtaking the one in front of it, and be refused
+ * again or taken on the next visit: several rows, one transaction.
+ */
+export const listOnce = (versions: HistoryVersion[]): HistoryVersion[] => {
+  const taken = new Set(versions.filter((one) => one.standing === "applied").map((one) => one.transaction));
+  const listed = new Set<Transaction>();
+  return versions.filter(({ transaction, standing }) => {
+    if (listed.has(transaction) || (taken.has(transaction) && standing !== "applied")) return false;
+    return listed.add(transaction);
+  });
+};
+
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches

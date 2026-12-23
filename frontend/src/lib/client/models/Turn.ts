@@ -16,6 +16,8 @@ export type Turn = {
     files_on_screen?: Array<ScreenFileRecord>;
     answer?: (string | null);
     failure?: (string | null);
+    cut_short?: ('stopped' | 'interrupted' | null);
+    token?: (string | null);
     model?: (string | null);
     thinking_level?: (string | null);
     parts?: null;

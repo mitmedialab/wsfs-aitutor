@@ -70,6 +70,33 @@ export const release = (id: string): void => {
 export const anythingUnsaved = (): boolean => atRisk.size > 0;
 
 /**
+ * Each open workspace's queue, asked whether the server has yet to answer for
+ * anything in it. Not a reason to ask before leaving -- a queue outlives its
+ * page -- but one to say something before signing out, since nobody else can
+ * send it from this computer.
+ */
+const queues = new Set<() => boolean>();
+
+/** Have {@link everythingSent} ask this queue too. Returns the way to stop. */
+export const countQueue = (hasUnanswered: () => boolean): (() => void) => {
+  queues.add(hasUnanswered);
+  return () => void queues.delete(hasUnanswered);
+};
+
+/**
+ * Whether the server has answered for all that was done here, waiting a little
+ * for it: what was typed a moment ago is usually a moment from being saved.
+ */
+export const everythingSent = async (withinMs = 5_000): Promise<boolean> => {
+  const giveUpAt = Date.now() + withinMs;
+  for (;;) {
+    if (!anythingUnsaved() && ![...queues].some((hasUnanswered) => hasUnanswered())) return true;
+    if (Date.now() >= giveUpAt) return false;
+    await new Promise((wake) => setTimeout(wake, 100));
+  }
+};
+
+/**
  * Forgets everything, and stops asking.
  *
  * For a workspace being torn down: its files are gone, so their claims on the
@@ -85,8 +112,8 @@ export const forgetAll = (): void => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { holdAndRelease, firePrompt } from "./unsaved.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { holdAndRelease, firePrompt, waitUntilSent } from "./unsaved.harness";
 
 declare namespace hold {
   /**
@@ -112,5 +139,19 @@ declare namespace hold {
     Invoke<typeof firePrompt, []>,
     "=",
     { defaultPrevented: true; returnValue: "" }
+  >;
+}
+
+declare namespace everythingSent {
+  /** typing not yet queued counts, and so does a queue; either is waited for, and not for ever */
+  export type Cases = Table<
+    typeof waitUntilSent,
+    [
+      [args: [held: "nothing"], expected: true],
+      [args: [held: "typing, for a moment"], expected: true],
+      [args: [held: "a queue, for a moment"], expected: true],
+      [args: [held: "a queue"], expected: false],
+      [args: [held: "a queue whose workspace closed"], expected: true],
+    ]
   >;
 }

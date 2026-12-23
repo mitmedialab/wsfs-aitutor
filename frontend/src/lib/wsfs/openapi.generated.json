@@ -86,6 +86,9 @@
                     "$ref": "#/components/schemas/Delete"
                   },
                   {
+                    "$ref": "#/components/schemas/Undelete"
+                  },
+                  {
                     "$ref": "#/components/schemas/Rename"
                   },
                   {
@@ -185,7 +188,7 @@
     "/wsfs/workspaces/{workspace_id}/blobs/{digest}": {
       "put": {
         "summary": "Store",
-        "description": "Under a workspace because that is the only question a host's\n`authorize` can answer -- which is also why the id appears in the path\nand not in this signature: the host's dependency is what reads it. The\nbytes themselves are stored once for the deployment and named by their\nhash -- two workspaces holding the same file hold one copy -- but\nsomebody who may reach no workspace at all may not fill the\ndeployment's disk either.",
+        "description": "The bytes of a file, sent before the write that names them. They are\nstored once for the deployment and named by their hash -- two workspaces\nholding the same file hold one copy -- and recorded as sent here, which is\nwhat lets a write here name them (`judge`).\n\nA READER MAY, within a day's allowance: the write naming these bytes is\nrefused after them, and a refused write is kept with what it held.",
         "operationId": "store_wsfs_workspaces__workspace_id__blobs__digest__put",
         "parameters": [
           {
@@ -279,7 +282,7 @@
     "/wsfs/workspaces/{workspace_id}/assets/{digest}": {
       "put": {
         "summary": "Store Asset",
-        "description": "Bytes this workspace keeps without them being a file: stored like\nany blob, and recorded as the workspace's so `fetch_blob` serves them\nback. See `LooseBlobRow`.",
+        "description": "Bytes this workspace keeps without them being a file: stored like\nany blob, and recorded as the workspace's so `fetch_blob` serves them\nback. See `LooseBlob`.\n\nA reader's question carries pictures and a reader's run makes them; a\npicture pasted on a board (`board`) is a change to it, and a writer's.",
         "operationId": "store_asset_wsfs_workspaces__workspace_id__assets__digest__put",
         "parameters": [
           {
@@ -825,8 +828,59 @@
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}": {
       "post": {
         "summary": "Ensure Room",
-        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent, and the only way a room is ever filled. Free when there is\nnothing to do, which is the common case by a wide margin: the common\nreason to ask is that somebody just saved and every other client with\nthe file open heard about it.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
+        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent, and the only way a room is ever filled. Nearly free when\nthere is nothing to do, which is the common case by a wide margin: the\ncommon reason to ask is that somebody just saved and every other client\nwith the file open heard about it. So the file's text is read only when\nthe version it is at is not where the room is known to stand.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
         "operationId": "ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomStanding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open": {
+      "post": {
+        "summary": "Open Room",
+        "description": "`ensure_room`, for somebody about to join: the room is READ, and what\nthe collaboration service lost of it is put back.\n\nAsked once for each file opened, never after a save. `ensure_room` goes by\nwhere this server remembers the room to stand, and a service that was\nrestarted makes exactly that wrong, so nothing remembered may answer this\none. See `Keeper.check`.",
+        "operationId": "open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -979,7 +1033,7 @@
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/updates": {
       "post": {
         "summary": "Hand Over",
-        "description": "Put a client's own document update into the room for it.\n\nThe one thing a client cannot do for itself when it can reach this\nhost and not the collaboration server. Its work is already kept as a\ndraft and cannot be lost -- but nobody else would see it until that\nconnection came back, which can be a long time and is not a good\nenough reason.\n\nFORWARDED, NOT INTERPRETED. The update carries its own identities, so\nit merges exactly once however many routes it arrives by, including\nthis client's own connection when that returns.\n\nSized like a blob, and for the same reason: this is the one route here\nwhose body a caller chooses the length of.",
+        "description": "Put a client's own document update into the room for it.\n\nThe one thing a client cannot do for itself when it can reach this\nhost and not the collaboration server. Its work is already kept as a\ndraft and cannot be lost -- but nobody else would see it until that\nconnection came back, which can be a long time and is not a good\nenough reason.\n\nFORWARDED, NOT INTERPRETED. The update carries its own identities, so\nit merges exactly once however many routes it arrives by, including\nthis client's own connection when that returns. When this host cannot\nreach that server either, it is kept in this host's copy of the room, for\nwhoever joins next (`Keeper.hand_over`).\n\nSized like a blob, and for the same reason: this is the one route here\nwhose body a caller chooses the length of.",
         "operationId": "hand_over_wsfs_workspaces__workspace_id__rooms__entry_id__updates_post",
         "parameters": [
           {
@@ -1023,7 +1077,7 @@
     "/wsfs/workspaces/{workspace_id}/chat": {
       "post": {
         "summary": "Ask",
-        "description": "Put a question to the tutor, and say where to hear the answer.\n\nTWO CALLS, NOT ONE. Answering takes seconds and a request should not,\nso this records the question, starts the work and returns -- and the\nstream below attaches to work that is already under way. A client that\nnever attaches changes nothing: the answer is written down when it\nfinishes, because a person who asks and closes the tab has still\nasked.\n\nASKING TWICE IS ANSWERED ONCE. The message id is the client's, so a\nretried request finds its own question already here. It still gets a\ntoken, because the reason to retry is usually that the first answer\nnever arrived.\n\nA MODEL AND A LEVEL ARE CHECKED BEFORE ANYTHING IS WRITTEN. Neither\nis rounded to something workable: a name the tutor does not offer is a\nbad request and is answered as one, ahead of the question row, so a\ntypo does not leave a turn in somebody's transcript that was never put\nto anybody.\n\nREFUSED HERE, CLAMPED IN THE PANEL, and the split is the point. The\nmodels route says which levels each model has, so a panel draws only\nthose and a person cannot pick a level that does not exist; a level\narriving from a course configuration -- which nobody is looking at,\nand which may name `off` for a model that has no `off` -- is moved to\nthe nearest one there BEFORE it is sent. What reaches here is\ntherefore always somebody's actual choice, and a wrong one is worth\nsaying out loud rather than quietly answering differently.",
+        "description": "Put a question to the tutor, and say where to hear the answer.\n\nTWO CALLS, NOT ONE. Answering takes seconds and a request should not,\nso this records the question, starts the work and returns -- and the\nstream below attaches to work that is already under way. A client that\nnever attaches changes nothing: the answer is written down when it\nfinishes, because a person who asks and closes the tab has still\nasked.\n\nASKING TWICE IS ANSWERED ONCE. The message id is the client's, so a\nrequest sent again finds its own question already here: its answer being\ngiven, or a moment ago (`Place`), or written down. It gets a token to that\nanswer, because the reason to send it again is usually that the first\nreceipt never arrived, and the tutor is not asked again. Only a question\nwhose answer never began, or was lost before it was written, is put to\nthe tutor as if for the first time.\n\nA MODEL AND A LEVEL ARE CHECKED BEFORE ANYTHING IS WRITTEN. Neither\nis rounded to something workable: a name the tutor does not offer is a\nbad request and is answered as one, ahead of the question row, so a\ntypo does not leave a turn in somebody's transcript that was never put\nto anybody.\n\nREFUSED HERE, CLAMPED IN THE PANEL, and the split is the point. The\nmodels route says which levels each model has, so a panel draws only\nthose and a person cannot pick a level that does not exist; a level\narriving from a course configuration -- which nobody is looking at,\nand which may name `off` for a model that has no `off` -- is moved to\nthe nearest one there BEFORE it is sent. What reaches here is\ntherefore always somebody's actual choice, and a wrong one is worth\nsaying out loud rather than quietly answering differently.\n\nSO IS WHAT IT MAY SPEND (`limits.py`): a person asking too many at once,\ntoo many an hour or too much a day is told so with a 429.",
         "operationId": "ask_wsfs_workspaces__workspace_id__chat_post",
         "parameters": [
           {
@@ -1072,7 +1126,7 @@
       },
       "get": {
         "summary": "Read Conversation",
-        "description": "This person's conversation here, newest first.\n\nScoped to the caller as well as the workspace: a workspace can have\nmore than one person in it, and what somebody asked a tutor is theirs.",
+        "description": "This person's conversation here, newest first.\n\nScoped to the caller as well as the workspace: a workspace can have\nmore than one person in it, and what somebody asked a tutor is theirs.\n\nAn answer still being given says where to hear it (`Turn.token`).",
         "operationId": "read_conversation_wsfs_workspaces__workspace_id__chat_get",
         "parameters": [
           {
@@ -1248,10 +1302,54 @@
         }
       }
     },
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/stop": {
+      "post": {
+        "summary": "Stop",
+        "description": "Stop the answer to a question: the tutor says no more, and nothing more\nis asked of its provider.\n\nWhat it had said is kept, with what it had cost, as any answer is\n(`ChatAnswer.cut_short`), and everybody listening hears it end. An answer\nthat had already ended stays as it was, and stopping it is answered the\nsame way: what was wanted is so.\n\nONLY THE ASKER'S, as the conversation is.",
+        "operationId": "stop_wsfs_workspaces__workspace_id__chat__message_id__stop_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Message Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/wsfs/workspaces/{workspace_id}/chat/stream": {
       "get": {
         "summary": "Hear",
-        "description": "The answer, as it is written.\n\nThe token names a generation running in this process rather than a\ndurable fact, so it is not spent by being read: a page that reloaded\nmid-answer picks the same one up again. What retires it is the answer\nbeing old, not somebody having heard it.",
+        "description": "The answer, as it is written.\n\nThe token names a generation running in this process rather than a\ndurable fact, so it is not spent by being read: a page that reloaded\nmid-answer picks the same one up again. What retires it is the answer\nbeing old, not somebody having heard it.\n\nA TUTOR WITH NOTHING TO SAY IS STILL THERE: thinking, or waiting for a\ntool. A comment every few seconds says so (`HEARTBEAT_SECONDS`), and a\npage that hears nothing at all knows the connection is gone.",
         "operationId": "hear_wsfs_workspaces__workspace_id__chat_stream_get",
         "parameters": [
           {
@@ -1482,6 +1580,21 @@
               }
             ],
             "title": "Failure"
+          },
+          "cut_short": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "interrupted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cut Short"
           },
           "tool": {
             "anyOf": [
@@ -1969,6 +2082,9 @@
                   "$ref": "#/components/schemas/Delete"
                 },
                 {
+                  "$ref": "#/components/schemas/Undelete"
+                },
+                {
                   "$ref": "#/components/schemas/Rename"
                 },
                 {
@@ -1997,6 +2113,7 @@
                   "rename": "#/components/schemas/Rename",
                   "reparent": "#/components/schemas/Reparent",
                   "snapshot": "#/components/schemas/Snapshot",
+                  "undelete": "#/components/schemas/Undelete",
                   "write": "#/components/schemas/Write"
                 }
               }
@@ -3321,6 +3438,32 @@
             ],
             "title": "Failure"
           },
+          "cut_short": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stopped",
+                  "interrupted"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cut Short"
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
           "model": {
             "anyOf": [
               {
@@ -3408,6 +3551,46 @@
           "folder"
         ],
         "title": "Type"
+      },
+      "Undelete": {
+        "properties": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "undelete",
+            "title": "Op",
+            "default": "undelete"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transaction",
+          "id"
+        ],
+        "title": "Undelete",
+        "description": "Bring a deleted entry back, as it was: its name, its folder, its text\nand its history. A folder brings back what was deleted with it, and not\nwhat had been deleted from it before.\n\nNO TOKEN. It asks for the entry to be there, whichever deletion took it\naway, and takes nothing from anybody: there is no change it could be told\nit has not seen. An entry that is there already is acknowledged.\n\nWhat stands in its way moves IT, never what is there now. A name taken\nsince gives it the next free one, as a create gets (`notes (2).md`), and\na folder that is gone too puts it at the workspace's top level. A client\nhears of either as a change of place just before the entry is back."
       },
       "UserQuery": {
         "properties": {

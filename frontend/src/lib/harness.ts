@@ -40,7 +40,8 @@ export const needsRealLayout = (context: TestContext | undefined, why: string) =
 
 /**
  * What jsdom lacks and the components here reach for on mount -- dockview and
- * the file tree watch their own size -- stood in for, under jsdom only.
+ * the file tree watch their own size, the chat keeps to its end -- stood in
+ * for, under jsdom only.
  *
  * INERT STANDS-INS: an observer that never fires, media that never match. A
  * test that needs either to DO something is a test of layout, and belongs on
@@ -53,6 +54,8 @@ if (jsdom()) {
     unobserve() {}
     disconnect() {}
   };
+  globalThis.IntersectionObserver ??= globalThis.ResizeObserver as never;
+  Element.prototype.scrollTo ??= () => undefined;
   globalThis.matchMedia ??= ((media: string) => ({
     matches: false,
     media,

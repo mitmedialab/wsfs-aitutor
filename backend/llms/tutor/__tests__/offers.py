@@ -1,6 +1,9 @@
 """The models a question may name, and the levels each may be asked to think at."""
 
-from llms.tutor.llm import OFFERS
+from datetime import date
+
+from llms.prices import price_of
+from llms.tutor.llm import FALLBACK, OFFERS
 
 
 def test_kimi_offers_no_level_at_which_it_stops_using_its_tools():
@@ -18,3 +21,9 @@ def test_kimi_offers_no_level_at_which_it_stops_using_its_tools():
 def test_every_default_is_a_level_the_model_has_or_says_nothing():
     for model, offer in OFFERS.items():
         assert offer.default == "default" or offer.default in offer.levels, model
+
+
+def test_every_model_that_may_answer_has_a_price():
+    """`tutor-reading.sh` counts in dollars, and leaves out an answer whose
+    model has no price."""
+    assert [model for model in (*OFFERS, FALLBACK) if price_of(model, date(2026, 12, 23)) is None] == []

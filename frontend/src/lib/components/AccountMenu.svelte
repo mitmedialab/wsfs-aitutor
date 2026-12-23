@@ -13,7 +13,10 @@
   The host finds the account (`fetchAccount()` in `$lib/account`) and draws this
   once it has one. Signing out ends every session of the person's, on every
   device, as the server does; if the server refuses (an AI agent's session
-  may not sign out), the menu says so and stays open.
+  may not sign out), the menu says so and stays open. Work the server has not
+  answered for is waited for first, a few seconds; if it is still waiting then,
+  the menu says so and asks again, since only this person can send it from
+  here.
 -->
 <script lang="ts">
   import CircleUserRoundIcon from "@lucide/svelte/icons/circle-user-round";
@@ -23,6 +26,7 @@
   import { Button } from "./ui/button";
   import * as DropdownMenu from "./ui/dropdown-menu";
   import { displayNameOf, signOut as endSessions, type Account } from "../account";
+  import { everythingSent as hasSentEverything } from "../wsfs/unsaved";
   import type Self from "./AccountMenu.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./AccountMenu.harness";
@@ -30,6 +34,7 @@
   let {
     account,
     signOut = endSessions,
+    everythingSent = hasSentEverything,
   }: {
     /** Who is signed in. */
     account: Account;
@@ -38,13 +43,25 @@
      * one by default; a test hands in its own.
      */
     signOut?: () => Promise<boolean>;
+    /** Whether the server has all that was done on this page, waiting a little for it. */
+    everythingSent?: () => Promise<boolean>;
   } = $props();
 
   let isLeaving = $state(false);
   let isSignOutRefused = $state(false);
+  /** Told that work is still waiting here; asked again, the answer is taken. */
+  let isWarned = $state(false);
+
+  const leave = async () => {
+    isLeaving = true;
+    isSignOutRefused = false;
+    if (!isWarned && !(await everythingSent())) isWarned = true;
+    else isSignOutRefused = !(await signOut());
+    isLeaving = false;
+  };
 </script>
 
-<DropdownMenu.Root>
+<DropdownMenu.Root onOpenChange={(isOpen) => isOpen && (isWarned = false)}>
   <DropdownMenu.Trigger>
     {#snippet child({ props })}
       <Button {...props} variant="ghost" size="icon-sm" aria-label="Account" data-region="account">
@@ -89,17 +106,16 @@
       </DropdownMenu.Item>
     {/if}
     <DropdownMenu.Separator />
-    <DropdownMenu.Item
-      closeOnSelect={false}
-      disabled={isLeaving}
-      onSelect={async () => {
-        isLeaving = true;
-        isSignOutRefused = !(await signOut());
-        isLeaving = false;
-      }}
-    >
+    {#if isWarned}
+      <p class="max-w-64 px-2 pt-1.5 pb-1 text-xs" role="alert" data-region="unsent-work">
+        Some of your work is not saved yet: it is only in this browser. Keep
+        this page open until each file says “Synced”. If you sign out, it is
+        sent when you next open this workspace on this computer.
+      </p>
+    {/if}
+    <DropdownMenu.Item closeOnSelect={false} disabled={isLeaving} onSelect={leave}>
       <LogOutIcon />
-      {isLeaving ? "Signing out…" : "Sign out"}
+      {isLeaving ? "Signing out…" : isWarned ? "Sign out anyway" : "Sign out"}
     </DropdownMenu.Item>
     {#if isSignOutRefused}
       <p class="text-destructive px-2 pb-1.5 text-xs" role="alert">
@@ -207,6 +223,39 @@
     expect(h.text(document.querySelector('[data-region="account-menu"] [role="alert"]')!)).toBe(
       "Couldn't sign out. An AI agent's session can't sign out.",
     );
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}
+
+<!--
+  With work the server has not answered for, "Sign out" says so instead, and
+  signs out when it is chosen again.
+-->
+{#snippet unsentWorkIsSaidBeforeSigningOut(
+  AccountMenu: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const signOuts = h.signOuts(true)}
+  <div bind:this={pocket.panel} class="flex gap-2 p-2">
+    <AccountMenu
+      account={{ email: "ada@example.edu", administers: false }}
+      signOut={signOuts.signOut}
+      everythingSent={async () => false}
+    />
+  </div>
+  {test(async ({ expect, user }) => {
+    await user.click(h.clickable(pocket.panel, "Account"));
+    await h.sleep(100);
+    await user.click(h.item("account-menu", "Sign out"));
+    await h.sleep(100);
+    expect(signOuts.count).toBe(0);
+    expect(h.textIn("unsent-work")).toContain("Some of your work is not saved yet");
+    await user.click(h.item("account-menu", "Sign out anyway"));
+    await h.sleep(100);
+    expect(signOuts.count).toBe(1);
     await user.keyboard("{Escape}");
     await h.sleep(300);
   })}

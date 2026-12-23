@@ -27,13 +27,13 @@ content's -- the two are independent by construction.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import count, islice
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, cast, final
 from uuid import UUID
 
-from sqlalchemy import literal, union_all
+from sqlalchemy import bindparam, literal, union_all
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -60,6 +60,7 @@ from .contract import (
     TextBody,
     TransactionRequest,
     Snapshot,
+    Undelete,
     Write,
 )
 from .diff import diff_to_delta
@@ -74,8 +75,9 @@ from .models import (
     Parent,
     TextContent,
     TransactionRow,
+    Type,
 )
-from .text import Text, store_shared_text
+from .text import DamagedText, Text, store_shared_text, store_shared_texts
 from .tree import Lineage, Node, Tree
 
 MOST_NESTING = 64
@@ -421,6 +423,23 @@ async def _refuses_delete(submission: Submission, request: Delete) -> str | None
     return _what_later_versions_touched(node, request.seen_versions)
 
 
+async def _find_place_to_return_to(submission: Submission, node: Node) -> Destination:
+    """The folder it was in, or the top level when that folder is gone too."""
+    where = await _destination(submission, node.parent)
+    if _find_folder_refusal(where, AS_PARENT) is None:
+        return where
+    return await _destination(submission, None)
+
+
+async def _refuses_undelete(submission: Submission, request: Undelete) -> str | None:
+    node = await submission.node(request.id)
+    if node is None:
+        return Refusal.ENTRY_UNKNOWN
+    if not node.deleted:
+        return None  # already what was asked for; nothing to refuse
+    return await _overfull(submission, await _find_place_to_return_to(submission, node))
+
+
 def _pair_presented_versions(
     seen_versions: SeenVersions,
 ) -> tuple[tuple[UUID | None, tuple[type[TransactionRow], ...]], ...]:
@@ -598,6 +617,7 @@ async def _refuses_write(submission: Submission, request: Write) -> str | None:
 _JUDGMENT: dict[Operation, Callable[[Submission, Any], Awaitable[str | None]]] = {
     Operation.CREATE: _refuses_create,
     Operation.DELETE: _refuses_delete,
+    Operation.UNDELETE: _refuses_undelete,
     Operation.RENAME: _refuses_rename,
     Operation.REPARENT: _refuses_reparent,
     Operation.MOVE: _refuses_move,
@@ -760,6 +780,99 @@ async def _apply_create(submission: Submission, request: Create) -> Outcome:
     return await _acknowledge(submission, stamped_rows)
 
 
+async def create_first(
+    submission: Submission, requests: Sequence[Create]
+) -> list[stream.CommittedEvent] | None:
+    """Apply these creates to a workspace nothing has ever happened in, as one
+    batch; or None, with nothing written, when one of them needs judging.
+
+    A class opens an activity within a minute, and each student's work is
+    given the same starter files. Adjudicated one at a time a file costs a
+    dozen statements, most of them questions whose answer is known in an empty
+    workspace: no id of theirs was used, no name is taken, no folder is full.
+
+    THE ROWS ARE THE ONES `adjudicate` WOULD LEAVE, request by request: the
+    same logs, positions, heads, shared texts and events
+    (`test_first_files_are_stored_as_the_same_files_created_one_by_one_are`).
+    For ids minted by the caller, a folder before what is in it, and never for
+    a client's requests: a client's may be a replay, which only `adjudicate`
+    recognizes. `None` for anything it might refuse or rename, so that
+    `adjudicate` stays the one place that says why.
+    """
+    if not requests or not submission.writable or submission.positions.at != 0:
+        return None
+    if not await _are_plainly_creatable(submission, requests):
+        return None
+    session = submission.session
+    entries = [
+        Entry(id=request.id, workspace_id=submission.workspace, type=request.type)
+        for request in requests
+    ]
+    session.add_all(entries)
+    await session.flush()  # the rows below name them, and each other's
+    digests = await store_shared_texts(
+        session,
+        [
+            request.content.content
+            for request in requests
+            if isinstance(request.content, TextBody) and request.content.content
+        ],
+    )
+    creates: list[AppliedRows] = []
+    for request, position in zip(requests, await submission.positions.take_run(len(requests))):
+        stamp = _by(submission.user, request)
+        rows: list[TransactionRow] = [
+            Name(entry_id=request.id, name=request.name, **stamp),
+            Parent(entry_id=request.id, parent_entry_id=request.parent, **stamp),
+            Deletion(entry_id=request.id, deleted=False, **stamp),
+        ]
+        body = request.content
+        if isinstance(body, TextBody) and body.content:
+            content = TextContent(
+                entry_id=request.id,
+                size=len(body.content.encode()),
+                mime="text/plain",
+                delta=[],
+                seed=digests[body.content],
+                **stamp,
+            )
+        else:
+            content = await _content_row(submission, request.id, request, body, base="")
+        if content is not None:
+            rows.append(content)
+        for row in rows:
+            row.position = position
+        submission.forget(request.id)
+        creates.append(tuple(rows))
+    session.add_all(row for rows in creates for row in rows)
+    await session.flush()
+    await heads.begin(session, submission.workspace, creates)
+    return await _announce(submission, *creates)
+
+
+async def _are_plainly_creatable(submission: Submission, requests: Sequence[Create]) -> bool:
+    """Whether every one of these would be created under the name it asks for,
+    in a workspace with nothing in it: `_refuses_create`, and the name
+    collisions `settle` looks for, asked of the requests themselves."""
+    depths: dict[UUID | None, int] = {None: 0}
+    names: dict[UUID | None, set[str]] = {}
+    for request in requests:
+        siblings = names.setdefault(request.parent, set())
+        if (
+            request.parent not in depths
+            or depths[request.parent] >= MOST_NESTING
+            or len(siblings) >= MOST_SIBLINGS
+            or request.name in siblings
+            or refuses_name(request.name) is not None
+            or await _bytes_are_missing(submission, request.content)
+        ):
+            return False
+        siblings.add(request.name)
+        if request.type is Type.FOLDER:
+            depths[request.id] = depths[request.parent] + 1
+    return True
+
+
 async def _anchor_text(
     submission: Submission, row: ContentRow | None, body: Body | None
 ) -> None:
@@ -824,6 +937,41 @@ async def _apply_delete(submission: Submission, request: Delete) -> Outcome:
     )
 
 
+async def _apply_undelete(submission: Submission, request: Undelete) -> Outcome:
+    node = await _live(submission, request)
+    if not node.deleted:
+        return Outcome(Acknowledgment())
+    # Placed first, so that nobody is ever shown two entries at one path.
+    placed_rows = await _place_again(submission, node)
+    stamp = _by(submission.user, request)
+    back_rows = await approve(
+        submission, Deletion(entry_id=node.id, deleted=False, **stamp)
+    )
+    return Outcome(
+        Acknowledgment(), await _announce(submission, placed_rows, back_rows)
+    )
+
+
+async def _place_again(submission: Submission, node: Node) -> AppliedRows | None:
+    """Move an entry about to be brought back out of the way of what is there
+    now. The controller's transaction, like a settled name: see
+    `_issue_from_controller`."""
+    where = await _find_place_to_return_to(submission, node)
+    is_moving = where.parent != node.parent
+    is_taken = await submission.is_name_taken(
+        parent=where.parent, name=node.name, excluded_id=node.id
+    )
+    if not is_moving and not is_taken:
+        return None
+    node = replace(node, parent=where.parent)
+    stamp: dict[str, Any] = {"id": minted.mint(), "entry_id": node.id, "user_id": submission.user}
+    name = await _available_name(submission, node) if is_taken else node.name
+    placement: list[TransactionRow] = [Name(name=name, **stamp)]
+    if is_moving:
+        placement.append(Parent(parent_entry_id=node.parent, **stamp))
+    return await approve(submission, *placement)
+
+
 async def _apply_rename(submission: Submission, request: Rename) -> Outcome:
     node = await _live(submission, request)
     stamp = _by(submission.user, request)
@@ -866,15 +1014,11 @@ async def _apply_move(submission: Submission, request: Move) -> Outcome:
 async def _apply_write(submission: Submission, request: Write) -> Outcome:
     node = await _live(submission, request)
     body = request.content
-    row = await _content_row(
-        submission,
-        node.id,
-        request,
-        body,
-        base=await submission.text.at(
-            submission.session, node.id, node.content_position
-        ),
-    )
+    try:
+        base = await submission.text.at(submission.session, node.id, node.content_position)
+    except DamagedText:
+        return await decline(submission, request, Refusal.UNREADABLE)
+    row = await _content_row(submission, node.id, request, body, base=base)
     assert row is not None
     stamped_rows = await approve(submission, row)
     await _anchor_text(submission, row, body)
@@ -931,6 +1075,7 @@ async def _live(submission: Submission, request: TransactionRequest) -> Node:
 _APPLICATION: dict[Operation, Callable[[Submission, Any], Awaitable[Outcome]]] = {
     Operation.CREATE: _apply_create,
     Operation.DELETE: _apply_delete,
+    Operation.UNDELETE: _apply_undelete,
     Operation.RENAME: _apply_rename,
     Operation.REPARENT: _apply_reparent,
     Operation.MOVE: _apply_move,
@@ -963,7 +1108,18 @@ def _writes(request: SubmittedRequest) -> tuple[type[TransactionRow], ...]:
         Operation.RENAME: (Name,),
         Operation.REPARENT: (Parent,),
         Operation.DELETE: (Deletion,),
+        Operation.UNDELETE: (Deletion,),
     }[request.op]
+
+
+_SPENT = union_all(
+    *(
+        select(literal(index).label("log"), col(log.entry_id).label("entry_id"))
+        .where(col(log.id) == bindparam("transaction"))
+        for index, log in enumerate(LOGS)
+    )
+)
+"""`_spent_on`'s statement, built once: every request runs it."""
 
 
 async def _spent_on(
@@ -980,14 +1136,7 @@ async def _spent_on(
     One round trip rather than one per log, because the answer has to span
     logs this request has no other reason to touch.
     """
-    logs_query = union_all(
-        *(
-            select(literal(index).label("log"), col(log.entry_id).label("entry_id"))
-            .where(col(log.id) == transaction)
-            for index, log in enumerate(LOGS)
-        )
-    ).subquery()
-    rows = (await submission.session.exec(select(logs_query.c.log, logs_query.c.entry_id))).all()
+    rows = (await submission.session.execute(_SPENT, {"transaction": transaction})).all()
     return {LOGS[index]: entry_id for index, entry_id in rows}
 
 
@@ -1020,6 +1169,10 @@ async def _find_earlier_outcome(
     is_reused = set(uses) != set(writes) or any(
         entry_id != request.id for entry_id in uses.values()
     )
+    if isinstance(request, (Delete, Undelete)) and not is_reused:
+        # The two write the same log, and say opposite things in it.
+        row = await submission.session.get(Deletion, request.transaction)
+        is_reused = row is None or row.deleted is not isinstance(request, Delete)
     return Outcome(Rejection(reason=Refusal.ID_TAKEN) if is_reused else Acknowledgment())
 
 

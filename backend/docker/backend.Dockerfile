@@ -23,7 +23,9 @@ RUN touch README.md
 
 COPY pyproject.toml poetry.lock ./
 
-RUN poetry install --without test --no-root && rm -rf $POETRY_CACHE_DIR
+# --compile, and compileall below: Python would otherwise compile some 4,600
+# files each time a container starts, while the site is down.
+RUN poetry install --without test --no-root --compile && rm -rf $POETRY_CACHE_DIR
 
 FROM python:3.12-slim as runtime
 
@@ -35,15 +37,22 @@ COPY --from=builder ${VIRTUAL_ENV} ${VIRTUAL_ENV}
 WORKDIR /app
 
 COPY ./ .
+RUN python -m compileall -q -x '/\.venv/' .
 
 # Create startup script
+#
+# What `fastapi run` starts, with the one flag it doesn't pass on: on SIGTERM,
+# wait 3 seconds for requests in progress, then cut what is left. Every open
+# page holds its event stream for good, so without a limit the server waited
+# for those until Docker killed it, and an answer being written was lost
+# instead of being kept as far as it had got.
 RUN echo \
     '#!/bin/bash\n\
     set -e\n\
     echo "Running Alembic migrations..."\n\
     alembic upgrade head\n\
     echo "Starting FastAPI server..."\n\
-    exec fastapi run main.py --proxy-headers --port 80' > /app/start.sh && \
+    exec uvicorn main:app --proxy-headers --host 0.0.0.0 --port 80 --timeout-graceful-shutdown 3' > /app/start.sh && \
     chmod +x /app/start.sh
 
 CMD ["/app/start.sh"]

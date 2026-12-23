@@ -24,7 +24,7 @@ export type { Id };
  */
 type Announce = {
   onAddition: (entry: Entry) => void;
-  onRemoval: (entry: Entry) => void;
+  onRemoval: (entry: Entry, isOwn: boolean) => void;
   onRename: (entry: Entry, from: Path) => void;
 };
 
@@ -82,12 +82,14 @@ class EntryMapping {
    * (via `workspace.watch`) to that specific entry,
    * so we must act on its children so that a user knows
    * that a potential file they're working on was deleted.
+   *
+   * `isOwn` for a deletion asked for in this tree, by the person looking.
    */
-  uproot(entry: Id): void {
+  uproot(entry: Id, isOwn = false): void {
     const path = this.#byId.get(entry);
     if (path === undefined) return;
-    for (const child of this.#under(path)) this.#remove(...child);
-    this.#remove(entry, path);
+    for (const child of this.#under(path)) this.#remove(...child, isOwn);
+    this.#remove(entry, path, isOwn);
   }
 
   /**
@@ -106,10 +108,10 @@ class EntryMapping {
     return [...this.#byId].filter(([, childPath]) => childPath.startsWith(dir));
   }
 
-  #remove(id: Id, path: string) {
+  #remove(id: Id, path: string, isOwn: boolean) {
     this.#byId.delete(id);
     this.#byPath.delete(path);
-    this.#on.onRemoval({ id, path });
+    this.#on.onRemoval({ id, path }, isOwn);
   }
 }
 
@@ -128,6 +130,7 @@ type MinimalWorkspace = Pick<
   | "folder"
   | "create"
   | "remove"
+  | "undelete"
   | "watch"
   /** Downloading a copy of a file is the one thing here that READS one. */
   | "read"
@@ -142,11 +145,12 @@ type MinimalWorkspace = Pick<
  *
  * These are announced whoever caused them. A file this user deleted and a
  * file somebody else deleted both need the tab closed, and a consumer that
- * had to work out which was which would get it wrong.
+ * had to work out which was which would get it wrong. So a removal says which:
+ * `isOwn` is true of one asked for in this tree, which needs no explaining.
  */
 export class Model extends WithEvents<{
   addition: [entry: Entry];
-  removal: [entry: Entry];
+  removal: [entry: Entry, isOwn: boolean];
   rename: [entry: Entry, from: Path];
   open: [entry: Entry];
 }> {
@@ -194,8 +198,8 @@ export class Model extends WithEvents<{
     this.mapping = new EntryMapping({
       onAddition: (entry) =>
         this.enqueueAnnouncement(() => this.fire("addition", entry)),
-      onRemoval: (entry) =>
-        this.enqueueAnnouncement(() => this.fire("removal", entry)),
+      onRemoval: (entry, isOwn) =>
+        this.enqueueAnnouncement(() => this.fire("removal", entry, isOwn)),
       onRename: (entry, from) =>
         this.enqueueAnnouncement(() => this.fire("rename", entry, from)),
     });

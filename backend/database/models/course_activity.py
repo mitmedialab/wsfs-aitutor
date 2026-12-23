@@ -132,7 +132,7 @@ class CourseActivity(
         UniqueConstraint("course_id", "name", name=ONE_NAME_PER_COURSE),
     )
 
-    course_id: ID = ForeignKeyField(Course, index=False, description="The id of the associated course.")
+    course_id: ID = ForeignKeyField(Course, index=False, ondelete="CASCADE", description="The id of the associated course.")
     """Indexed by `ONE_NAME_PER_COURSE`, which it leads: one index, not two."""
 
     name: str = Field(nullable=False, description="The name of the activity.")
@@ -215,6 +215,7 @@ class WithActivityReference(SQLModel, IsAbstractClass):
         CourseActivity,
         nullable=False,
         description="The id of the associated activity.",
+        ondelete="CASCADE",
     )
     """The id of the associated activity."""
 
@@ -238,7 +239,7 @@ class ActivityRoleAccessBlock(
         Index("ix_activity_role_access_blocks_one_per_role", "activity_id", "role", unique=True),
     )
 
-    activity_id: ID = ForeignKeyField(CourseActivity, index=False, description="The id of the associated activity.")
+    activity_id: ID = ForeignKeyField(CourseActivity, index=False, ondelete="CASCADE", description="The id of the associated activity.")
     """Indexed by `..._one_per_role`, which it leads: one index, not two."""
 
     role: str = Field(
@@ -261,7 +262,7 @@ class ActivityUserAccessBlock(
         Index("ix_activity_user_access_blocks_one_per_person", "activity_id", "user_id", unique=True),
     )
 
-    activity_id: ID = ForeignKeyField(CourseActivity, index=False, description="The id of the associated activity.")
+    activity_id: ID = ForeignKeyField(CourseActivity, index=False, ondelete="CASCADE", description="The id of the associated activity.")
     """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
 

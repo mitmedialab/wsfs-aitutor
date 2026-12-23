@@ -275,6 +275,7 @@ class WithCourseReference(SQLModel, IsAbstractClass):
         Course,
         nullable=False,
         description="The id of the associated course.",
+        ondelete="CASCADE",
     )
     """The id of the associated course."""
 

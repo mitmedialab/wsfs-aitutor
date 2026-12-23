@@ -132,7 +132,10 @@ try {
     "a card moved in one tab moves in the other",
   );
   // Both moving one card at once: it moves once.
-  await Promise.all([card(a, 0).locator('[data-region="card-down"]').click(), card(b, 0).locator('[data-region="card-down"]').click()]);
+  // Each tab's own button of that card, pressed as it is: a click by place
+  // waits, or finds another card there, once the other tab's move has come.
+  const downs = await Promise.all([a, b].map((page) => card(page, 0).locator('[data-region="card-down"]').elementHandle()));
+  await Promise.all(downs.map((down) => down.evaluate((button) => button.click())));
   check(
     await until(a, async () => {
       const [inA, inB] = [await shown(a), await shown(b)];
@@ -233,8 +236,8 @@ try {
   check(savers.length > 0 && savers.every((one) => one === `by ${email}`), "each saved one says who saved it", `${savers.length}, ${JSON.stringify([...new Set(savers)])}`);
   // The newest version holding exactly one card: before the second was added.
   let restoring;
-  const count = await versions.count();
-  for (let n = 0; n < count && restoring === undefined; n++) {
+  // Ten are listed at first, and more as the last of them is reached.
+  for (let n = 0; restoring === undefined && (await until(a, async () => (await versions.count()) > n, 5_000)); n++) {
     const version = versions.nth(n);
     await version.locator('[data-region="preview-toggle"]').click();
     const preview = version.locator('[data-region="preview"] pre');

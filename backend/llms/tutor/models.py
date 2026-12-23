@@ -8,14 +8,15 @@ from `wsfs.models.name_table`.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import REAL, CheckConstraint, Index, UniqueConstraint
+from sqlalchemy import REAL, TIMESTAMP, CheckConstraint, Index, UniqueConstraint
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
-from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField
+from database.sqlmodel_utils.associations import ID, WithID, WithTime, ForeignKeyField, TimestampField, now
 from wsfs.models import USERS, WORKSPACES, Entry, Execution, WithMintedID, name_table
 
 
@@ -52,7 +53,7 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
     user_id: ID = ForeignKeyField(USERS)
 
-    snapshot: ID | None = Field(default=None, nullable=True, index=True)
+    snapshot: ID | None = Field(default=None, nullable=True)
     """What the workspace looked like when this was asked, if anything did."""
 
     text: str = Field(nullable=False)
@@ -137,7 +138,8 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
 
     ONE PER QUESTION, and written when the generation ENDS rather than when a
     client is listening. A person who asks and closes the tab has still asked,
-    and the answer they paid for is theirs when they come back.
+    and the answer they paid for is theirs when they come back. What has been
+    said until then is `ChatSaidSoFar`'s.
 
     A FAILURE IS ALSO AN ANSWER, recorded rather than dropped: a transcript that
     silently skips the turn where the model fell over reads as though the
@@ -177,7 +179,13 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     """
 
     failure: str | None = Field(default=None, nullable=True)
-    """Null when it finished. Otherwise why it did not."""
+    """Why it went wrong, when it did."""
+
+    cut_short: str | None = Field(default=None, nullable=True)
+    """How it ended, when it neither finished nor failed (`CutShort`):
+    `stopped`, by the person who asked, or `interrupted`, by the server going
+    away. The text is then what had been said. Null for one that finished, and
+    for one that failed, which says why."""
 
     parts: list[dict[str, Any]] | None = Field(default=None, sa_type=JSONB, nullable=True)
     """The answer in order, when it was more than text: text runs and the
@@ -193,9 +201,37 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("message_id"),
+        CheckConstraint("cut_short IN ('stopped', 'interrupted')", name="stopped_or_interrupted"),
     )
     """One answer per question. A second would not be a longer transcript,
     it would be two claims about what the tutor said."""
+
+
+class ChatSaidSoFar(name_table("chat_said_so_far"), table=True):
+    """What has been said of an answer that is still being given: about a
+    second of it a row (`recording.py`).
+
+    EMPTY OF ANY ANSWER THAT HAS ENDED. The commit that writes the answer
+    (`ChatAnswer`) takes its rows out, so what is here when the server starts
+    is what the last one was in the middle of when it died.
+
+    ONLY EVER ADDED TO, a row for what is new since the last. One row
+    rewritten each second would write the whole answer again every time.
+    """
+
+    message_id: ID = Field(primary_key=True, foreign_key=f"{ChatQuestion.Get_Tablename()}.id", ondelete="CASCADE", nullable=False)
+
+    position: int = Field(primary_key=True, nullable=False)
+    """0 for the row written with the question, which says who is asked. After
+    it, one more than the pieces of the answer (`Generation.pieces`) that were
+    kept before this row's first, so that one kept twice is one row."""
+
+    said: dict[str, Any] = Field(sa_type=JSONB, nullable=False)
+    """`pieces`, the words and tool events new in this row, and what the whole
+    answer had come to by then: see `recording.Recorder`."""
+
+    timestamp: datetime = Field(sa_type=TIMESTAMP(timezone=True), nullable=False, default_factory=now)  # pyright: ignore[reportArgumentType]
+    """When it was kept. Not indexed: these are only read by question."""
 
 
 class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
@@ -219,6 +255,7 @@ class ChatChoice(WithID, WithTime, name_table("chat_choices"), table=True):
     """
 
     message_id: ID = ForeignKeyField(ChatQuestion, index=False)  # led by a unique or composite index, which serves as its index
+    timestamp: datetime = TimestampField(index=False)
 
     call: str = Field(nullable=False)
     """The tool call the card is for: its `id` among the answer's `parts`.
@@ -256,6 +293,14 @@ class ChatUsage(WithID, WithTime, name_table("chat_usage"), table=True):
     cache_read_tokens: int | None = Field(default=None, nullable=True)
     cache_write_tokens: int | None = Field(default=None, nullable=True)
 
+    thinking_tokens: int | None = Field(default=None, nullable=True)
+    """How many of `output_tokens` were thinking. This and the next are null
+    as well for an answer given before they were kept."""
+
+    cache_write_1h_tokens: int | None = Field(default=None, nullable=True)
+    """How many of `cache_write_tokens` were written to last an hour, at a
+    higher price (`llms/prices.py`). The rest last five minutes."""
+
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("answer_id"),
     )
@@ -287,9 +332,8 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     study's rows below, which do carry their own. The difference is
     `ondelete`: those reference their episode with `None` because they are
     meant to outlive it, so without a workspace of their own they would be
-    unreachable. This cascades with its answer and can never outlive it, so
-    the way to the workspace is always there -- and deleting a workspace still
-    reaches here, through the answer, without this table naming it.
+    unreachable. This holds its answer in place (`RESTRICT`) and can never
+    outlive it, so the way to the workspace is always there.
 
     WHY MEASURE AT ALL. The whole point of a thinking level is that it trades
     waiting for quality, and a trade nobody measured is a claim rather than a
@@ -298,6 +342,7 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """
 
     answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index
+    timestamp: datetime = TimestampField(index=False)
 
     first_ms: int | None = Field(default=None, nullable=True)
     """Milliseconds from asking the provider to the first character shown.
@@ -325,11 +370,8 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     """One measurement per answer, for the same reason there is one answer
     per question: a second would be a second claim about the same event.
 
-    CASCADING -- and the one foreign key is what
-    makes that enough. A timing describes an answer and nothing else, so
-    with the answer gone there is no question it is still the answer to,
-    and a workspace being deleted still reaches it: through the answer,
-    which cascades from the workspace itself.
+    ONE FOREIGN KEY IS ENOUGH. A timing describes an answer and nothing else,
+    and the answer can't be deleted from under it.
     """
 
 
@@ -351,6 +393,7 @@ class ChatPrefill(WithID, WithTime, name_table("chat_prefills"), table=True):
     """
 
     answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index
+    timestamp: datetime = TimestampField(index=False)
 
     decider: str | None = Field(default=None, nullable=True)
     """The setting that named it (`openrouter:...`, `jev`); NULL for the rule alone."""
@@ -430,6 +473,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     ChatQuestion,
     ChatAttachment,
     ChatAnswer,
+    ChatSaidSoFar,
     ChatTiming,
     ChatUsage,
     ChatChoice,

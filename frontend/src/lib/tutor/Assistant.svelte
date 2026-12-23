@@ -28,6 +28,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import MessagesSquare from "@lucide/svelte/icons/messages-square";
   import {
     Conversation as Transcript,
@@ -61,6 +62,9 @@
   import type { Conversation } from "./conversation.svelte";
   import type { ThinkingLevels } from "./thinking.svelte";
   import type { Id } from "../wsfs/contract";
+  import type Self from "./Assistant.svelte";
+  import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./Assistant.harness";
   import { Button } from "../components/ui/button";
   import { TextSize } from "../workspace/textsize.svelte";
 
@@ -113,6 +117,16 @@
   const openers = ["Explain this file", "Why did it fail?", "Write a test"];
 
   const ask = (text: string) => onAsk?.(text);
+
+  /** What is in the question box. */
+  let draft = $state("");
+
+  /** A question the tutor would not take goes back in the box it was typed in, ahead of anything typed since. */
+  $effect(() => {
+    const refused = conversation.refused;
+    if (refused === undefined) return;
+    untrack(() => (draft = [refused.text, draft].filter((one) => one.trim() !== "").join("\n")));
+  });
 
   /**
    * Asking for older turns when somebody scrolls to the top of them.
@@ -189,7 +203,8 @@
           </Button>
         </div>
       {/if}
-      {#each conversation.turns as turn (turn.id)}
+      {#each conversation.turns as turn, i (turn.id)}
+        {@const canAskAgain = i === conversation.turns.length - 1 && conversation.status === "ready"}
         <Message from={turn.from} data-turn={turn.id} data-from={turn.from}>
           <!-- An answer with a graph or a figure in it takes the whole width
                (the bubble is otherwise only as wide as its text, which is no
@@ -200,7 +215,7 @@
           <MessageContent class={turn.parts ? "w-full shrink-0" : ""}>
             {#if turn.parts}
               <!-- An answer that used tools: its words and its tools, in order. -->
-              {#each turn.parts as part, i (part.type === "tool" ? part.id : `text-${i}`)}
+              {#each turn.parts as part, at (part.type === "tool" ? part.id : `text-${at}`)}
                 {#if part.type === "text"}
                   <MessageResponse content={part.text} class={LISTS} />
                 {:else}
@@ -221,6 +236,23 @@
                 data-region="answer-failed"
               >
                 The tutor stopped before finishing: {turn.failure}
+              </p>
+            {:else if turn.cutShort}
+              <p class="text-muted-foreground mt-2 text-xs" data-region="answer-cut-short" data-how={turn.cutShort}>
+                {turn.cutShort === "stopped"
+                  ? "You stopped the tutor here."
+                  : "The tutor was cut off here: the server restarted."}
+                <!-- The same words as a new question. Asking the old one again
+                     (its id) would be answered with this: a question has one answer. -->
+                {#if turn.cutShort === "interrupted" && canAskAgain}
+                  <button
+                    type="button"
+                    class="text-foreground ml-1 underline underline-offset-2"
+                    onclick={() => ask(conversation.turns.at(-2)?.text ?? "")}
+                  >
+                    Ask again
+                  </button>
+                {/if}
               </p>
             {/if}
           </MessageContent>
@@ -273,12 +305,17 @@
         {/each}
       </Suggestions>
     {/if} -->
+    {#if conversation.refused}
+      <p class="text-destructive text-xs" role="status" data-region="question-refused">
+        {conversation.refused.sentence}
+      </p>
+    {/if}
     <PromptInput onSubmit={(message: PromptInputMessage) => ask(message.text)}>
       <PromptInputHeader class="border-b px-3 py-2">
         <FilesOnScreen files={filesOnScreen} />
       </PromptInputHeader>
       <PromptInputBody>
-        <PromptInputTextarea placeholder={chat.placeholder} {oninput} />
+        <PromptInputTextarea bind:value={draft} placeholder={chat.placeholder} {oninput} />
       </PromptInputBody>
       <!--
         `flex-1 min-w-0` on the tools, because the toolbar lays its two
@@ -307,8 +344,108 @@
             <ThinkingSlider {thinking} />
           {/if}
         </PromptInputTools>
-        <PromptInputSubmit status={conversation.status} />
+        <PromptInputSubmit status={conversation.status} onStop={() => void conversation.stop()} />
       </PromptInputToolbar>
     </PromptInput>
   </div>
 </section>
+
+<!--
+  A question the tutor would not take is not in the transcript: the panel says
+  why, in the server's words, and what was typed is back in the box, ahead of
+  anything typed since, to be sent again.
+-->
+{#snippet aQuestionPastALimitGoesBackInTheBox(
+  Assistant: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const conversation = h.makeLimited()}
+  <div bind:this={pocket.panel}>
+    <Assistant {conversation} filesOnScreen={[]} onAsk={(text) => void conversation.ask(text, { filesOnScreen: [] })} />
+  </div>
+  {test(async ({ expect }) => {
+    h.type(pocket.panel, "why?");
+    h.press(pocket.panel, "Submit");
+    await h.sleep(20);
+    expect(h.describe(pocket.panel)).toMatchObject({ turns: [], box: "why?", refused: "Ask again in 10 minutes." });
+    h.press(pocket.panel, "Submit");
+    await h.sleep(20);
+    expect(h.describe(pocket.panel)).toMatchObject({ turns: ["why?", "Because."], box: "", refused: null });
+  })}
+{/snippet}
+
+<!--
+  Stop ends the answer on the server, and wherever it is being heard: the
+  tab that asked, and one opened since, which hears the answer from its
+  beginning and carries out none of its tools. What is typed meanwhile, Enter
+  and all, stays in the box.
+-->
+{#snippet stopEndsTheAnswerInEveryTab(
+  Assistant: typeof Self,
+  pocket: { asker: HTMLElement; other: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { asker, openAnother, stops, toolAnswers } = h.makeStoppable()}
+  {@const other = openAnother()}
+  <div bind:this={pocket.asker}>
+    <Assistant conversation={asker} filesOnScreen={[]} onAsk={(text) => void asker.ask(text, { filesOnScreen: [] })} />
+  </div>
+  <div bind:this={pocket.other}><Assistant conversation={other} filesOnScreen={[]} /></div>
+  {test(async ({ expect }) => {
+    h.type(pocket.asker, "why?");
+    h.press(pocket.asker, "Submit");
+    await h.sleep(50);
+    for (const panel of [pocket.asker, pocket.other])
+      expect(h.describe(panel)).toMatchObject({ button: "Stop", box: "", turns: ["why?", expect.stringMatching(/^Half/)] });
+    expect(toolAnswers).toEqual(["c1"]);
+
+    h.type(pocket.asker, "and then?");
+    h.enter(pocket.asker);
+    await h.sleep(10);
+    expect(h.describe(pocket.asker)).toMatchObject({ button: "Stop", box: "and then?" });
+
+    h.press(pocket.other, "Stop");
+    await h.sleep(50);
+    expect(stops).toEqual(["M-1"]);
+    for (const panel of [pocket.asker, pocket.other]) {
+      expect(h.describe(panel).button).toBe("Submit");
+      expect(panel.querySelector('[data-how="stopped"]')?.textContent?.trim()).toBe("You stopped the tutor here.");
+      expect(panel.querySelector('[data-region="answer-failed"]')).toBe(null);
+    }
+    expect(h.describe(pocket.asker).box).toBe("and then?");
+  })}
+{/snippet}
+
+<!--
+  An answer whose connection is lost is found again: heard from its beginning
+  while it is still being given, its tools not carried out a second time, and
+  read back when the server went away in the middle of it. Then it can be asked
+  again, as a new question.
+-->
+{#snippet anAnswerThatWasCutOffSaysSoAndMayBeAskedAgain(
+  Assistant: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { conversation, submitted, questions, ask } = h.makeDropping()}
+  <div bind:this={pocket.panel}><Assistant {conversation} filesOnScreen={[]} onAsk={ask} /></div>
+  {test(async ({ expect }) => {
+    h.type(pocket.panel, "why?");
+    h.press(pocket.panel, "Submit");
+    await h.sleep(200);
+    expect(h.describe(pocket.panel)).toMatchObject({ button: "Stop" });
+    await h.sleep(1500);
+    expect(h.describe(pocket.panel)).toMatchObject({ button: "Submit", turns: ["why?", expect.stringMatching(/^Half an /)] });
+    const [told, ...more] = submitted;
+    expect(more).toEqual([told]);
+    expect(pocket.panel.querySelector('[data-region="answer-failed"]')).toBe(null);
+    const note = pocket.panel.querySelector('[data-how="interrupted"]')!;
+    expect(note.textContent).toContain("The tutor was cut off here: the server restarted.");
+    note.querySelector("button")!.click();
+    expect(questions).toEqual(["why?", "why?"]);
+  })}
+{/snippet}

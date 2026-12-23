@@ -35,6 +35,7 @@ export type Body = TextBody | BinaryBody;
 
 export type Create = Schemas["Create"];
 export type Delete = Schemas["Delete"];
+export type Undelete = Schemas["Undelete"];
 export type Rename = Schemas["Rename"];
 export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
@@ -47,6 +48,7 @@ export type SeenEntry = Schemas["SeenEntry"];
 export type SubmittedRequest =
   | Create
   | Delete
+  | Undelete
   | Rename
   | Reparent
   | Move
@@ -133,7 +135,7 @@ export const isWrite = (request: SubmittedRequest): request is Write =>
  * entry -- so anything reasoning about what a file HOLDS has to be able to
  * pass over them rather than treating an id it does not recognize as content.
  */
-export const changesNothing = (request: SubmittedRequest): boolean =>
+export const changesNothing = (request: Pick<SubmittedRequest, "op">): boolean =>
   request.op === "snapshot" || request.op === "execute";
 
 export type UserQuery = Schemas["UserQuery"];

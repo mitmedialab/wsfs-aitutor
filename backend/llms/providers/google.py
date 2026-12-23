@@ -119,7 +119,7 @@ def _to_messages(
         # Declarations only, so there is nothing for the SDK to run itself;
         # said, so that it does not try.
         config["automatic_function_calling"] = {"disable": True}
-        if getattr(request, "tool_choice", "auto") == "none":
+        if getattr(request, "tool_choice", "auto") != "auto":
             config["tool_config"] = {"function_calling_config": {"mode": genai_types.FunctionCallingConfigMode.NONE}}
 
     final_config: genai_types.GenerateContentConfigDict | None = config or None
@@ -390,6 +390,7 @@ def usage_from_chunk(chunk: genai_types.GenerateContentResponse) -> Usage | None
         output_tokens=sum(output_counts) if output_counts else None,
         cache_read_tokens=metadata.cached_content_token_count,
         cache_write_tokens=None,
+        thinking_tokens=metadata.thoughts_token_count,
     )
 
 

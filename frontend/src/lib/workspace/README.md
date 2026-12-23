@@ -12,14 +12,16 @@ the shadcn-svelte components are `../components`.
 | `Documents.svelte` | the dock in the middle, its double-click-to-maximize tab and its empty state |
 | `tabs.ts` | the dock's tabs: opening a file in one, and following the tree and the dock after |
 | `open-file.svelte.ts` | one open file: its editor's model bound to its room, and when its text is stored |
+| `early-typing.ts` | what is typed into a file before its room has opened: kept, then put into the room once |
 | `snapshot.ts` | what the person is looking at, described, and submitted before a run or a question |
-| `recording.ts` | every run recorded against a snapshot; the host's `Model` |
+| `recording.ts` | every run recorded against a snapshot, its plots stored beside it as blobs; the host's `Model` |
+| `going-runs.ts` | what a run has printed so far, kept should its page go before it ends |
 | `tutor-question.ts` | a question to the tutor, with the files, runs and board on screen |
 | `override.ts` | reads and writes of an open file going through its room |
 | `kernels.ts` | the Python kernel pool, the C, C++ and Go runner, and runs out of sight |
 | `handles.ts` | what add-ons (`WorkspaceHandle`) and the tutor's code tools (`CodeHands`) may do |
 | `activity.ts` | what the person is doing, said to the add-ons as `action` |
-| `leaving.ts` | keeping what was typed when the page is hidden or goes |
+| `leaving.ts` | keeping what was typed when the page is hidden or goes, and what is still running |
 | `maximized.svelte.ts` | whether the documents have the whole workspace, and what that hides |
 
 `FileView.svelte` is one open file's panel, and mounts its editors itself:
@@ -27,7 +29,10 @@ the shadcn-svelte components are `../components`.
 | file | what it holds |
 |---|---|
 | `FileToolbar.svelte` | the row along the top: history, sync state, and the file's switches |
+| `SyncState.svelte` | whether what is on screen is on the server yet, in a word or two |
+| `saved.ts` | which words, and when: "Synced" only once the server has answered for all of it |
 | `History.svelte` | the file's versions, each saved one with who saved it, to look at or restore |
+| `DeletedFiles.svelte` | what was deleted, under the file tree, to bring back; the list and the way back are `deleted.ts` |
 | `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
 | `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |
 
@@ -66,7 +71,7 @@ and the rule about when it may write the file back. Beside it:
 
 | file | what it holds |
 |---|---|
-| `rooms.ts` | every room a workspace holds: opened, put down, and told what the stream says |
+| `rooms.ts` | every room a workspace holds: opened (and asked for until it is), put down, and told what the stream says |
 | `room-types.ts` | what a room is given (provider, host, this machine's copy) and what it answers |
 | `room-text.ts` | a shared text made to say something, and typing from before the editor was bound carried in |
 | `room-store.ts` | a room's text written back to its file, or kept as a draft when it may not be |

@@ -1,0 +1,82 @@
+# A deployment, start to finish, on a host that has never had one (DEPLOY.md): the production
+# frontend and image are built, prod.sh starts them, and then the host is lost: a backup is made,
+# everything is deleted, and restore.sh brings it back. Runs the same scripts an operator does, so
+# that a script, a Dockerfile or a migration that only breaks in production breaks here first.
+#
+# Nothing here is a real deployment: the runner is thrown away, and so are the keys made below.
+name: deploy
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the production frontend
+        run: ./backend/cli/build-frontend.sh --local
+      - name: Settings, as DEPLOY.md has them
+        run: |
+          set_to() { sed -i "s|^$1=.*|$1=$2|" backend/.env; grep -q "^$1=$2\$" backend/.env; }
+          cp backend/.env.example backend/.env
+          set_to ENVIRONMENT production
+          set_to SITE_ADDRESS localhost
+          set_to URL_BASE https://localhost
+          set_to JWT_SECRET_KEY "$(openssl rand -hex 32)"
+          set_to DB_PASSWORD "$(openssl rand -hex 24)"
+          set_to COLLABORATION y-sweet
+          set_to Y_SWEET_CONNECTION_STRING "ys://$(openssl rand -hex 16)@localhost:8080"
+      - name: Start production
+        run: ./backend/cli/prod.sh
+      - name: It answers over HTTPS, and serves the frontend
+        run: |
+          docker cp -q wsfs-aitutor-caddy-server:/data/caddy/pki/authorities/local/root.crt root.crt
+          curl -fsS --cacert root.crt https://localhost/readyz
+          curl -fsS --cacert root.crt -o app.html https://localhost/app/
+          grep -q _app/immutable app.html
+      - name: Starting it again replaces nothing
+        run: |
+          before="$(docker inspect -f '{{.Id}}' wsfs-aitutor-backend)"
+          ./backend/cli/prod.sh
+          test "$before" = "$(docker inspect -f '{{.Id}}' wsfs-aitutor-backend)"
+      - name: Somebody, and a file of theirs
+        run: |
+          ./backend/cli/platform-admin.sh kept@example.edu
+          echo "a photo of theirs" > photo && digest="$(sha256sum photo | cut -d' ' -f1)"
+          sudo cp photo "backend/blobs/$digest"
+          echo "PHOTO=$digest" >> "$GITHUB_ENV"
+      - name: Back it up, and lose everything
+        run: |
+          BACKUP_DIR="$RUNNER_TEMP/backups" ./backend/cli/backup.sh
+          I_MEAN_TO_DELETE_THE_DATABASE=yes ./backend/cli/prod-compose.sh down -v
+          sudo rm -rf backend/blobs
+      - name: Restore it, and start again
+        run: |
+          export BACKUP_DIR="$RUNNER_TEMP/backups"
+          ./backend/cli/restore.sh --yes "$(ls "$BACKUP_DIR"/*.dump | tail -1)"
+          ./backend/cli/prod.sh
+          sudo cmp photo "backend/blobs/$PHOTO"
+          ./backend/cli/export-person.sh kept@example.edu theirs.zip
+          unzip -p theirs.zip person.json | grep '"platform_admin": true'
+          ./backend/cli/health.sh
+      - name: What it said
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs --tail 200 wsfs-aitutor-backend || true
+          docker logs --tail 50 wsfs-aitutor-db || true

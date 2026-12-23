@@ -86,6 +86,7 @@ import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
 import type { TutorConfig } from '../models/TutorConfig';
+import type { Undelete } from '../models/Undelete';
 import type { UserQuery } from '../models/UserQuery';
 import type { WatchedState } from '../models/WatchedState';
 import type { WorkspaceConfig } from '../models/WorkspaceConfig';
@@ -1242,6 +1243,10 @@ export class DefaultService {
      * what the browser needs to join that room. 403 unless the room is an
      * entry in a workspace the caller may read; somebody who may only read it
      * gets a token that can't change the room.
+     *
+     * No token before the room holds everything its file says (`Keeper.check`).
+     * A browser opening a file has asked for that already (`open_room`); this is
+     * for the tabs that come back by themselves after the service was away.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -1860,7 +1865,7 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: (Create | Delete | Rename | Reparent | Move | Write | Snapshot | Execute),
+        requestBody: (Create | Delete | Undelete | Rename | Reparent | Move | Write | Snapshot | Execute),
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1937,13 +1942,13 @@ export class DefaultService {
     }
     /**
      * Store
-     * Under a workspace because that is the only question a host's
-     * `authorize` can answer -- which is also why the id appears in the path
-     * and not in this signature: the host's dependency is what reads it. The
-     * bytes themselves are stored once for the deployment and named by their
-     * hash -- two workspaces holding the same file hold one copy -- but
-     * somebody who may reach no workspace at all may not fill the
-     * deployment's disk either.
+     * The bytes of a file, sent before the write that names them. They are
+     * stored once for the deployment and named by their hash -- two workspaces
+     * holding the same file hold one copy -- and recorded as sent here, which is
+     * what lets a write here name them (`judge`).
+     *
+     * A READER MAY, within a day's allowance: the write naming these bytes is
+     * refused after them, and a refused write is kept with what it held.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2000,7 +2005,10 @@ export class DefaultService {
      * Store Asset
      * Bytes this workspace keeps without them being a file: stored like
      * any blob, and recorded as the workspace's so `fetch_blob` serves them
-     * back. See `LooseBlobRow`.
+     * back. See `LooseBlob`.
+     *
+     * A reader's question carries pictures and a reader's run makes them; a
+     * picture pasted on a board (`board`) is a change to it, and a writer's.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -2304,10 +2312,11 @@ export class DefaultService {
      * Ensure Room
      * Make this entry's room exist and say what the file says.
      *
-     * Idempotent, and the only way a room is ever filled. Free when there is
-     * nothing to do, which is the common case by a wide margin: the common
-     * reason to ask is that somebody just saved and every other client with
-     * the file open heard about it.
+     * Idempotent, and the only way a room is ever filled. Nearly free when
+     * there is nothing to do, which is the common case by a wide margin: the
+     * common reason to ask is that somebody just saved and every other client
+     * with the file open heard about it. So the file's text is read only when
+     * the version it is at is not where the room is known to stand.
      *
      * A null base is not a failure. It is what a file that is not text a
      * room can hold answers -- bytes written over it, or a deletion -- and
@@ -2325,6 +2334,37 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}',
+            path: {
+                'workspace_id': workspaceId,
+                'entry_id': entryId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Open Room
+     * `ensure_room`, for somebody about to join: the room is READ, and what
+     * the collaboration service lost of it is put back.
+     *
+     * Asked once for each file opened, never after a save. `ensure_room` goes by
+     * where this server remembers the room to stand, and a service that was
+     * restarted makes exactly that wrong, so nothing remembered may answer this
+     * one. See `Keeper.check`.
+     * @returns RoomStanding Successful Response
+     * @throws ApiError
+     */
+    public static openRoomWsfsWorkspacesWorkspaceIdRoomsEntryIdOpenPost({
+        workspaceId,
+        entryId,
+    }: {
+        workspaceId: string,
+        entryId: string,
+    }): CancelablePromise<RoomStanding> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open',
             path: {
                 'workspace_id': workspaceId,
                 'entry_id': entryId,
@@ -2415,7 +2455,9 @@ export class DefaultService {
      *
      * FORWARDED, NOT INTERPRETED. The update carries its own identities, so
      * it merges exactly once however many routes it arrives by, including
-     * this client's own connection when that returns.
+     * this client's own connection when that returns. When this host cannot
+     * reach that server either, it is kept in this host's copy of the room, for
+     * whoever joins next (`Keeper.hand_over`).
      *
      * Sized like a blob, and for the same reason: this is the one route here
      * whose body a caller chooses the length of.
@@ -2453,9 +2495,12 @@ export class DefaultService {
      * asked.
      *
      * ASKING TWICE IS ANSWERED ONCE. The message id is the client's, so a
-     * retried request finds its own question already here. It still gets a
-     * token, because the reason to retry is usually that the first answer
-     * never arrived.
+     * request sent again finds its own question already here: its answer being
+     * given, or a moment ago (`Place`), or written down. It gets a token to that
+     * answer, because the reason to send it again is usually that the first
+     * receipt never arrived, and the tutor is not asked again. Only a question
+     * whose answer never began, or was lost before it was written, is put to
+     * the tutor as if for the first time.
      *
      * A MODEL AND A LEVEL ARE CHECKED BEFORE ANYTHING IS WRITTEN. Neither
      * is rounded to something workable: a name the tutor does not offer is a
@@ -2471,6 +2516,9 @@ export class DefaultService {
      * the nearest one there BEFORE it is sent. What reaches here is
      * therefore always somebody's actual choice, and a wrong one is worth
      * saying out loud rather than quietly answering differently.
+     *
+     * SO IS WHAT IT MAY SPEND (`limits.py`): a person asking too many at once,
+     * too many an hour or too much a day is told so with a 429.
      * @returns QueryReceipt Successful Response
      * @throws ApiError
      */
@@ -2500,6 +2548,8 @@ export class DefaultService {
      *
      * Scoped to the caller as well as the workspace: a workspace can have
      * more than one person in it, and what somebody asked a tutor is theirs.
+     *
+     * An answer still being given says where to hear it (`Turn.token`).
      * @returns Transcript Successful Response
      * @throws ApiError
      */
@@ -2593,6 +2643,39 @@ export class DefaultService {
         });
     }
     /**
+     * Stop
+     * Stop the answer to a question: the tutor says no more, and nothing more
+     * is asked of its provider.
+     *
+     * What it had said is kept, with what it had cost, as any answer is
+     * (`ChatAnswer.cut_short`), and everybody listening hears it end. An answer
+     * that had already ended stays as it was, and stopping it is answered the
+     * same way: what was wanted is so.
+     *
+     * ONLY THE ASKER'S, as the conversation is.
+     * @returns void
+     * @throws ApiError
+     */
+    public static stopWsfsWorkspacesWorkspaceIdChatMessageIdStopPost({
+        workspaceId,
+        messageId,
+    }: {
+        workspaceId: string,
+        messageId: string,
+    }): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/wsfs/workspaces/{workspace_id}/chat/{message_id}/stop',
+            path: {
+                'workspace_id': workspaceId,
+                'message_id': messageId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Hear
      * The answer, as it is written.
      *
@@ -2600,6 +2683,10 @@ export class DefaultService {
      * durable fact, so it is not spent by being read: a page that reloaded
      * mid-answer picks the same one up again. What retires it is the answer
      * being old, not somebody having heard it.
+     *
+     * A TUTOR WITH NOTHING TO SAY IS STILL THERE: thinking, or waiting for a
+     * tool. A comment every few seconds says so (`HEARTBEAT_SECONDS`), and a
+     * page that hears nothing at all knows the connection is gone.
      * @returns AnswerEvent One `data:` line per delta, then one saying it ended. Declared so a client can be generated against it.
      * @throws ApiError
      */

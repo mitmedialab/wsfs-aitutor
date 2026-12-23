@@ -6,7 +6,7 @@ from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.management import create_tables_for_models
 from database.sqlmodel_utils.tablenames import tablename
 
-from pytest import raises
+from pytest import CaptureFixture, LogCaptureFixture, raises
 from sqlmodel import Field
 
 from uuid import uuid4
@@ -52,3 +52,18 @@ async def test_a_clash_on_another_unique_column_gives_none(test_session: TestSes
     # what `get_or_create` does when its conditions miss the row that clashes
     with raises(ValueError, match="Failed to create"):
         await Row(code=code).get_or_create(test_session, lambda cls: cls.code == "other")
+
+
+async def test_what_is_logged_of_a_row_that_was_not_made_is_not_what_it_held(
+    test_session: TestSession, caplog: LogCaptureFixture, capsys: CaptureFixture[str]
+):
+    class Person(tablename("uuid"), Factory, table=True):
+        email: str = Field(unique=True)
+
+    await create_tables_for_models(test_session, Person)
+    await Person(email="somebody@example.edu").create(test_session)
+    assert await Person.Try_Create(test_session, Person(email="somebody@example.edu")) is None
+
+    said = caplog.text + capsys.readouterr().out
+    assert "A Person was not added: IntegrityError (" in said and "email_key" in said
+    assert "somebody" not in said

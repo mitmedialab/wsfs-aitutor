@@ -15,6 +15,7 @@ export type AnswerEvent = {
     delta?: string;
     text?: string;
     failure?: (string | null);
+    cut_short?: ('stopped' | 'interrupted' | null);
     tool?: (Record<string, any> | null);
 };
 

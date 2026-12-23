@@ -9,7 +9,7 @@ and not, all five kinds, and a tutor workspace beside another tutor workspace
 """
 
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlmodel import select
 
@@ -80,6 +80,7 @@ async def test_one_statement_decides_as_the_rule_does(test_session: TestSession)
 
     decided = 0
     answers: set[str | None] = set()
+    references: dict[UUID, list[str | None]] = {}
     for workspace in workspaces:
         for person in people:
             reference = await filesystems.access_to_by_queries(test_session, person.id, workspace)
@@ -89,6 +90,11 @@ async def test_one_statement_decides_as_the_rule_does(test_session: TestSession)
             assert await filesystems.access_to(test_session, person.id, workspace) == reference
             decided += 1
             answers.add(reference)
+            references.setdefault(person.id, []).append(reference)
+    # and all of them at once, as the tutor asks about a course's activities
+    for person in people:
+        assert await filesystems.access_to_each(test_session, person.id, workspaces) == references[person.id]
+    assert await filesystems.access_to_each(test_session, student.id, []) == []
     # and for a probe never saved, as the tutor builds them
     for person in people:
         probe = Workspace(kind="activity", name="", activity_id=unreleased.id)

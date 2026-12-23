@@ -22,6 +22,7 @@ use a tool (one chunk with the signed call, one empty closing part).
 import base64
 from typing import Any
 
+import pytest
 from google.genai import types as genai
 
 from llms.providers import google
@@ -314,7 +315,8 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     assert answers["parts"][0]["function_response"]["name"] == "weather"
 
 
-async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+@pytest.mark.parametrize("choice", ["none", "avoid"])
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch, choice):
     install(monkeypatch, google, vendor := Vendor(SIGNED_CALL, ANSWER))
     [turn] = of_type(await events(GoogleProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
     await events(
@@ -322,7 +324,7 @@ async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatc
         model=MODEL,
         messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_7278104056921083131", "content": "sunny"}],
         tools=(WEATHER,),
-        tool_choice="none",
+        tool_choice=choice,
     )
     assert vendor.last["config"]["tools"]
     assert vendor.last["config"]["tool_config"] == {"function_calling_config": {"mode": "NONE"}}

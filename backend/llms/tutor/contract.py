@@ -262,6 +262,10 @@ class ScreenFileRecord(BaseModel):
 Choice = Literal["applied", "dismissed"]
 """What a person did with a change the tutor offered them as a card."""
 
+CutShort = Literal["stopped", "interrupted"]
+"""How an answer ended that neither finished nor failed: `stopped` by the
+person who asked, or `interrupted` by the server going away."""
+
 
 class Turn(BaseModel):
     """One exchange, as the panel reads it back."""
@@ -272,8 +276,14 @@ class Turn(BaseModel):
     workspace_snapshot_id: UUID | None = None
     files_on_screen: list[ScreenFileRecord] = Field(default_factory=list)
     answer: str | None = None
-    """What the tutor said, or null if it never finished saying it."""
+    """What the tutor said, whole or cut off; null while it is saying it."""
     failure: str | None = None
+    """What to tell the student, if it went wrong (`FAILED`)."""
+    cut_short: CutShort | None = None
+    """How it ended, if it neither finished nor failed."""
+    token: str | None = None
+    """Where to hear the answer (`QueryReceipt.token`) while it is being
+    given: for a page loaded meanwhile, or another tab."""
     model: str | None = None
     thinking_level: str | None = None
     """How hard that model was asked to think, or null if nobody said -- see
@@ -312,6 +322,17 @@ class Transcript(BaseModel):
     """Whether there is anything older. See `History.more`."""
 
 
+FAILED = "Something went wrong on our side. Ask again in a moment, and tell your teacher if it keeps happening."
+"""What a student is told of an answer that failed, whatever failed it. The
+provider's own words (an account out of credit, a rejected key, a page of JSON)
+are for whoever runs this: `ChatAnswer.failure`, and the log."""
+
+
+def describe_failure(failure: str | None) -> str | None:
+    """`failure` as the student who asked is told of it."""
+    return None if failure is None else FAILED
+
+
 class AnswerEvent(BaseModel):
     """One line of the answer stream.
 
@@ -325,6 +346,8 @@ class AnswerEvent(BaseModel):
     delta: str = ""
     text: str = ""
     failure: str | None = None
+    """What to tell the student, if it went wrong (`FAILED`)."""
+    cut_short: CutShort | None = None
     tool: dict[str, Any] | None = None
     """For `tool`: a call the tutor made -- `{id, name, input, client}`, and
     when `client` is true the browser is to do it and post a `ToolAnswer`.

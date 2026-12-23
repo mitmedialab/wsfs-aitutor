@@ -5,7 +5,7 @@
  * persisted under the same entry, which is all a new tab is to this module.
  * Imported as a type only.
  */
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { onTestFinished } from "vitest";
 import * as Y from "yjs";
 import { copyName, keepCopiesOf, persist } from "./collaborator";
@@ -96,4 +96,81 @@ export const stopTwice = async () => {
   doc.destroy();
   await tick();
   return { once, twice, keptText: await visit("E-1") };
+};
+
+/** Type each of `texts` into `doc`; answers those that reached a listener after the copy's, as a provider is. */
+const typeInto = async (doc: Y.Doc, texts: string[], between: () => Promise<void> = async () => {}) => {
+  const reachedTheRoom: string[] = [];
+  let typing = "";
+  doc.on("update", (_: Uint8Array, origin: unknown) => {
+    if (origin === "typed") reachedTheRoom.push(typing);
+  });
+  for (const text of texts) {
+    typing = text;
+    doc.transact(() => doc.getText("t").insert(doc.getText("t").length, `${text} `), "typed");
+    await between();
+  }
+  return reachedTheRoom;
+};
+
+/**
+ * Site data cleared after the first of three changes: every connection is
+ * closed and the copy is gone. Which changes reached the room, and what the
+ * next tab to open the file finds kept.
+ */
+export const clearUnderACopy = async () => {
+  disk();
+  const factory = indexedDB as unknown as IDBFactory;
+  const open = factory.open.bind(factory);
+  const requests: ReturnType<typeof open>[] = [];
+  factory.open = (...given) => {
+    const request = open(...given);
+    requests.push(request);
+    return request;
+  };
+  const doc = new Y.Doc();
+  const copy = persist("E-1", doc);
+  await copy.whenLoaded;
+  const reachedTheRoom = await typeInto(doc, ["before", "after", "and more"], async () => {
+    await tick();
+    if (requests.length > 1) return;
+    for (const request of requests) request.result.close();
+    await new Promise((resolve) => (factory.deleteDatabase(copyName("E-1")).onsuccess = resolve));
+  });
+  await copy.stop();
+  doc.destroy();
+  await tick();
+  return { reachedTheRoom, keptText: await visit("E-1") };
+};
+
+/**
+ * A page that types, and closes before IndexedDB has taken any of it: what
+ * the next two visits find, and what is left in `localStorage` after them.
+ */
+export const closeBeforeTheDisk = async () => {
+  disk();
+  localStorage.clear();
+  await visit("E-1", "typed");
+  const doc = new Y.Doc();
+  const copy = persist("E-1", doc);
+  await copy.whenLoaded;
+  const confirmed = Y.encodeStateVector(doc);
+  const { add } = IDBObjectStore.prototype;
+  replaceProperty(IDBObjectStore.prototype, "add", () => ({})); // asked, and never answered
+  doc.getText("t").insert("typed".length, ", and last");
+  copy.keepAsThePageGoes?.(Y.encodeStateAsUpdate(doc, confirmed));
+  Object.assign(IDBObjectStore.prototype, { add });
+  return { onOpen: await visit("E-1"), again: await visit("E-1"), notesLeft: localStorage.length };
+};
+
+/** A room's copy where there is no IndexedDB: what is typed, as a provider hears it. */
+export const openWithoutADisk = async () => {
+  disk();
+  replaceProperty(globalThis, "indexedDB", undefined);
+  const doc = new Y.Doc();
+  const copy = persist("E-1", doc);
+  await copy.whenLoaded;
+  const reachedTheRoom = await typeInto(doc, ["typed"]);
+  await copy.stop();
+  return { reachedTheRoom };
 };

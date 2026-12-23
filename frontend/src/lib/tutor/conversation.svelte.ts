@@ -13,7 +13,7 @@
  * showing: the transcript has it.
  */
 import type { ChatStatus } from "../components/ai-elements/prompt-input";
-import type { ScreenFile, SentRead, Turn as TurnRecord, Workspace } from "../wsfs/";
+import { Refusal, type ScreenFile, type SentRead, type Turn as TurnRecord, type Workspace } from "../wsfs/";
 import { buildQuestionScreen, type QuestionScreen } from "./screen-files";
 import { fitAnswer } from "./fit-answer";
 import { carryOut, type ToolAnswer } from "./tools";
@@ -41,6 +41,10 @@ export type Part =
        */
       choice?: Choice;
     };
+
+/** How an answer ended that neither finished nor failed (`CutShort` in `backend/llms/tutor/contract.py`). */
+export type CutShort = NonNullable<TurnRecord["cut_short"]>;
+
 /** A file that was in front of the person with a question. */
 export type Shown = {
   /** Its entry, when known: what names it again as the workspace learns its files, or after a move. */
@@ -87,8 +91,10 @@ export type Turn = {
    * question; absent when it kept none.
    */
   sent?: Sent[];
-  /** Set on an answer that never finished, so the panel can say so. */
+  /** Why an answer went wrong, so the panel can say so. */
   failure?: string;
+  /** Set on one that neither finished nor failed: stopped by the person, or cut off by the server going away. */
+  cutShort?: CutShort;
   /** Present only for an answer that used tools. */
   parts?: Part[];
 };
@@ -117,6 +123,9 @@ export type QuestionContext = {
   messageId?: string;
 };
 
+/** A question the server would not take: what was asked, and why not, in the server's words. */
+export type Refused = { text: string; sentence: string };
+
 const PAGE = 10;
 
 /** The end of an answer's turn id: `<message_id>:answered`. */
@@ -127,6 +136,12 @@ const QUESTION_SUFFIX = ":asked";
 /** How many goes a transcript read gets before the panel says it failed. */
 const TRIES = 3;
 const BACKOFF_MS = 400;
+
+/**
+ * How long to wait before each look for an answer whose connection was lost.
+ * A minute in all: a server that is being replaced is back within it.
+ */
+const PICK_UP_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
 /** Each tool part with what the person did with it, where `choices` (by call id) says. */
 const applyChoices = (parts: Part[], choices: Partial<Record<string, Choice>>): Part[] =>
@@ -165,12 +180,13 @@ const splitTurn = (exchange: TurnRecord, paths: (entry: string) => string): Turn
       ...(exchange.sent ? { sent: exchange.sent.map((one) => ({ ...one, path: paths(one.entry) })) } : {}),
     },
   ];
-  if (exchange.answer || exchange.failure)
+  if (exchange.answer || exchange.failure || exchange.cut_short)
     turns.push({
       id: `${exchange.message_id}${ANSWER_SUFFIX}`,
       from: "assistant",
       text: exchange.answer ?? "",
       ...(exchange.failure ? { failure: exchange.failure } : {}),
+      ...(exchange.cut_short ? { cutShort: exchange.cut_short } : {}),
       ...(exchange.parts ? { parts: applyChoices(exchange.parts as Part[], exchange.choices ?? {}) } : {}),
     });
   return turns;
@@ -208,6 +224,19 @@ export class Conversation {
    */
   failure = $state<string | undefined>(undefined);
 
+  /**
+   * The last question, when the tutor would not take it: its asker is past a
+   * limit (`backend/llms/tutor/limits.py`). NOT A TURN, because the server
+   * wrote nothing: the panel says why, and puts what was typed back in the
+   * box. Until the next question.
+   */
+  refused = $state<Refused | undefined>(undefined);
+
+  /** The question being answered, once the server has it: what `stop` stops. */
+  #answering: string | undefined;
+  /** Stop was pressed. Before the server has the question, there is nothing yet to stop. */
+  #isStopping = false;
+
   #workspace: Workspace | undefined;
   #pathOf: (entry: string) => string = (entry) => entry;
   #oldest: string | undefined;
@@ -217,6 +246,8 @@ export class Conversation {
   #readings = new Map<string, Promise<Reading>>();
   /** What each of the tutor's reads kept by reference gave, once asked for: by answer and call. */
   #remade = new Map<string, Promise<ToolAnswer>>();
+  /** What each tool carried out here answered: by question and call. An answer heard again asks for its tools again. */
+  #carriedOut = new Map<string, Promise<ToolAnswer>>();
 
   /**
    * Where the questions go.
@@ -255,6 +286,7 @@ export class Conversation {
           this.turns = this.#buildTurns(page.turns);
           this.more = page.more;
           this.#oldest = page.turns.at(-1)?.at.accepted_at ?? undefined;
+          void this.#rejoin(workspace, page.turns);
           return;
         } catch (reason) {
           if (this.#isDisposed) return;
@@ -299,9 +331,9 @@ export class Conversation {
   /**
    * Ask, and show the answer as it is written.
    *
-   * The question appears immediately and is never taken back: it was asked,
-   * the server has it, and a panel that hid it again on a slow answer would be
-   * lying about what happened.
+   * The question appears immediately and is never taken back once the server
+   * has it: a panel that hid it again on a slow answer would be lying about
+   * what happened. One the server would not take at all is (`refused`).
    *
    * Does nothing for blank text, before {@link attach}, or while another
    * question is in flight. Never rejects: a failure is shown on the answer
@@ -331,6 +363,7 @@ export class Conversation {
     /** A file that went is named as it was on screen, else as the workspace names it. */
     const pathOf = (entry: string) => filesOnScreen.find((one) => one.entry === entry)?.path ?? this.#pathOf(entry);
     this.status = "submitted";
+    this.refused = undefined;
     const pendingId = `asking-${this.turns.length}`;
     this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screen: shown, behind }];
 
@@ -376,9 +409,14 @@ export class Conversation {
         `${messageId}${QUESTION_SUFFIX}`,
         sent?.map((one) => ({ ...one, path: pathOf(one.entry) })),
       );
-      await this.#hear(workspace, token, messageId, screen);
+      await this.#follow(workspace, token, messageId, screen);
     } catch (reason) {
       if (this.#isDisposed) return;
+      if (reason instanceof Refusal && reason.sentence !== undefined) {
+        this.turns = this.turns.filter((turn) => turn.id !== pendingId);
+        this.refused = { text: trimmedText, sentence: reason.sentence };
+        return;
+      }
       this.#showAnswer(
         "asking",
         "",
@@ -387,6 +425,20 @@ export class Conversation {
     } finally {
       if (!this.#isDisposed) this.status = "ready";
     }
+  }
+
+  /**
+   * Stop the answer being given: the tutor says no more, and what it has said
+   * stays, marked (`Turn.cutShort`), here and wherever else it is being heard.
+   *
+   * Does nothing while no question is in flight. Never rejects: a stop that
+   * could not be said leaves the answer coming, and may be pressed again.
+   */
+  async stop() {
+    if (this.status === "ready") return;
+    this.#isStopping = true;
+    if (this.#answering === undefined) return;
+    await this.#workspace?.tutor.stop(this.#answering).catch(() => (this.#isStopping = false));
   }
 
   /**
@@ -491,7 +543,83 @@ export class Conversation {
     this.#isDisposed = true;
   }
 
-  async #hear(workspace: Workspace, token: string, messageId: string, screen: QuestionScreen) {
+  /**
+   * Hear an answer to its end, as the one question in flight, however often
+   * the connection is lost on the way. Never rejects: one that cannot be
+   * found again says why, where its words end.
+   */
+  async #follow(workspace: Workspace, token: string, messageId: string, screen?: QuestionScreen) {
+    this.#answering = messageId;
+    try {
+      if (this.#isStopping) void this.stop();
+      for (let at: string | undefined = token; at !== undefined; ) {
+        let lost: unknown = new Error("The connection to the tutor was lost.");
+        try {
+          if (await this.#hear(workspace, at, messageId, screen)) return;
+        } catch (reason) {
+          lost = reason;
+        }
+        at = await this.#pickUp(workspace, messageId, lost);
+      }
+    } catch (reason) {
+      if (this.#isDisposed) return;
+      const id = `${messageId}${ANSWER_SUFFIX}`;
+      const heard = this.turns.find((turn) => turn.id === id);
+      this.#showAnswer(id, heard?.text ?? "", reason instanceof Error ? reason.message : String(reason), heard?.parts);
+    } finally {
+      this.#answering = undefined;
+      this.#isStopping = false;
+    }
+  }
+
+  /**
+   * The connection an answer was being heard on was lost: the network's, or
+   * the server went away. The transcript says what became of it. Still being
+   * given: this is the token to hear it with, from its beginning. Over: it is
+   * shown as it is written down, and there is nothing more to hear.
+   *
+   * Rejects with `lost`, what the connection said, when nothing is found.
+   */
+  async #pickUp(workspace: Workspace, messageId: string, lost: unknown): Promise<string | undefined> {
+    for (const wait of PICK_UP_MS) {
+      await new Promise((carry) => setTimeout(carry, wait));
+      if (this.#isDisposed) return undefined;
+      const page = await workspace.tutor.transcript({ limit: PAGE }).catch(() => undefined);
+      const exchange = page?.turns.find((one) => one.message_id === messageId);
+      if (exchange?.token) return exchange.token;
+      const answer = exchange && splitTurn(exchange, this.#pathOf)[1];
+      if (answer === undefined) continue;
+      this.#show(answer);
+      return undefined;
+    }
+    throw lost;
+  }
+
+  /**
+   * An answer still being given when the transcript was read is heard from
+   * its beginning: this page was loaded in the middle of it, or is another
+   * tab.
+   */
+  async #rejoin(workspace: Workspace, exchanges: TurnRecord[]) {
+    const exchange = exchanges.find((one) => one.token);
+    if (!exchange?.token || this.status !== "ready") return;
+    this.status = "submitted";
+    try {
+      await this.#follow(workspace, exchange.token, exchange.message_id);
+    } finally {
+      if (!this.#isDisposed) this.status = "ready";
+    }
+  }
+
+  /**
+   * `screen` is what this question's board and document tools are carried out
+   * against. Without it, none is: only the page that asked does what the tutor
+   * asks of the browser, or two tabs would each do it.
+   *
+   * Whether there is no more to hear: not when the stream stopped short of
+   * the answer's end, or it rejects.
+   */
+  async #hear(workspace: Workspace, token: string, messageId: string, screen?: QuestionScreen): Promise<boolean> {
     const id = `${messageId}${ANSWER_SUFFIX}`;
     let text = "";
     /** Undefined until the first tool: a plain answer stays a plain turn. */
@@ -504,7 +632,7 @@ export class Conversation {
       else parts = [...parts, { type: "text", text: delta }];
     };
     for await (const event of workspace.tutor.hear(token)) {
-      if (this.#isDisposed) return;
+      if (this.#isDisposed) return true;
       if (event.type === "delta") {
         this.status = "streaming";
         text += event.delta;
@@ -525,14 +653,20 @@ export class Conversation {
         ];
         this.status = "streaming";
         this.#showAnswer(id, text, undefined, parts);
-        if (tool.client)
+        if (tool.client && screen) {
+          // Once, however often the answer is heard. What came of it is said
+          // each time: the last time may not have arrived.
+          const key = JSON.stringify([messageId, tool.id]);
+          const carriedOut = this.#carriedOut.get(key) ?? carryOut(workspace, tool.name, tool.input, screen);
+          this.#carriedOut.set(key, carriedOut);
           // Not awaited: the stream stays open (and quiet) until the result
           // is posted, because the server is waiting for it.
-          void carryOut(workspace, tool.name, tool.input, screen).then((answer) =>
+          void carriedOut.then((answer) =>
             workspace.tutor
               .submitToolAnswer(token, tool.id, fitAnswer(answer))
               .catch(() => undefined),
           );
+        }
         continue;
       }
       if (event.type === "tool_result" && event.tool && parts) {
@@ -545,9 +679,12 @@ export class Conversation {
         this.#showAnswer(id, text, undefined, parts);
         continue;
       }
-      if (event.type === "end")
-        this.#showAnswer(id, event.text, event.failure ?? undefined, parts);
+      if (event.type === "end") {
+        this.#showAnswer(id, event.text, event.failure ?? undefined, parts, event.cut_short ?? undefined);
+        return true;
+      }
     }
+    return false;
   }
 
   #showAnswer(
@@ -555,17 +692,23 @@ export class Conversation {
     text: string,
     failure: string | undefined,
     parts?: Part[],
+    cutShort?: CutShort,
   ) {
-    const at = this.turns.findIndex((turn) => turn.id === id);
     /** A card pressed while the answer is still arriving stays pressed as the rest of it comes. */
-    const choices = at === -1 ? {} : readChoices(this.turns[at].parts);
-    const turn: Turn = {
+    const choices = readChoices(this.turns.find((turn) => turn.id === id)?.parts);
+    this.#show({
       id,
       from: "assistant",
       text,
       ...(failure ? { failure } : {}),
+      ...(cutShort ? { cutShort } : {}),
       ...(parts ? { parts: applyChoices(parts, choices) } : {}),
-    };
+    });
+  }
+
+  /** `turn`, in the place of the one with its id, or last. */
+  #show(turn: Turn) {
+    const at = this.turns.findIndex((existing) => existing.id === turn.id);
     this.turns =
       at === -1
         ? [...this.turns, turn]

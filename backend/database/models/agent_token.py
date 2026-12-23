@@ -53,7 +53,7 @@ class AgentToken(WithID, tablename("custom", "agent_tokens"), table=True):
         index=True,
         description="The token's SHA-256, hex. The token itself is never stored.",
     )
-    issued_by: ID = ForeignKeyField(User, description="The admin who issued it.")
+    issued_by: ID = ForeignKeyField(User, ondelete="CASCADE", description="The admin who issued it.")
     created_at: datetime = Field(default_factory=now, sa_type=_WHEN, nullable=False)
     expires_at: datetime = Field(sa_type=_WHEN, nullable=False)
     revoked_at: datetime | None = Field(default=None, sa_type=_WHEN, nullable=True)

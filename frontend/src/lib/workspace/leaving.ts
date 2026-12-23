@@ -1,6 +1,6 @@
 /**
  * The page going away, or out of sight, keeps what was typed in every open
- * file.
+ * file, and what the runs still going have printed.
  *
  * A tab being closed keeps its own file's typing (`OpenFile` in
  * `open-file.svelte.ts`); nothing closes the tabs when the whole page goes,
@@ -13,8 +13,13 @@ import type { OpenFile } from "./open-file.svelte";
 /**
  * Keep every open file's typing when the page is hidden or goes; returns what
  * stops listening. Nothing happens outside a browser.
+ *
+ * `afterwards` is called when the page or the workspace goes, once the typing
+ * is on its way: what a browser takes from a page as it goes is limited, and
+ * the typing comes first. Not for a page kept to come back to
+ * (`event.persisted`), whose programs go on where they were.
  */
-export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>): (() => void) => {
+export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>, afterwards: () => void): (() => void) => {
   /**
    * The page going away is a close that nobody clicked.
    *
@@ -32,8 +37,9 @@ export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>): (() => void
    * IndexedDB that a dying document never returns from. See
    * `rescueWhatWasTyped`.
    */
-  const keepWhatNobodySaved = () => {
+  const keepWhatNobodySaved = (event: PageTransitionEvent) => {
     openFiles.forEach((open) => open.sharedText?.rescueWhatWasTyped());
+    if (!event.persisted) afterwards();
   };
 
   /**
@@ -61,5 +67,6 @@ export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>): (() => void
   return () => {
     window.removeEventListener("pagehide", keepWhatNobodySaved);
     document.removeEventListener("visibilitychange", keepBeforeHidden);
+    afterwards();
   };
 };

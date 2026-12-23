@@ -25,7 +25,7 @@ import * as Y from "yjs";
 
 import { contract, rooms } from "../wsfs";
 import { record } from "./room-record";
-import { RoomStore } from "./room-store";
+import { isStoredAs, RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
 import type { Provider, Replacement, OutgoingWrite, Trouble, WriteResult } from "./room-types";
 import type { Rooms } from "./rooms";
@@ -42,6 +42,9 @@ export type {
   Trouble,
   WriteResult,
 } from "./room-types";
+
+/** How many times opening a file joins its room before giving up on `Room.joinTheWhole`. */
+const JOINS = 3;
 
 /** One file's room, and what it knows about the file underneath it. */
 export class Room {
@@ -99,6 +102,7 @@ export class Room {
   #leave: (() => void) | undefined;
   #unwatch: (() => void) | undefined;
   #stopKeeping: (() => Promise<void>) | undefined;
+  #keepAsThePageGoes: ((update: Uint8Array) => void) | undefined;
 
   /** Its text written back, or kept when it may not be: see `room-store.ts`. */
   readonly #roomStore = new RoomStore(this);
@@ -116,6 +120,7 @@ export class Room {
     readonly rooms: Rooms,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
+    this.doc.on("update", () => this.#roomStore.noteChange());
   }
 
   /** The shared text an editor binds to. Bind only once `ready`. */
@@ -202,6 +207,13 @@ export class Room {
    * this client's own copy would arrive and say it a second time.
    */
   #ahead = $state(false);
+  /** How far the service had this document when it last had all of it: what is handed over as the page goes is the rest. */
+  #confirmedState: Uint8Array | undefined;
+
+  /** Whether the service has yet to confirm something typed here. */
+  get isHandingOver(): boolean {
+    return this.#ahead;
+  }
 
   /**
    * The stream says this entry's content moved.
@@ -249,6 +261,7 @@ export class Room {
   async #catchUpAfter(transaction: contract.Transaction) {
     await this.rooms.workspace.answered(transaction);
     await this.catchUp();
+    this.#roomStore.noteChange();
   }
 
   /**
@@ -282,9 +295,33 @@ export class Room {
    */
   async recall(): Promise<void> {
     if (this.#stopKeeping !== undefined) return;
-    const { whenLoaded, stop } = this.rooms.persist(this.entry, this.doc);
+    const { whenLoaded, stop, keepAsThePageGoes } = this.rooms.persist(this.entry, this.doc);
     this.#stopKeeping = stop;
+    this.#keepAsThePageGoes = keepAsThePageGoes;
     await whenLoaded;
+  }
+
+  /**
+   * Put what this machine was holding into the room, by way of the host.
+   *
+   * A page that lost its connection and was closed leaves its typing twice:
+   * in this document, and as saves the next visit sends. The host then finds
+   * a file ahead of its room, and brings the room to the file's text in
+   * characters of its own; this document arrives after with the ones that were
+   * typed, and the file says it all twice. So the host has the document first.
+   * It merges once, however many ways it arrives.
+   *
+   * Not waited on for ever, and no reason to keep anybody out of the file: a
+   * host that refuses it is asked to open the room all the same. See
+   * `Rooms.OpenAfterTypingOffline`.
+   */
+  async handOverWhatWasKept(): Promise<void> {
+    if (this.rooms.readonly || Y.encodeStateVector(this.doc).length === 1) return;
+    try {
+      await this.rooms.host.handOver(this.entry, Y.encodeStateAsUpdate(this.doc));
+    } catch (reason) {
+      console.warn(`room ${this.entry}: this machine's copy was not handed over`, reason);
+    }
   }
 
   /**
@@ -297,15 +334,83 @@ export class Room {
    * Whoever opens the file next is the one who can still see it, so they are
    * the one who stores it. Free when there is nothing to do, which is almost
    * always.
+   *
+   * ONLY FROM A DOCUMENT THAT HAS EVERYTHING THE FILE SAYS, or what differs is
+   * not work nobody stored but work this document lacks, and storing it puts
+   * an older text back over a newer one. `Rooms.open` asks `joinTheWhole`
+   * first, and `RoomStore.noteChange` makes sure of it.
+   *
+   * Resolves to whether there was anything to store. Never for somebody who
+   * may only read: the server would refuse it.
    */
-  async storeWhatNobodyStored(): Promise<void> {
-    if (!this.speaks) return;
-    const path = this.rooms.path(this.entry);
-    if (path === undefined) return;
-    const payload = await this.rooms.workspace.read(path);
-    if (payload?.kind !== "text") return;
-    if (payload.text === this.text.toString()) return;
+  async storeWhatNobodyStored(): Promise<boolean> {
+    if (!this.speaks || this.rooms.readonly) return false;
+    const text = await this.#fileText();
+    if (text === undefined || isStoredAs(this.text.toString(), text)) return false;
     await this.store();
+    return true;
+  }
+
+  /** Once the document and its file are still, see that they say the same. See `RoomStore.noteChange`. */
+  checkOnceQuiet(): void {
+    this.#roomStore.checkOnceQuiet();
+  }
+
+  /**
+   * Having joined, make sure this document has everything the file says;
+   * false when that could not be made sure of.
+   *
+   * The host saw to it that the room had it all before this joined
+   * (`Host.open`). What can be missing is a write that landed since: the host
+   * has put it in the room by the time it says so, and it is still on its way
+   * here. Joining again is what brings it for certain. So is it for a room
+   * nothing was ever put in, under a file that says something: the service
+   * lost it a moment ago.
+   *
+   * Throws when the room stays empty. The file then goes on being shown
+   * without one, and nobody types into a blank page.
+   *
+   * See `Rooms.OpenBesideAProgram` and `Rooms.OpenALostRoom`.
+   */
+  async joinTheWhole(): Promise<boolean> {
+    for (let joins = 1; ; joins += 1) {
+      const joinedAt = this.base;
+      await this.catchUp();
+      const isEmpty = Y.encodeStateVector(this.doc).length === 1 && (await this.#fileText());
+      if (!isEmpty && this.base === joinedAt) return true;
+      if (joins === JOINS) {
+        if (isEmpty) throw new Error("the room came back empty");
+        return false;
+      }
+      this.detach();
+      this.base = await this.rooms.host.open(this.entry);
+      await this.attach();
+    }
+  }
+
+  /** What the file says as this workspace has it, or undefined when that is not text. */
+  async #fileText(): Promise<string | undefined> {
+    const path = this.rooms.path(this.entry);
+    const payload = path === undefined ? undefined : await this.rooms.workspace.read(path);
+    return payload?.kind === "text" ? payload.text : undefined;
+  }
+
+  /** Since when this room has held text that its file does not say. See `RoomStore`. */
+  unstoredSince(options?: { own?: boolean }): number | undefined {
+    return this.#roomStore.unstoredSince(options);
+  }
+
+  /**
+   * Whether what others type can arrive right now. Asked rather than
+   * watched: not every service says when its connection drops.
+   */
+  get isLive(): boolean {
+    return this.#provider?.synced ?? false;
+  }
+
+  /** Whether everything said while this room was away has reached it. */
+  get isCaughtUp(): boolean {
+    return !this.#behind;
   }
 
   /** Resolves once everything typed here has reached the room. */
@@ -356,6 +461,23 @@ export class Room {
   }
 
   /**
+   * The page is going, with typing the server has not answered for: the file
+   * is written with what this room says, in a request that outlives the page.
+   *
+   * The write is marked as the room's own, so the room has to have the text.
+   * What it has not confirmed yet is handed over beside it, by the one route
+   * that outlives the page too; it merges once, however many ways it arrives.
+   * Neither arrives without a network, so it is kept on this machine first.
+   */
+  storeAsThePageGoes() {
+    const missing = this.#ahead ? Y.encodeStateAsUpdate(this.doc, this.#confirmedState) : undefined;
+    if (missing) this.#keepAsThePageGoes?.(missing);
+    if (this.replacement !== undefined || !this.isCaughtUp) return;
+    if (missing) void this.rooms.host.handOver(this.entry, missing, { keepalive: true }).catch(() => undefined);
+    this.rooms.workspace.rescue(this.entry, this.text.toString(), { inRoom: true });
+  }
+
+  /**
    * Bytes landing over this file from somewhere local -- a kernel, a tool.
    *
    * The remote case arrives through `hear` and is found out by reading the
@@ -386,24 +508,37 @@ export class Room {
    *
    * Callers at the same time share one attempt; after a failed one, the next
    * call tries again. See `Room.SharedAttach` and `Room.AgainAfterGivingUp`.
+   *
+   * Never for a room put down meanwhile, as when its file is closed while the
+   * host has yet to answer: nothing would put it down again, and it would stay
+   * joined, and its person be seen in the file, for as long as the page is open.
    */
   attach(): Promise<void> {
     return (this.#pendingAttach ??= this.#attachProvider());
   }
 
   async #attachProvider(): Promise<void> {
+    if (this.isClosing) throw new Error("the room is being put down");
     const { provider, leave } = this.rooms.enter(this.entry, this.doc);
     this.#provider = provider;
     this.#leave = leave;
     this.awareness = provider.awareness;
-    this.#ahead = provider.ahead();
-    this.#unwatch = provider.watch(() => (this.#ahead = provider.ahead()));
+    let wasLive = false;
+    const look = () => {
+      this.#ahead = provider.ahead();
+      if (provider.synced && !this.#ahead) this.#confirmedState = Y.encodeStateVector(this.doc);
+      if (wasLive && !provider.synced) this.#roomStore.handOverWhatMayBeLost();
+      wasLive = provider.synced;
+    };
+    look();
+    this.#unwatch = provider.watch(() => (look(), this.checkOnceQuiet()));
     try {
       await this.#waitForSync(provider);
     } catch (reason) {
-      // Cleared so a later attempt is allowed to try again rather than
-      // resolving instantly against the promise that failed.
-      this.#pendingAttach = undefined;
+      // Put down, so that a later attempt tries again rather than resolving
+      // instantly against the promise that failed, and does not leave this
+      // provider connected beside its own.
+      this.detach();
       throw reason;
     }
     this.attached = true;
@@ -472,6 +607,7 @@ export class Room {
    */
   async dispose(): Promise<void> {
     this.isClosing = true;
+    this.#roomStore.stopChecking();
     this.detach();
     await this.#stopKeeping?.();
     this.#stopKeeping = undefined;
@@ -483,12 +619,16 @@ export class Room {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. The service, host and disk they talk to
 // answer in memory: see `room.harness.ts`.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   attachAgainAfterGivingUp,
   attachTwiceAtOnce,
   hearOwnWriteBeforeItsAnswer,
   hearWhileDetached,
+  leaveWhileAhead,
+  loseTheService,
+  storeWhatTheFileLacks,
+  storeWhileHandingOver,
 } from "./room.harness";
 
 declare namespace Room {
@@ -531,4 +671,71 @@ declare namespace Room {
     "=",
     ["answered", "settled"]
   >;
+
+  /**
+   * A store sent while the service has yet to confirm what it says -- it is
+   * away, say -- hands the document to the host as well. Otherwise nothing
+   * more is sent than the store.
+   */
+  export type StoreWhileHandingOver = Table<
+    typeof storeWhileHandingOver,
+    [
+      [args: [{ ahead: true }], expected: { stored: ["typed"]; handedOver: ["typed"] }],
+      [args: [{ ahead: false }], expected: { stored: ["typed"]; handedOver: [] }],
+    ]
+  >;
+
+  /**
+   * The connection drops: what the room says is handed to the host at once,
+   * the words the service had confirmed too, and once however often it tries
+   * again. A deletion is as much to lose as a word. A room as the host filled
+   * it is not sent.
+   */
+  export type LosingTheService = Table<
+    typeof loseTheService,
+    [
+      [args: [{ typed: "typed " }], expected: ["typed and theirs"]],
+      [args: [{ deletes: 4 }], expected: ["theirs"]],
+      [args: [{}], expected: []],
+    ]
+  >;
+
+  /**
+   * A file that says less than its room, once both are still, is stored again
+   * by whoever has it open, though nobody there made an edit; until then the
+   * page says that it is not saved, though it owes nothing of its own. Never
+   * by somebody who may only read, nor by a page the others' typing cannot
+   * reach, nor before what the host is carrying into the room has come. A
+   * server that goes on keeping another text is told three times, and the page
+   * goes on saying so.
+   */
+  export type StoredOnceStill = Table<
+    typeof storeWhatTheFileLacks,
+    [
+      [args: [], expected: { stored: ["a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
+      [args: [{ isCarriedLate: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
+      [args: [{ readonly: true }], expected: { stored: []; saidMeanwhile: false; owedMeanwhile: false; saidAtTheEnd: false }],
+      [args: [{ isLive: false }], expected: { stored: []; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
+      [args: [{ isStubborn: true }], expected: { stored: ["a\nb\n", "a\nb\n", "a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
+    ]
+  >;
+
+  /**
+   * As the page goes, the file is written with all the room says, as the
+   * room's own write; and what the service has not confirmed is handed over
+   * beside it -- that, and not the whole document, since a browser takes
+   * little from a page that is going. That is also kept on this machine.
+   */
+  export type AsThePageGoes = [
+    Expect<
+      Invoke<typeof leaveWhileAhead, [{ ahead: true }]>,
+      "=",
+      { handedOver: { missing: "typed last"; keepalive: true }; kept: true; rescued: { text: "confirmed, typed last"; inRoom: true } }
+    >,
+    Expect<
+      Invoke<typeof leaveWhileAhead, [{ ahead: false }]>,
+      "=",
+      { handedOver: undefined; kept: false; rescued: { text: "confirmed, typed last"; inRoom: true } }
+    >,
+  ];
 }

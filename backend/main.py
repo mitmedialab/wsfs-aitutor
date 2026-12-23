@@ -5,6 +5,7 @@ Run with `fastapi run main.py` (or `dev`). In development it also mounts
 deployment it serves the built frontend from `./static` at `/`.
 """
 
+from database.away import DatabaseAway, InternalClientError, PoolTimeout, is_away
 from database.root import db, CAPACITY
 from utils.admission import Admission, RESERVED_CONNECTIONS
 from routes import (
@@ -28,10 +29,13 @@ from routes.admin import (
     lti as admin_lti,
 )
 from mode import test_mode, dev_mode
+from routes.dependencies import holds_access_token
 from utils.base58 import NotAnId
+from utils.big_bodies import BigBodies
 from utils.frontend import Frontend
 from utils.jwt import JWT_Config
-from wsfs.collaboration import read_collaboration_kind as collaboration_chosen
+from utils.logs import RequestLog, configure_logging
+from wsfs.collaboration import ServiceAway, read_collaboration_kind as collaboration_chosen
 from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
@@ -42,11 +46,16 @@ from llms.tutor.routes import router as tutor_router
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from contextlib import asynccontextmanager
 import asyncio
+import gc
 import logging
 import os
+
+if not test_mode:  # pytest captures the log with handlers of its own
+    configure_logging()
 
 _log = logging.getLogger(__name__)
 
@@ -78,6 +87,13 @@ async def lifespan(app: FastAPI):
     # In the background: a check of a file that hasn't moved on is two
     # reads, but there is one per course and activity.
     reconciliation = asyncio.create_task(_at_start())
+    # What importing the app made, some 300,000 objects, is here for good, and
+    # each full garbage collection walked all of it on the event loop: 300 to
+    # 450 ms in which nobody was answered. Set aside here, before the first
+    # request: whatever a request had in hand would be kept for good too. The
+    # task above leaves next to nothing behind, so this doesn't wait for it.
+    _ = gc.collect()
+    gc.freeze()
     yield
     _ = reconciliation.cancel()
 
@@ -107,6 +123,15 @@ async def not_an_id(request: Request, error: NotAnId) -> JSONResponse:
     return JSONResponse(status_code=404, content={"detail": "Not found."})
 
 
+@app.exception_handler(IntegrityError)
+async def names_nothing(request: Request, error: IntegrityError) -> JSONResponse:
+    """A row that would point at a user, a course or an activity there isn't
+    any more, or never was: 404, as above. Any other is a mistake here."""
+    if getattr(error.orig, "sqlstate", None) != "23503":  # foreign_key_violation
+        raise error
+    return JSONResponse(status_code=404, content={"detail": "Not found."})
+
+
 @app.exception_handler(WorkspaceBusy)
 async def workspace_busy(request: Request, error: WorkspaceBusy) -> JSONResponse:
     """A write that could not have its workspace within the limits
@@ -116,6 +141,37 @@ async def workspace_busy(request: Request, error: WorkspaceBusy) -> JSONResponse
     return JSONResponse(
         status_code=503,
         content={"detail": "This workspace is busy. Try again shortly."},
+        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+    )
+
+
+@app.exception_handler(DatabaseAway)
+@app.exception_handler(PoolTimeout)
+@app.exception_handler(DBAPIError)
+@app.exception_handler(InternalClientError)
+async def database_away(request: Request, error: Exception) -> JSONResponse:
+    """The database could not be asked, or went away in the middle
+    (`database/away.py`), in whatever route: 503 and a time to come back. Any
+    other database error stays the 500 it is."""
+    if not is_away(error):
+        raise error
+    _log.error("503 %s %s: %s", request.method, request.url.path, error)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server can't reach its database. Try again shortly."},
+        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+    )
+
+
+@app.exception_handler(ServiceAway)
+async def collaboration_away(request: Request, error: ServiceAway) -> JSONResponse:
+    """The collaboration service is down or starting
+    (`wsfs/collaboration/asking.py`): 503 and a time to come back. The browser
+    asks again for as long as the file is open."""
+    _log.warning("503 %s %s: %s", request.method, request.url.path, error)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Working together isn't possible just now. Try again shortly."},
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
 
@@ -183,6 +239,9 @@ seconds is how long a request may sit before the client is told to come back,
 not the point past which something breaks.
 """
 
+app.add_middleware(BigBodies, is_signed_in=holds_access_token)
+"""Before CORS too, so that a page can read the 401 and renew its token."""
+
 # Only development has a page on another origin (Vite's, Storybook's): in
 # production the frontend is served by this same backend, so no origin is
 # allowed but its own.
@@ -203,14 +262,8 @@ app.add_middleware(
 )
 
 
-# @app.middleware("http")
-# async def add_process_time_header(request: Request, call_next):
-#     start_time = time.perf_counter()
-#     response = await call_next(request)
-#     process_time = time.perf_counter() - start_time
-#     response.headers["X-Process-Time"] = str(process_time)
-#     print(f"Request to {request.url.path} took {process_time} seconds")
-#     return response
+app.add_middleware(RequestLog)
+"""LAST, so outermost: every line logged under a request carries its id."""
 
 app.include_router(health.router)
 app.include_router(auth.router)

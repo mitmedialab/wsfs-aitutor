@@ -59,6 +59,7 @@ class WithUserReference(SQLModel, IsAbstractClass):
         nullable=False,
         description="The id of the user associated with this item.",
         index=True,
+        ondelete="CASCADE",
     )
 
     @classmethod

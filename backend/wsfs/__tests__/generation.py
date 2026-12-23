@@ -12,7 +12,8 @@ from pycrdt import Text
 
 from wsfs.collaboration import InMemory
 from wsfs.collaboration.generation import find_unsaved_rooms
-from wsfs.rooms import CONTENT, StoredFile, build_seed_update
+from wsfs.room_loss import build_first_update
+from wsfs.rooms import CONTENT, StoredFile
 
 FIRST = "print(1)\n"
 
@@ -30,13 +31,16 @@ class _Files:
     async def at(self, entry: str, version: str) -> str | None:
         return FIRST if version == "v1" else None
 
+    async def older(self, entry: str, version: str, most: int) -> list[str]:
+        return []
+
 
 async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> None:
     service = InMemory()
     rooms = ("same", "typed", "written", "both", "gone")
     for entry in rooms:
         await service.create(entry)
-        await service.send(entry, build_seed_update(FIRST))
+        await service.send(entry, build_first_update(FIRST, entry=entry, version="v1"))
     # Tabs typed and crashed before they saved.
     for entry in ("typed", "both"):
         typed_text = service.rooms[entry].get(CONTENT, type=Text)
@@ -48,10 +52,11 @@ async def test_only_a_room_holding_typing_no_stored_version_has_is_listed() -> N
             # Written while nobody had them open: the new room starts from here.
             "written": "print(0)\n",
             "both": "print(0)\n",
+            "lost": FIRST,
         }
     )
 
-    at_risk = await find_unsaved_rooms(service, files, [(entry, "v1") for entry in rooms])
+    at_risk = await find_unsaved_rooms(service, files, [(entry, "v1") for entry in (*rooms, "lost")])
 
-    # A file that is gone has nothing to keep.
+    # A file that is gone has nothing to keep, nor a room the service lost.
     assert at_risk == ["typed", "both"]

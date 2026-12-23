@@ -92,7 +92,7 @@ async def test_an_interrupted_stream_stops_at_once_and_has_no_turn():
     assert _kinds(items) == ["chunk"]
 
 
-async def test_a_failing_stream_ends_in_an_error_without_a_turn_and_still_says_its_usage():
+async def test_a_failing_stream_ends_in_an_error_without_a_turn_and_has_said_its_usage():
     """What was counted before the failure was still billed."""
     usage = Usage(input_tokens=10, output_tokens=2)
     items = await _collected(
@@ -102,21 +102,23 @@ async def test_a_failing_stream_ends_in_an_error_without_a_turn_and_still_says_i
         usage_from_chunk=lambda chunk: usage,
         events_at_end=lambda: [Event.Turn(type="turn", payload=TURN)],
     )
-    assert _kinds(items) == ["chunk", "error", "usage"]
-    assert str(items[1].payload) == "the connection dropped"
-    assert items[2].payload == usage
+    assert _kinds(items) == ["usage", "chunk", "error"]
+    assert items[0].payload == usage
+    assert str(items[-1].payload) == "the connection dropped"
 
 
-async def test_usage_is_merged_across_chunks_and_said_once_last():
+async def test_usage_is_merged_across_chunks_and_said_whenever_it_changes():
     """Vendors count in pieces: input at the start, output at the end. A
-    later count of a field replaces an earlier one."""
+    later count of a field replaces an earlier one. Said as it is known, so
+    that whoever stops reading halfway knows what the prompt cost."""
     counts = {
         "a": Usage(input_tokens=90, output_tokens=1),
         "b": Usage(output_tokens=12, cache_read_tokens=40),
     }
-    items = await _collected(_request(), "a", "b", usage_from_chunk=lambda chunk: counts.get(chunk))
-    assert _kinds(items) == ["chunk", "chunk", "usage"]
-    assert items[-1].payload == Usage(input_tokens=90, output_tokens=12, cache_read_tokens=40)
+    items = await _collected(_request(), "a", "a", "b", usage_from_chunk=lambda chunk: counts.get(chunk))
+    assert _kinds(items) == ["usage", "chunk", "chunk", "usage", "chunk"]
+    assert items[0].payload == counts["a"]
+    assert items[3].payload == Usage(input_tokens=90, output_tokens=12, cache_read_tokens=40)
 
 
 async def test_events_from_a_chunk_come_before_its_text():

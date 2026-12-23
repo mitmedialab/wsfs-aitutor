@@ -48,7 +48,7 @@ export class EditableFile {
     parent: Pick<EditableFile, "path">;
   } & Partial<Pick<EditableFile, "source" | "readonly" | "sourceSync">>) {
     this.name = $state(name);
-    this.path = $derived(`${parent.path}/${name}`);
+    this.path = $derived(`${parent.path}/${this.name}`);
     this.source = $state(source);
     this.readonly = $state(readonly);
     this.sourceSync = $state(sourceSync);

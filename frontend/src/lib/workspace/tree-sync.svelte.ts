@@ -9,8 +9,9 @@
  * holds it, and an upload adds its rows the way a person does.
  * `FileTree.svelte` starts this as it is set up.
  */
+import { toast } from "svelte-sonner";
 import { Tree } from "../filetree";
-import type { Change, Submission } from "../wsfs";
+import { NotStored, type Change, type Creation, type Submission } from "../wsfs";
 import { warmRoom } from "./collaborator";
 import type { ChosenFile } from "./transfer";
 import type { Model } from "./tree-model";
@@ -235,6 +236,29 @@ export const syncTree = ({
     }
   };
 
+  /**
+   * An upload whose bytes the server would not keep, or was never sent, is in
+   * no workspace: its row is taken back and the person told why. A file only
+   * waiting for its answer is in the workspace already, and stays.
+   */
+  const takeBackIfUnstored = async ({ entry, settled }: Creation) => {
+    try {
+      await settled;
+    } catch (reason) {
+      const path = mapping.at(entry);
+      if (path === undefined || workspace.entries().has(entry)) return;
+      mapping.uproot(entry);
+      applyWorkspaceChanges.wrap(() => tree.remove(path));
+      toast.error(`${path} was not uploaded`, {
+        description:
+          reason instanceof NotStored
+            ? reason.message
+            : "The server could not be reached. Upload it again in a moment.",
+        duration: Number.POSITIVE_INFINITY,
+      });
+    }
+  };
+
   const add = (path: string) => {
     const isFolder = path.endsWith("/");
     const upload = pendingUploads.get(path);
@@ -251,7 +275,7 @@ export const syncTree = ({
     // An uploaded file is neither opened nor warmed. A person naming a file
     // is about to type into it, and one choosing forty of them is not -- and
     // forty rooms nobody has asked for is forty round trips to the host.
-    if (upload !== undefined) return;
+    if (upload !== undefined) return void takeBackIfUnstored(submission);
     entriesToOpen.add(entry);
     void warmOnceMade(submission);
   };
@@ -266,7 +290,7 @@ export const syncTree = ({
   const remove = (path: string) => {
     const entry = mapping.of(path);
     if (entry === undefined) return;
-    model.performAndDeferAnyAnnouncements(() => mapping.uproot(entry));
+    model.performAndDeferAnyAnnouncements(() => mapping.uproot(entry, true));
     submissions.trackUntilSettled(workspace.remove(path));
   };
 

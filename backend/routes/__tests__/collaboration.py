@@ -12,6 +12,7 @@ import time
 from uuid import UUID, uuid4
 
 from fastapi import status
+import httpx
 from pycrdt import Doc, Text
 import pytest
 from pytest import MonkeyPatch
@@ -31,8 +32,14 @@ from database.models.course_activity import ActivityRoleAccessBlock, ActivityUse
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs.backend import get_backend
-from wsfs.collaboration import InMemory, generation
+from wsfs import keeper as keeping
+from wsfs.__tests__.keeper import _doc, _StubbedYSweet
+from wsfs.__tests__.records import _student_in
+from wsfs.collaboration import InMemory, YSweet, generation, ysweet
+from wsfs.collaboration.names import RoomNames
+from wsfs.keeper import WsfsFiles
 from wsfs.models import Entry, Type
+from wsfs.room_loss import text_in
 
 
 async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
@@ -371,3 +378,186 @@ async def test_watching_is_for_none_only(
     await _member(test_session, test_student, test_workspace)
     monkeypatch.setattr(get_backend().keeper, "_collaboration", InMemory())
     assert (await _watch(test_client, [test_student_header], {room: None})).status_code == 404
+
+
+async def test_a_room_the_service_lost_is_whole_again_before_anybody_joins(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: MonkeyPatch,
+):
+    """Under Y-Sweet, which makes a room it does not have by being asked for
+    it, and says nothing. This backend was running all the while, and remembers
+    the room as being where its file is. The copy is this database's
+    (`wsfs_room_copies`)."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    stub, keeper = _StubbedYSweet(), get_backend().keeper
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/auth"):
+            return httpx.Response(200, json={"docId": request.url.path.split("/")[2]})
+        return stub(request)
+
+    service = YSweet("ys://127.0.0.1:8080", transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(keeper, "_collaboration", service)
+    monkeypatch.setattr(keeping, "_QUIET", 0.01)
+    monkeypatch.setenv("COLLABORATION", "y-sweet")
+
+    entry, version = await me.create("main.py", "one\n")
+    room = str(entry)
+
+    async def opens() -> str:
+        opened = await test_client.post(
+            f"/wsfs/workspaces/{test_workspace.id}/rooms/{room}/open", headers=[test_student_header]
+        )
+        assert opened.json() == {"base": str(version)}, opened.text
+        return text_in(stub.rooms[room].get_update())
+
+    async def comes_back_by_itself() -> str:
+        token = await test_client.get(f"/collaboration/token?room={room}", headers=[test_student_header])
+        assert token.json()["client_token"] == {"docId": room}, token.text
+        return text_in(stub.rooms[room].get_update())
+
+    assert await opens() == "one\n"
+    typed = _doc()
+    typed.apply_update(stub.rooms[room].get_update())
+    typed.get("content", type=Text).insert(4, "two\n")
+    stub.rooms[room].apply_update(typed.get_update())
+    version, _ = await me.write(entry, version, "one\ntwo\n", shared=True)
+    await keeper._copying[room]
+    copy = (await test_session.exec(select(wsfs.RoomCopy))).one()
+    assert copy.version == version and text_in(copy.document) == "one\ntwo\n"
+
+    version, _ = await me.write(entry, version, "zero\none\ntwo\n")  # by a program, while nobody looks
+    for joins in (opens, comes_back_by_itself):
+        for lost in (lambda: stub.rooms.clear(), lambda: stub.rooms.update({room: Doc()})):
+            lost()
+            assert await joins() == "zero\none\ntwo\n"
+            assert keeper._room_states[room] == (True, str(version))
+    stub.rooms[room].apply_update(typed.get_update())  # the browser that typed it comes back
+    assert text_in(stub.rooms[room].get_update()) == "zero\none\ntwo\n"
+
+
+async def test_a_service_that_is_down_is_answered_503_and_a_damaged_room_goes_on_in_another(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    stub, keeper = _StubbedYSweet(), get_backend().keeper
+
+    def connect() -> None:
+        """As a backend that has just started does."""
+        names = RoomNames(get_backend().database)
+        service = YSweet("ys://127.0.0.1:8080", names=names, transport=httpx.MockTransport(stub))
+        monkeypatch.setattr(keeper, "_collaboration", service)
+
+    connect()
+    monkeypatch.setattr(ysweet, "_BETWEEN_LOOKS", 0.001)
+    monkeypatch.setenv("COLLABORATION", "y-sweet")
+    entry, version = await me.create("main.py", "one\n")
+    room = str(entry)
+    unopened, _ = await me.create("later.py", "two\n")
+
+    async def joins() -> list[httpx.Response]:
+        opened = await test_client.post(
+            f"/wsfs/workspaces/{test_workspace.id}/rooms/{room}/open", headers=[test_student_header]
+        )
+        token = await test_client.get(f"/collaboration/token?room={room}", headers=[test_student_header])
+        return [opened, token]
+
+    assert [answer.status_code for answer in await joins()] == [200, 200]
+    stub.is_down = True
+    with caplog.at_level("WARNING"):
+        for answer in await joins():
+            assert answer.status_code == 503, answer.text
+            assert int(answer.headers["Retry-After"]) > 0
+        # Answered before it is tried, and then nobody is there to be told: raised,
+        # it cost whoever used the connection next their request.
+        warmed = await test_client.post(
+            f"/wsfs/workspaces/{test_workspace.id}/rooms/{unopened}/warm", headers=[test_student_header]
+        )
+        assert warmed.status_code == 202, warmed.text
+    said = [(record.name, record.exc_info) for record in caplog.records]
+    assert said == [("main", None), ("main", None), ("wsfs.main", None)], caplog.text
+    stub.is_down = False
+
+    stub.damaged.add(room)
+    opened, token = await joins()
+    assert opened.json() == {"base": str(version)}
+    other = token.json()["client_token"]["docId"]
+    assert other != room
+    assert text_in(stub.rooms[other].get_update()) == "one\n"
+
+    # Where the room stands moves with every save, and its name stays; so it
+    # does when the backend starts again.
+    _ = await me.write(entry, version, "one\ntwo\n", shared=True)
+    row = (await test_session.exec(select(wsfs.Room))).one()
+    assert (row.entry_id, row.other_name) == (entry, other)
+    connect()
+    assert (await joins())[1].json()["client_token"]["docId"] == other
+
+
+async def test_opening_a_file_under_none_keeps_what_both_sides_said_and_no_copy(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: MonkeyPatch,
+):
+    """Its rooms are in the files' own database: there is no service to lose
+    one. What can differ is typing nobody stored, and a program's write."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    monkeypatch.setattr(keeping, "_QUIET", 0.01)
+    keeper = get_backend().keeper
+    entry, version = await me.create("main.py", "one\n")
+    path = f"/wsfs/workspaces/{test_workspace.id}/rooms/{entry}/open"
+
+    async def opens() -> str:
+        opened = await test_client.post(path, headers=[test_student_header])
+        assert opened.json() == {"base": str(version)}, opened.text
+        return text_in(await keeper.collaboration.document(str(entry)))
+
+    assert await opens() == "one\n"
+    typed = _doc()
+    typed.apply_update(await keeper.collaboration.document(str(entry)))
+    typed.get("content", type=Text).insert(4, "typed\n")
+    await keeper.collaboration.send(str(entry), typed.get_update())
+    assert await opens() == "one\ntyped\n"
+    version, _ = await me.write(entry, version, "zero\none\n")
+    assert await opens() == "zero\none\ntyped\n"
+    version, _ = await me.write(entry, version, "zero\none\ntyped\n", shared=True)
+    assert str(entry) not in keeper._copying
+    assert (await test_session.exec(select(wsfs.RoomCopy))).all() == []
+
+
+async def test_what_a_file_said_before_a_version_is_read_newest_first(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, version = await me.create("main.py", "0")
+    for text in ("01", "012", "0123"):
+        version, _ = await me.write(entry, version, text)
+    files = WsfsFiles(get_backend().schema, get_backend().database)
+    assert await files.older(str(entry), str(version), 10) == ["012", "01", "0"]
+    assert await files.older(str(entry), str(version), 2) == ["012", "01"]

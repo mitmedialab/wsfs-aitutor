@@ -68,12 +68,26 @@ fi
 # it, and would keep serving a folder swapped out from under it. The new
 # files go in first and the old ones come out after, so no page is missing
 # in between.
+#
+# A page opened before this goes on asking for its own build's files, the
+# first time it opens a notebook, say. Those have names no other build uses
+# (_app/immutable), and stay for KEEP_DAYS after the build that replaced them.
+# When that was is their modification time, set here: BUILD_FILES names the
+# files of the build in place, so one it doesn't name was replaced earlier.
+KEEP_DAYS=7
 NEW="$REPO_DIR/combined"
+FILES="$INTO/BUILD_FILES"
 mkdir -p "$INTO"
 cp -a "$NEW/." "$INTO/"
-(cd "$INTO" && find . -type f ! -name BUILD_INFO) | while IFS= read -r file; do
-    [ -e "$NEW/$file" ] || rm -f "$INTO/$file"
+(cd "$INTO" && find . -type f ! -name BUILD_INFO ! -name BUILD_FILES) | while IFS= read -r file; do
+    if [ -e "$NEW/$file" ]; then continue; fi
+    if [[ "$file" == ./_app/immutable/* ]]; then
+        if [ ! -e "$FILES" ] || grep -qxF -- "$file" "$FILES"; then touch "$INTO/$file"; fi
+        if [ -n "$(find "$INTO/$file" -mtime "-$KEEP_DAYS")" ]; then continue; fi
+    fi
+    rm -f "$INTO/$file"
 done
+(cd "$NEW" && find . -type f) > "$FILES"
 find "$INTO" -mindepth 1 -type d -empty -delete
 rm -rf "${NEW:?}"
 cat > "$INTO/BUILD_INFO" <<INFO

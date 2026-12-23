@@ -56,4 +56,8 @@ services:
       POSTGRES_USER: *db-user
       POSTGRES_PASSWORD: *db-password
       POSTGRES_DB: *db-name
+      # Postgres notices a page its disk changed, rather than answering with it.
+      # Read only when a database is first made; for one there already see
+      # DEPLOY.md, "Damaged work".
+      POSTGRES_INITDB_ARGS: --data-checksums
     healthcheck: *db-healthcheck

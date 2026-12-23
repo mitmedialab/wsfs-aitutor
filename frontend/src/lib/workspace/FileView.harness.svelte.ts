@@ -74,7 +74,7 @@ class StandInSharedText {
    * `source` as its text. A structured editor draws only from a room.
    */
   readonly room:
-    | { ready: true; attached: true; speaks: true; text: ReturnType<typeof textOf> }
+    | { ready: true; attached: true; speaks: true; isLive: true; isCaughtUp: true; text: ReturnType<typeof textOf> }
     | undefined;
   constructor(name: string, source = SOURCE, room = false) {
     this.source = source;
@@ -83,9 +83,11 @@ class StandInSharedText {
       parent: { path: "/home/pyodide" },
       source,
     });
-    this.room = room ? { ready: true, attached: true, speaks: true, text: textOf(source) } : undefined;
+    this.room = room ? { ready: true, attached: true, speaks: true, isLive: true, isCaughtUp: true, text: textOf(source) } : undefined;
   }
   reportWrite() {}
+  readonly dirty = false;
+  unansweredSince() {}
 }
 
 class StandInOpenFile {

@@ -143,10 +143,9 @@ export const createSnapshotTaker = ({
          * A room that is holding its writes still names one: the draft the
          * text went into. That is the whole point of drafts -- the server
          * can rebuild it, so a snapshot naming it is as portable as one
-         * naming a version. Text that went nowhere, because the file's room
-         * is not open yet, is kept as a draft here instead, so it is named
-         * too; the entry stays dirty, because that text still has to reach
-         * the file once the room opens.
+         * naming a version. A file whose room is not open yet names one too,
+         * and stays dirty, because its text still has to reach the file once
+         * the room opens. Where even that made none, one is kept here.
          */
         const transaction = sharedText.sendTransaction() ?? keepAsDraft(entry, sharedText.source);
         if (transaction !== undefined) storedTransactions.set(entry, transaction);

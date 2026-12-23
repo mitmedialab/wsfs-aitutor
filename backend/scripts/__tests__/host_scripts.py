@@ -1,0 +1,328 @@
+"""The scripts an operator runs on the production host (`backend/cli/`), where
+one that goes on after something failed loses people's work, or tells nobody.
+
+Each runs as it is, with `docker` and `curl` stood in for: a fake notes how it
+was called, and answers as the test says. What they do to a real host is
+`.github/workflows/deploy.yml`'s to try.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+CLI = Path(__file__).parents[2] / "cli"
+
+
+class _Host:
+    """A checkout of its own, whose `docker` and `curl` are scripts here."""
+
+    def __init__(self, root: Path) -> None:
+        self.root, self.backups = root, root / "backups"
+        self.backups.mkdir()
+        _ = shutil.copytree(CLI, root / "backend" / "cli")
+        self.env = {
+            "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(root),
+            "BACKUP_DIR": str(self.backups),
+        }
+        self.program("git", f"echo {root}")
+        self.program("docker", "exit 1")
+
+    def program(self, name: str, does: str) -> None:
+        """Stand in for a program: note its arguments, then do this."""
+        at = self.root / "bin" / name
+        at.parent.mkdir(exist_ok=True)
+        _ = at.write_text(f'#!/bin/bash\necho "$*" >> {self.root}/{name}.calls\n{does}\n')
+        at.chmod(0o755)
+
+    def calls(self, name: str) -> str:
+        noted = self.root / f"{name}.calls"
+        return noted.read_text() if noted.exists() else ""
+
+    def run(self, *command: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            command, cwd=self.root, env=self.env | env, capture_output=True, text=True, errors="replace", timeout=60
+        )
+
+    def script(self, name: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run(str(self.root / "backend" / "cli" / name), *args, **env)
+
+
+@pytest.fixture
+def host(tmp_path: Path) -> _Host:
+    return _Host(tmp_path)
+
+
+def test_an_alert_that_reached_nobody_is_said_again_at_the_next_run(host: _Host):
+    """And one that did is not, for six hours."""
+    to = {"ALERT_WEBHOOK_URL": "https://hooks.example.edu/x"}
+
+    def told() -> int:
+        return host.calls("curl").count("hooks.example.edu")
+
+    def curl(reaches_the_hook: bool) -> None:
+        exits = 0 if reaches_the_hook else 6
+        host.program("curl", f'case "$*" in *hooks*) cat >/dev/null; exit {exits} ;; esac; exit 7')
+
+    curl(reaches_the_hook=False)
+    assert host.script("alert.sh", **to).returncode == 1
+    assert host.script("alert.sh", **to).returncode == 1
+    assert told() == 2
+    curl(reaches_the_hook=True)
+    for _ in range(3):
+        assert host.script("alert.sh", **to).returncode == 1
+    assert told() == 3
+
+
+@pytest.mark.parametrize("answers, says", [("exit 2", "can't be told"), ("echo ab", "1 stored files"), ("exit 0", "")])
+def test_the_nightly_check_says_when_it_could_not_look(host: _Host, answers: str, says: str):
+    host.program("curl", "exit 7")
+    host.program("docker", f'case "$*" in *wsfs_blob_content*) {answers} ;; *) exit 1 ;; esac')
+    said = [line for line in host.script("alert.sh", "--nightly").stderr.splitlines() if "stored file" in line]
+    assert (len(said) == 1 and says in said[0]) if says else not said
+
+
+def test_what_a_webhook_is_sent_is_json_whatever_the_message_quotes(host: _Host):
+    """A line cut in the middle of a character, a terminal's colors."""
+    host.program("curl", f"cat > {host.root}/sent")
+    said = "a \\ and \"b\"\\n\\x1b[31mred\\r\\tc \\xe2\\x80"
+    done = host.run(
+        "bash", "-c", f"BACKEND_DIR=/nowhere; source {CLI}/host.sh; notify \"$(printf '{said}')\"",
+        ALERT_WEBHOOK_URL="https://hooks.example.edu/x",
+    )
+    assert done.returncode == 0, done.stderr
+    text = json.loads((host.root / "sent").read_bytes())["text"]
+    assert text.split(": ", 1)[1] == 'a \\ and "b"\n[31mred c '
+
+
+# What `docker` answers restore.sh and prod.sh with, on a host whose database is
+# there: each `$*` is one call. `BROKEN` is what the app's own database says no to.
+DOCKER = """
+case "$*" in
+    *"pg_restore --file=/dev/null"*) cat >/dev/null ;;
+    *"pg_restore --list"*) cat >/dev/null; echo "1; 0 0 TABLE DATA public alembic_version postgres" ;;
+    *pg_dump*) {dump} ;;
+    *"-d postgres "*to_regclass*) {ask} ;;
+    *"-d wsfs_restoring "*count*) echo 3 ;;
+    "ps "*) ;;
+    *) cat >/dev/null 2>&1 </dev/null ;;
+esac
+"""
+
+
+def _restore(host: _Host, *options: str, settings: str = "COLLABORATION=liveblocks\n") -> subprocess.CompletedProcess[str]:
+    dump = host.root / "a.dump"
+    _ = dump.write_text("a dump")
+    _ = (host.root / "backend" / ".env").write_text(settings)
+    return host.script("restore.sh", str(dump), "--yes", *options)
+
+
+def test_restoring_over_a_database_that_cannot_be_read_keeps_it(host: _Host):
+    """A damaged one, which is what one restores a backup for. It was taken for
+    an empty one: not dumped, not said, and dropped."""
+    host.program("docker", DOCKER.format(ask="exit 2", dump="exit 1"))
+    done = _restore(host)
+    assert done.returncode == 0, done.stderr
+    assert "drop database wsfs_replaced" not in host.calls("docker")
+    assert "it is kept beside the new one, as wsfs_replaced_" in done.stderr
+
+
+def test_restoring_on_a_new_host_leaves_no_second_database(host: _Host):
+    host.program("docker", DOCKER.format(ask="exit 0", dump="exit 1"))
+    done = _restore(host)
+    assert done.returncode == 0, done.stderr
+    assert "drop database wsfs_replaced" in host.calls("docker")
+
+
+def test_a_file_whose_copying_back_was_cut_short_is_copied_by_the_next_restore(host: _Host):
+    """Not left half there under its whole name, where the next one skips it."""
+    host.program("docker", DOCKER.format(ask="exit 0", dump="exit 1"))
+    digest = "ab" * 32
+    (host.root / "blobs").mkdir()
+    _ = (host.root / "blobs" / digest).write_text("a photo")
+    host.program("cp", f'printf "a p" > "${{@: -1}}"; exit 1')  # the disk is full
+    assert _restore(host).returncode != 0
+    (host.root / "bin" / "cp").unlink()
+    assert _restore(host).returncode == 0
+    assert (host.root / "backend" / "blobs" / digest).read_text() == "a photo"
+
+
+@pytest.mark.parametrize("asked", [(), ("--new-rooms",)])
+def test_rooms_are_forgotten_only_when_asked(host: _Host, asked: tuple[str, ...]):
+    """Y-Sweet's store is gone, and no backup has it: the backup of the
+    database holds a copy of each room, with what was typed and not stored. A
+    reset would forget those too."""
+    host.program("docker", _with_copies("t") + DOCKER.format(ask="exit 0", dump="exit 1"))
+    assert _restored_without_rooms(host, *asked) == bool(asked)
+
+
+@pytest.mark.parametrize(
+    "copies, anew", [("", True), ("f", True), ("exit 2", False)], ids=["no table", "none in it", "can't be told"]
+)
+def test_rooms_no_copy_was_ever_kept_of_are_begun_anew(host: _Host, copies: str, anew: bool):
+    """A backup from before the database kept copies of the rooms, and Y-Sweet's
+    store is gone. A room is then filled from its file's text, for whoever
+    opens the file first, and the browser it was typed in brings its own copy
+    of the lost room: every line twice. A reset has browsers drop those, and
+    there is no copy here for it to forget."""
+    host.program("docker", _with_copies(copies) + DOCKER.format(ask="exit 0", dump="exit 1"))
+    assert _restored_without_rooms(host) == anew
+
+
+def _with_copies(there_are: str) -> str:
+    """What the restored database says of its copies of rooms: `t` or `f`, or
+    nothing for one with no table of them."""
+    says = there_are if there_are.startswith("exit") else f"echo '{there_are and 'wsfs_room_copies'}'"
+    return f"""
+case "$*" in
+    *"to_regclass('public.wsfs_room_copies')"*) {says}; exit ;;
+    *"from wsfs_room_copies"*) echo {there_are}; exit ;;
+esac
+"""
+
+
+def _restored_without_rooms(host: _Host, *asked: str) -> bool:
+    """Whether a restore with Y-Sweet's store empty, and no rooms in the
+    backup, had every room begun anew."""
+    (host.root / "rooms").mkdir()
+    done = _restore(host, *asked, settings=f"COLLABORATION=y-sweet\nY_SWEET_STORE={host.root / 'rooms'}\n")
+    assert done.returncode == 0, done.stderr
+    return "collaboration.generation reset" in host.calls("docker")
+
+
+def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"status\":\"ok\"}'"):
+    """prod.sh, of a version that brings the database to 0002. `site` is what
+    asking for the site's own address does."""
+    host.program("curl", site)
+    host.program("sleep", "exit 0")
+    (host.root / "backend" / "static").mkdir()
+    _ = (host.root / "backend" / "static" / "index.html").write_text("")
+    _ = (host.root / "backend" / ".env").write_text(
+        "ENVIRONMENT=production\nSITE_ADDRESS=tutor.example.edu\nURL_BASE=https://tutor.example.edu\n"
+        "JWT_SECRET_KEY=made-up\nDB_PASSWORD=made-up\nCOLLABORATION=liveblocks\nLIVEBLOCKS_SECRET_KEY=made-up\n"
+    )
+    host.program(
+        "docker",
+        f"""case "$*" in
+            *to_regclass*|*"select version_num"*) {version_of_the_database} ;;
+            *"alembic heads"*) echo "0002 (head)" ;;
+            *pg_dump*) exit 1 ;;
+            "inspect "*|"ps "*) echo 0 ;;
+        esac""",
+    )
+    return host.script("prod.sh")
+
+
+def test_a_database_that_cannot_be_asked_its_version_is_not_migrated(host: _Host):
+    """It was taken for a new one, which has nothing to back up first."""
+    done = _deploy(host, "exit 2")
+    assert done.returncode == 1 and "can't say which version it is at" in done.stderr
+    assert "up -d --no-build app" not in host.calls("docker")
+
+
+def test_a_database_is_not_migrated_without_a_backup(host: _Host):
+    done = _deploy(host, "echo 0001")
+    assert done.returncode == 1 and "Not going on without a backup" in done.stderr
+    assert "up -d --no-build app" not in host.calls("docker")
+
+
+def test_a_new_database_needs_no_backup(host: _Host):
+    done = _deploy(host, "exit 0")
+    assert done.returncode == 0, done.stderr
+    assert "pg_dump" not in host.calls("docker")
+
+
+def test_a_site_that_caddy_does_not_pass_on_is_not_said_to_be_up(host: _Host):
+    """One whose Caddyfile was refused, say, and that keeps restarting. Only
+    the backend was asked, from inside its own container."""
+    done = _deploy(host, "exit 0", site="exit 7")
+    assert done.returncode == 1
+    assert "Production is at" not in done.stdout and "Caddy" in done.stderr
+    assert "logs --tail 30 wsfs-aitutor-caddy-server" in host.calls("docker")
+
+
+def test_the_version_running_before_the_first_update_is_kept_to_go_back_to(host: _Host):
+    """Before it is built over: Docker drops an image that no tag names, and
+    only prod.sh gives the one that runs another tag than the new one takes."""
+    (host.root / "backend" / ".env").touch()
+    host.program(
+        "docker",
+        """case "$*" in
+            "image inspect"*serving) exit 1 ;;
+            "inspect -f {{.Image}} wsfs-aitutor-backend") echo sha256:the-running-one ;;
+        esac""",
+    )
+    assert host.script("prod-compose.sh", "build", "app").returncode == 0
+    calls = host.calls("docker").splitlines()
+    kept = calls.index("tag sha256:the-running-one wsfs-aitutor-app:serving")
+    assert kept < next(at for at, call in enumerate(calls) if call.startswith("compose") and call.endswith("build app"))
+
+
+def test_a_running_version_whose_image_is_gone_does_not_stop_the_next_from_being_built(host: _Host):
+    """Docker drops an image no tag names, also one that is running: there is
+    then nothing to go back to, and the way on must stay open."""
+    (host.root / "backend" / ".env").touch()
+    host.program(
+        "docker",
+        """case "$*" in
+            "image inspect"*serving) exit 1 ;;
+            "inspect -f {{.Image}} wsfs-aitutor-backend") echo sha256:gone ;;
+            "tag "*) echo "No such image: sha256:gone" >&2; exit 1 ;;
+        esac""",
+    )
+    done = host.script("prod-compose.sh", "build", "app")
+    assert done.returncode == 0, done.stderr
+    assert host.calls("docker").splitlines()[-1].endswith("build app")
+    assert "nothing to go back to" in done.stderr
+
+
+def test_a_version_that_does_not_answer_is_not_the_one_to_go_back_to(host: _Host):
+    (host.root / "backend" / ".env").touch()
+    host.program("docker", """case "$*" in "image inspect"*|exec*) exit 1 ;; inspect*) echo sha256:broken ;; esac""")
+    assert host.script("prod-compose.sh", "build", "app").returncode == 0
+    assert "tag " not in host.calls("docker")
+
+
+def test_a_backup_that_hangs_does_not_hold_up_the_next_for_good(host: _Host):
+    """Nor `prod.sh`, which makes one before it migrates. Somebody is told."""
+    with open(host.backups / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = host.script(
+            "backup.sh", BACKUP_WAIT_SECONDS="1", ALERT_COMMAND=f"cat > {host.root}/told", **{"BLOB_S3_BUCKET": "x"}
+        )
+    assert done.returncode == 1
+    assert "pg_dump" not in host.calls("docker")
+    assert "another backup" in (host.root / "told").read_text()
+
+
+def test_the_backup_a_deploy_makes_is_not_taken_for_backups_being_made(host: _Host):
+    """The first update of a host that makes none ended without a word of it:
+    the newest backup was a minute old, and the only one."""
+    now = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    (host.backups / f"wsfs-aitutor-{now}-before-deploy.dump").touch()
+    assert "NO BACKUPS ARE BEING MADE" in _deploy(host, "exit 0").stderr
+    (host.backups / f"wsfs-aitutor-{now}.dump").touch()
+    assert "NO BACKUPS ARE BEING MADE" not in host.script("prod.sh").stderr
+
+
+def test_no_backup_reads_the_database_while_it_is_migrated(host: _Host):
+    """A migration waits five seconds for whoever reads what it changes, and
+    fails; a term's backup, every hour, reads for longer."""
+    host.program("held", f"flock -n {host.backups / '.lock'} true && echo free || echo held")
+    done = _deploy(
+        host,
+        f"""echo 0001 ;;
+            *pg_dump*) echo a dump ;;
+            *"pg_restore --list"*) echo TABLE DATA public alembic_version ;;
+            *"up -d --no-build app"*) held > {host.root}/then""",
+    )
+    assert "Backing it up first" in done.stdout, done.stderr
+    assert (host.root / "then").read_text() == "held\n"

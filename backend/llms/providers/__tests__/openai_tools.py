@@ -25,6 +25,7 @@ use a tool (ids and the encrypted reasoning shortened).
 from typing import Any
 
 import pydantic
+import pytest
 from openai.types.chat import ChatCompletionChunk
 from openai.types.responses import ResponseStreamEvent
 
@@ -122,6 +123,18 @@ ASKED = [
 ]
 
 
+def marked(role: str, text: str) -> dict[str, Any]:
+    """A message as it goes with a cache breakpoint at its end."""
+    return {
+        "role": role,
+        "content": [{"type": "input_text", "text": text, "prompt_cache_breakpoint": {"mode": "explicit"}}],
+    }
+
+
+ASKED_AND_MARKED = [marked("system", "You are a tutor."), ASKED[1]]
+"""`ASKED` as this API's items: the instructions end in a cache breakpoint."""
+
+
 async def test_a_call_is_a_function_call_item(monkeypatch):
     install(monkeypatch, openai, vendor := Vendor(ONE_CALL))
     output = await events(
@@ -150,7 +163,7 @@ async def test_a_call_is_a_function_call_item(monkeypatch):
     ]
     assert (request["store"], request["include"]) == (False, ["reasoning.encrypted_content"])
     assert (request["reasoning"], request["max_output_tokens"]) == ({"effort": "low"}, 500)
-    assert request["input"] == ASKED
+    assert request["input"] == ASKED_AND_MARKED
 
 
 async def test_the_turn_carries_every_item_to_send_back(monkeypatch):
@@ -195,7 +208,7 @@ async def test_the_items_go_back_verbatim_and_results_as_function_call_outputs(m
 
     assert text_of(second) == "It is sunny in Paris."
     assert vendor.last["input"] == [
-        *ASKED,
+        *ASKED_AND_MARKED,
         REASONING,
         MESSAGE,
         CALL,
@@ -304,7 +317,8 @@ async def test_the_last_round_may_offer_no_tools_after_using_some(monkeypatch):
     assert of_type(output, "turn") == []
 
 
-async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+@pytest.mark.parametrize("choice", ["none", "avoid"])
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch, choice):
     install(monkeypatch, openai, vendor := Vendor(ONE_CALL, ANSWER))
     [turn] = of_type(await events(OpenAIProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
     await events(
@@ -312,8 +326,48 @@ async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatc
         model=MODEL,
         messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_3eec", "content": "sunny"}],
         tools=(WEATHER,),
-        tool_choice="none",
+        tool_choice=choice,
     )
     assert vendor.last["tools"] == vendor.requests[0]["tools"]
     assert vendor.last["tool_choice"] == "none"
     assert "tool_choice" not in vendor.requests[0]
+
+
+async def test_breakpoints_go_where_the_next_question_repeats_this_one(monkeypatch):
+    """gpt-5.6 caches only up to a breakpoint, and the API's own is after the
+    question, which is not sent again as it was. So the instructions and the
+    last two questions are marked: three, beside the API's own, of the four a
+    request may write. The question being asked is not, nor any answer, and
+    the marks stay where they are through the question's rounds."""
+    install(monkeypatch, openai, vendor := Vendor(ONE_CALL, ANSWER))
+    conversation = [
+        {"role": "system", "content": "You are a tutor."},
+        {"role": "system", "content": "Hint first."},
+        *(
+            line
+            for number in (1, 2, 3)
+            for line in ({"role": "user", "content": f"Question {number}"}, {"role": "assistant", "content": f"Answer {number}"})
+        ),
+        {"role": "user", "content": "Weather in Paris?"},
+    ]
+    [turn] = of_type(await events(OpenAIProvider(), messages=conversation, model=MODEL, tools=(WEATHER,)), "turn")
+    result = {"role": "tool", "tool_call_id": "call_3eec", "content": "sunny"}
+    await events(OpenAIProvider(), messages=[*conversation, turn, result], model=MODEL, tools=(WEATHER,))
+
+    first, second = (request["input"] for request in vendor.requests)
+    assert first == [
+        conversation[0],
+        marked("system", "Hint first."),
+        *conversation[2:4],
+        marked("user", "Question 2"),
+        conversation[5],
+        marked("user", "Question 3"),
+        *conversation[7:],
+    ]
+    assert second[: len(first)] == first
+
+
+async def test_a_model_that_caches_by_itself_is_told_nothing(monkeypatch):
+    install(monkeypatch, openai, vendor := Vendor(ANSWER))
+    await events(OpenAIProvider(), messages=ASKED, model="gpt-5.1", tools=(WEATHER,))
+    assert vendor.last["input"] == ASKED

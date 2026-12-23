@@ -2,13 +2,17 @@
  * What `FileTree.svelte`'s test snippets are handed, as `h`. Imported by the
  * component as a type only, so it never reaches a build.
  */
+import { toast } from "svelte-sonner";
 import { Model } from "./FileTree.svelte";
+import { NotStored } from "../wsfs";
 import { index as indexOf } from "../wsfs/paths";
 import { setHeaders } from "./headers";
 import type { Metadata } from "../wsfs/contract";
+import type { Watcher } from "../wsfs/changes";
 import { entriesFor, type Spec } from "./tree-drops.harness";
 
 export { frames, needsRealLayout, sleep } from "$lib/harness";
+export { NotStored };
 
 /**
  * A workspace that holds three entries and refuses every gesture.
@@ -49,6 +53,7 @@ const workspaceWith = (view: ReadonlyMap<string, Metadata>) => {
     remove: createSubmission,
     room: {
       settle: () => pending(),
+      open: () => pending(),
       warm: () => pending(),
       stored: () => pending(),
       handOver: () => pending(),
@@ -115,6 +120,50 @@ export const createRecordingModel = () => {
     },
   } as never);
   return { model, creations };
+};
+
+/** A writable panel whose workspace can't store a file's bytes, for `reason`. */
+export const createRefusingModel = (reason: Error) =>
+  new Model({
+    ...(workspace() as Record<string, unknown>),
+    create: () => ({ transaction: "test", settled: Promise.reject(reason), entry: "refused" }),
+  } as never);
+
+/** What the app is telling the person, as a title and what is under it. */
+export const readToasts = () =>
+  toast.getActiveToasts().map(({ title, description }) => `${title}: ${description}`);
+
+/**
+ * A workspace that two people delete from: `deleteElsewhere` is somebody
+ * else's deletion arriving, and one made in the tree goes to the same place.
+ * `removals` is what the model announced of files, as `path, own or not`.
+ */
+export const createDeletingModel = () => {
+  const view = new Map([
+    ["a", entryAt("a", "mine.py", "file")],
+    ["b", entryAt("b", "lib", "folder")],
+    ["c", entryAt("c", "theirs.py", "file", "b")],
+  ]);
+  const watchers = new Set<Watcher>();
+  const mark = (id: string, by: string, kind: "removal" | "restoration") => {
+    view.set(id, { ...view.get(id)!, deleted: kind === "removal", deleted_version: by });
+    watchers.forEach((watcher) => watcher([{ kind, entry: id, by }]));
+    return { transaction: by, settled: Promise.resolve({ rejected: false }) };
+  };
+  const base = workspaceWith(view) as Record<string, unknown>;
+  const model = new Model({
+    ...base,
+    watch: (watcher: Watcher) => (watchers.add(watcher), () => watchers.delete(watcher)),
+    remove: (path: string) => mark(indexOf(view).at(path)!.id, "OURS", "removal"),
+    undelete: async (id: string) => mark(id, "BACK", "restoration").settled,
+  } as never);
+  const removals: string[] = [];
+  model.subscribe({
+    removal: ({ path }, isOwn) => {
+      if (!path.endsWith("/")) removals.push(`${path}, ${isOwn ? "own" : "not own"}`);
+    },
+  });
+  return { model, removals, deleteElsewhere: (id: string) => mark(id, "THEIRS", "removal") };
 };
 
 /**

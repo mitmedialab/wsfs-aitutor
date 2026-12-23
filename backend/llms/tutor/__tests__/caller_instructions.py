@@ -33,7 +33,7 @@ class _Tutor(ScriptedTutor):
         super().__init__(_Says())
         self.seen = []
 
-    async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice="auto"):
+    async def converse(self, messages, tools, model=None, thinking_level=None, tool_choice="auto", session=None):
         self.seen.append(messages)
         self._context = self._context or (Scenario(name="caller", about="", files={}, turns=()), 0, Turn(say=""), {})
         async for piece in super().converse(messages, tools, model, thinking_level, tool_choice):

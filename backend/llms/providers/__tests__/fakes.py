@@ -36,7 +36,7 @@ PIXEL = (
 
 class Vendor:
     """One fake API: answers each request with the next scripted stream, and
-    remembers what it was asked."""
+    remembers what it was asked. An exception in a stream is raised there."""
 
     def __init__(self, *streams: Sequence[Any]) -> None:
         self._streams = list(streams)
@@ -57,6 +57,8 @@ class Vendor:
 
         async def stream() -> AsyncIterator[Any]:
             for chunk in chunks:
+                if isinstance(chunk, Exception):
+                    raise chunk
                 yield chunk
 
         return stream()

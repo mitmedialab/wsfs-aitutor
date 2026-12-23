@@ -57,6 +57,7 @@ from sqlmodel import Field, SQLModel
 from database.sqlmodel_utils.associations import (
     ID,
     WithID,
+    TimestampField,
     WithTime,
     ForeignKeyField,
     WithTableName,
@@ -150,7 +151,13 @@ class ActedRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     """Not indexed alone: every table that has it leads a composite index
     with it -- `(entry_id, position)` on the logs, `(entry_id, timestamp)`
     on executions."""
-    user_id: ID = ForeignKeyField(USERS)
+    user_id: ID = ForeignKeyField(USERS, index=False)
+    """Not indexed: nothing asks what one person did everywhere, and these
+    are the tables that grow with every save and every run. Deleting a user
+    looks through each of them once."""
+    timestamp: datetime = TimestampField(index=False)
+    """Not indexed here. The two that are asked for a range of days are, by
+    `build_time_range_index`."""
 
     utc_offset: int | None = Field(default=None, nullable=True)
     """The client's minutes east of UTC when it minted `id`, or null if it did
@@ -182,16 +189,36 @@ class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     can drift. What is genuinely NOT derivable is which clock the client was
     reading, and that is the one thing added below.
 
-    WHO WROTE IT IS KEPT, NOT CASCADED (`RESTRICT`, migration
-    0004_authored_rows_restrict). A delta chain is folded through every row
-    of a file, whoever wrote it: deleting a user whose rows sat in somebody
+    WHO WROTE IT IS KEPT, NOT CASCADED (`RESTRICT`). A delta chain is folded
+    through every row of a file, whoever wrote it: deleting a user whose rows sat in somebody
     else's file (a shared workspace, a tutor edit) used to take those rows
     with it and leave the chain unreadable. Now the database refuses to
     delete a user who authored any log row; remove their workspaces first,
     or reassign their rows, deliberately.
     """
 
-    user_id: ID = ForeignKeyField(USERS, ondelete="RESTRICT")
+    user_id: ID = ForeignKeyField(USERS, index=False, ondelete="RESTRICT")
+
+
+def build_time_range_index(part: str) -> Index:
+    """What `cli/health.sh` counts a range of days by: the saves, and the runs.
+
+    BRIN, which keeps the first and last time in each stretch of the table and
+    is a few pages for a term of saves, where a b-tree was the third largest
+    index of the database. Being unable to give an ORDER is as much the point:
+    asked for one file's newest rows by time, Postgres walked the b-tree
+    through everybody's until it had met enough of that file's. Rows are read
+    in order by an index that starts with whose they are.
+
+    `autosummarize`, so that each stretch is summed up once it is full rather
+    than at the next vacuum, which a table nothing is deleted from sees rarely.
+    """
+    return Index(
+        f"ix_wsfs_{part}_timestamp_brin",
+        "timestamp",
+        postgresql_using="brin",
+        postgresql_with={"pages_per_range": 32, "autosummarize": "on"},
+    )
 
 
 def build_position_check() -> CheckConstraint:
@@ -323,6 +350,7 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         *build_log_constraints("text_content"),
+        build_time_range_index("text_content"),
         CheckConstraint("seed IS NULL OR delta = '[]'::jsonb", name="seed_or_delta"),
     )
 
@@ -358,7 +386,7 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     """
 
     transaction: ID = Field(index=True, nullable=False)
-    user_id: ID = ForeignKeyField(USERS)
+    user_id: ID = ForeignKeyField(USERS, index=False)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
     """Which workspace this was asked of.
 
@@ -370,7 +398,7 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     """
     entry_id: ID = Field(index=True, nullable=False)
     op: str = Field(nullable=False)
-    reason: str = Field(index=True, nullable=False)
+    reason: str = Field(nullable=False)
 
     presented_version: ID | None = Field(default=None, nullable=True)
     """The token this request claimed for the property this row is about.
@@ -384,7 +412,7 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     utc_offset: int | None = Field(default=None, nullable=True)
     """The client's minutes east of UTC, as on `TransactionRow`."""
 
-    cleared: bool = Field(default=False, nullable=False, index=True)
+    cleared: bool = Field(default=False, nullable=False)
     """Whether the work in this row has since reached everybody else.
 
     Only ever set on a DRAFT, and it is what separates two rows that are
@@ -467,8 +495,8 @@ class RefusedTextCache(WithID, name_table("refused_text_cache"), table=True):
     """
 
     entry_id: ID
-    user_id: ID = ForeignKeyField(USERS)
-    refusal_id: ID = ForeignKeyField(RefusedText)
+    user_id: ID = ForeignKeyField(USERS, index=False, ondelete="CASCADE")
+    refusal_id: ID = ForeignKeyField(RefusedText, ondelete="CASCADE")
     content: str = Field(nullable=False)
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
@@ -487,9 +515,17 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
     store its text a second time. Deleting the whole table only costs time.
     """
 
-    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
-    content_id: ID = ForeignKeyField(TextContent)
+    entry_id: ID = ForeignKeyField(Entry, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
+    content_id: ID = ForeignKeyField(TextContent, ondelete="CASCADE")
     content: str = Field(nullable=False)
+    """The file's whole text, written again by every save: for a large
+    whiteboard, most of what a save costs. So it is compressed with lz4, which
+    packs a board's text in a quarter of the time Postgres's own pglz takes,
+    and a quarter smaller; a code file's comes out a tenth larger, a couple of
+    hundred bytes. SQLAlchemy cannot say so here and `alembic check` cannot
+    see it: a migration sets it (`0001_indexes_that_are_asked`), and the migrations test holds
+    it there. ONLY HERE: edits are too small to compress, and runs came out a
+    quarter larger."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("entry_id"),
@@ -595,22 +631,48 @@ class Room(WithID, name_table("rooms"), table=True):
     """One entry's shared room, as this host knows it.
 
     A row EXISTING means the room has been created in the collaboration
-    service. Nothing deletes a room there, so the row is never wrong about
-    that. `collaboration.generation.reset` deletes every row, and starts a
-    generation in which each room is made afresh.
+    service. The service may have lost it since, or some of what it held:
+    `RoomCopy` is what is put back. `collaboration.generation.reset` deletes
+    every row, and starts a generation in which each room is made afresh.
     """
 
-    entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
+    entry_id: ID = ForeignKeyField(Entry, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
     """The stored write the room's text descends from, or null when nobody has
     filled it yet. Null is what `rooms.is_unseeded` reads, and a room judged
     unseeded is seeded again -- so this being wrongly null doubles a file's
     contents. That is why the foreign key refuses a delete rather than
     nulling it."""
+    other_name: str | None = Field(default=None)
+    """What the service knows the room by, where that isn't its entry's id:
+    Y-Sweet could not read what it had stored of it, and it went on in a new
+    room (`collaboration.ysweet`)."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         UniqueConstraint("entry_id"),
     )
+
+
+class RoomCopy(name_table("room_copies"), table=True):
+    """This host's own copy of a room's Yjs document, taken a few seconds after
+    its members stop writing (`keeper.Keeper`).
+
+    What a collaboration service loses in a restart, or altogether, is put
+    back from here with the identities its characters had. Made again from the
+    file's text they would be other characters, and every browser that kept
+    the old ones would bring them back beside the new: the file, twice.
+
+    A table of its own and not a column of `Room`, whose row every save
+    rewrites. A room nobody typed in has no copy: its seed is the same each
+    time it is made (`room_loss.build_first_update`)."""
+
+    room_id: ID = Field(
+        primary_key=True, foreign_key="wsfs_rooms.id", ondelete="CASCADE", nullable=False
+    )
+    version: ID = ForeignKeyField(TextContent, ondelete=None)
+    """The stored write whose whole text the document holds."""
+    document: bytes = Field(sa_type=LargeBinary, nullable=False)
+    """The document as one update (pycrdt's `get_update()`)."""
 
 
 class LocalRoom(name_table("local_rooms"), table=True):
@@ -618,9 +680,9 @@ class LocalRoom(name_table("local_rooms"), table=True):
 
     ONLY UNDER `COLLABORATION=none`, where there is no collaboration service
     and `collaboration.Local` stands in for one. Kept in the database rather
-    than in the process because `Room` above assumes a room, once created,
-    is never lost: a room forgotten by a restart while its row still says
-    where it stands would be shown empty, or seeded a second time.
+    than in the process because a room forgotten by every restart would have
+    to be put back from its copy (`RoomCopy`) by each, without what was typed
+    since that was taken.
     """
 
     room: str = Field(primary_key=True)
@@ -660,18 +722,24 @@ class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
     """Bytes a workspace holds WITHOUT them being a file in it.
 
     A picture pasted onto a whiteboard, a figure the tutor drew, the picture
-    of a board the tutor was shown. They live in the blob store like any
-    file's bytes; this row is what makes them THIS workspace's, which is what
-    `is_blob_referenced` asks before serving a blob back. One row per upload, so
-    the same bytes used twice are two rows -- the second is a record that it
-    happened, and costs no storage.
+    of a board the tutor was shown, a plot a run drew; and a file's bytes as
+    they are sent, before the write that names them. They live in the blob
+    store like any file's bytes; this row is what makes them THIS workspace's,
+    which is what `is_blob_referenced` asks before serving a blob back. One row
+    per upload, so the same bytes used twice are two rows -- the second is a
+    record that it happened, and costs no storage. A file the server copies
+    into another workspace brings a row for each picture it names
+    (`clone.carry_loose_blobs`): a starter file, or a file of a copied activity.
     """
 
     workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
-    user_id: ID = ForeignKeyField(USERS)
+    user_id: ID = ForeignKeyField(USERS, index=False)
+    timestamp: datetime = TimestampField(index=False)
     hash: str = Field(nullable=False, index=True)
+    """Asked on its own too, whichever workspace has it (`names_somebody_elses`)."""
     purpose: str = Field(nullable=False)
-    """What it was for: `board`, `figure`, `board-view`."""
+    """What it was for: `board`, `figure`, `board-view`, `notebook-output`,
+    `run-output`, or `file`."""
     size: int = Field(nullable=False)
     mime: str = Field(nullable=False)
 
@@ -711,11 +779,12 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
 
     source_entry_id: ID = ForeignKeyField(Entry)
     target_entry_id: ID = ForeignKeyField(Entry, index=False)  # led by a unique or composite index, which serves as its index
-    user_id: ID = ForeignKeyField(USERS)
+    user_id: ID = ForeignKeyField(USERS, index=False)
     """Whoever the clone was performed on behalf of. Every create this wrote
     into the target is attributed to them, and so is this."""
+    timestamp: datetime = TimestampField(index=False)
 
-    source_content_version: ID | None = Field(default=None, index=True, nullable=True)
+    source_content_version: ID | None = Field(default=None, nullable=True)
     """The write the copy was taken at, or null for a folder.
 
     WHAT THIS ROW IS FOR, beyond saying which file: a clone is a copy of a
@@ -761,8 +830,9 @@ class WorkspaceSnapshot(WithMintedID, WithTime, name_table("snapshots"), table=T
     is the place of the newest change it could have seen.
     """
 
-    user_id: ID = ForeignKeyField(USERS)
+    user_id: ID = ForeignKeyField(USERS, index=False)
     workspace_id: ID = ForeignKeyField(WORKSPACES)
+    timestamp: datetime = TimestampField(index=False)
 
     position: int = Field(nullable=False)
     """The workspace's position when this was recorded: 0 before any change."""
@@ -781,10 +851,10 @@ class SnapshotDifference(name_table("snapshot_differences"), table=True):
     """
 
     snapshot_id: ID = Field(
-        primary_key=True, foreign_key="wsfs_snapshots.id", ondelete="CASCADE", nullable=False
+        primary_key=True, foreign_key="wsfs_snapshots.id", ondelete="RESTRICT", nullable=False
     )
     entry_id: ID = Field(
-        primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", index=True, nullable=False
+        primary_key=True, foreign_key="wsfs_entries.id", ondelete="RESTRICT", index=True, nullable=False
     )
 
     name_version: ID | None = Field(default=None, nullable=True)
@@ -797,7 +867,10 @@ class Execution(ActedRow, name_table("executions"), table=True):
     """One run of one file, and what came out of it.
 
     KEYED BY THE TRANSACTION that recorded it, like every other client-minted
-    thing here, so replaying an outbox cannot record the same run twice.
+    thing here, so replaying an outbox cannot record the same run twice. The
+    client mints it as the run STARTS and records it when it ends, or, if its
+    page went first, with what it had printed by then and a last line saying
+    so (`going-runs.ts` in the frontend).
 
     `ActedRow` RATHER THAN `TransactionRow`, and the difference is exactly
     `WithPosition`. A position is a place in the workspace's one ordered stream
@@ -832,6 +905,16 @@ class Execution(ActedRow, name_table("executions"), table=True):
     Opaque on purpose: the shape belongs to whatever ran the code, and a
     server that parsed it would have to be changed every time a kernel learned
     a new kind of output.
+
+    The app sends them Jupyter-shaped, with consecutive lines of one stream
+    joined, and each picture named by its digest instead of written out: the
+    bytes are a `LooseBlob`. A run recorded before that, or whose pictures
+    could not be stored, has them as base64 in place; the older ones also have
+    one output for each printed line. Whoever reads a run reads both.
+
+    An output that was the first in its second has `at` besides: how many
+    milliseconds after the start it was on screen. One without it came with
+    the one before, or in the first second.
     """
 
     ok: bool = Field(default=True, nullable=False)
@@ -844,6 +927,7 @@ class Execution(ActedRow, name_table("executions"), table=True):
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         Index("ix_wsfs_executions_entry_time", "entry_id", "timestamp"),
+        build_time_range_index("executions"),
     )
     """Newest-first for one file is the only way these are ever read."""
 
@@ -852,8 +936,8 @@ class StreamToken(name_table("stream_tokens"), table=True):
     """Single-use, position-bound credential minted by Initialize."""
 
     token: str = Field(primary_key=True)
-    user_id: ID = ForeignKeyField(USERS)
-    workspace_id: ID = ForeignKeyField(WORKSPACES)
+    user_id: ID = ForeignKeyField(USERS, index=False, ondelete="CASCADE")
+    workspace_id: ID = ForeignKeyField(WORKSPACES, ondelete="CASCADE")
     position: int = Field(nullable=False)
     expires_at: datetime = Field(
         # SQLModel annotates sa_type as `type[Any]` but hands it to Column(),
@@ -914,7 +998,7 @@ class WatchedFile(WithID, name_table("watched_files"), table=True):
     Derived: rebuilt by checking the file again, never by reading this. The
     row is what an editor shows; nothing decides anything by it."""
 
-    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False)  # led by a unique or composite index, which serves as its index
+    workspace_id: ID = ForeignKeyField(WORKSPACES, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     name: str = Field(nullable=False)
     checked_version: UUID | None = Field(default=None, nullable=True)
     """The content version last checked. Null when there was no such file,
@@ -952,6 +1036,7 @@ TABLES: tuple[type[SQLModel], ...] = (
     RefusedTextCache,
     StreamToken,
     Room,
+    RoomCopy,
     LocalRoom,
     RoomsGeneration,
     WorkspaceSnapshot,

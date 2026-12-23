@@ -20,6 +20,7 @@ class ActivityAssociation(
         CourseActivity,
         nullable=False,
         description="The id of the associated activity.",
+        ondelete="CASCADE",
     )
 
     @classmethod

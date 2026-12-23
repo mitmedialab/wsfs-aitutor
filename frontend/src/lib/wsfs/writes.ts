@@ -60,6 +60,8 @@ export type Wiring = {
   announce: () => void;
   /** Hold what a queued write says the file contains, under its own token. */
   remember: (version: Transaction, payload: Payload) => void;
+  /** The server answered this write, on whichever attempt. Told before its caller is, who may have given up. */
+  answered?: (transaction: Transaction) => void;
   /** The confirmed content token for an entry: what the stream last said. */
   token: (entry: Id) => Version | null;
   /** This client's state cannot be reconciled by rebasing; start over. */
@@ -111,6 +113,20 @@ export type Pump = {
    * stalled by a connection that went away mid-chain -- gets to carry on.
    */
   resume: () => void;
+  /**
+   * The version a write to this entry that skips the queue should follow: the
+   * last of this client's own that the server has, or is being told now, and
+   * otherwise what it last confirmed. Writes still waiting are passed over:
+   * the server has not heard of them, and refuses what follows them. Given
+   * `write`, one of this client's own, only what was made before it counts.
+   */
+  toFollow: (entry: Id, write?: Transaction) => Version | null;
+  /**
+   * Tell whoever waits for a write what the server said of it when it was
+   * presented to Initialize. It leaves the queue then, and nothing is sent
+   * from here that would be answered.
+   */
+  settle: (transaction: Transaction, answer: Response) => void;
   /** Cancel every retry this is waiting to make. */
   stop: () => void;
 };
@@ -129,6 +145,11 @@ export const pump = (wiring: Wiring): Pump => {
   /** Answers owed to callers, by the transaction they are about. */
   const resolvers = new Map<Transaction, (answer: Response) => void>();
   const rejecters = new Map<Transaction, (error: unknown) => void>();
+  const settle = (transaction: Transaction, answer: Response) => {
+    resolvers.get(transaction)?.(answer);
+    resolvers.delete(transaction);
+    rejecters.delete(transaction);
+  };
   /** Sent and still unanswered, or answered and not yet off the queue. */
   const inFlight = new Set<Transaction>();
   /**
@@ -311,7 +332,8 @@ export const pump = (wiring: Wiring): Pump => {
        * Row first, bytes second, and no `await` between the check and the
        * capture. Bytes with no row are work that is gone unnoticed; a row
        * with no bytes is work that is gone and SAYS so, which `presentQueue`
-       * can report and drop.
+       * can report and drop. (`indexed.ts` writes both down in one
+       * transaction, being handed them in one breath.)
        *
        * That is the right order for a tab that dies, and the wrong thing to
        * leave behind when the store simply REFUSES. This row is the entry's
@@ -498,9 +520,8 @@ export const pump = (wiring: Wiring): Pump => {
         }
         clearRetry(entry);
 
-        resolvers.get(transaction)?.(answer);
-        resolvers.delete(transaction);
-        rejecters.delete(transaction);
+        wiring.answered?.(transaction);
+        settle(transaction, answer);
 
         if (isKept(answer)) {
           /**
@@ -518,7 +539,15 @@ export const pump = (wiring: Wiring): Pump => {
         }
 
         if (answer.reason === UNSOUND) wiring.unsound();
-        release(queue.evict([transaction]));
+        /**
+         * Refused at the very version this client was told of, so those in
+         * front of it, which the server took, are behind that version, and
+         * the stream will not say so any more. They go too, or whatever comes
+         * next is sent after them and refused as well.
+         */
+        const isBehind = answer.version != null && answer.version === wiring.token(entry);
+        const passed = isBehind ? chain.slice(0, at).map(({ request }) => request.transaction) : [];
+        release(queue.evict([...passed, transaction]));
         wiring.announce();
       }
     } finally {
@@ -527,11 +556,25 @@ export const pump = (wiring: Wiring): Pump => {
   };
 
   return {
+    settle,
+
     resume: () => {
       const entries = new Set(
         queue.entries().map(({ request }) => request.id as Id),
       );
       for (const entry of entries) void drain(entry);
+    },
+
+    toFollow: (entry, write) => {
+      const chain = queue.chain(entry);
+      const at = chain.findIndex(({ request }) => request.transaction === write);
+      const heard = (at < 0 ? chain : chain.slice(0, at))
+        .filter(({ request }) => !(request as Write).draft)
+        .findLast(
+          ({ request: { transaction } }) =>
+            inFlight.has(transaction) || acceptedTransactions.has(transaction),
+        );
+      return heard?.request.transaction ?? wiring.token(entry);
     },
 
     stop: () => {

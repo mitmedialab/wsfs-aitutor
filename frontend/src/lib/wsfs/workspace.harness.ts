@@ -6,6 +6,7 @@
  * `rescue.ts`.
  */
 import { onTestFinished, vi } from "vitest";
+import { freshAside, leaveNote } from "./aside.harness";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
@@ -92,11 +93,13 @@ const server = ({
     storeAsset: logCall("storeAsset"),
     fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
     settleRoom: logCall("settleRoom", "V-ROOM"),
+    openRoom: logCall("openRoom", "V-ROOM"),
     warmRoom: logCall("warmRoom"),
     reportRoomStore: logCall("reportRoomStore"),
     handOver: logCall("handOver"),
     ask: logCall("ask", { token: "K" }),
     hear: logCall("hear"),
+    stopAnswer: logCall("stopAnswer"),
     submitToolAnswer: logCall("submitToolAnswer"),
     submitCardChoice: logCall("submitCardChoice"),
     readSent: logCall("readSent"),
@@ -192,7 +195,8 @@ export const createEndToEnd = async () => {
   announcements.length = 0;
   const creation = workspace.create("lib/new.py", "hi");
   const synchronous = typeof creation.entry === "string" && typeof creation.transaction === "string";
-  await tick();
+  // It shows once its text is hashed, which on a busy machine takes longer than any one tick.
+  while (!workspace.index().paths().includes("lib/new.py")) await tick();
   const paths = workspace.index().paths().sort();
   const appearances = announcements.flat().filter((one) => one.kind === "appearance" && one.by === creation.transaction).length;
   const textReadBack = await workspace.read("lib/new.py");
@@ -285,6 +289,56 @@ export const rescueAsThePageGoes = async () => {
   };
 };
 
+/**
+ * The same for text the file's room holds: with nothing on its way; with a
+ * write on its way that says something older, and one behind it the server has
+ * not heard of; and with one on its way that says the same.
+ */
+export const rescueWhatTheRoomHolds = async () => {
+  noNotes();
+  const leave = async (typed: string[], text: string, { answer = () => new Promise(() => {}), isAtOnce = false }: { answer?: Answerer; isAtOnce?: boolean } = {}) => {
+    let keepalive: boolean | undefined;
+    const { workspace, transport, requests } = await connectToFake({ answer });
+    const submit = transport.submit;
+    transport.submit = (id, request, options) => ((keepalive = options?.keepalive), submit(id, request, options));
+    const sent = typed.map((one) => workspace.writeShared("MAIN", one).transaction);
+    if (!isAtOnce) await tick();
+    const before = requests.length;
+    workspace.rescue("MAIN", text, { inRoom: true });
+    const [request] = requests.slice(before) as Write[];
+    if (request === undefined) return "nothing sent";
+    const { against, text: said } = wire(request);
+    if (request.transaction === sent[0]) return { again: said, shared: request.shared, keepalive, against };
+    return { text: said, shared: request.shared, keepalive, against: against === sent[0] ? "what is on its way" : against };
+  };
+  return {
+    alone: await leave([], "typed last"),
+    behindOthers: await leave(["typed", "typed la"], "typed last"),
+    alreadyGoing: await leave(["typed last"], "typed last"),
+    notQueuedYet: await leave(["typed last"], "typed last", { isAtOnce: true }),
+    alreadyAnswered: await leave(["typed last"], "typed last", { answer: () => ({ rejected: false }) }),
+    tooLarge: await leave([], "x".repeat(70_000)).then((one) => typeof one === "object" && one.keepalive),
+    notes: listStashed("WS-1").length,
+  };
+};
+
+/**
+ * An older version put back, and the page gone before the server has answered
+ * for it: the room, which the server has yet to give it to, still says what
+ * the file did, or that and what was typed since. What is sent as it goes.
+ */
+export const rescueJustAfterARestore = async (isTyped: boolean) => {
+  noNotes();
+  const { workspace, requests } = await connectToFake({ answer: () => new Promise(() => {}), files: { "MAIN@V-0": text("as it was") } });
+  await workspace.read("main.py");
+  await workspace.restore("MAIN", "V-0");
+  await tick();
+  const saysOf = (all: SubmittedRequest[]) => all.map((one) => wire(one).text);
+  const sentBefore = saysOf(requests);
+  workspace.rescue("MAIN", isTyped ? "server's MAIN, and more" : "server's MAIN", { inRoom: true });
+  return { sentBefore, sentAsItGoes: saysOf(requests.slice(sentBefore.length)) };
+};
+
 /** A folder and an entry nobody has heard of have no token to follow: nothing is kept or sent. */
 export const rescueNothing = async () => {
   noNotes();
@@ -347,6 +401,107 @@ export const recoverNotes = async () => {
     ...recovery,
     requests: requests.map(wire),
     notesLeft: listStashed("WS-1").map((one) => one.entry),
+  };
+};
+
+/** What `Options.merge` is in the app, near enough: both people's added lines. */
+const mergeLines = (base: string, ours: string, theirs: string) => theirs.replace(base, ours);
+
+/**
+ * Typing that no room held, left by pages that died, one that closed
+ * properly (and so left two notes) and one that is still open.
+ */
+export const recoverTypingNoRoomHeld = async () => {
+  await freshAside({ livePages: ["OPEN-TAB"] });
+  const base = "a = 1\n";
+  const left = (page: string, entry: string, text: string, at: number) =>
+    leaveNote(page, { entry, basis: "V-1", text, base, at });
+  const now = Date.now();
+  await left("CRASHED", "MAIN", "a = 1\nb = 2\n", now - 9); // nobody has written since
+  await left("CRASHED-TOO", "MAIN", "a = 1\nz = 0\n", now - 10);
+  await left("CRASHED", "THEIRS", "a = 1\nb = 2\n", now - 8); // somebody added a line above
+  await left("OPEN-TAB", "MAIN", "a = 1\nin the other tab\n", now - 7);
+  // Closed properly: its last timer's note, and the one it left as it went.
+  await left("CLOSED", "TWICE", "a = 1\nb = 2\n", now - 6);
+  stash("WS-1", { entry: "TWICE", basis: "V-1", text: "a = 1\nb = 2\nc = 3\n", base, at: now - 5, session: "CLOSED" });
+
+  const { workspace, requests } = await connectToFake({
+    tree: [entry("MAIN", "main.py"), entry("THEIRS", "theirs.py", { content_version: "V-2" }), entry("TWICE", "twice.py")],
+    files: { "MAIN@V-1": text(base), "THEIRS@V-2": text("# theirs\n" + base), "TWICE@V-1": text(base) },
+    merge: mergeLines,
+  });
+  const { replayedEntries, contestedNotes } = await workspace.recover();
+  await tick();
+  // Another page's lock is gone with it, so what it left is offered next time -- and nothing else is.
+  const { listAside } = await import("./aside");
+  return {
+    replayedEntries,
+    contestedNotes,
+    written: Object.fromEntries(requests.map(wire).map(({ id, text }) => [id, text])),
+    notesLeft: [...listStashed("WS-1"), ...(await listAside("WS-1"))].map((one) => one.entry),
+  };
+};
+
+/**
+ * Two pages that went with one file open: one closed, whose last write the
+ * server cannot be asked about just now, and one that crashed, whose note is
+ * put back. What is still on this machine for the next visit.
+ */
+export const recoverOneOfTwo = async () => {
+  await freshAside();
+  noNotes();
+  const at = Date.now();
+  await leaveNote("CRASHED", { entry: "MAIN", basis: "V-1", text: "a\nin the crashed tab\n", base: "a\n", at: at - 5 });
+  stash("WS-1", { entry: "MAIN", basis: "V-1", text: "a\nin the closed tab\n", base: "a\n", at, transaction: "T-LAST", session: "CLOSED" });
+  const { workspace } = await connectToFake({
+    files: { "MAIN@V-1": text("a\n") },
+    merge: mergeLines,
+    answer: ({ transaction }) => {
+      if (transaction === "T-LAST") throw new Error("busy");
+      return { rejected: false };
+    },
+  });
+  const { replayedEntries } = await workspace.recover();
+  return { replayedEntries, notesLeft: listStashed("WS-1").map((one) => one.text) };
+};
+
+/** A note whose write landed, or was refused, in a file written again since. */
+export const recoverWhatLandedLongAgo = async (isRefused = false) => {
+  noNotes();
+  stash("WS-1", { entry: "MAIN", basis: "V-1", text: "typed last", at: Date.now(), transaction: "T-LAST", session: "CLOSED" });
+  const { workspace, requests } = await connectToFake({
+    tree: [entry("MAIN", "main.py", { content_version: "V-3" })],
+    files: { "MAIN@V-3": text("typed since, at home") },
+    ...(isRefused ? { answer: async () => ({ rejected: true, draft: false, reason: "stale" }) } : {}),
+  });
+  const { landedEntries, contestedNotes } = await workspace.recover();
+  return {
+    landedEntries,
+    contestedNotes,
+    sameTransaction: requests.length === 1 && requests[0]!.transaction === "T-LAST",
+    notesLeft: listStashed("WS-1").map((one) => one.entry),
+  };
+};
+
+/** Typing no room held, as the page goes: with what the file now says in hand, and without. */
+export const rescueTypingNoRoomHeld = async () => {
+  noNotes();
+  const base = "a = 1\n";
+  const { workspace, requests } = await connectToFake({
+    tree: [entry("MAIN", "main.py", { content_version: "V-2" }), entry("AWAY", "away.py")],
+    files: { "MAIN@V-2": text("# theirs\n" + base), "AWAY@V-1": new Error("503") },
+    merge: mergeLines,
+  });
+  await workspace.read("main.py");
+  workspace.rescue("MAIN", "a = 1\nb = 2\n", { base });
+  await tick();
+  const sent = wire(requests[0]!).text;
+  requests.length = 0;
+  workspace.rescue("AWAY", "typed blind", { base });
+  await tick();
+  return {
+    sent,
+    unknown: { requests: requests.length, note: listStashed("WS-1").find((one) => one.entry === "AWAY")?.text },
   };
 };
 
@@ -490,6 +645,98 @@ export const writeWhileCreating = async () => {
   };
 };
 
+const until = async (condition: () => boolean, within = 4_000) => {
+  for (const from = Date.now(); !condition() && Date.now() - from < within; ) await tick();
+};
+
+/**
+ * A folder, a file in it and two saves of the file, all made while the server
+ * is away and the stream does not notice: what reached the server once it was
+ * back, in the order it did, when it accepts the file or refuses it.
+ */
+export const createThroughAnOutage = async (ruling: "accepted" | "refused") => {
+  const { workspace, requests, offline } = await connectToFake({
+    answer: (request) =>
+      request.op === "create" && request.type === "file" && ruling === "refused"
+        ? { rejected: true, reason: "a file is there already" }
+        : { rejected: false },
+  });
+  offline(true);
+  const settled: Promise<unknown>[] = [workspace.folder("made").settled];
+  await tick(); // showing, so that something can be put in it
+  const file = workspace.create("made/new.py", "");
+  settled.push(file.settled);
+  // It shows once its text is hashed, and a write to a path that shows nothing makes a file of its own.
+  while (!workspace.index().paths().includes("made/new.py")) await tick();
+  settled.push(workspace.write("made/new.py", "typed").settled);
+  settled.push(workspace.write("made/new.py", "typed on").settled);
+  const caller = await Promise.race([settled[0]!.then(() => "answered", () => "told it failed"), tick(200)]);
+  const whileAway = requests.length;
+  offline(false);
+  await until(() => requests.length === 4);
+  await tick(50);
+  return {
+    caller,
+    whileAway,
+    then: requests.map((request) =>
+      request.op === "write" && request.content.type === "text" ? request.content.content : `${request.op} ${(request as { type?: string }).type}`,
+    ),
+    waiting: workspace.unansweredSince(file.entry),
+  };
+};
+
+/** A write turned away until the server is itself again, about half a second later. */
+export const saveTurnedAwayAtFirst = async () => {
+  let isBusy = true;
+  const { workspace } = await connectToFake({
+    answer: () => {
+      if (isBusy) throw new Error("busy");
+      return { rejected: false };
+    },
+  });
+  const before = workspace.unansweredSince("MAIN");
+  const from = Date.now();
+  const { transaction, settled } = workspace.write("main.py", "typed");
+  const atOnce = workspace.unansweredSince("MAIN");
+  await settled.catch(() => undefined);
+  const since = workspace.unansweredSince("MAIN");
+  const otherFile = workspace.unansweredSince("LIB");
+  isBusy = false;
+  await workspace.answered(transaction, 3_000);
+  return {
+    before,
+    atOnce: atOnce !== undefined && atOnce >= from ? "since it was made" : atOnce,
+    whileTurnedAway: since !== undefined && since >= from && since <= Date.now() ? "since it was made" : since,
+    otherFile,
+    onceAnswered: workspace.unansweredSince("MAIN"),
+    unsettled: workspace.unsettled([transaction]),
+  };
+};
+
+/**
+ * Two saves of one file while the server turns this page away, sent by
+ * another window of the same workspace, which found them in the outbox. Only
+ * the stream says so here.
+ */
+export const savesAnotherWindowSent = async () => {
+  const { workspace, push } = await connectToFake({
+    answer: () => {
+      throw new Error("busy");
+    },
+  });
+  const first = workspace.write("main.py", "one");
+  const second = workspace.write("main.py", "two");
+  let answer: Response | undefined;
+  second.settled.then((one) => (answer = one), () => undefined);
+  await first.settled.catch(() => undefined);
+  // Queued by then, which is where the other window finds the second.
+  await tick();
+  const before = workspace.unansweredSince("MAIN") !== undefined;
+  for (const { transaction } of [first, second]) push({ type: "write", id: "MAIN", transaction });
+  await tick();
+  return { before, after: workspace.unansweredSince("MAIN"), answer };
+};
+
 /** A file made, then written by path on the very next line: what goes out, and for which entry. */
 export const writeOnTheNextLine = async () => {
   const { workspace, requests } = await connectToFake();
@@ -510,6 +757,19 @@ export const writeANewPath = async () => {
   return { op: request.op, type: request.type, name: request.name, parent: request.parent, paths: workspace.index().paths().sort() };
 };
 
+/** A new file of `character` over and over: 65 MB of it, or 40 MB of one that takes two bytes to send. */
+export const writeMoreThanARequestHolds = async (character: string, megabytes?: number) => {
+  const memory = createInMemoryStorage();
+  const { workspace, requests } = await connectToFake({ outboxStore: memory.outboxStore });
+  const size = (megabytes ?? (character === "x" ? 65 : 40)) * 2 ** 20;
+  const refusal = await workspace.create("big.txt", character.repeat(size)).settled.then(
+    () => null,
+    (reason: Error) => reason.message,
+  );
+  await tick();
+  return { refusal, requests: requests.length, queued: memory.restoreOutbox().entries.length };
+};
+
 /** A folder and a delete: the folder shows at once, the delete presents every token it saw. */
 export const foldersAndDeletes = async () => {
   const { workspace, requests } = await connectToFake();
@@ -522,6 +782,34 @@ export const foldersAndDeletes = async () => {
     paths,
     create: { op: create.op, type: create.type, name: create.name, parent: create.parent, content: create.content },
     remove: { op: remove.op, id: remove.id, seen_versions: remove.seen_versions },
+  };
+};
+
+/** A deleted file asked for back: shown when the stream says so and as it says, and never queued, so a server that is away is told of at once. */
+export const undeleteAFile = async () => {
+  const memory = createInMemoryStorage();
+  const { workspace, requests, push, offline } = await connectToFake({ outboxStore: memory.outboxStore });
+  push({ type: "delete", id: "MAIN", transaction: "V-9", value: true });
+  await tick();
+  offline(true);
+  const whileAway = await workspace.undelete("MAIN").then(
+    () => "answered",
+    () => "threw",
+  );
+  offline(false);
+  const answer = await workspace.undelete("MAIN");
+  const { op, id } = requests.at(-1) as SubmittedRequest;
+  const beforeTheStream = workspace.index().paths();
+  push({ type: "name", id: "MAIN", transaction: "V-10", value: "main (2).py" });
+  push({ type: "delete", id: "MAIN", transaction: "V-11", value: false });
+  await tick();
+  return {
+    whileAway,
+    queued: memory.restoreOutbox().entries.length,
+    answer,
+    request: { op, id },
+    beforeTheStream: beforeTheStream.includes("main.py"),
+    after: workspace.index().paths().filter((path) => path.startsWith("main")),
   };
 };
 
@@ -661,6 +949,80 @@ export const roomAfterAReconnect = async () => {
   return { beforeTheSnapshot, answer: await settlement };
 };
 
+/**
+ * Offline, a file is made and written; then the stream comes back, and both
+ * are answered as the queue is presented, before either is sent again. What
+ * whoever waits for the write is told: a program that wrote it, say.
+ */
+export const answerAWriteByReconnecting = async () => {
+  const { workspace, offline, requests } = await connectToFake();
+  offline(true);
+  const creation = workspace.create("lib/new.py", "hi");
+  await creation.settled.catch(() => undefined);
+  const write = workspace.write("lib/new.py", "hi, and more");
+  await tick();
+  offline(false);
+  workspace.nudge();
+  const answer = await Promise.race([write.settled, tick(2_000).then(() => "never told")]);
+  return { answer, sentBesides: requests.length };
+};
+
+/**
+ * The server comes back before the stream does, and saves made meanwhile land
+ * by themselves: `before` the reconnect asks, or `during` it, or during it
+ * with somebody else's behind them. No event ever says so, since the stream
+ * begins after them. What becomes of the next two saves.
+ *
+ * This server judges as the real one does: a save is taken only after the
+ * version the file stands at, and one it has already is answered again.
+ */
+export const saveAfterAnOutage = async (landing: "before" | "during" | "during, and somebody else's") => {
+  let head = "V-MAIN";
+  const landed: string[] = [];
+  const answer = (request: SubmittedRequest): Response => {
+    const { transaction, content_version } = request as Write;
+    if (landed.includes(transaction)) return { rejected: false };
+    if (content_version !== head) return { rejected: true, reason: "content was already updated", version: head };
+    landed.push((head = transaction));
+    return { rejected: false };
+  };
+  const tree = [entry("MAIN", "main.py", { content_version: head })];
+  const { workspace, offline, transport, presentations, push } = await connectToFake({ answer, tree });
+  const { initialize } = transport;
+  const landsAll = async (count: number) => {
+    while (landed.length < count) await tick();
+  };
+  const reconnected = Promise.withResolvers<void>();
+  transport.initialize = async (...presented) => {
+    if (landing !== "before") offline(false);
+    await landsAll(3);
+    if (landing === "during, and somebody else's") head = "V-THEIRS";
+    tree[0]!.content_version = head;
+    setTimeout(() => reconnected.resolve(), 20);
+    return initialize(...presented);
+  };
+
+  offline(true);
+  for (const text of ["one", "two", "three"])
+    void workspace.write("main.py", text).settled.catch(() => undefined);
+  await tick();
+  if (landing === "before") {
+    offline(false);
+    await landsAll(3);
+  }
+  workspace.nudge();
+  await reconnected.promise;
+
+  const answers: string[] = [];
+  for (const text of ["four", "five"]) {
+    const save = workspace.write("main.py", text);
+    const { rejected } = await save.settled;
+    if (!rejected) push({ type: "write", id: "MAIN", transaction: save.transaction });
+    answers.push(rejected ? "refused" : "stored");
+  }
+  return { presented: presentations.at(-1)?.length, answers };
+};
+
 /** A create the server refused is never confirmed: the wait gives up at thirty seconds and asks anyway. */
 export const settleWithoutTheEntry = async () => {
   const { workspace, calls } = await connectToFake({
@@ -683,6 +1045,7 @@ export const settleWithoutTheEntry = async () => {
 export const roomCalls = async () => {
   const { workspace, calls } = await connectToFake();
   const version = await workspace.room.settle("MAIN");
+  await workspace.room.open("MAIN");
   await workspace.room.warm("MAIN");
   await workspace.room.reportStore("MAIN", "V-2");
   await workspace.room.handOver("MAIN", new Uint8Array([1, 2, 3]));
@@ -720,6 +1083,7 @@ export const callTheTutor = async () => {
   await workspace.tutor.ask({ text: "why?" } as never);
   await workspace.tutor.ask({ text: "again", message_id: "M-1", offset: 61 } as never);
   workspace.tutor.hear("K");
+  await workspace.tutor.stop("M-1");
   await workspace.tutor.submitToolAnswer("K", "C-1", { ok: true } as never);
   await workspace.tutor.submitCardChoice({ message_id: "M-1", call: "C-1", choice: "dismissed" });
   await workspace.tutor.readSent("M-1", { entry: "E-1", picture: true });
@@ -771,7 +1135,8 @@ export const snapshotBehindAWrite = async (ruling: "accepted" | "refused") => {
   );
   const { workspace, requests } = await connectToFake({ answer });
   const write = workspace.write("main.py", "typed just now");
-  await tick();
+  // It goes once its text is hashed, which on a busy machine takes longer than any one tick.
+  while (requests.length === 0) await tick();
   const submission = workspace.snapshot(["MAIN"]);
   await tick();
   const beforeTheAnswer = requests.map((one) => one.op);

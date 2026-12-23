@@ -35,7 +35,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol, Sequence
+from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping, Protocol, Sequence
 from uuid import UUID
 
 import regex
@@ -556,6 +556,27 @@ class TutorView:
         if file.path not in self._texts:
             self._texts[file.path] = await self._read(file)
         return self._texts[file.path]
+
+    async def read_texts(self, files: Iterable[_File]) -> None:
+        """Read each of these that `text` has not been asked for yet, a
+        workspace at a time instead of a file at a time."""
+        by_workspace: dict[UUID, list[_File]] = {}
+        for file in files:
+            is_text = file.content is not None and file.content.kind == "text"
+            if is_text and file.content_version is not None and file.path not in self._texts:
+                by_workspace.setdefault(file.workspace or self.workspace_id, []).append(file)
+        if not by_workspace:
+            return
+        async with self.backend.database.session() as session:
+            for workspace_id, unread in by_workspace.items():
+                rebuilt = await reconstruct.reconstruct_filesystem(
+                    session,
+                    self.backend.schema.text,
+                    workspace_id,
+                    [Versions(id=file.entry, content_version=file.content_version) for file in unread],
+                )
+                for file, one in zip(unread, rebuilt):
+                    self._texts[file.path] = one.content.content if isinstance(one.content, TextBody) else None
 
     async def _read(self, file: _File, content_version: UUID | None = None) -> str | None:
         if file.content is None or file.content.kind != "text":
@@ -1126,6 +1147,9 @@ async def _content_infos(
     )
     for token, size, mime in texts:
         infos.setdefault(token, _Content("text", size, mime))
+    tokens = tokens - infos.keys()
+    if not tokens:
+        return infos
     blobs = await session.exec(
         select(BlobContent.id, BlobContent.size, BlobContent.mime, BlobContent.hash)
         .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
@@ -1133,7 +1157,8 @@ async def _content_infos(
     )
     for token, size, mime, digest in blobs:
         infos.setdefault(token, _Content("binary", size, mime, digest))
-    if user_id is not None:
+    tokens = tokens - infos.keys()
+    if user_id is not None and tokens:
         refused_texts = await session.exec(
             select(RefusedText.transaction, RefusedText.size, RefusedText.mime).where(
                 col(RefusedText.workspace_id) == workspace_id,
@@ -1263,10 +1288,16 @@ def _as_int(value: Any, default: int) -> int:
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
+_HELD = "application/vnd.wsfs.asset+json"
+"""Where an output says which of its bytes are the workspace's rather than its
+own: `ASSET_MIME` in the frontend's `editors/notebook/outputs.ts`."""
+
 
 def _output_text(outputs: Any) -> str:
     """A run's outputs (the kernel's, Jupyter-shaped) as the text a person saw:
-    what was printed, results as plain text, an error as its traceback."""
+    what was printed, results as plain text, an error as its traceback. The
+    same text whether each printed line is an output, as in older runs, or
+    they are joined, and whether a plot is in the run or held beside it."""
     lines: list[str] = []
     for output in outputs if isinstance(outputs, list) else []:
         if isinstance(output, str):
@@ -1289,6 +1320,10 @@ def _output_text(outputs: Any) -> str:
         elif isinstance(output.get("data"), dict):
             data = output["data"]
             plain = data.get("text/plain")
+            holding = data.get(_HELD)
+            if isinstance(holding, dict) and holding.get("plain") == "added":
+                plain = None  # written by whoever held the bytes, not by the program
+                data = [*(mime for mime in data if mime not in (_HELD, "text/plain")), *(holding.get("held") or ())]
             if plain is not None:
                 lines.append("".join(plain) if isinstance(plain, list) else str(plain))
             else:

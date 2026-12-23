@@ -252,7 +252,7 @@ export class TextRecords<T extends Recordlike> {
     });
     const everything = [...sets.keys(), ...deletes];
     if (this.options.readonly) return { refusedIds: everything };
-    const look = this.#getLook();
+    const look = this.#getSettledLook(everything);
     const records = look.shape?.records;
     if (look.status !== "board" || look.shape === undefined || records === undefined)
       return { refusedIds: everything };
@@ -402,6 +402,33 @@ export class TextRecords<T extends Recordlike> {
   }
 
   /**
+   * The text as a board to write `ids` into. One of them that does not parse
+   * need not be somebody part-way through typing it: two people's changes
+   * that met in the text (`{"p1": {…}"p2": {…}}`) do not parse either, until
+   * the next read settles them, and a change made in that moment was refused
+   * and put back, with nothing to say so. So they are settled here first, as
+   * that read would. What still does not parse is somebody's to finish.
+   */
+  #getSettledLook(ids: string[]): Look {
+    let look = this.#getLook();
+    // Each round settles what the one before uncovered. A few do: see `flush`, which has a read for each.
+    for (let round = 0; round < 8 && !this.#isWritable(look, ids) && this.#settle(look); round++) look = this.#getLook();
+    return look;
+  }
+
+  /** Whether every one of `ids` can be written as the text is now. */
+  #isWritable(look: Look, ids: string[]): boolean {
+    const records = look.shape?.records;
+    if (look.status !== "board" || !records?.sound) return false;
+    const asked = new Set(ids);
+    return records.entries.every((entry) => {
+      if (!asked.has(entry.key)) return true;
+      const raw = look.text.slice(entry.value.offset, end(entry.value));
+      return entry.intact && (this.#raw.get(entry.key) === raw || parsesAs(entry.key, raw));
+    });
+  }
+
+  /**
    * One value's new text as token edits -- or, failing that, the whole value
    * -- and the text it will have after them.
    */
@@ -538,7 +565,7 @@ import type {
   soak,
   startTwice,
   strokeAppends,
-  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writeBeforeRead, lineTogether, changeUnseen, moveUnseen, commasByLine } from "./text-records.harness";
+  threeOnOneValue, escapes, mathHoldsUp, stepsTogether, tutorFixesWhileTyping, writeBeforeRead, lineTogether, changeUnseen, moveUnseen, commasByLine, openBeforeRead, ownPointsHold } from "./text-records.harness";
 
 declare namespace TextRecords {
   /** a new board: one record per line, document first, and another copy reads every record back */
@@ -718,6 +745,20 @@ declare namespace TextRecords {
 
   /** a step moved by two people who never saw each other's move: one place, not `"J""9"` -- and typing in another step kept */
   export type UnseenMoves = Expect<Invoke<typeof moveUnseen, []>, "=", { same: true; clean: true; steps: ["2x = 4", "y2x + 3 = 7", "x = 2"] }>;
+
+  /**
+   * A change made while two others' have met in the text and not been
+   * settled is kept: refused, it was put back, with nothing to say so. An
+   * empty `{}` is where they meet with no comma between them; a new line's
+   * points are never quite empty, and parse throughout.
+   */
+  export type BeforeSettled = [
+    Expect<Invoke<typeof openBeforeRead, [points: {}]>, "=", { parsed: false; same: true; points: ["open", "closed"] }>,
+    Expect<Invoke<typeof openBeforeRead, []>, "=", { parsed: true; same: true; points: ["open", "closed"] }>,
+  ];
+
+  /** what nobody else touched is as its owner left it, and no change was turned away */
+  export type OwnPoints = Configure<{ timeout: 60_000 }, Expect<Invoke<typeof ownPointsHold, [seeds: 60, rounds: 40]>, "=", { undone: []; refused: 0 }>>;
 
   /** two to six people doing anything at once for forty rounds, hearing each other at random */
   /** Heavy on purpose: many sessions, many rounds. */

@@ -59,6 +59,13 @@ export type Host = {
    */
   settle: (entry: string) => Promise<string | null>;
 
+  /**
+   * `settle`, for a room about to be joined: the host reads the room itself,
+   * and puts back what the service lost of it. Every join asks for this
+   * first, and nothing else does.
+   */
+  open: (entry: string) => Promise<string | null>;
+
   /** A member of this room wrote the file, so the room already holds the text. */
   markStored: (entry: string, version: string) => Promise<void>;
 
@@ -68,8 +75,9 @@ export type Host = {
    * The one thing a client cannot do for itself when it can reach the host
    * and not the collaboration server, and losing that connection should cost
    * the direct route to everybody else rather than everybody else.
+   * `keepalive` sends it so that it outlives the page.
    */
-  handOver: (entry: string, update: Uint8Array) => Promise<void>;
+  handOver: (entry: string, update: Uint8Array, options?: { keepalive?: boolean }) => Promise<void>;
 };
 
 /**
@@ -82,7 +90,12 @@ export type Host = {
 export type Persist = (
   entry: string,
   doc: Y.Doc,
-) => { whenLoaded: Promise<void>; stop: () => Promise<void> };
+) => {
+  whenLoaded: Promise<void>;
+  stop: () => Promise<void>;
+  /** The page is going: keep `update`, what nobody else has yet, before this returns. */
+  keepAsThePageGoes?: (update: Uint8Array) => void;
+};
 
 /**
  * Why a room is not writing its file back, when it is not.

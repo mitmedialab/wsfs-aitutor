@@ -101,18 +101,32 @@ export const snap = (x: number, step: number, finely = false) => {
   return Number((Math.round(x / unit) * unit).toFixed(6));
 };
 
+/**
+ * What a list with nothing in it holds: one item, gone already, so never
+ * shown. An item is added after the one before it, comma and all, and two
+ * added so at once are two items side by side. Into an empty `{}` each is
+ * added WITHOUT a comma, and the first two points, put there at once, left a
+ * line that did not parse until it was mended; with three people adding,
+ * the mending could leave out somebody's.
+ */
+const NOTHING_YET = { none: { gone: true } };
+
 /** Points and intervals as the props hold them, from lists (for a new shape, or the tutor). */
 export const pointsJson = (list: { id?: string; x: number; open?: boolean; label?: string }[]): PointsJson =>
-  Object.fromEntries(list.map((one) => [one.id ?? newItemId(), { x: one.x, open: one.open === true, text: one.label ?? "" }]));
+  list.length === 0
+    ? (NOTHING_YET as unknown as PointsJson)
+    : Object.fromEntries(list.map((one) => [one.id ?? newItemId(), { x: one.x, open: one.open === true, text: one.label ?? "" }]));
 export const intervalsJson = (
   list: { id?: string; from: number | null; to: number | null; fromOpen?: boolean; toOpen?: boolean }[],
 ): IntervalsJson =>
-  Object.fromEntries(
-    list.map((one) => [
-      one.id ?? newItemId(),
-      { from: one.from ?? null, to: one.to ?? null, fromOpen: one.fromOpen === true, toOpen: one.toOpen === true },
-    ]),
-  );
+  list.length === 0
+    ? (NOTHING_YET as unknown as IntervalsJson)
+    : Object.fromEntries(
+        list.map((one) => [
+          one.id ?? newItemId(),
+          { from: one.from ?? null, to: one.to ?? null, fromOpen: one.fromOpen === true, toOpen: one.toOpen === true },
+        ]),
+      );
 
 /** One item of `points` or `intervals` changed -- the same object otherwise, keys in order. */
 export const changeItem = <T extends Record<string, unknown>>(raw: unknown, id: string, change: Partial<T[string]>): T => {

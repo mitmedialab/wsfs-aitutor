@@ -119,13 +119,13 @@ export interface paths {
         get: operations["fetch_blob_wsfs_workspaces__workspace_id__blobs__digest__get"];
         /**
          * Store
-         * @description Under a workspace because that is the only question a host's
-         *     `authorize` can answer -- which is also why the id appears in the path
-         *     and not in this signature: the host's dependency is what reads it. The
-         *     bytes themselves are stored once for the deployment and named by their
-         *     hash -- two workspaces holding the same file hold one copy -- but
-         *     somebody who may reach no workspace at all may not fill the
-         *     deployment's disk either.
+         * @description The bytes of a file, sent before the write that names them. They are
+         *     stored once for the deployment and named by their hash -- two workspaces
+         *     holding the same file hold one copy -- and recorded as sent here, which is
+         *     what lets a write here name them (`judge`).
+         *
+         *     A READER MAY, within a day's allowance: the write naming these bytes is
+         *     refused after them, and a refused write is kept with what it held.
          */
         put: operations["store_wsfs_workspaces__workspace_id__blobs__digest__put"];
         post?: never;
@@ -147,7 +147,10 @@ export interface paths {
          * Store Asset
          * @description Bytes this workspace keeps without them being a file: stored like
          *     any blob, and recorded as the workspace's so `fetch_blob` serves them
-         *     back. See `LooseBlobRow`.
+         *     back. See `LooseBlob`.
+         *
+         *     A reader's question carries pictures and a reader's run makes them; a
+         *     picture pasted on a board (`board`) is a change to it, and a writer's.
          */
         put: operations["store_asset_wsfs_workspaces__workspace_id__assets__digest__put"];
         post?: never;
@@ -381,16 +384,43 @@ export interface paths {
          * Ensure Room
          * @description Make this entry's room exist and say what the file says.
          *
-         *     Idempotent, and the only way a room is ever filled. Free when there is
-         *     nothing to do, which is the common case by a wide margin: the common
-         *     reason to ask is that somebody just saved and every other client with
-         *     the file open heard about it.
+         *     Idempotent, and the only way a room is ever filled. Nearly free when
+         *     there is nothing to do, which is the common case by a wide margin: the
+         *     common reason to ask is that somebody just saved and every other client
+         *     with the file open heard about it. So the file's text is read only when
+         *     the version it is at is not where the room is known to stand.
          *
          *     A null base is not a failure. It is what a file that is not text a
          *     room can hold answers -- bytes written over it, or a deletion -- and
          *     the caller's own read is the first moment anybody could know that.
          */
         post: operations["ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Room
+         * @description `ensure_room`, for somebody about to join: the room is READ, and what
+         *     the collaboration service lost of it is put back.
+         *
+         *     Asked once for each file opened, never after a save. `ensure_room` goes by
+         *     where this server remembers the room to stand, and a service that was
+         *     restarted makes exactly that wrong, so nothing remembered may answer this
+         *     one. See `Keeper.check`.
+         */
+        post: operations["open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -473,7 +503,9 @@ export interface paths {
          *
          *     FORWARDED, NOT INTERPRETED. The update carries its own identities, so
          *     it merges exactly once however many routes it arrives by, including
-         *     this client's own connection when that returns.
+         *     this client's own connection when that returns. When this host cannot
+         *     reach that server either, it is kept in this host's copy of the room, for
+         *     whoever joins next (`Keeper.hand_over`).
          *
          *     Sized like a blob, and for the same reason: this is the one route here
          *     whose body a caller chooses the length of.
@@ -498,6 +530,8 @@ export interface paths {
          *
          *     Scoped to the caller as well as the workspace: a workspace can have
          *     more than one person in it, and what somebody asked a tutor is theirs.
+         *
+         *     An answer still being given says where to hear it (`Turn.token`).
          */
         get: operations["read_conversation_wsfs_workspaces__workspace_id__chat_get"];
         put?: never;
@@ -513,9 +547,12 @@ export interface paths {
          *     asked.
          *
          *     ASKING TWICE IS ANSWERED ONCE. The message id is the client's, so a
-         *     retried request finds its own question already here. It still gets a
-         *     token, because the reason to retry is usually that the first answer
-         *     never arrived.
+         *     request sent again finds its own question already here: its answer being
+         *     given, or a moment ago (`Place`), or written down. It gets a token to that
+         *     answer, because the reason to send it again is usually that the first
+         *     receipt never arrived, and the tutor is not asked again. Only a question
+         *     whose answer never began, or was lost before it was written, is put to
+         *     the tutor as if for the first time.
          *
          *     A MODEL AND A LEVEL ARE CHECKED BEFORE ANYTHING IS WRITTEN. Neither
          *     is rounded to something workable: a name the tutor does not offer is a
@@ -531,6 +568,9 @@ export interface paths {
          *     the nearest one there BEFORE it is sent. What reaches here is
          *     therefore always somebody's actual choice, and a wrong one is worth
          *     saying out loud rather than quietly answering differently.
+         *
+         *     SO IS WHAT IT MAY SPEND (`limits.py`): a person asking too many at once,
+         *     too many an hour or too much a day is told so with a 429.
          */
         post: operations["ask_wsfs_workspaces__workspace_id__chat_post"];
         delete?: never;
@@ -584,6 +624,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/chat/{message_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop
+         * @description Stop the answer to a question: the tutor says no more, and nothing more
+         *     is asked of its provider.
+         *
+         *     What it had said is kept, with what it had cost, as any answer is
+         *     (`ChatAnswer.cut_short`), and everybody listening hears it end. An answer
+         *     that had already ended stays as it was, and stopping it is answered the
+         *     same way: what was wanted is so.
+         *
+         *     ONLY THE ASKER'S, as the conversation is.
+         */
+        post: operations["stop_wsfs_workspaces__workspace_id__chat__message_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wsfs/workspaces/{workspace_id}/chat/stream": {
         parameters: {
             query?: never;
@@ -599,6 +667,10 @@ export interface paths {
          *     durable fact, so it is not spent by being read: a page that reloaded
          *     mid-answer picks the same one up again. What retires it is the answer
          *     being old, not somebody having heard it.
+         *
+         *     A TUTOR WITH NOTHING TO SAY IS STILL THERE: thinking, or waiting for a
+         *     tool. A comment every few seconds says so (`HEARTBEAT_SECONDS`), and a
+         *     page that hears nothing at all knows the connection is gone.
          */
         get: operations["hear_wsfs_workspaces__workspace_id__chat_stream_get"];
         put?: never;
@@ -693,6 +765,8 @@ export interface components {
             text: string;
             /** Failure */
             failure?: string | null;
+            /** Cut Short */
+            cut_short?: ("stopped" | "interrupted") | null;
             /** Tool */
             tool?: {
                 [key: string]: unknown;
@@ -926,7 +1000,7 @@ export interface components {
         /** InitializeRequest */
         InitializeRequest: {
             /** Outbox */
-            outbox?: (components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"])[];
+            outbox?: (components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"])[];
         };
         /**
          * InitializeResponse
@@ -1617,6 +1691,10 @@ export interface components {
             answer?: string | null;
             /** Failure */
             failure?: string | null;
+            /** Cut Short */
+            cut_short?: ("stopped" | "interrupted") | null;
+            /** Token */
+            token?: string | null;
             /** Model */
             model?: string | null;
             /** Thinking Level */
@@ -1639,6 +1717,40 @@ export interface components {
          * @enum {string}
          */
         Type: "file" | "folder";
+        /**
+         * Undelete
+         * @description Bring a deleted entry back, as it was: its name, its folder, its text
+         *     and its history. A folder brings back what was deleted with it, and not
+         *     what had been deleted from it before.
+         *
+         *     NO TOKEN. It asks for the entry to be there, whichever deletion took it
+         *     away, and takes nothing from anybody: there is no change it could be told
+         *     it has not seen. An entry that is there already is acknowledged.
+         *
+         *     What stands in its way moves IT, never what is there now. A name taken
+         *     since gives it the next free one, as a create gets (`notes (2).md`), and
+         *     a folder that is gone too puts it at the workspace's top level. A client
+         *     hears of either as a change of place just before the entry is back.
+         */
+        Undelete: {
+            /**
+             * Transaction
+             * Format: uuid
+             */
+            transaction: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Offset */
+            offset?: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "undelete";
+        };
         /**
          * UserQuery
          * @description A question, and everything needed to answer it in context.
@@ -1850,7 +1962,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"];
+                "application/json": components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"];
             };
         };
         responses: {
@@ -2338,6 +2450,38 @@ export interface operations {
             };
         };
     };
+    open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomStanding"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     warm_room_wsfs_workspaces__workspace_id__rooms__entry_id__warm_post: {
         parameters: {
             query?: never;
@@ -2555,6 +2699,36 @@ export interface operations {
                 "application/json": components["schemas"]["CardChoice"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_wsfs_workspaces__workspace_id__chat__message_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             204: {

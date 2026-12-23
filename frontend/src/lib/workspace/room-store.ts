@@ -19,6 +19,22 @@ import type { HeldWrite, OutgoingWrite } from "./room-types";
 const AFTER_REFUSAL = 400;
 /** Refusals in a row before leaving it to the next edit. */
 const REFUSALS = 5;
+/**
+ * How long the document and its file go unchanged before one is compared with
+ * the other, in ms, and up to as long again at random, since one member's
+ * store is enough. Longer than a healthy store takes, shorter than what the
+ * toolbar calls late (`saved.ts`).
+ */
+const QUIET_MS = 2_000;
+/** Times one text is stored for want of a file that says it: two pages that disagree would otherwise go on for ever. */
+const SAME_TEXT = 3;
+
+/** What the server keeps as `\ufffd`, since no column holds it: U+0000, and half of a character (`backend/utils/storable.py`). */
+const UNSTORABLE = /[\0\p{Surrogate}]/gu;
+
+/** Whether `stored`, a file's text, is `text` as the server keeps it. */
+export const isStoredAs = (text: string, stored: string): boolean =>
+  stored === text || stored.replace(UNSTORABLE, "\ufffd") === text.replace(UNSTORABLE, "\ufffd");
 
 /** One room's storing. See `Room.send` and `Room.store`. */
 export class RoomStore {
@@ -34,10 +50,113 @@ export class RoomStore {
    */
   #pendingDrafts: contract.Transaction[] = [];
 
+  /** How many stores were asked for, and which of them was the last to become the file. */
+  #turn = 0;
+  #storedTurn = 0;
+  /** The oldest store since then that did not: held as a draft, or refused. */
+  #unstored: { turn: number; at: number } | undefined;
+
+  #noteUnstored(turn: number, at: number) {
+    if (turn > this.#storedTurn) this.#unstored ??= { turn, at };
+  }
+
+  #noteStored(turn: number) {
+    this.#storedTurn = Math.max(this.#storedTurn, turn);
+    if (this.#unstored !== undefined && this.#unstored.turn < turn) this.#unstored = undefined;
+  }
+
+  /**
+   * Since when this room has held text that is not its file's; undefined when
+   * the file says what the room does.
+   *
+   * The file is looked at because this room's own stores do not decide it:
+   * whoever wrote it first may have written the same thing, another member's
+   * store carries this one's work, and one made without this one's takes it
+   * out again (`noteChange`).
+   *
+   * `own`: only for text this room was asked to store, and could not. What a
+   * page that is going asks: for the moment a store takes to come by the room
+   * it is this document that is short, and written then it would take the
+   * newer text out of the file.
+   */
+  unstoredSince({ own = false }: { own?: boolean } = {}): number | undefined {
+    const path = this.room.rooms.path(this.room.entry);
+    const file = path === undefined ? undefined : this.room.rooms.workspace.readCached(path);
+    const isStored = file?.kind === "text" ? isStoredAs(this.room.text.toString(), file.text) : undefined;
+    if (isStored) this.#unstored = undefined;
+    if (own || this.#unstored !== undefined) return this.#unstored?.at;
+    return isStored === false && !this.room.rooms.readonly ? this.#changedAt : undefined;
+  }
+
+  /** When the document or its file last changed. */
+  #changedAt = Date.now();
+  #quietTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The last text stored because the file did not say it, and how often. */
+  #storedAgain: { text: string; times: number } | undefined;
+
+  /**
+   * The document changed, or its file: once both have been still for a while,
+   * the file is made to say what the room does.
+   *
+   * WHOEVER MADE AN EDIT STORES IT, and that alone leaves the file short. A
+   * laptop that was offline sends what it had, and the file it writes is
+   * without the lines typed elsewhere meanwhile. The room then gets both, on
+   * every screen, and the file kept one until somebody typed again: that is
+   * what was run, what the tutor read and what was handed in, under a toolbar
+   * that said "Synced". Nobody made an edit, so nobody stored. So whoever has
+   * the room open looks, and the first to look stores.
+   */
+  noteChange(): void {
+    this.#changedAt = Date.now();
+    this.checkOnceQuiet();
+  }
+
+  /** For a room on its way out. */
+  stopChecking(): void {
+    clearTimeout(this.#quietTimer);
+  }
+
+  /** `noteChange`, when nothing changed but the way to the others. */
+  checkOnceQuiet(): void {
+    clearTimeout(this.#quietTimer);
+    if (this.room.isClosing) return;
+    this.#quietTimer = setTimeout(
+      () => void this.#storeWhatTheFileLacks().catch(() => undefined),
+      QUIET_MS * (1 + Math.random()),
+    );
+  }
+
+  async #storeWhatTheFileLacks(): Promise<void> {
+    const { room } = this;
+    // Whatever ends one of these is a change too, and asks again.
+    if (!room.ready || !room.isLive || !room.speaks) return;
+    // The answer may change the file, and announces nothing.
+    if (room.rooms.workspace.unansweredSince(room.entry) !== undefined) return this.checkOnceQuiet();
+    /**
+     * NEVER OVER WORDS THIS DOCUMENT LACKS: first the host has put all the
+     * file says into the room, and then what it put there has had time to
+     * come here.
+     */
+    if (room.base !== room.rooms.token(room.entry)) {
+      const base = room.base;
+      await room.catchUp();
+      if (room.base !== base) this.checkOnceQuiet();
+      return;
+    }
+    const text = room.text.toString();
+    const times = this.#storedAgain?.text === text ? this.#storedAgain.times : 0;
+    if (times < SAME_TEXT && (await room.storeWhatNobodyStored())) this.#storedAgain = { text, times: times + 1 };
+  }
+
   /** What `Room.send` does. */
   send(): OutgoingWrite {
+    const turn = (this.#turn += 1);
+    const askedAt = Date.now();
     const trouble = this.room.trouble;
-    if (trouble !== undefined) return this.#keepAsDraft(trouble.message);
+    if (trouble !== undefined) {
+      this.#noteUnstored(turn, askedAt);
+      return this.#keepAsDraft(trouble.message);
+    }
 
     /**
      * Marked as the room's own. The host moves the room's standing in the
@@ -51,6 +170,13 @@ export class RoomStore {
       undefined,
       { inRoom: true },
     );
+    /**
+     * The file has these words now, and the room may not get them for as long
+     * as the service is away. The host is given them as this document has
+     * them, so that whoever opens the file next finds the same words there,
+     * and not a second set beside the ones this browser brings back.
+     */
+    if (this.room.isHandingOver) void this.#carryThroughHost();
 
     /**
      * Taken back here rather than by whoever awaits, so that a caller which
@@ -59,15 +185,24 @@ export class RoomStore {
      */
     void settled.then(
       (answer) => {
-        if (answer.rejected) return void this.#retryAfterRefusal();
+        if (answer.rejected) {
+          this.#noteUnstored(turn, askedAt);
+          return void this.#retryAfterRefusal();
+        }
+        this.#noteStored(turn);
         this.#refusals = 0;
         this.room.base = transaction;
         // No `markStored` note: the host moved the room's standing in the
         // request that landed the write, whether `/transactions` or a
         // reconnect's Initialize did (`wsfs/main.py` `_room_holds`).
       },
-      // Never answered: its bytes were lost on this machine. The room still holds the text, so it is stored again.
-      () => void this.#retryAfterRefusal(),
+      // Not answered, or not yet: it may be refused later, with nobody waiting
+      // to hear it, or its bytes were lost on this machine. The room still
+      // holds the text, so it is stored again.
+      () => {
+        this.#noteUnstored(turn, askedAt);
+        void this.#retryAfterRefusal();
+      },
     );
     return { held: false, transaction, settled };
   }
@@ -147,6 +282,24 @@ export class RoomStore {
   }
 
   /**
+   * The connection dropped. A service that restarts may have lost the last
+   * changes it confirmed, while the file has them: the host puts them back
+   * from its own copy, and that is seconds behind. So it is given this
+   * document, one place that has them as they were made. Put back from the
+   * file's text they are other characters, and stand beside these once this
+   * tab is back in the room. (`Keeper.hand_over`, `backend/wsfs/keeper.py`.)
+   *
+   * WHOEVER MADE THEM: a program's write is in no tab as its own. Only a room
+   * as the host first filled it, one author and nothing deleted, is not worth
+   * sending: the host can make that again.
+   */
+  handOverWhatMayBeLost(): void {
+    const { doc } = this.room;
+    const authors = Y.decodeStateVector(Y.encodeStateVector(doc)).size;
+    if (authors > 1 || Y.snapshot(doc).ds.clients.size > 0) void this.#carryThroughHost();
+  }
+
+  /**
    * The work these drafts hold has reached everybody else.
    *
    * Told to the server rather than remembered here: the case worth reporting
@@ -174,4 +327,39 @@ export class RoomStore {
     await settled;
     return transaction;
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { unstoredThrough } from "./room-store.harness";
+
+declare namespace isStoredAs {
+  /** A character no column holds is kept as the replacement character: the file still says what the room does. */
+  export type Cases = Table<
+    typeof isStoredAs,
+    [
+      [args: [text: "a", stored: "a"], expected: true],
+      [args: [text: "a", stored: "b"], expected: false],
+      [args: [text: "a\0", stored: "a\uFFFD"], expected: true],
+      [args: [text: "a\uD83D", stored: "a\uFFFD"], expected: true],
+      [args: [text: "a\uD83D\uDE00", stored: "a\uFFFD"], expected: false],
+    ]
+  >;
+}
+
+declare namespace RoomStore {
+  /**
+   * Text is unstored until a store makes it the file, or somebody else's says
+   * the same; held or refused, it still is. A store answered late says
+   * nothing about the one held after it.
+   */
+  export type Unstored = [
+    Expect<Invoke<typeof unstoredThrough, [["accepted"]]>, "=", [false]>,
+    Expect<Invoke<typeof unstoredThrough, [["held", "accepted"]]>, "=", [true, false]>,
+    Expect<Invoke<typeof unstoredThrough, [["refused", "accepted"]]>, "=", [true, false]>,
+    Expect<Invoke<typeof unstoredThrough, [["refused", "written by somebody else"]]>, "=", [true, false]>,
+    Expect<Invoke<typeof unstoredThrough, [["sent", "held", "answered"]]>, "=", [true, true, true]>,
+  ];
 }

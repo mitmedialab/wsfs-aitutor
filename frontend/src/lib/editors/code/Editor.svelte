@@ -3,7 +3,8 @@
   A Monaco editor for one file, with Python and C/C++ language services.
   Bound to `file.sourceSync` (a Y.Text) when it has one, so every editor on
   that text shows the same thing; otherwise it opens on `file.source`. Fills
-  its parent.
+  its parent. A file renamed or moved takes its editor with it, caret,
+  keyboard and all.
 
   ```svelte
   <Editor.Component {file} size={16} />
@@ -115,6 +116,26 @@
   };
 
   /**
+   * MONACO HAS ONE MODEL PER PATH, whoever asks for it, and gives it the text
+   * of the last to open it. So an editor left at a path its file has gone from
+   * is an editor on somebody else's file: `main.py` renamed `old.py`, and a new
+   * `main.py` opened, emptied `old.py` through its binding and then typed the
+   * new file into it. Every editor's path is held here, and one opening at a
+   * path waits for an editor that is still leaving it.
+   */
+  type Holding = { file: Attachable; path?: string };
+  const holdings = new Set<Holding>();
+  const claimPath = async (holding: Holding): Promise<string> => {
+    for (;;) {
+      const { path } = holding.file;
+      holding.path = path;
+      const isBeingLeft = [...holdings].some((other) => other.path === path && other.file.path !== path);
+      if (!isBeingLeft) return path;
+      await new Promise((wake) => setTimeout(wake, 20));
+    }
+  };
+
+  /**
    * The grammar that colors Python arrives with an extension the editor
    * itself brings up. A model created before it registers is never tokenized
    * again on its own — left alone, the first keystroke in a cell is what
@@ -128,9 +149,11 @@
     file: Attachable,
     onEditor?: OnEditor,
     readOnly = false,
-    onCreate?: (editor: monaco.editor.IStandaloneCodeEditor) => void,
+    onCreate?: (editor: monaco.editor.IStandaloneCodeEditor, follow: () => void) => void,
   ) => {
-    const codeContent = await prepare(file.path, file.source);
+    const holding: Holding = { file };
+    holdings.add(holding);
+    const codeContent = await prepare(await claimPath(holding), file.source);
 
     const wrapper = new MonacoEditorLanguageClientWrapper();
 
@@ -184,18 +207,69 @@
      * as long as analysis takes, after it was opened. That also binds it.
      */
     const watcher = onEditor?.(editor);
-    onCreate?.(editor);
 
-    markServicesStarted();
     // Only Python is analysed: the language server is basedpyright, and
     // starting it for a C++ or text file costs a worker of ~75 MB for nothing.
-    const python = /\.pyi?$/i.test(file.path);
-    if (python) await analyze(file.path);
+    const isPython = () => /\.pyi?$/i.test(file.path);
 
-    const model = editor.getModel();
-    if (!model) throw new Error("Model not found");
+    /**
+     * RENAMED OR MOVED, the editor goes with its file rather than being made
+     * again. Made again it lost whatever was typed while it was, and then the
+     * keyboard: somebody whose file another person moved went on typing at
+     * nothing.
+     *
+     * Off the old path at once, onto a model that is nobody's, since the next
+     * file to have that path may open the next moment; and onto the new path
+     * when there is a model for it. What it says and where the caret is are
+     * carried across each time, and what is typed in between is in the file as
+     * ever.
+     */
+    let isDisposed = false;
+    let parked: monaco.editor.ITextModel | undefined;
+    const settle = async () => {
+      while (!isDisposed && parked !== undefined) {
+        const path = await claimPath(holding);
+        const { uri } = await prepare(path, file.source);
+        if (isDisposed || file.path !== path) continue;
+        await wrapper.updateCodeResources({ modified: { text: editor.getValue(), uri } });
+        if (file.path !== path) park();
+        else {
+          parked.dispose();
+          parked = undefined;
+          if (isPython()) void analyze(path);
+        }
+      }
+    };
+    const park = () => {
+      const model = editor.getModel();
+      if (!model || model === parked) return;
+      const left = parked;
+      parked = monaco.editor.createModel(model.getValue(), model.getLanguageId());
+      editor.setModel(parked);
+      holding.path = undefined;
+      left?.dispose();
+    };
+    let settling: Promise<void> | undefined;
+    const follow = () => {
+      if (holding.path === file.path) return;
+      park();
+      settling ??= settle().finally(() => (settling = undefined));
+    };
+    let carried: { text: string; view: monaco.editor.ICodeEditorViewState | null };
+    const carry = [
+      editor.onWillChangeModel(() => (carried = { text: editor.getValue(), view: editor.saveViewState() })),
+      editor.onDidChangeModel(() => {
+        if (editor.getValue() !== carried.text) editor.setValue(carried.text);
+        if (carried.view) editor.restoreViewState(carried.view);
+      }),
+    ];
 
-    file.source = model.getValue();
+    onCreate?.(editor, follow);
+
+    markServicesStarted();
+    if (isPython()) await analyze(file.path);
+
+    file.source = editor.getValue();
     workspace.navigation.revealPendingTarget(relative(file.path), editor);
 
     // An import typed into the file has to be delivered like the ones it was
@@ -203,20 +277,24 @@
     let reanalyze: ReturnType<typeof setTimeout> | undefined;
     const disposables = [
       watcher,
-      model.onDidChangeContent(() => {
-        file.source = model.getValue();
+      ...carry,
+      editor.onDidChangeModelContent(() => {
+        file.source = editor.getValue();
         clearTimeout(reanalyze);
-        if (python) reanalyze = setTimeout(() => void analyze(file.path, model.getValue()), 500);
+        if (isPython()) reanalyze = setTimeout(() => void analyze(file.path, editor.getValue()), 500);
       }),
     ];
 
     const dispose = () => {
+      isDisposed = true;
       clearTimeout(reanalyze);
       disposables.forEach((disposable) => disposable?.dispose());
       wrapper.dispose();
+      parked?.dispose();
+      holdings.delete(holding);
     };
 
-    return { model, editor, dispose };
+    return { editor, dispose };
   };
 
   export type Props = {
@@ -256,25 +334,38 @@
   let current = $state<ReturnType<typeof attachEditor>>();
   /** The editor as soon as it exists -- see `onCreate` in `attachEditor`. */
   let editorInstance = $state.raw<monaco.editor.IStandaloneCodeEditor>();
+  /** The model it is on, which is another after a rename or a move. */
+  let model = $state.raw<monaco.editor.ITextModel | null>();
+  /** Has it follow its file to the path the file has now. */
+  let follow = $state.raw<() => void>();
 
   $effect(() => {
     if (!container) return;
-    const { path: _ } = file;
     const child = document.createElement("div");
     child.style.width = "100%";
     child.style.height = "100%";
     container.appendChild(child);
     const handle = untrack(() =>
       afterTheFirst(() =>
-        attachEditor(child, file, onEditor, readonlyOverride || file.readonly, (editor) => (editorInstance = editor)),
+        attachEditor(child, file, onEditor, readonlyOverride || file.readonly, (editor, followFile) => {
+          editorInstance = editor;
+          model = editor.getModel();
+          follow = followFile;
+          editor.onDidChangeModel(() => (model = editor.getModel()));
+        }),
       ),
     );
     current = handle;
     return () => {
-      editorInstance = undefined;
+      editorInstance = model = follow = undefined;
       handle.then(({ dispose }) => dispose());
       container?.removeChild(child);
     };
+  });
+
+  $effect(() => {
+    const { path: _ } = file;
+    follow?.();
   });
 
   $effect(() => {
@@ -316,7 +407,6 @@
   $effect(() => {
     const { sourceSync } = file;
     const editor = editorInstance;
-    const model = editor?.getModel();
     if (!sourceSync || !editor || !model) return;
     /**
      * Only by someone who may write: stripping is a write to a document that
@@ -357,7 +447,7 @@
     const awareness = presence?.awareness;
     const name = presence?.name ?? "";
     const editor = editorInstance;
-    if (!sourceSync || !awareness || !editor?.getModel()) return;
+    if (!sourceSync || !awareness || !editor || !model) return;
     const presenceDisplay = untrack(() => showPresence(editor, sourceSync, awareness, name));
     return () => presenceDisplay.dispose();
   });
@@ -399,6 +489,89 @@
     expect(fixture.edits.map(({ did, insertedText, shared }) => ({ did, insertedText, shared }))).toEqual([
       { did: "typed", insertedText: "x", shared: true },
     ]);
+  })}
+{/snippet}
+
+<!--
+  A file renamed by somebody else under somebody's typing, back, and again,
+  with its room open and before it has one: every character is in the file, in order, and the
+  keyboard and the caret are in the editor that took over.
+-->
+{#snippet typingGoesOnAcrossARename(
+  EditorView: typeof Self,
+  pocket: { shared: HTMLElement; alone: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { shared, alone } = h.toBeRenamed}
+  <div bind:this={pocket.shared} style="height: 120px; width: 100%">
+    <EditorView file={shared.file} onEditor={shared.onEditor} />
+  </div>
+  <div bind:this={pocket.alone} style="height: 120px; width: 100%">
+    <EditorView file={alone.file} onEditor={alone.onEditor} />
+  </div>
+  {test(async ({ expect, note }) => {
+    for (const [host, { file, edits }] of [
+      [pocket.shared, shared],
+      [pocket.alone, alone],
+    ] as const) {
+      const before = await h.editorIn(host);
+      before.focus();
+      const letters = "abcdefghijklmnopqrstuvwxyz".repeat(4);
+      const isTyped = h.typeAtWhateverHasFocus(letters);
+      await h.sleep(300);
+      const { name } = file;
+      for (const step of [`after-${name}`, name, `after-${name}`]) {
+        file.name = step;
+        await h.sleep(30);
+      }
+      await isTyped;
+      const showing = () => h.editorsIn(host).map((editor) => editor.getModel()?.uri.path.includes("after-"));
+      await h.until(() => showing().length === 1 && showing()[0] === true);
+      const after = await h.editorIn(host);
+      note(`${after.getModel()?.uri.path} says ${after.getValue().length} of ${letters.length} characters`);
+
+      expect(after.getValue()).toBe(letters);
+      expect(after.hasTextFocus()).toBe(true);
+      expect(after.getPosition()?.column).toBe(letters.length + 1);
+      expect(edits.map(({ insertedText }) => insertedText).join("")).toBe(letters);
+    }
+  })}
+{/snippet}
+
+<!--
+  `main.py` is renamed `old.py` while it is open, and a new `main.py` is opened
+  and typed in: each file says what was typed in it, and nothing of the other.
+-->
+{#snippet aNewFileUnderAnOldName(
+  EditorView: typeof Self,
+  pocket: { renamed: HTMLElement; made: HTMLElement; isMade: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const { renamed, made } = h.sameNameTwice}
+  <div bind:this={pocket.renamed} style="height: 120px; width: 100%">
+    <EditorView file={renamed.file} onEditor={renamed.onEditor} />
+  </div>
+  {#if pocket.isMade}
+    <div bind:this={pocket.made} style="height: 120px; width: 100%">
+      <EditorView file={made.file} onEditor={made.onEditor} />
+    </div>
+  {/if}
+  {test(async ({ expect, note }) => {
+    await h.editorIn(pocket.renamed);
+    await h.until(() => renamed.events.length === 1);
+    renamed.file.name = "old-name.py";
+    pocket.isMade = true;
+    await h.until(() => pocket.made !== undefined);
+    const editor = await h.editorIn(pocket.made);
+    await h.until(() => made.file.syncBinding !== undefined);
+    editor.trigger("keyboard", "type", { text: "new" });
+    await h.sleep(500);
+    note(`renamed: ${JSON.stringify(renamed.text.toString())}; made: ${JSON.stringify(made.text.toString())}`);
+
+    expect(renamed.text.toString()).toBe("work that matters\n");
+    expect(made.text.toString()).toBe("new");
   })}
 {/snippet}
 

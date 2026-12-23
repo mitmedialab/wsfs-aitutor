@@ -1,4 +1,3 @@
-cli
 backend_logs
 docker/*local_db*
 static

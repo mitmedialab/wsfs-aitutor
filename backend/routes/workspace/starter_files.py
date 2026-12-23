@@ -4,7 +4,7 @@ WHAT THEY ARE. Files in the activity's own files (`/activity`) that its
 settings name (`starter_files` in `/activity/settings.json`, projected to
 `WorkspaceConfig.starter_files`): a file, or a folder and everything in it.
 Each lands in a student's work at the same path it has in `/activity`, text
-or bytes alike.
+or bytes alike, with the pictures and figures its text names.
 
 WHAT IS SHOWN ABOVE ONE. An entry may name a markdown file in `/activity`
 as its `metadata`. The page shows that file's text above the starter file
@@ -53,7 +53,7 @@ from routes import filesystems
 from wsfs import place as placing
 from wsfs.backend import get_backend
 from wsfs.clone import content_of
-from wsfs.contract import TextBody
+from wsfs.contract import Kind, TextBody
 from wsfs.main import place, warm_later, worth_warming_ahead
 from wsfs.tree import Node
 
@@ -112,9 +112,11 @@ def find_metadata_files(
     return metadata_by_path
 
 
-async def read_activity_files(
-    db_session: AsyncSession, activity_id: UUID
-) -> tuple[Sequence[StarterFileSetting], dict[placing.Segments, Node]]:
+ActivityFiles = tuple[Sequence[StarterFileSetting], Mapping[placing.Segments, Node]]
+"""The starter files an activity's settings name, and every path in its files."""
+
+
+async def read_activity_files(db_session: AsyncSession, activity_id: UUID) -> ActivityFiles:
     """The activity's starter files as its settings name them, and every
     path in its files; nothing when it names none."""
     config = await CourseActivity.Get_Config(db_session, activity_id)
@@ -141,22 +143,34 @@ async def metadata_in_work(db_session: AsyncSession, workspace_id: UUID) -> dict
     }
 
 
+async def read_text(db_session: AsyncSession, node: Node) -> str | None:
+    """What one of an activity's files says; None for a folder or bytes.
+
+    `placing.text_of`, from memory after the first student: a class is given
+    the same files within a minute. Sound because nothing here is inside a
+    write to them."""
+    content = node.content
+    if content is None or content.kind is not Kind.TEXT:
+        return None
+    return await get_backend().schema.text.read_committed(db_session, node.id, content.position)
+
+
 async def give(
     db_session: AsyncSession,
     *,
     workspace_id: UUID,
-    activity_id: UUID,
+    activity: ActivityFiles,
     owner_id: UUID,
 ) -> None:
     """Place every starter file this workspace was never given, and record it.
 
-    Reads the settings and `/activity`'s tree, and nothing else, when there is
-    nothing new to give. Placed on behalf of `owner_id`, who must own the
+    `activity` is what `read_activity_files` answered for its activity.
+    Reads which were given, and nothing else, when there is nothing new to
+    give. Placed on behalf of `owner_id`, who must own the
     workspace; nothing here checks that. Rooms are filled afterwards,
     unawaited (`warm_later`).
     """
-    entries, held_nodes = await read_activity_files(db_session, activity_id)
-    files = select_named_files(entries, held_nodes)
+    files = select_named_files(*activity)
     if not files:
         return
     given_ids = set(
@@ -172,16 +186,20 @@ async def give(
     if not ungiven_files:
         return
 
+    # Every one is a file in the activity's own files.
+    [activity_files] = {node.entry.workspace_id for node in ungiven_files.values()}
     schema = get_backend().schema
     contents: dict[str, placing.Content] = {}
     for path, node in ungiven_files.items():
-        body = await content_of(schema, db_session, node)
+        body = await read_text(db_session, node)
+        if body is None:
+            body = await content_of(schema, db_session, node)
         contents[placing.join_path(path)] = body.content if isinstance(body, TextBody) else body  # type: ignore[assignment]
     # Ends this session's read, so the request does not hold its connection
     # while the placement runs on a connection of its own.
     await db_session.commit()
 
-    for placement, files_sent in await _place_all(workspace_id, owner_id, contents):
+    for placement, files_sent in await _place_all(workspace_id, owner_id, activity_files, contents):
         if placement.refused_paths:
             logger.info(
                 "workspace %s refused starter files: %s",
@@ -204,7 +222,7 @@ async def give(
 
 
 async def _place_all(
-    workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
+    workspace_id: UUID, owner_id: UUID, activity_files: UUID, files: Mapping[str, placing.Content]
 ) -> Sequence[tuple[placing.PlacementResult, Mapping[str, placing.Content]]]:
     """Every file placed in one transaction, each with the files it was sent.
 
@@ -213,16 +231,16 @@ async def _place_all(
     folder. Each path is fine alone, so each lands or is refused on its own.
     """
     try:
-        return [(await _additively(workspace_id, owner_id, files), files)]
+        return [(await _additively(workspace_id, owner_id, activity_files, files), files)]
     except placing.Unusable:
         return [
-            (await _additively(workspace_id, owner_id, {path: content}), {path: content})
+            (await _additively(workspace_id, owner_id, activity_files, {path: content}), {path: content})
             for path, content in files.items()
         ]
 
 
 async def _additively(
-    workspace_id: UUID, owner_id: UUID, files: Mapping[str, placing.Content]
+    workspace_id: UUID, owner_id: UUID, activity_files: UUID, files: Mapping[str, placing.Content]
 ) -> placing.PlacementResult:
     return await place(
         workspace=workspace_id,
@@ -230,5 +248,6 @@ async def _additively(
         user=owner_id,
         prune=False,
         overwrite=False,
+        copied_from=activity_files,
         warm=False,
     )

@@ -124,7 +124,10 @@ export const fromKernel = (output: Output): Output =>
     ? { ...output, text: `${output.text}\n` }
     : output;
 
-/** Jupyter's habit: consecutive prints to one stream are one output. */
+/**
+ * Jupyter's habit: consecutive prints to one stream are one output. One that
+ * says when it came (`at`, `workspace/going-runs.ts`) begins another.
+ */
 export const coalesce = (outputs: Output[]): Output[] => {
   const out: Output[] = [];
   for (const output of outputs) {
@@ -132,7 +135,8 @@ export const coalesce = (outputs: Output[]): Output[] => {
     if (
       output.output_type === "stream" &&
       last?.output_type === "stream" &&
-      last.name === output.name
+      last.name === output.name &&
+      !("at" in output)
     )
       out[out.length - 1] = {
         ...last,
@@ -143,11 +147,19 @@ export const coalesce = (outputs: Output[]): Output[] => {
   return out;
 };
 
-/** What a run's outputs become in the file: bytes and long text held in the workspace. */
-export async function holdOutputs(outputs: Output[], put: Put): Promise<Output[]> {
+/**
+ * What a run's outputs become in the file: bytes and long text held in the
+ * workspace. A code file's run is kept this way too (`workspace/recording.ts`),
+ * with a `purpose` of its own, and its text in place however long (`limit`).
+ */
+export async function holdOutputs(
+  outputs: Output[],
+  put: Put,
+  { purpose = "notebook-output", limit = LIMIT }: { purpose?: string; limit?: number } = {},
+): Promise<Output[]> {
   const store = async (bytes: Uint8Array, mime: string) => {
     try {
-      return await put(bytes, mime, "notebook-output");
+      return await put(bytes, mime, purpose);
     } catch {
       return undefined;
     }
@@ -158,7 +170,7 @@ export async function holdOutputs(outputs: Output[], put: Put): Promise<Output[]
     coalesce(outputs).map(async (output): Promise<Output[]> => {
       if (output.output_type === "stream") {
         const whole = joinText(output.text);
-        if (whole.length <= LIMIT) return [output];
+        if (whole.length <= limit) return [output];
         const bytes = text(whole);
         const digest = await store(bytes, "text/plain");
         if (digest === undefined) return [output];
@@ -213,14 +225,14 @@ export async function holdOutputs(outputs: Output[], put: Put): Promise<Output[]
           value !== null
         ) {
           const json = JSON.stringify(value);
-          if (json.length <= LIMIT) return;
+          if (json.length <= limit) return;
           bytes = text(json);
           const digest = await store(bytes, mime);
           if (digest !== undefined)
             ref = { digest, size: bytes.length, encoding: "json" };
         } else {
           const joinedText = joinText(value);
-          if (joinedText.length <= LIMIT) return;
+          if (joinedText.length <= limit) return;
           bytes = text(joinedText);
           const digest = await store(bytes, mime);
           if (digest !== undefined)

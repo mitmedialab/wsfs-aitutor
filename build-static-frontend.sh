@@ -11,7 +11,8 @@
 #     index.html          the landing page (`src/routes/+page.svelte`)
 #     app/                the workspace, taking `?activity=`
 #     login/ admin/       the sign-in and admin pages
-#     _app/               every page's scripts, styles and workers
+#     _app/               every page's scripts, styles and workers, most of
+#                         them compressed too, beside the file itself
 #     pyright.worker.js   the editor's language server, and
 #     coi-serviceworker.js  the kernel's isolation shim, both at the root
 #
@@ -34,7 +35,7 @@ SKIP_BUILD=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --skip-build) SKIP_BUILD=1; shift ;;
-        -h|--help) sed -n '3,20p' "$0" | sed 's/^# \?//'; exit 0 ;;
+        -h|--help) sed -n '3,21p' "$0" | sed 's/^# \?//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
@@ -89,6 +90,8 @@ if [ -e "$BUILD/vests" ] || grep -rqsE --exclude='*.map' \
     echo "The build has test code or the test pages in it -- not laying it out." >&2
     exit 1
 fi
+
+node frontend/config/precompress.js "$BUILD"
 
 echo "Assembling $OUT/…"
 

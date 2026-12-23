@@ -28,10 +28,10 @@ class GivenStarterFile(
     deletes the row. See `routes/workspace/starter_files.py`.
     """
 
-    source_entry_id: ID = ForeignKeyField("wsfs_entries")
+    source_entry_id: ID = ForeignKeyField("wsfs_entries", ondelete="CASCADE")
     """The file's entry in the activity's files."""
 
-    workspace_id: ID = ForeignKeyField(Workspace, index=False, description="The id of the associated workspace.")
+    workspace_id: ID = ForeignKeyField(Workspace, index=False, ondelete="CASCADE", description="The id of the associated workspace.")
     """Indexed by the unique pair below, which it leads: one index, not two."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (

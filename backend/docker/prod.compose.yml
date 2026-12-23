@@ -19,10 +19,18 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
+    # How long `docker stop` waits before it kills. The server cuts what is
+    # left after 3 seconds (backend.Dockerfile); then answers in progress are
+    # stored as far as they had got.
+    stop_grace_period: 20s
+    # 0 is no limit. Past one, the process is killed and starts again, which
+    # is better than the host running out and killing the database.
+    mem_limit: ${BACKEND_MEMORY_LIMIT:-0}
     volumes:
       - ${HOST_STATIC_DIR:-../static}:/app/static:ro
       # Only when BLOB_S3_BUCKET is empty: then every stored file is here.
       - ../blobs:/app/blobs
+      - ../backend_logs:/app/backend_logs
     env_file:
       - ../.env
     environment:
@@ -31,6 +39,10 @@ services:
       # address Caddy forwards: a redirect it makes (`/app` to `/app/`)
       # stays on https, and its log names the browser, not Caddy.
       FORWARDED_ALLOW_IPS: "*"
+      # Docker deletes a container's own log with the container, at every
+      # deploy. This file stays (utils/logs.py); cli/health.sh and
+      # cli/alert.sh read it.
+      LOG_FILE: /app/backend_logs/backend.log
     logging: &logging
       driver: json-file
       options:
@@ -51,6 +63,24 @@ services:
       - db_data:/var/lib/postgresql/data
     # More than the default 64 MB: Postgres sorts and hashes in shared memory.
     shm_size: 256mb
+    # For a small host with an SSD, set in backend/.env for a bigger one
+    # (DEPLOY.md, "What the host needs"). Usual values, NOT measured to help:
+    # with the load tests' data all in memory, Postgres's own defaults did as
+    # well. `synchronous_commit` stays on: off, a crash loses saved work.
+    command:
+      - postgres
+      # A quarter of the memory Postgres may use, and about half: the second is
+      # not taken, only what the planner supposes the system caches.
+      - -cshared_buffers=${POSTGRES_SHARED_BUFFERS:-256MB}
+      - -ceffective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-1GB}
+      # For each sort or hash of each connection.
+      - -cwork_mem=${POSTGRES_WORK_MEM:-8MB}
+      # An SSD reads anywhere about as fast as in order. The default, 4, is a
+      # spinning disk's.
+      - -crandom_page_cost=${POSTGRES_RANDOM_PAGE_COST:-1.1}
+      # Compiling a plan pays for a report over millions of rows, and this app
+      # has none; a wrong guess at a query's size costs it tens of milliseconds.
+      - -cjit=${POSTGRES_JIT:-off}
     logging: *logging
     networks: *app-network
 
@@ -66,6 +96,7 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:-}
     volumes:
       - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${HOST_STATIC_DIR:-../static}:/srv/static:ro
       - ../caddy_logs:/var/log/caddy
       - caddy_data:/data
       - caddy_config:/config

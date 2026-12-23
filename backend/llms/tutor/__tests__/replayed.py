@@ -111,6 +111,34 @@ def test_an_answer_in_words_alone_is_one_line_and_one_that_never_finished_is_lef
     ]
 
 
+def test_one_stopped_before_it_said_a_word_is_replayed_with_what_it_had_done():
+    """Its call may have changed a file."""
+    parts = [tool("propose_edit", {"path": "a.py"}, text="applied")]
+    out = _replay([EarlierTurn("Make it five", "", parts)], ChatMessage(role="user", text="Thanks"))
+    assert lines(out)[1:] == [
+        ("assistant", "", [("earlier_1", "propose_edit")], None, False),
+        ("tool", "applied", [], "earlier_1", False),
+        ("user", "Thanks", [], None, False),
+    ]
+
+
+def test_words_that_are_only_blank_are_left_out():
+    """A model often says a line break or two between calls, and may be stopped
+    after no more than that. Anthropic refuses a request with blank text in it,
+    so replayed, one such answer refused every later question."""
+    parts = [tool("read_file", {}, text="x = 1"), words("\n\n"), tool("propose_edit", {}, text="applied"), words("\n")]
+    out = _replay([EarlierTurn("Fix it", "\n\n\n", parts), EarlierTurn("And?", "\n", None)], ChatMessage(role="user", text="Thanks"))
+    assert [(one.role, one.text, len(one.calls)) for one in out] == [
+        ("user", "Fix it", 0),
+        ("assistant", "", 1),
+        ("tool", "x = 1", 0),
+        ("assistant", "", 1),
+        ("tool", "applied", 0),
+        ("user", "And?", 0),
+        ("user", "Thanks", 0),
+    ]
+
+
 def test_the_question_being_asked_keeps_its_pictures():
     picture = tutoring.Image(name="editor.png", mime="image/png", data=b"png")
     out = _replay([EarlierTurn("hi", "Hello!", None)], ChatMessage(role="user", text="this?", images=(picture,)))

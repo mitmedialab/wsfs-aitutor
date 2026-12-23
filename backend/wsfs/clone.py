@@ -24,21 +24,29 @@ lie about this one.
 BYTES ARE NOT COPIED EITHER, and nothing needs to be. The blob store is
 content-addressed and shared across the deployment, so the copy names the same
 hash the original does and the two files hold one set of bytes -- which is also
-why cloning a workspace full of large binaries costs nothing but rows.
+why cloning a workspace full of large binaries costs nothing but rows. Bytes a
+file only NAMES, a whiteboard's pictures and a notebook's figures, take a row
+in the target too, or the copy would name bytes its workspace may not read:
+see `carry_loose_blobs`.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import final
 from uuid import UUID
 
+from sqlalchemy import exists
+from sqlalchemy.orm import aliased
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import service
 from .contract import BinaryBody, Body, Create, Kind, Refusal, Rejection, TextBody
 from .minted import mint
-from .models import BlobContent, EntryClone, Type
+from .models import BlobContent, EntryClone, LooseBlob, Type
 from .service import Submission, Workspaces
 from .stream import CommittedEvent
 from .tree import Node
@@ -202,6 +210,55 @@ async def content_of(
     return BinaryBody(hash=blob_row.hash, size=blob_row.size, mime=blob_row.mime)
 
 
+# -- the bytes a text names ------------------------------------------------------------
+
+_DIGEST = re.compile(r"\b[0-9a-f]{64}\b")
+
+
+def find_digests(text: str) -> set[str]:
+    """Every SHA-256 written in `text`. No editor's format is known here:
+    whatever names bytes in the blob store names them this way."""
+    return set(_DIGEST.findall(text))
+
+
+async def carry_loose_blobs(
+    session: AsyncSession, *, source: UUID, target: UUID, user: UUID, digests: Iterable[str]
+) -> None:
+    """Let `target` read the bytes that texts copied into it name, as `source` may.
+
+    A whiteboard's pictures and a notebook's figures are not in the file: it
+    names them by digest, and `LooseBlob` rows say which workspaces may read
+    them. A copy without the rows is a board of broken pictures.
+
+    ONLY EVER FOR TEXT THE SERVER READ OUT OF `source`, on behalf of somebody
+    who may read it. A digest is no secret, so a workspace never gains bytes
+    because a text sent to it mentions one: whoever writes files with what a
+    client, a person or a model said does not come here. And it gains only
+    what `source` holds itself, so a digest typed into the source buys nothing
+    either.
+
+    Asked once for all the files of a copy, and not at all when they name
+    nothing: a class opens an activity together, and each gets its files here.
+    """
+    named_digests = sorted(set(digests))
+    if not named_digests:
+        return
+    own = aliased(LooseBlob)
+    held_by_source = (
+        select(LooseBlob)
+        .where(col(LooseBlob.workspace_id) == source, col(LooseBlob.hash).in_(named_digests))
+        .where(~exists().where(col(own.workspace_id) == target, col(own.hash) == col(LooseBlob.hash)))
+        .distinct(col(LooseBlob.hash))
+        .order_by(col(LooseBlob.hash), col(LooseBlob.timestamp))
+    )
+    session.add_all(
+        LooseBlob(
+            workspace_id=target, user_id=user, hash=held.hash, purpose=held.purpose, size=held.size, mime=held.mime
+        )
+        for held in (await session.exec(held_by_source)).all()
+    )
+
+
 # -- the unit of work ------------------------------------------------------------------
 
 
@@ -231,6 +288,7 @@ async def copy_into(
     rather than attempted: creating a child under a parent that does not exist
     turns one real failure into one per file underneath it, each of them
     describing the parent's problem as though it were their own."""
+    named_digests: set[str] = set()
 
     for node in reachable(await schema.tree.nodes(session, source)):
         if node.parent is not None and node.parent in stillborn:
@@ -242,13 +300,14 @@ async def copy_into(
             )
             continue
         copy = mint()
+        content = await content_of(schema, session, node)
         request = Create(
             transaction=mint(),
             id=copy,
             type=node.entry.type,
             name=node.name,
             parent=None if node.parent is None else copies[node.parent],
-            content=await content_of(schema, session, node),
+            content=content,
         )
         outcome = await service.adjudicate(submission, request)
         events.extend(outcome.events)
@@ -261,6 +320,8 @@ async def copy_into(
             )
             continue
         copies[node.id] = copy
+        if isinstance(content, TextBody):
+            named_digests |= find_digests(content.content)
         clone_result.entries.append(
             ClonedEntry(
                 source=node.id,
@@ -281,5 +342,8 @@ async def copy_into(
             )
         )
 
+    await carry_loose_blobs(
+        session, source=source, target=submission.workspace, user=submission.user, digests=named_digests
+    )
     events.extend(await service.settle(submission))
     return clone_result, events

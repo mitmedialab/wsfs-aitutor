@@ -31,6 +31,7 @@
   import { toast } from "svelte-sonner";
   import WorkspacePane from "$lib/workspace/shell/WorkspacePane.svelte";
   import type { Layout } from "$lib/workspace/Workspace.svelte";
+  import { recoverRuns } from "$lib/workspace/going-runs";
   import {
     connect,
     http,
@@ -42,8 +43,10 @@
   } from "$lib/wsfs";
   import { authorizedHeaders, reauthorize, request } from "$lib/api";
   import { setHeaders } from "$lib/workspace/headers";
-  import type { Enter } from "$lib/workspace/room.svelte";
+  import { merge, type Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
+  import { persist } from "$lib/workspace/collaborator";
+  import { handOverUnsent } from "$lib/workspace/unsent-rooms";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import { allowEditors } from "$lib/documents/views";
   import type { WorkspaceAddOn } from "$lib/addons";
@@ -120,6 +123,28 @@
       duration: Number.POSITIVE_INFINITY,
     });
 
+  /**
+   * Its tab closed under whoever was in it, and nothing on screen would say
+   * why. Kept until it is dismissed: they may have been looking away.
+   */
+  const wasDeleted = ({ path, bringBack }: { path: string; bringBack: () => Promise<void> }) =>
+    toast.warning(`“${path}” was deleted`, {
+      description:
+        "Its tab has closed. It was deleted by somebody you share this workspace with, by a program, or by you in another window.",
+      duration: Number.POSITIVE_INFINITY,
+      // Somebody who may only read may not bring back either.
+      action: readonly ? undefined : {
+        label: "Bring it back",
+        onClick: () =>
+          bringBack().catch((reason) => {
+            console.error(`could not bring ${path} back`, reason);
+            toast.error(`“${path}” could not be brought back`, {
+              description: "Try again from Deleted files, under the list of files.",
+            });
+          }),
+      },
+    });
+
   let enter = $state<Enter>();
   let readonly = $state(false);
   /** Whether this person has the tutor here. See `readPaneSettings` in `opening.ts`. */
@@ -162,13 +187,21 @@
       // Whichever service this deployment chose (`COLLABORATION`): its own
       // rooms under `none`, Y-Sweet or Liveblocks otherwise.
       enter = (await collaboration()).enter;
+      const transport = http(BACKEND, authorizedHeaders, reauthorize);
+      // Before `connect`, which sends the saves these rooms made.
+      if (!readonly)
+        await handOverUnsent(persistence.database.restoredOutbox, {
+          persist,
+          handOver: (entry, update) => transport.handOver(response.raw_workspace_id, entry, update),
+        });
       const client = connect({
         workspace: response.raw_workspace_id,
-        transport: http(BACKEND, authorizedHeaders, reauthorize),
+        transport,
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,
         restoredOutbox: persistence.database.restoredOutbox,
         onLoss: (entries) => cannotBeSent(entries.length),
+        merge,
       });
       workspace = client;
       recoverWhatTheLastSessionLeft(client);
@@ -211,9 +244,12 @@
         .recover()
         .then(({ replayedEntries, contestedNotes }) => {
           if (replayedEntries.length) couldBeSaved(replayedEntries.length);
-          if (contestedNotes.length) couldNotBeSaved(contestedNotes.length);
+          const inHistory = contestedNotes.filter((note) => note.inHistory).length;
+          if (inHistory) wentToHistory(inHistory);
+          if (contestedNotes.length > inHistory) couldNotBeSaved(contestedNotes.length - inHistory);
         })
         .catch(() => undefined);
+      void recoverRuns(client).catch(() => undefined);
     });
   };
 
@@ -224,6 +260,14 @@
   const couldBeSaved = (count: number) =>
     toast.success(count === 1 ? "Recovered unsaved work" : `Recovered ${count} unsaved files`, {
       description: "Typing from your last visit had not reached the server. It has been sent now.",
+    });
+
+  /** The file had moved on, so the server kept the text as a version of it that did not become its content. */
+  const wentToHistory = (count: number) =>
+    toast.warning(count === 1 ? "Some unsaved work is in its file's history" : `Unsaved work is in the history of ${count} files`, {
+      description:
+        "The file had changed since you typed it, so it didn't replace the newer work. Open the file's history to read it or put it back: it is marked “not accepted”.",
+      duration: Number.POSITIVE_INFINITY,
     });
 
   /**
@@ -292,6 +336,7 @@
     {layout}
     {readonly}
     addons={attachedAddons}
+    onFileDeleted={wasDeleted}
   />
 {:else}
   <!-- Covered by the loading screen in `app.html` until this resolves,

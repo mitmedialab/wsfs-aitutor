@@ -62,11 +62,7 @@
     reactive.api = api;
   });
 
-  const onClose = (
-    event: (KeyboardEvent | MouseEvent) & {
-      currentTarget: EventTarget & HTMLDivElement;
-    }
-  ) => {
+  const onClose = (event: MouseEvent) => {
     event.preventDefault();
     closeActionOverride ? closeActionOverride() : api.close();
   };
@@ -83,12 +79,17 @@
     {/if}
   </span>
   {#if !hideClose}
-    <div
-      role="button"
-      tabindex="0"
+    <!--
+      For the pointer only. It sits inside the tab, where nothing may take the
+      keyboard's focus: the tab has it, and dockview closes a focused tab on
+      Delete. This took the focus itself once, and closed the file on any key
+      at all, Tab and the arrows included.
+    -->
+    <span
+      aria-hidden="true"
+      title="Close (Delete)"
       class="dv-default-tab-action"
       onpointerdown={(e) => e.preventDefault()}
-      onkeydown={onClose}
       onclick={onClose}
     >
       <svg
@@ -103,6 +104,6 @@
           d="M2.1 27.3L0 25.2L11.55 13.65L0 2.1L2.1 0L13.65 11.55L25.2 0L27.3 2.1L15.75 13.65L27.3 25.2L25.2 27.3L13.65 15.75L2.1 27.3Z"
         ></path>
       </svg>
-    </div>
+    </span>
   {/if}
 </div>

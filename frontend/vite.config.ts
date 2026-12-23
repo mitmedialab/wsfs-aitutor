@@ -184,8 +184,18 @@ const config = defineConfig({
   },
   test: {
     projects: [
-      /** Snippet tests in components, under jsdom. */
-      sweaterVest.project({ test: { setupFiles: ["./src/lib/testing/settle-timers.ts"] } }),
+      /**
+       * Snippet tests in components, under jsdom. What draws Markdown goes
+       * through Vite rather than straight to Node, because it imports KaTeX's
+       * stylesheet, which Node refuses: without that, no test could import a
+       * component that shows an answer (`Assistant.svelte`).
+       */
+      sweaterVest.project({
+        test: {
+          setupFiles: ["./src/lib/testing/settle-timers.ts"],
+          server: { deps: { inline: [/katex/, /streamdown-svelte/] } },
+        },
+      }),
       /**
        * Tests written as types (`declare namespace fn { export type X =
        * Expect<...> }`) beside the code, mostly `src/lib/wsfs/`. The plugin is

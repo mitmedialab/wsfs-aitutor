@@ -33,7 +33,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from fastapi.responses import JSONResponse
 
@@ -49,13 +49,13 @@ the fan-out of whatever is in flight, not merely the work that arrives by
 some other door.
 
 The one fan-out that matters is room warming. `warm_entries` is awaited INSIDE
-`add_files` and inside a clone -- it is not background work, whatever its
-name suggests -- and it fills rooms several at a time, each reconstructing a
-file on its own session. That is bounded process-wide at 8 by `WARMING_GATE`
-rather than per call, precisely so a number can be written down here: with a
-per-call gate, five concurrent placements would want some forty-five
-connections against five slots, and the pool would empty with this gate wide
-open.
+a clone -- it is not background work, whatever its name suggests -- and it
+fills rooms several at a time, each reconstructing a file on its own session.
+That is bounded process-wide at 8 by `WARMING_GATE` rather than per call,
+precisely so a number can be written down here: with a per-call gate, five
+concurrent placements would want some forty-five connections against five
+slots, and the pool would empty with this gate wide open. The rooms nobody
+waits for (`wsfs/warming.py`) go through the same eight.
 
 Eight for that, plus a little for the genuinely uncounted: a stream's replay
 read, and whatever a lifespan does.
@@ -100,6 +100,21 @@ is the same shape: one short query to check who is asking, then up to half a
 minute holding nothing.
 """
 
+UPLOADS = r"/workspaces/[^/]+/(?:blobs|assets)/[^/]+$"
+"""Routes that are sent a file (`PUT`), which have a limit of their own.
+
+A file arrives at the speed of somebody's connection, and holds no database
+connection while it does. Counted against `limit`, a class sending photos over
+one school's network had every slot, and everybody else in the app was refused
+until the last of them was through.
+"""
+
+UPLOAD_LIMIT = 100
+"""How many files may be on their way in at once. Each costs a megabyte of
+memory (`wsfs/blobs/pieces.py`) and up to its size, 64 MB at most, of temporary
+disk; and once it is here a connection for a moment, which the pool queues for.
+"""
+
 
 WAITS_ON_A_MODEL: tuple[str, ...] = ()
 """Routes that spend their time waiting on a language model, not the database.
@@ -135,6 +150,30 @@ pile up.
 """
 
 
+OPENS_AN_ACTIVITY = "/workspace/default"
+"""The request a person opens an activity with. The first time, it makes their
+workspace and gives them its files: the most work of any request a student's
+page sends, and the first of about fifteen that it takes to show an editor."""
+
+OPENS_AT_ONCE = 6
+"""How many activities may be being opened at once. The rest wait their turn.
+
+A class that arrives together would otherwise fill every slot with first
+requests, and the later requests of those already let in would queue behind
+them: everybody gets their files at the end, together. In turn, the first have
+an editor while the last still wait, and nobody waits longer than they would
+have. A few and not one, because each waits on the database half its time.
+
+A turn cannot be held by somebody who sends no body: the route is a `GET` that
+reads none, so it is answered (or refused, to a stranger) without waiting for
+one (`test_an_open_never_waits_for_a_body`).
+"""
+
+OPEN_WAIT_SECONDS = 20.0
+"""How long an open may wait for its turn. It holds nothing meanwhile, and
+refused it would come back later and start again at the end of the line."""
+
+
 class Admission:
     """Refuse early, cheaply, and with a number attached.
 
@@ -168,20 +207,35 @@ class Admission:
         retry_after: int = RETRY_AFTER_SECONDS,
         never_queued: Iterable[str] = UNQUEUED_PATHS,
         long_lived: Iterable[str] = LONG_LIVED_SUFFIXES,
+        uploads: str = UPLOADS,
+        upload_limit: int = UPLOAD_LIMIT,
         waits_on_a_model: Iterable[str] = WAITS_ON_A_MODEL,
         model_limit: int = MODEL_LIMIT,
+        opens: str = OPENS_AN_ACTIVITY,
+        opens_at_once: int = OPENS_AT_ONCE,
+        open_wait_seconds: float = OPEN_WAIT_SECONDS,
     ) -> None:
         self.app = app
         Admission.latest = self
         self.limit = max(1, limit)
         self.model_limit = max(1, model_limit)
+        self.upload_limit = max(1, upload_limit)
         self._wait = wait_seconds
         self._retry_after = str(retry_after)
         self._never_queued = tuple(never_queued)
         self._long_lived = tuple(long_lived)
         self._on_a_model = re.compile("|".join(waits_on_a_model) or r"(?!)")
+        self._uploads = re.compile(uploads)
         self._slots = asyncio.Semaphore(self.limit)
         self._model_slots = asyncio.Semaphore(self.model_limit)
+        self._upload_slots = asyncio.Semaphore(self.upload_limit)
+        self._opens = opens
+        self._open_wait = open_wait_seconds
+        self.opens_at_once = max(1, opens_at_once)
+        self._open_turns = asyncio.Semaphore(self.opens_at_once)
+        self.in_flight = 0
+        """Requests sized as a connection that are waiting for a slot, or being
+        answered. What says whether anybody is waiting (`wsfs.main.warm_later`)."""
         self.admitted_count = 0
         self.shed_count = 0
         self.wait_count = 0
@@ -195,6 +249,16 @@ class Admission:
     def waits_on_a_model(self, path: str) -> bool:
         return self._on_a_model.search(path) is not None
 
+    def is_an_upload(self, method: str, path: str) -> bool:
+        return method == "PUT" and self._uploads.search(path) is not None
+
+    def _slots_for(self, method: str, path: str) -> tuple[asyncio.Semaphore, int, str]:
+        if self.waits_on_a_model(path):
+            return self._model_slots, self.model_limit, "model-bound requests"
+        if self.is_an_upload(method, path):
+            return self._upload_slots, self.upload_limit, "uploads"
+        return self._slots, self.limit, "requests"
+
     async def __call__(self, scope, receive, send) -> None:  # pyright: ignore[reportMissingParameterType]
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
@@ -202,27 +266,46 @@ class Admission:
         if self.is_waved_through(path):
             return await self.app(scope, receive, send)
 
-        on_a_model = self.waits_on_a_model(path)
-        slots, limit = (
-            (self._model_slots, self.model_limit)
-            if on_a_model
-            else (self._slots, self.limit)
+        counted = 1 if self._slots_for(scope["method"], path)[0] is self._slots else 0
+        self.in_flight += counted
+        waiting = True
+        has_turn = False
+
+        def answered() -> None:
+            nonlocal waiting, has_turn
+            if has_turn:
+                has_turn = False
+                self._open_turns.release()
+            if waiting:
+                waiting = False
+                self.in_flight -= counted
+
+        try:
+            if path == self._opens:
+                has_turn = await self._wait_for_slot(self._open_turns, self._open_wait)
+                if not has_turn:
+                    return await self._refuse(scope, receive, send, self.opens_at_once, "activities being opened")
+            await self._admit(scope, receive, send, answered)
+        finally:
+            answered()
+
+    async def _refuse(self, scope, receive, send, limit: int, what: str) -> None:  # pyright: ignore[reportMissingParameterType]
+        self.shed_count += 1
+        logger.warning("503 %s %s: %d %s already in flight", scope["method"], scope["path"], limit, what)
+        response = JSONResponse(
+            {"detail": "The server is busy. Try again in a moment."},
+            status_code=503,
+            headers={"Retry-After": self._retry_after},
         )
-        if not await self._wait_for_slot(slots):
-            self.shed_count += 1
-            logger.warning(
-                "503 %s %s: %d %s already in flight",
-                scope["method"],
-                path,
-                limit,
-                "model-bound requests" if on_a_model else "requests",
-            )
-            response = JSONResponse(
-                {"detail": "The server is busy. Try again in a moment."},
-                status_code=503,
-                headers={"Retry-After": self._retry_after},
-            )
-            return await response(scope, receive, send)
+        await response(scope, receive, send)
+
+    async def _admit(self, scope, receive, send, answered: Callable[[], None]) -> None:  # pyright: ignore[reportMissingParameterType]
+        """Answer it once it has a slot, or refuse it. `answered` is called as
+        the slot is given back, which is when its turn is too, if it had one:
+        neither is held while somebody's connection takes the answer."""
+        slots, limit, what = self._slots_for(scope["method"], scope["path"])
+        if not await self._wait_for_slot(slots, self._wait):
+            return await self._refuse(scope, receive, send, limit, what)
 
         self.admitted_count += 1
         released = False
@@ -231,6 +314,7 @@ class Admission:
             nonlocal released
             if not released:
                 released = True
+                answered()
                 slots.release()
 
         async def send_and_release(message) -> None:  # pyright: ignore[reportMissingParameterType]
@@ -243,7 +327,7 @@ class Admission:
         finally:
             release()
 
-    async def _wait_for_slot(self, slots: asyncio.Semaphore) -> bool:
+    async def _wait_for_slot(self, slots: asyncio.Semaphore, seconds: float) -> bool:
         """A slot, or False if one did not come free in time.
 
         `wait_for` cancels the pending `acquire` on timeout, and since 3.11
@@ -254,7 +338,7 @@ class Admission:
         if slots.locked():
             self.wait_count += 1
         try:
-            await asyncio.wait_for(slots.acquire(), self._wait)
+            await asyncio.wait_for(slots.acquire(), seconds)
         except (TimeoutError, asyncio.TimeoutError):
             return False
         return True

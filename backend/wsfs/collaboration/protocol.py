@@ -27,7 +27,18 @@ Anything answering these three will do: `Liveblocks`, `YSweet`, and `Local`
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Protocol
+
+
+class UnreadableRoom(RuntimeError):
+    """The service says it can't do anything with this room, as one does whose
+    stored copy of it is damaged. `begin_anew` makes sure that it is this room
+    and not the whole service, and has the room go on in a new, empty one."""
+
+    def __init__(self, message: str, begin_anew: Callable[[], Awaitable[None]]) -> None:
+        super().__init__(message)
+        self.begin_anew = begin_anew
 
 
 class ICollaboration(Protocol):
@@ -43,7 +54,9 @@ class ICollaboration(Protocol):
         IDEMPOTENT, and it has to be: `Keeper` remembers that a room was
         created and that memory is the only thing standing between a restart
         and paying for this again on every file anybody opens. A memory that
-        is merely usually right is fine only if being wrong is free.
+        is merely usually right is fine only if being wrong is free. Asked for
+        again, too, whenever a room reads as empty: the service may have lost
+        it.
 
         Required before `send`. Verified rather than assumed -- writing to a
         room that was never created answers ROOM_NOT_FOUND.
@@ -64,6 +77,8 @@ class ICollaboration(Protocol):
         an update is computed against. A Yjs update built on a stale document
         is dropped without a word, and a room that caught up in between
         already holds what the update was about to insert.
+
+        `UnreadableRoom` when the service has the room and can't read it.
         """
         ...
 

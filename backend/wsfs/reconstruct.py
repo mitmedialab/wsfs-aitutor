@@ -139,7 +139,7 @@ async def _content(
     store's, and a caller fetches them with the hash.
     """
     if isinstance(row, TextContent):
-        return TextBody(content=await text.at(session, row.entry_id, row.position))
+        return TextBody(content=await text.read_committed(session, row.entry_id, row.position))
     if isinstance(row, RefusedText):
         return TextBody(content=await refusals.text_of(session, text, row))
     return BinaryBody(hash=row.hash, size=row.size, mime=row.mime)
@@ -181,17 +181,18 @@ async def reconstruct_filesystem(
         ),
     )
 
-    content_tokens = _tokens(versions, CONTENT)
-    contents = _PropertyRows(
-        applied_rows={
-            **await _find_applied_rows(session, TextContent, workspace_id, content_tokens),
-            **await _find_applied_rows(session, BlobContent, workspace_id, content_tokens),
-        },
-        refused_rows={
-            **await _find_refused_rows(session, RefusedText, workspace_id, content_tokens),
-            **await _find_refused_rows(session, RefusedBlob, workspace_id, content_tokens),
-        },
-    )
+    unfound = _tokens(versions, CONTENT)
+    applied_rows: dict[UUID, Any] = {}
+    refused_rows: dict[UUID, Any] = {}
+    for find, log, found_rows in (
+        (_find_applied_rows, TextContent, applied_rows),
+        (_find_applied_rows, BlobContent, applied_rows),
+        (_find_refused_rows, RefusedText, refused_rows),
+        (_find_refused_rows, RefusedBlob, refused_rows),
+    ):
+        found_rows |= await find(session, log, workspace_id, unfound)
+        unfound = unfound - found_rows.keys()
+    contents = _PropertyRows(applied_rows=applied_rows, refused_rows=refused_rows)
 
     answers: list[ReconstructedEntry] = []
     for entry in versions:

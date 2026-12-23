@@ -5,7 +5,7 @@
  * how to authenticate, because both belong to whoever mounted it, and it
  * turns the generated shapes into requests.
  */
-import { jitter } from "./loop";
+import { jitter, watchdog } from "./loop";
 import type { Payload } from "./content";
 import type {
   History,
@@ -150,6 +150,9 @@ export type Transport = {
    * (bytes, or a deleted entry).
    */
   settleRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
+
+  /** `settleRoom` for somebody about to join: the server reads the room itself, and puts back what the service lost. */
+  openRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
   /**
    * Ask the server to fill this entry's room in the background, so the first
    * open is quick. Resolves once the server has accepted the job, not once
@@ -164,9 +167,15 @@ export type Transport = {
   /**
    * Have the server put this client's own Yjs update into the room, for when
    * the server is reachable and the collaboration service is not. Safe to
-   * send more than once: an update merges once however it arrives.
+   * send more than once: an update merges once however it arrives. `keepalive`
+   * as for {@link submit}.
    */
-  handOver: (workspace: Id, entry: Id, update: Uint8Array) => Promise<void>;
+  handOver: (
+    workspace: Id,
+    entry: Id,
+    update: Uint8Array,
+    options?: { keepalive?: boolean },
+  ) => Promise<void>;
   /** What this file has said, newest first, as far back as `before`. */
   history: (
     workspace: Id,
@@ -181,7 +190,10 @@ export type Transport = {
    * through `initialize` for a new token: a token is good for one stream.
    */
   follow: (workspace: Id, token: string, listener: StreamListener) => Subscription;
-  /** Put a question to the tutor, and be told where to hear the answer. */
+  /**
+   * Put a question to the tutor, and be told where to hear the answer. Asking
+   * the same one again (`message_id`) is told where to hear the same answer.
+   */
   ask: (workspace: Id, query: UserQuery) => Promise<QueryReceipt>;
   /**
    * The answer, delta by delta, until it ends.
@@ -200,6 +212,8 @@ export type Transport = {
     call: string,
     answer: ToolAnswer,
   ) => Promise<void>;
+  /** Stop the answer to `message`: whoever hears it hears it end, with what was said. */
+  stopAnswer: (workspace: Id, message: Id) => Promise<void>;
   /** What the person did with a change the tutor offered: applied or dismissed. */
   submitCardChoice: (workspace: Id, cardChoice: CardChoice) => Promise<void>;
   /**
@@ -221,11 +235,41 @@ export type Transport = {
   ) => Promise<Transcript>;
 };
 
+/**
+ * What a request the server refused is thrown as.
+ *
+ * Its `message` is for whoever reads a log: the method, the path, the status.
+ * `sentence` is the server's own, for the person, where it wrote one: a limit
+ * on what the tutor may be asked (`backend/llms/tutor/limits.py`), the only
+ * thing here that is answered 429.
+ */
+export class Refusal extends Error {
+  readonly sentence: string | undefined;
+
+  constructor(message: string, sentence?: string) {
+    super(message);
+    this.name = "Refusal";
+    this.sentence = sentence;
+  }
+}
+
 const CONFLICT = 409;
+const TOO_MANY = 429;
 /** The row is here but its bytes are gone -- see `blob_response` server side. */
 const GONE = 410;
+/** Bytes the server won't keep: a file too large, or a day's allowance used up. */
+const TOO_LARGE = 413;
+
+/** Bytes the server refused to keep. Its message is for the person whose they are. */
+export class NotStored extends Error {}
 
 const json = async <T>(response: Response_) => (await response.json()) as T;
+
+/** The sentence of a refusal (`detail`), when it has one: a proxy's own page has none. */
+const readSentence = async (response: Response_) => {
+  const { detail } = await json<{ detail?: unknown }>(response).catch(() => ({ detail: undefined }));
+  return typeof detail === "string" ? detail : undefined;
+};
 
 type Response_ = globalThis.Response;
 
@@ -264,6 +308,8 @@ export type SendOptions = RequestInit & {
    * that unchanged and a second copy lands on the same thing as the first.
    */
   replayable?: boolean;
+  /** A refusal the caller reads itself, handed back like a 409 rather than thrown. */
+  readable?: number;
 };
 
 export type RetryPolicy = {
@@ -282,6 +328,12 @@ export type RetryPolicy = {
    * long as it needs at it. See `submitDeadline`.
    */
   slowestUploadBytesPerSecond?: number;
+  /**
+   * How long the stream of an answer may bring nothing, its heartbeats
+   * included, before its connection is taken to be gone. The server sends one
+   * every five seconds (`HEARTBEAT_SECONDS` in `backend/llms/tutor/routes.py`).
+   */
+  hearingWatchdogMs?: number;
 };
 
 /**
@@ -297,6 +349,7 @@ export const RETRY_POLICY: RetryPolicy = {
   maxDelayMs: 4_000,
   submitTimeoutMs: 30_000,
   slowestUploadBytesPerSecond: 16_000,
+  hearingWatchdogMs: 15_000,
 };
 
 /**
@@ -425,6 +478,31 @@ const read = async (body: ReadableStream<Uint8Array>, listener: StreamListener) 
 };
 
 /**
+ * What `body` brings, until it ends or whoever reads it stops, and then the
+ * connection is given back. Throws once it has brought nothing for `silentMs`:
+ * a proxy that goes on holding the connection to a server that died, or a
+ * network that is gone, looks like a tutor that is thinking, for ever.
+ */
+const readWhileAlive = async function* (body: ReadableStream<Uint8Array>, silentMs = RETRY_POLICY.hearingWatchdogMs!) {
+  const reader = body.getReader();
+  const guard = watchdog(silentMs);
+  const silence = guard.expiry.then((): never => {
+    throw new Error("The connection to the tutor was lost.");
+  });
+  try {
+    for (;;) {
+      const { done, value } = await Promise.race([reader.read(), silence]);
+      if (done) return;
+      guard.reset();
+      yield value;
+    }
+  } finally {
+    guard.stop();
+    void reader.cancel().catch(() => undefined);
+  }
+};
+
+/**
  * The {@link Transport} that talks to a wsfs router over HTTP.
  *
  * @param base Where the router is mounted. A trailing slash is ignored.
@@ -478,10 +556,11 @@ export const http = (
    * 403, a 404 -- is not a failure of the request and is handed back or
    * thrown immediately. Retrying those would only delay the answer.
    */
-  const send = async (path: string, { replayable, ...init }: SendOptions = {}) => {
+  const send = async (path: string, { replayable, readable, ...init }: SendOptions = {}) => {
     const method = (init.method ?? "GET").toUpperCase();
     const mayReplay = replayable ?? REPLAYABLE_BY_METHOD.has(method);
-    const createRefusal = () => new Error(`${method} ${path}: ${status ?? "no answer"}`);
+    const createRefusal = (sentence?: string) =>
+      new Refusal(`${method} ${path}: ${status ?? "no answer"}`, sentence);
 
     let hasReauthorized = false;
     let attempts = 0;
@@ -504,19 +583,21 @@ export const http = (
         hasReauthorized = true;
         if (await reauthorize?.()) continue; // outside the retry budget
       }
-      if (response && (response.ok || response.status === CONFLICT || response.status === GONE)) {
+      if (response && (response.ok || [CONFLICT, GONE, readable].includes(response.status))) {
         return response;
       }
       if (response && !TRANSIENT.has(response.status)) throw createRefusal();
 
-      // Nothing will read this body. Canceling it hands the connection back
+      const sentence = response?.status === TOO_MANY ? await readSentence(response) : undefined;
+      // Nothing else will read this body. Canceling it hands the connection back
       // now rather than whenever the collector gets to it, which matters
       // most in exactly the case that produced it: a server short of them.
       void response?.body?.cancel().catch(() => undefined);
 
       attempts += 1;
-      if (!mayReplay || attempts >= retryPolicy.attempts || isAborted(init.signal)) {
-        throw response ? createRefusal() : failure;
+      // A server that said why to a person was not merely busy, and will say it again.
+      if (!mayReplay || sentence !== undefined || attempts >= retryPolicy.attempts || isAborted(init.signal)) {
+        throw response ? createRefusal(sentence) : failure;
       }
 
       const backoff = Math.min(
@@ -550,6 +631,31 @@ export const http = (
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
+
+  /**
+   * Bytes PUT at `path`. A refusal is THROWN, so the write that would name
+   * these bytes is never made. `send` hands a 409 back to be read, and this
+   * used to read nothing: a hash mismatch resolved as though stored, and the
+   * write went on to name bytes the server had refused -- a file whose content
+   * is gone the moment anybody reads it.
+   *
+   * What a 413 says is a sentence for the person, and is the message as it is.
+   */
+  const putBytes = async (path: string, bytes: Uint8Array, mime: string) => {
+    const response = await send(path, {
+      method: "PUT",
+      headers: {
+        "content-type": mime,
+        "content-length": String(bytes.byteLength),
+      },
+      body: bytes as BodyInit,
+      readable: TOO_LARGE,
+    });
+    if (response.ok) return;
+    const body = (await response.json().catch(() => undefined)) as { reason?: string } | undefined;
+    if (response.status === TOO_LARGE) throw new NotStored(body?.reason ?? "It is too large.");
+    throw new Error(`blob: ${response.status}${body?.reason ? ` (${body.reason})` : ""}`);
+  };
 
   return {
     initialize: async (workspace, outbox) =>
@@ -601,6 +707,13 @@ export const http = (
         )
       ).base,
 
+    openRoom: async (workspace, entry) =>
+      (
+        await json<{ base: Version | null }>(
+          await post(`${workspaces(workspace)}/rooms/${entry}/open`, {}, REPLAYABLE),
+        )
+      ).base,
+
     warmRoom: async (workspace, entry) => {
       await post(`${workspaces(workspace)}/rooms/${entry}/warm`, {}, REPLAYABLE);
     },
@@ -613,29 +726,32 @@ export const http = (
       );
     },
 
-    handOver: async (workspace, entry, update) => {
+    handOver: async (workspace, entry, update, { keepalive = false } = {}) => {
       await send(`${workspaces(workspace)}/rooms/${entry}/updates`, {
         ...REPLAYABLE,
+        keepalive,
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
         body: update as BodyInit,
       });
     },
 
+    /**
+     * REPLAYABLE, because the question carries its own id: the server has it
+     * or does not, and one it has is answered with the answer it has. Nobody
+     * is asked twice, and nobody pays twice.
+     */
     ask: async (workspace, query) =>
-      json<QueryReceipt>(await post(`${workspaces(workspace)}/chat`, query)),
+      json<QueryReceipt>(await post(`${workspaces(workspace)}/chat`, query, REPLAYABLE)),
 
     hear: async function* (workspace, token) {
       const response = await send(
         `${workspaces(workspace)}/chat/stream?token=${encodeURIComponent(token)}`,
       );
       if (response.body === null) return;
-      const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) return;
+      for await (const value of readWhileAlive(response.body, retryPolicy.hearingWatchdogMs)) {
         pending += decoder.decode(value, { stream: true });
         const lines = pending.split("\n");
         pending = lines.pop() ?? "";
@@ -647,10 +763,7 @@ export const http = (
            * Read no further once it has ended. Nothing follows it, and
            * holding the body open would hold a connection for nothing.
            */
-          if (event.type === "end") {
-            await reader.cancel().catch(() => undefined);
-            return;
-          }
+          if (event.type === "end") return;
         }
       }
     },
@@ -682,37 +795,18 @@ export const http = (
       );
     },
 
-    store: async (workspace, digest, bytes, mime) => {
-      const response = await send(`${workspaces(workspace)}/blobs/${digest}`, {
-        method: "PUT",
-        headers: {
-          "content-type": mime,
-          "content-length": String(bytes.byteLength),
-        },
-        body: bytes as BodyInit,
-      });
-      /**
-       * A refusal is THROWN, so the write that would name these bytes is
-       * never made. `send` hands a 409 back to be read, and this used to read
-       * nothing: a hash mismatch resolved as though stored, and the write went
-       * on to name bytes the server had refused -- a file whose content is
-       * gone the moment anybody reads it.
-       */
-      if (!response.ok) {
-        const body = (await response.json().catch(() => undefined)) as
-          | { reason?: string }
-          | undefined;
-        throw new Error(
-          `blob: ${response.status}${body?.reason ? ` (${body.reason})` : ""}`,
-        );
-      }
-    },
+    store: (workspace, digest, bytes, mime) =>
+      putBytes(`${workspaces(workspace)}/blobs/${digest}`, bytes, mime),
 
     submitToolAnswer: async (workspace, token, call, answer) => {
       await post(
         `${workspaces(workspace)}/chat/tools?token=${encodeURIComponent(token)}&call=${encodeURIComponent(call)}`,
         answer,
       );
+    },
+
+    stopAnswer: async (workspace, message) => {
+      await post(`${workspaces(workspace)}/chat/${message}/stop`, {}, REPLAYABLE);
     },
 
     /**
@@ -736,20 +830,12 @@ export const http = (
       );
     },
 
-    storeAsset: async (workspace, digest, bytes, mime, purpose) => {
-      const response = await send(
+    storeAsset: (workspace, digest, bytes, mime, purpose) =>
+      putBytes(
         `${workspaces(workspace)}/assets/${digest}?purpose=${encodeURIComponent(purpose)}`,
-        {
-          method: "PUT",
-          headers: {
-            "content-type": mime,
-            "content-length": String(bytes.byteLength),
-          },
-          body: bytes as BodyInit,
-        },
-      );
-      if (!response.ok) throw new Error(`asset: ${response.status}`);
-    },
+        bytes,
+        mime,
+      ),
 
     fetchAsset: async (workspace, digest) => {
       const response = await send(`${workspaces(workspace)}/blobs/${digest}`);
@@ -801,14 +887,16 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   answerWith,
-  askOnceHowever,
+  askUntilHeard,
   sendAuthorized,
   binaryContent,
   followStream,
   hearAnswer,
+  hearSilence,
   initializeOnce,
   lapsedTokenThenBusy,
   onTheWire,
+  readRefusal,
   refusalsAreAnswers,
   runRetries,
   retryAfterIsAFloor,
@@ -873,14 +961,27 @@ declare namespace http {
   >;
 
   /**
-   * A question to the tutor is asked once, however busy the server is. THE
-   * ONE POST THAT IS NOT REPLAYABLE: sending it again starts a second answer,
-   * and the person gets two tutors talking over each other.
+   * A question to the tutor is sent again when it got no answer, or the
+   * server was busy: every time with the id it had the first time, by which
+   * the server knows it and gives the one answer it has.
    */
-  export type SingleAsk = Expect<
-    Invoke<typeof askOnceHowever, []>,
+  export type AskAgain = Expect<
+    Invoke<typeof askUntilHeard, []>,
     "=",
-    { requests: 1; outcome: "thrown" }
+    { requests: 3; ids: ["M-1", "M-1", "M-1"]; token: "K" }
+  >;
+
+  /**
+   * A question over a limit is refused with the server's sentence for the
+   * person, at once: asking again would be told the same. A page some proxy
+   * answered with has no sentence, and is only a server not ready.
+   */
+  export type RefusedAsk = Table<
+    typeof readRefusal,
+    [
+      [args: [body: '{"detail":"Ask again in 10 minutes."}'], expected: { requests: 1; sentence: "Ask again in 10 minutes." }],
+      [args: [body: "<html>Too many requests</html>"], expected: { requests: 4; sentence: null }],
+    ]
   >;
 
   /**
@@ -970,6 +1071,16 @@ declare namespace http {
 
   /** the tutor's answer, delta by delta, read no further once it has ended */
   export type Hear = Expect<Invoke<typeof hearAnswer, []>, "=", ["delta", "end"]>;
+
+  /**
+   * A stream that brings nothing at all is given up, and the connection with
+   * it. One that only says it is there, while the tutor thinks, is not.
+   */
+  export type HearNothing = Expect<
+    Invoke<typeof hearSilence, []>,
+    "=",
+    { thinking: ["delta", "end"]; silent: ["delta", "given back", "The connection to the tutor was lost."] }
+  >;
 
   // ── every endpoint, on the wire ────────────────────────────────────────────
   //
@@ -1090,7 +1201,8 @@ declare namespace http {
        * always sends one.
        */
       [args: [call: "settleRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1", {}>],
-      /** Warming is the same, at `/warm`. */
+      /** Opening is the same, at `/open`, and so is warming, at `/warm`. */
+      [args: [call: "openRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/open", {}>],
       [args: [call: "warmRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/warm", {}>],
       /** Telling the host where a room's file now stands is `{ version }`, as `StoredVersion` reads it. */
       [args: [call: "reportRoomStore"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],
@@ -1124,6 +1236,8 @@ declare namespace http {
         args: [call: "submitToolAnswer"],
         expected: Json<"/wsfs/workspaces/WS-1/chat/tools?token=T%2F1%20%26&call=C-1", { ok: true; text: "ran" }>,
       ],
+      /** An answer is stopped by the question it is to. */
+      [args: [call: "stopAnswer"], expected: Json<"/wsfs/workspaces/WS-1/chat/M-1/stop", {}>],
       /** What the person did with an offered change is its `CardChoice`, verbatim, at `/chat/choices`. */
       [
         args: [call: "submitCardChoice"],
@@ -1165,25 +1279,23 @@ declare namespace http {
       ],
       /**
        * Too large (413) is thrown at once: a bigger file will not get smaller
-       * by asking again.
+       * by asking again. The server's sentence is the message, for the person;
+       * a proxy that refused it first gives none.
        */
-      [args: [call: "store", script: [413]], expected: { requests: 1; error: "PUT /workspaces/WS-1/blobs/D-1: 413" }],
+      [
+        args: [call: "store", script: [{ status: 413; json: { rejected: true; reason: "A file can be 64 MB at most." } }]],
+        expected: { requests: 1; error: "A file can be 64 MB at most." },
+      ],
+      [args: [call: "store", script: [413]], expected: { requests: 1; error: "It is too large." }],
       /**
        * A busy server is asked again: a PUT is replayable by its method, and
        * storing by hash is idempotent, so the second copy lands where the
        * first would have.
        */
       [args: [call: "store", script: [503, 200]], expected: { requests: 2; result: null }],
-      /**
-       * An asset's hash mismatch is thrown too, by the asset's own check,
-       * with the status alone.
-       */
-      [args: [call: "storeAsset", script: [409]], expected: { requests: 1; error: "asset: 409" }],
-      /** too large is thrown by `send`, before the asset's own check sees it */
-      [
-        args: [call: "storeAsset", script: [413]],
-        expected: { requests: 1; error: "PUT /workspaces/WS-1/assets/D-1?purpose=tutor%20figure: 413" },
-      ],
+      /** An asset is refused as a file is. */
+      [args: [call: "storeAsset", script: [409]], expected: { requests: 1; error: "blob: 409" }],
+      [args: [call: "storeAsset", script: [413]], expected: { requests: 1; error: "It is too large." }],
       /** busy is asked again, as any PUT is */
       [args: [call: "storeAsset", script: [503, 200]], expected: { requests: 2; result: null }],
       /** the bytes, whatever the route says their type is, as a `Blob` */
@@ -1290,6 +1402,8 @@ declare namespace http {
   export type Tutor = Table<
     typeof answerWith,
     [
+      /** a stop is said again to a busy server: stopping twice is stopping */
+      [args: [call: "stopAnswer", script: [503, 204]], expected: { requests: 2; result: null }],
       /**
        * A model or thinking level the tutor does not offer (422) is thrown:
        * the route refuses it before anything is written.

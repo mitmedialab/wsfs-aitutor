@@ -3,16 +3,29 @@
 They used to be part of the file system's router; these check that, mounted on
 their own, they are still at the same URLs, still behind the same
 authorization, and still reach the tutor and the tables they write. None of
-them asks a model anything: each request stops before that, or never needed to.
+them asks a model anything: each request stops before that, never needed to, or
+is answered by a fake provider.
 """
 
+import asyncio
 import contextlib
+from typing import Any
 from uuid import uuid4
+
+from sqlmodel import select
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
+from llms.providers import anthropic, openrouter
+from llms.providers.__tests__ import anthropic_tools, openrouter_tools
+from llms.providers.__tests__.fakes import Vendor, install
+from llms.providers.anthropic import AnthropicProvider
+from llms.providers.openrouter import OpenRouterProvider
 from llms.tutor import models as tutor
+from llms.tutor import tutor as tutoring
+from llms.tutor.limits import Limits
+from llms.tutor.llm import Tutor
 from wsfs import models as wsfs
 
 
@@ -97,21 +110,27 @@ async def test_a_stranger_is_kept_out(
 
 
 @contextlib.contextmanager
-def _answer_with(tutor):
-    """The routes answering with `tutor`, for the length of the block."""
+def _answer_with(tutor, limits: Limits = Limits()):
+    """The routes answering with `tutor`, within `limits`, for the length of
+    the block. Gives the generations, to wait for (`_kept`)."""
     from main import app
-    from llms.tutor import tutor as tutoring
     from llms.tutor.routes import generations_dependency
     from database.sqlmodel_utils.associations import now
 
     # ONE, for every request in the block: a question's answer is found again
     # by its token, in the Generations that is giving it.
-    generations = tutoring.Generations(tutor, now)
+    generations = tutoring.Generations(tutor, now, limits=limits)
     app.dependency_overrides[generations_dependency] = lambda: generations
     try:
-        yield
+        yield generations
     finally:
         app.dependency_overrides.pop(generations_dependency, None)
+
+
+async def _kept(generations: tutoring.Generations) -> None:
+    """Until every answer under way has ended and is written down, which is a
+    moment after whoever listens has heard the end."""
+    await asyncio.gather(*list(generations._running_tasks))  # pyright: ignore[reportPrivateUsage]
 
 
 def _tutor_with(monkeypatch, **keys: str | None):
@@ -120,7 +139,6 @@ def _tutor_with(monkeypatch, **keys: str | None):
     import llms.providers.google as google
     import llms.providers.openai as openai
     import llms.providers.openrouter as openrouter
-    from llms.tutor.llm import Tutor
 
     for module, name in (
         (anthropic, "CLAUDE_API_KEY"),
@@ -190,3 +208,71 @@ async def test_a_question_to_a_tutor_with_no_key_is_told_why(
                 headers=[test_student_header],
             )
             assert NOT_CONFIGURED in stream_response.text, extra_fields
+
+
+async def _ask_and_hear(client: TestClient, at: str, header: TestStudentHeader, **query: Any) -> str:
+    """Ask, hear the whole answer, and give the stream as it came."""
+    response = await client.post(f"{at}/chat", headers=[header], json={"message_id": str(uuid4()), "text": "hello?", **query})
+    assert response.status_code == 200, response.text
+    heard = await client.get(f"{at}/chat/stream", params={"token": response.json()["token"]}, headers=[header])
+    await asyncio.sleep(0.1)  # the row is written just after the stream ends
+    return heard.text
+
+
+async def test_a_provider_is_told_which_questions_are_one_conversation_and_not_whose(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch,
+):
+    install(monkeypatch, openrouter, vendor := Vendor(openrouter_tools.ANSWER, openrouter_tools.ANSWER))
+    with _answer_with(Tutor(model="moonshotai/kimi-k3", providers=(OpenRouterProvider(),), fallback=None)):
+        at = await subscribed(test_session, test_student, test_workspace)
+        await _ask_and_hear(test_client, at, test_student_header)
+        await _ask_and_hear(test_client, at, test_student_header)
+    first, second = (request["extra_body"]["session_id"] for request in vendor.requests)
+    assert first == second
+    for one in (test_student.id, test_workspace.id):
+        assert one.hex not in str(vendor.requests) and str(one) not in str(vendor.requests)
+
+
+# -- what an answer cost -----------------------------------------------------
+
+
+async def test_what_an_answer_cost_is_kept_with_it(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch,
+):
+    """Every count the provider gave, its thinking and its hour-long cache
+    writes apart, since each has a price of its own (`llms/prices.py`)."""
+    started = anthropic_tools.event(
+        type="message_start",
+        message={
+            **anthropic_tools.started().message.model_dump(),
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 1,
+                "cache_read_input_tokens": 50,
+                "cache_creation_input_tokens": 900,
+                "cache_creation": {"ephemeral_5m_input_tokens": 200, "ephemeral_1h_input_tokens": 700},
+            },
+        },
+    )
+    ended = anthropic_tools.event(
+        type="message_delta",
+        delta={"stop_reason": "end_turn", "stop_sequence": None},
+        usage={"output_tokens": 30, "output_tokens_details": {"thinking_tokens": 12}},
+    )
+    install(monkeypatch, anthropic, Vendor([started, *anthropic_tools.ANSWER[1:-2], ended]))
+    with _answer_with(Tutor(providers=(AnthropicProvider(),), fallback=None)):
+        at = await subscribed(test_session, test_student, test_workspace)
+        await _ask_and_hear(test_client, at, test_student_header)
+    [usage] = (await test_session.exec(select(tutor.ChatUsage))).all()
+    counted = (usage.input_tokens, usage.output_tokens, usage.cache_read_tokens, usage.cache_write_tokens)
+    assert (counted, usage.thinking_tokens, usage.cache_write_1h_tokens) == ((100, 30, 50, 900), 12, 700)

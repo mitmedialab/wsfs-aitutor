@@ -217,3 +217,53 @@
     expect(after.tutor).toBe(before.tutor);
   })}
 {/snippet}
+
+<!--
+  A file closes when it is asked to: Delete on its tab, or a click on the
+  tab's cross. Any other key is somebody passing by. Nothing inside the tab
+  takes the keyboard's focus, so Tab goes on to what is after it.
+-->
+{#snippet onlyDeleteOrTheCrossCloses(
+  MaximizeArrangement: typeof Self,
+  pocket: { shell: HTMLElement; ready: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.shell}>
+    <MaximizeArrangement maximization={h.createMaximization()} onready={() => (pocket.ready = true)} />
+  </div>
+  {test(async ({ expect, note, waitFor }) => {
+    await waitFor(() => expect(pocket.ready).toBe(true), { timeout: 2_000 });
+    const open = () => pocket.shell.querySelectorAll(".dv-default-tab").length;
+    const inTab = [...pocket.shell.querySelectorAll<HTMLElement>(".dv-tab, .dv-tab *")];
+    const focusable = inTab.filter((element) => element.tabIndex >= 0);
+
+    note(`takes the focus → ${focusable.map((element) => element.className).join(", ")}`);
+    expect(focusable.map((element) => element.getAttribute("role"))).toEqual(["tab"]);
+
+    for (const key of ["Tab", "ArrowDown", "a", "Escape", "Enter"]) {
+      for (const element of inTab) h.press(element, key);
+      expect({ key, open: open() }).toEqual({ key, open: 1 });
+    }
+
+    h.press(focusable[0], "Delete");
+    expect(open()).toBe(0);
+  })}
+{/snippet}
+
+<!-- And the cross, which only the pointer has. -->
+{#snippet theCrossCloses(
+  MaximizeArrangement: typeof Self,
+  pocket: { shell: HTMLElement; ready: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.shell}>
+    <MaximizeArrangement maximization={h.createMaximization()} onready={() => (pocket.ready = true)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(pocket.ready).toBe(true), { timeout: 2_000 });
+    pocket.shell.querySelector<HTMLElement>(".dv-default-tab-action")?.click();
+    expect(pocket.shell.querySelectorAll(".dv-default-tab")).toHaveLength(0);
+  })}
+{/snippet}

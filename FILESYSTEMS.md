@@ -186,6 +186,22 @@ to each, and to the work they go with (`FilesMenu.svelte`). Each opens in
 the ordinary workspace: editors, history, the tutor panel. A person who may
 only read gets it read-only.
 
+## Bringing back what was deleted
+
+Nothing deleted is gone. A deletion is one row in the entry's log, and so is
+bringing it back (`contract.Undelete`): the file returns under its name, in
+its folder, with its text and its whole history. Whoever may delete in a file
+system may bring back, and the log says who did and when.
+
+- **Nothing there now is written over.** If the name has been taken since,
+  what comes back gets the next free one (`notes (2).md`), as a new file does.
+- **A file whose folder is deleted too comes back at the top level.** Its
+  folder can be brought back as well, before or after.
+- **A folder brings back what was deleted with it**, and not what had been
+  deleted from it before. That holds for a folder the tutor deleted from its
+  notes too, because the app deletes a folder as a person does: one row, for
+  the folder.
+
 ## Files the app acts on
 
 Some files are settings the app acts on: a file the app names, at the root
@@ -343,6 +359,15 @@ something shown above it, `metadata`: a markdown file in `/activity`.
   refused, and so is a folder. One that isn't there yet is a note: nothing
   is shown above the file until it is. The metadata file is given to nobody
   unless the settings name it as a starter file too.
+
+**Pictures in a copied file.** A whiteboard's pictures and a notebook's
+figures are not in the file. It names them by their SHA-256, and a workspace
+may read the bytes it has a `LooseBlob` row for. When the server copies a file
+into another workspace, a starter file or a file of a copied activity, it
+copies the rows of the digests the file names (`carry_loose_blobs` in
+`backend/wsfs/clone.py`). Only those, and only when it read the text itself
+from a workspace that has the rows. Writing a digest into a file makes nothing
+readable, whether a person, a client or the tutor writes it.
 
 ## The tutor's folders
 

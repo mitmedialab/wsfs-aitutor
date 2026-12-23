@@ -29,13 +29,17 @@ import type { Entry } from "./outbox";
  * The queue is not being written down.
  *
  * The one failure that must never be quiet. Everything else here degrades
- * into "sent later"; this degrades into "kept nowhere", and a client that
- * swallowed it would go on looking exactly like one that was safe. Quota is
+ * into "sent later"; under this, what has not been sent is in the page alone,
+ * and a client that swallowed it would go on looking exactly like one that
+ * was safe. Quota is
  * called out by name because it is both the likeliest cause and the only one
  * a person can do something about.
  */
 export type StorageTrouble = {
+  /** Said to the person whose work it is, as a sentence without its full stop. */
   message: string;
+  /** What the browser said, for whoever looks into it. */
+  reason: string;
   /** Whether the store is simply full, which a person can act on. */
   full: boolean;
 };

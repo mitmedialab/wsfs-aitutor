@@ -28,6 +28,7 @@ from wsfs.text import (
     Text,
     _Anchor,  # pyright: ignore[reportPrivateUsage]
     _ReconstructionCache,  # pyright: ignore[reportPrivateUsage]
+    _Write,  # pyright: ignore[reportPrivateUsage]
     unseed,
 )
 
@@ -81,15 +82,17 @@ def _over(history: _History, *, anchored: bool = True) -> Text:
             return _Anchor(text="", position=BEFORE_ANY_WRITE)
         return _Anchor(text=history.at(history.newest), position=history.newest)
 
-    async def stored(
+    async def writes(
         _session: Any, _entry_id: UUID, *, after: int, through: int
-    ) -> list[tuple[Delta, str | None]]:
-        span = history.stored_deltas[after:through]
-        history.deltas_read += len(span)
-        return span
+    ) -> list[_Write]:
+        history.deltas_read += through - after
+        return [
+            _Write(position=at, size=len(history.at(at).encode()), delta=unseed(*history.stored_deltas[at - 1]))
+            for at in range(max(after, 1), through + 1)
+        ]
 
     text._anchor = anchor  # pyright: ignore[reportAttributeAccessIssue]
-    text._read_stored = stored  # pyright: ignore[reportAttributeAccessIssue]
+    text._read_writes = writes  # pyright: ignore[reportAttributeAccessIssue]
     return text
 
 

@@ -9,17 +9,17 @@ from routes.dependencies import (
 from utils.base58 import decode_uuid, encode_uuid
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 from sqlmodel import col, select
 
-from typing import List
+from typing import Annotated, List
 
 router = APIRouter(prefix=admin_prefix)
 
 
 class CreateCourse:
     class Request(BaseModel):
-        name: str
+        name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
         """Unique across the platform."""
         error_on_duplicate: bool = False
         """True: a name already taken is a 409. False: the course that has

@@ -8,8 +8,8 @@
 
 which runs `python -m scripts.tutor_reading` in the backend's container. What
 was on screen, what went with each question (the prefill), every read the
-tutor made itself and the round it made it in, and what each answer cost:
-see `llms/tutor/evals/reading.py`, which says what the tables can and cannot
+tutor made itself and the round it made it in, and what each answer cost, in
+tokens, dollars and time: see `llms/tutor/evals/reading.py`, which says what the tables can and cannot
 show.
 
 READ ONLY TWICE OVER. The connection is opened with every transaction read

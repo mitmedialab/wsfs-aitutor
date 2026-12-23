@@ -318,31 +318,12 @@ Prefer these over class names.
 
 ## Cleaning up
 
-Test users are ordinary rows, but **deleting one is not a single statement** —
-and the obvious version fails:
-
-```
-ERROR:  update or delete on table "wsfs_text_content" violates foreign key
-        constraint "wsfs_rooms_base_fkey" on table "wsfs_rooms"
-```
-
-Almost everything hanging off `users` is `ON DELETE CASCADE`, but
-`wsfs_rooms.base → wsfs_text_content(id)` is not, so the room a workspace's
-files live in pins the content that is trying to disappear underneath it.
-`base` is nullable, so unlink first, then delete:
+Test users are ordinary rows, but **deleting one is not a single statement**:
+the database refuses to delete what holds somebody's work (`ON DELETE
+RESTRICT`), so it goes from the leaves up. A script does that:
 
 ```bash
-docker exec -i wsfs-aitutor-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-UPDATE wsfs_rooms SET base = NULL
-WHERE base IN (
-  SELECT tc.id FROM wsfs_text_content tc
-  JOIN users u ON u.id = tc.user_id
-  WHERE u.email LIKE 'agent-%@example.edu'
-);
-DELETE FROM users WHERE email LIKE 'agent-%@example.edu';
-COMMIT;
-SQL
+./backend/cli/delete-people.sh 'agent-%@example.edu'
 ```
 
 The text files were created with stays behind in `wsfs_texts`. It belongs to
@@ -352,9 +333,6 @@ deletes it.
 Note the `-i`. Without it `docker exec` does not forward stdin, and a heredoc
 runs nothing at all while reporting no error — which looks exactly like a
 `DELETE` that matched no rows.
-
-(The same applies to the `loadtest-%` cleanup in [`README.md`](README.md),
-which predates these tables.)
 
 ## Files
 

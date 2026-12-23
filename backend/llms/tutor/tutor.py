@@ -20,12 +20,15 @@ connection loses the live text and nothing else; the transcript has it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hmac
 import inspect
 import io
+import itertools
 import logging
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, cast
 from uuid import UUID
@@ -41,7 +44,8 @@ from wsfs.minted import minted_at
 from wsfs.models import Entry, Execution
 
 from . import kept
-from .contract import UserQuery, ScreenFile, ScreenFileRecord, Choice, CardChoice, SentRead, Transcript, Turn
+from .limits import Limits
+from .contract import QueryReceipt, UserQuery, ScreenFile, ScreenFileRecord, Choice, CardChoice, CutShort, SentRead, Transcript, Turn, describe_failure
 from .models import ChatAnswer, ChatQuestion, ChatAttachment, ChatChoice, ChatPrefill, ChatPrefillRead
 
 logger = logging.getLogger(__name__)
@@ -139,6 +143,10 @@ class Usage:
     output_tokens: int | None
     cache_read_tokens: int | None
     cache_write_tokens: int | None
+    thinking_tokens: int | None = None
+    """How many of `output_tokens` were thinking."""
+    cache_write_1h_tokens: int | None = None
+    """How many of `cache_write_tokens` were written to last an hour."""
 
 
 class ITutor(Protocol):
@@ -198,7 +206,8 @@ class ITutor(Protocol):
         thinking_level: ThinkingEffort | None = None,
     ) -> AsyncIterator[str | Usage]:
         """Deltas, in order, until there are no more -- and, if the provider
-        counts, one `Usage` among them, ordinarily last.
+        counts, what the answer has cost so far among them, each `Usage` in
+        place of the one before.
 
         `model` is one of `offered_models`, and `thinking_level` one of that model's
         `list_thinking_levels` -- or nothing at all for either, which is the default and
@@ -336,12 +345,16 @@ def _outputs(outputs: Iterable[Any]) -> str:
 
     Opaque to this server -- see `Execution.outputs` -- so it is rendered
     rather than interpreted: a dict with a `text` in it is almost always the
-    interesting part, and anything else is shown as it stands.
+    interesting part, and anything else is shown as it stands. An error is its
+    name and message on one line, which is all `_last_line` keeps of it.
     """
     lines: list[str] = []
     for output in outputs:
         if isinstance(output, str):
             lines.append(output)
+        elif isinstance(output, dict) and output.get("output_type") == "error":
+            message = " ".join(str(output.get("evalue") or "").split())
+            lines.append(": ".join(filter(None, (str(output.get("ename") or "Error"), message))))
         elif isinstance(output, dict):
             text = output.get("text") or output.get("data") or output
             lines.append(text if isinstance(text, str) else repr(text))
@@ -417,9 +430,11 @@ async def _read_earlier_turns(
     session: AsyncSession,
     workspace_id: UUID,
     user_id: UUID,
+    question: UUID,
     until: datetime,
 ) -> list[EarlierTurn]:
-    """The conversation up to this question, oldest first.
+    """The conversation up to `question`, oldest first, and without it: one
+    put to the tutor again, because its answer never began, is a row already.
 
     WHOSE conversation: this person's, in this workspace. Both, because a
     workspace can have more than one person in it and a tutor that answered
@@ -433,6 +448,7 @@ async def _read_earlier_turns(
     mine = (
         col(ChatQuestion.workspace_id) == workspace_id,
         col(ChatQuestion.user_id) == user_id,
+        col(ChatQuestion.id) != question,
         col(ChatQuestion.timestamp) < until,
     )
     total = (
@@ -486,7 +502,8 @@ def _replay(turns: Sequence[EarlierTurn], question: ChatMessage) -> list[ChatMes
     call_numbers = iter(range(1, 1_000_000))
     for turn in turns:
         messages.append(ChatMessage(role="user", text=turn.question))
-        if turn.answer:
+        # One stopped before it said a word may have changed a file already.
+        if turn.answer is not None and (turn.answer.strip() or turn.parts):
             messages.extend(_replay_answer(turn.answer, turn.parts, call_numbers))
     messages.append(question)
     return messages
@@ -509,7 +526,9 @@ def _replay_answer(answer: str, parts: list[dict[str, Any]] | None, call_numbers
     THE IDS ARE NEW, numbered through the conversation, because the ones
     recorded are each provider's own and need not be unique across answers
     or acceptable to another (Gemini's `read_file:0` is not a valid Anthropic
-    id). PICTURES ARE NOT REPLAYED; the result says there was one."""
+    id). PICTURES ARE NOT REPLAYED; the result says there was one. NOR ARE
+    BLANK WORDS, the line breaks a model says between two calls: Anthropic
+    refuses the whole request for them."""
     if not parts:
         return [ChatMessage(role="assistant", text=answer)]
     messages: list[ChatMessage] = []
@@ -527,12 +546,12 @@ def _replay_answer(answer: str, parts: list[dict[str, Any]] | None, call_numbers
             results.append(_replay_result(call.id, part.get("result") or {}))
             continue
         if calls:
-            messages.append(ChatMessage(role="assistant", text=words, calls=tuple(calls)))
+            messages.append(ChatMessage(role="assistant", text=words if words.strip() else "", calls=tuple(calls)))
             messages.extend(results)
             words, calls, results = "", [], []
         words += str(part.get("text", ""))
-    if words or calls:
-        messages.append(ChatMessage(role="assistant", text=words, calls=tuple(calls)))
+    if words.strip() or calls:
+        messages.append(ChatMessage(role="assistant", text=words if words.strip() else "", calls=tuple(calls)))
         messages.extend(results)
     return messages
 
@@ -580,7 +599,7 @@ def count_turns_kept(total: int) -> int:
 
 async def _answers(
     session: AsyncSession, messages: Sequence[UUID]
-) -> dict[UUID, Any]:
+) -> dict[UUID, ChatAnswer]:
     if not messages:
         return {}
     rows = (
@@ -619,7 +638,7 @@ async def prompt(
         ChatMessage(role="system", text=SYSTEM),
         *([ChatMessage(role="system", text=caller_system)] if caller_system else []),
         *_replay(
-            await _read_earlier_turns(session, workspace_id, user_id, until),
+            await _read_earlier_turns(session, workspace_id, user_id, query.message_id, until),
             ChatMessage(role="user", text=question),
         ),
     ]
@@ -669,6 +688,13 @@ async def has_question(session: AsyncSession, workspace_id: UUID, user_id: UUID,
     if existing is not None and tuple(existing) != (workspace_id, user_id):
         raise NotTheirs
     return existing is not None
+
+
+async def find_answer(session: AsyncSession, message_id: UUID) -> tuple[ChatAnswer, list[SentRead] | None] | None:
+    """The answer kept for a question, if it has one, and what went with the
+    question before the tutor saw it (`QueryReceipt.sent`)."""
+    answer = (await _answers(session, [message_id])).get(message_id)
+    return None if answer is None else (answer, (await _sent(session, [message_id])).get(message_id))
 
 
 def build_question_rows(
@@ -773,7 +799,8 @@ async def transcript(
                 files_on_screen=screen_files.get(row.id, ([], []))[0],
                 tabs_behind=screen_files.get(row.id, ([], []))[1],
                 answer=None if row.id not in answers else answers[row.id].text,
-                failure=None if row.id not in answers else answers[row.id].failure,
+                failure=None if row.id not in answers else describe_failure(answers[row.id].failure),
+                cut_short=None if row.id not in answers else cast(CutShort | None, answers[row.id].cut_short),
                 model=None if row.id not in answers else answers[row.id].model,
                 thinking_level=(
                     None if row.id not in answers else answers[row.id].thinking_level
@@ -961,7 +988,7 @@ class AnswerRecord:
     """What was produced, including a partial when something went wrong."""
 
     failure: str | None
-    """Null when it finished. Otherwise why it did not."""
+    """Why it went wrong, when it did. Null when it finished or was cut short."""
 
     model: str
     """Which model said it -- resolved, never the caller's `None`."""
@@ -982,6 +1009,29 @@ class AnswerRecord:
     """The answer in order, when it used tools; null when it was only text.
     See `ChatAnswer.parts`."""
 
+    cut_short: CutShort | None = None
+    """How it ended, when it neither finished nor failed."""
+
+
+@dataclass(frozen=True)
+class SoFar:
+    """What an answer still being given has come to: what is new in it since
+    it was last kept, and what the whole of it has taken and cost."""
+
+    pieces: list[str | dict[str, Any]]
+    first_ms: int | None
+    total_ms: int
+    usage: Usage | None
+
+
+Save = Callable[[int, SoFar], Awaitable[None]]
+"""Keeps what is new in an answer from the piece of this index on
+(`recording.Recorder.save`). Called again with the same index, it has at
+least what it had before."""
+
+SAVE_EVERY = 1.0
+"""Seconds between two: how much of an answer a server that dies loses."""
+
 
 @dataclass
 class Generation:
@@ -997,13 +1047,21 @@ class Generation:
 
     pieces: list[str | dict[str, Any]] = field(default_factory=list)
     """Text deltas, and -- for an answer using tools -- tool events between
-    them (dicts: `{type: "tool" | "tool_result", ...}`)."""
+    them (dicts: `{type: "tool" | "tool_result", ...}`). A `tool` event has
+    two inputs: `input`, for the browser to carry out, and `asked`, the
+    model's own, which is what is kept (`Preparer`)."""
+    token: str = field(default_factory=lambda: secrets.token_hex(nbytes=16))
+    """What names it to whoever listens (`Generations.claim`)."""
     done: bool = False
     """The answer has ended, however it ended."""
     failure: str | None = None
-    """Why it ended early, or None."""
+    """Why it went wrong, or None."""
+    cut_short: CutShort | None = None
+    """How it ended, when it neither finished nor failed."""
     progress: asyncio.Condition = field(default_factory=asyncio.Condition)
     """Notified whenever `pieces` grows or the answer ends."""
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set once `done`."""
     finished_at: datetime | None = None
     """When it ended, on the wall clock. Read by `Generations._forget_the_stale`."""
 
@@ -1037,22 +1095,73 @@ class Generation:
         future.set_result(result)
         return True
 
-    async def end(self, failure: str | None, when: datetime) -> None:
+    _task: asyncio.Task[Any] | None = None
+    """What is producing it, once it has begun and until it is ending."""
+    _is_stopping: bool = False
+
+    def begin(self) -> None:
+        """Called by the task that produces it, first. Raises, as `stop` has
+        its task raise, when it was stopped before it had begun."""
+        if self._is_stopping:
+            raise asyncio.CancelledError
+        self._task = asyncio.current_task()
+
+    def stop(self) -> None:
+        """Have it end where it is: whoever is producing it is canceled,
+        whatever they are waiting for, and its provider's stream closed. Does
+        nothing once it is ending."""
+        if self._is_stopping:
+            return
+        self._is_stopping = True
+        if self._task is not None:
+            self._task.cancel()
+
+    def interrupt(self) -> None:
+        """Have it end where it is because the server is going away. Does
+        nothing once it is ending: it is being written down."""
+        if self._task is not None:
+            self._task.cancel()
+
+    def was_canceled(self) -> CutShort:
+        """What the cancellation that has just reached its task means. Stopping
+        is over with it: the task goes on, to end the answer and keep it."""
+        task, self._task = self._task, None
+        if not self._is_stopping:
+            return "interrupted"
+        if task is not None:
+            task.uncancel()
+        return "stopped"
+
+    async def end(self, failure: str | None, when: datetime, cut_short: CutShort | None = None) -> None:
         """The answer is over: every listener's `follow` finishes."""
+        self._task = None
+        if failure is not None:
+            _log_failed_answer(failure)
         async with self.progress:
             self.failure = failure
+            self.cut_short = cut_short
             self.done = True
             self.finished_at = when
+            self.ended.set()
             self.progress.notify_all()
 
     async def follow(self) -> AsyncIterator[str | dict[str, Any]]:
         """Every delta from the first, then every one as it arrives."""
+        async for delta in self.follow_with_pauses(None):
+            if delta is not None:
+                yield delta
+
+    async def follow_with_pauses(self, seconds: float | None) -> AsyncIterator[str | dict[str, Any] | None]:
+        """`follow`, and None each time this many seconds go by with nothing new."""
         at = 0
         while True:
+            try:
+                async with self.progress, asyncio.timeout(seconds):
+                    await self.progress.wait_for(lambda: len(self.pieces) > at or self.done)
+            except TimeoutError:
+                yield None
+                continue
             async with self.progress:
-                await self.progress.wait_for(
-                    lambda: len(self.pieces) > at or self.done
-                )
                 deltas = self.pieces[at:]
                 at = len(self.pieces)
                 is_over = self.done
@@ -1061,10 +1170,101 @@ class Generation:
             if is_over:
                 return
 
+    async def refuse_unanswered(self, why: str) -> None:
+        """Answer the call it was waiting on as not done, for whoever is
+        listening and for what is kept: a call is followed by its result."""
+        waiting: dict[str, None] = {}
+        for piece in self.pieces:
+            if isinstance(piece, dict):
+                if piece["type"] == "tool":
+                    waiting[piece["id"]] = None
+                else:
+                    waiting.pop(piece["id"], None)
+        for call in waiting:
+            await self.add_event({"type": "tool_result", "id": call, "ok": False, "text": why, "images": [], "data": None})
+
     @property
     def text(self) -> str:
         """Everything said so far, without the tool events."""
         return "".join(piece for piece in self.pieces if isinstance(piece, str))
+
+
+def parts_of(pieces: Sequence[str | dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """An answer's pieces as they are kept (`ChatAnswer.parts`): each stretch
+    of words whole, and each call with its result. None for one of words alone."""
+    parts: list[dict[str, Any]] = []
+    calls: dict[str, dict[str, Any]] = {}
+    for is_words, run in itertools.groupby((piece for piece in pieces if piece), lambda piece: isinstance(piece, str)):
+        if is_words:
+            parts.append({"type": "text", "text": "".join(cast(Iterable[str], run))})
+            continue
+        for event in cast(Iterable[dict[str, Any]], run):
+            if event["type"] == "tool":
+                calls[event["id"]] = {key: event[key] for key in ("type", "id", "name", "round")} | {"input": event["asked"]}
+                parts.append(calls[event["id"]])
+            else:
+                calls[event["id"]]["result"] = {key: event[key] for key in ("ok", "text", "images", "data")}
+    return parts if calls else None
+
+
+def pieces_of(answer: ChatAnswer) -> list[str | dict[str, Any]]:
+    """The other way from `parts_of`: a kept answer as it is heard again. The
+    browser is asked for nothing: what it did is there."""
+    parts = kept.unkeep(answer.parts, answer.text)
+    if parts is None:
+        return [answer.text]
+    pieces: list[str | dict[str, Any]] = []
+    for part in parts:
+        if part["type"] == "text":
+            pieces.append(part["text"])
+            continue
+        pieces.append({"type": "tool", "id": part["id"], "name": part["name"], "input": part["input"], "client": False})
+        pieces.append({**part["result"], "type": "tool_result", "id": part["id"]})
+    return pieces
+
+
+@dataclass(eq=False)
+class Place:
+    """One question's place among those this process has in hand, and whose it is.
+
+    HELD BEFORE ANYTHING IS READ OR WRITTEN FOR THE QUESTION. So the same one
+    sent again finds it, and a person's questions in progress are counted
+    without a gap: briefing the tutor waits on the database and a decider, and
+    a hundred questions sent at once would each find none ahead of them. It is
+    kept as long as its answer's token is, so that the question names the
+    answer: to stop it, and to hear it from another tab."""
+
+    question: UUID
+    workspace: UUID
+    person: UUID
+    is_counted: bool = False
+    """Its answer costs something, so it counts until it has ended (`Generations.take`)."""
+    answer: Generation | None = None
+    """Once it has begun."""
+    sent: list[SentRead] | None = None
+    """What went with it before the tutor saw it."""
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set when the request that asked is over: the answer has begun, or that
+    request will not begin one."""
+
+    @property
+    def receipt(self) -> QueryReceipt:
+        """What whoever asks is told: the same the first time and every time after."""
+        assert self.answer is not None
+        return QueryReceipt(message_id=self.question, token=self.answer.token, sent=self.sent)
+
+
+_CONVERSATION_KEY = secrets.token_bytes(32)
+"""This process's own, and never written down."""
+
+
+def name_conversation(workspace_id: UUID, user_id: UUID) -> str:
+    """A name for one person's conversation in one workspace, to give a model
+    provider: the same for every question of it, and telling whoever holds it
+    nothing. It is a keyed hash, so not even somebody who knows the ids can
+    work out whose it is. A restart renames every conversation, which costs
+    one missed cache each."""
+    return hmac.new(_CONVERSATION_KEY, workspace_id.bytes + user_id.bytes, "sha256").hexdigest()[:32]
 
 
 class Generations:
@@ -1074,7 +1274,8 @@ class Generations:
     the stream's -- it names a generation running in THIS process, and one
     claimed anywhere else would name work that host is not doing. What is
     durable is the answer, which is a row, written when the generation ends
-    whether or not anybody was listening.
+    whether or not anybody was listening, and until then what it has said
+    (`recording.py`).
     """
 
     def __init__(
@@ -1082,8 +1283,10 @@ class Generations:
         tutor: ITutor,
         now: Any,
         clock: Callable[[], float] = time.monotonic,
+        limits: Limits = Limits(),
     ) -> None:
         self._tutor = tutor
+        self._limits = limits
         self._now = now
         self._clock = clock
         """A MONOTONIC CLOCK, and separate from `now` on purpose. `now` says
@@ -1095,6 +1298,50 @@ class Generations:
         something took instead of waiting for it to take that long."""
         self._live: dict[str, Generation] = {}
         self._running_tasks: set[asyncio.Task[None]] = set()
+        self._places: dict[UUID, Place] = {}
+
+    @property
+    def limits(self) -> Limits:
+        """What may be spent. See `limits.py`."""
+        return self._limits
+
+    def hold(self, place: Place) -> Place:
+        """The place `place`'s question has: this one from now on, unless it is
+        already in hand."""
+        return self._places.setdefault(place.question, place)
+
+    def take(self, place: Place) -> bool:
+        """Count `place`'s question among those being answered, or answer False:
+        its person has as many in progress as they may."""
+        most = self._limits.answers_at_once
+        if most is not None and most <= sum(
+            1
+            for one in self._places.values()
+            if one.is_counted and one.person == place.person and not (one.answer and one.answer.done)
+        ):
+            return False
+        place.is_counted = True
+        return True
+
+    def settle(self, place: Place) -> None:
+        """The request that asked is over. A question it began no answer to is
+        let go: whoever waits for it asks as if they were the first."""
+        if place.answer is None:
+            self._let_go(place)
+        place.settled.set()
+
+    def _let_go(self, place: Place) -> None:
+        if self._places.get(place.question) is place:
+            del self._places[place.question]
+
+    def answer_to(self, question: UUID, workspace: UUID, person: UUID) -> Generation | None:
+        """The answer `person` is being given, or was a moment ago, to a
+        question of theirs in this workspace. Nobody else's: what somebody
+        asks a tutor is theirs."""
+        place = self._places.get(question)
+        if place is None or (place.workspace, place.person) != (workspace, person):
+            return None
+        return place.answer
 
     @property
     def model(self) -> str:
@@ -1125,6 +1372,7 @@ class Generations:
         record: Any,
         model: str | None = None,
         thinking_level: ThinkingEffort | None = None,
+        place: Place | None = None,
     ) -> str:
         """Begin answering, and answer with the token to listen on.
 
@@ -1136,9 +1384,10 @@ class Generations:
         Nothing here checks either against what is offered: the route does,
         before this is reached, because a refusal is an answer to a REQUEST and
         by the time there is a generation there is nobody left to refuse.
+        `place` is the question's.
         """
         return self._launch(
-            lambda generation: self._write(generation, conversation, record, model, thinking_level)
+            lambda generation: self._write(generation, conversation, record, model, thinking_level), place
         )
 
     def start_with_tools(
@@ -1151,6 +1400,9 @@ class Generations:
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
         preparers: Mapping[str, Preparer] | None = None,
+        session: str | None = None,
+        place: Place | None = None,
+        save: Save | None = None,
     ) -> str:
         """`start`, for a tutor that may use tools. See `briefing.py` and
         `kit.py`.
@@ -1160,12 +1412,15 @@ class Generations:
         result. `pictures` turns the sha256s a result names into image parts
         the model can see. `preparers` fill in a browser call's input with
         what only the server has, answer it without the browser, or finish
-        its result: see `Preparer`.
+        its result: see `Preparer`. `session` names the conversation to the
+        provider (`name_conversation`). `place` is the question's, and `save`
+        keeps the answer as it is given, as `record` does once it has ended.
         """
         return self._launch(
             lambda generation: self._converse(
-                generation, conversation, record, model, thinking_level, tools, server, pictures, preparers or {}
-            )
+                generation, conversation, record, model, thinking_level, tools, server, pictures, preparers or {}, session, save
+            ),
+            place,
         )
 
     async def _converse(
@@ -1179,47 +1434,63 @@ class Generations:
         server: Mapping[str, ServerTool],
         pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]],
         preparers: Mapping[str, Preparer],
+        session: str | None,
+        save: Save | None,
     ) -> None:
         tutor = cast(Any, self._tutor)
         offered_names = {tool.name for tool in tools}
         model_name = model or tutor.model
         level = thinking_level or tutor.find_default_level(model)
         failure: str | None = None
+        cut_short: CutShort | None = None
         start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
-        parts: list[dict[str, Any]] = []
-        messages: list[Any] = tutor.messages(conversation)
+
+        def measure(at: int = 0) -> SoFar:
+            """What it has come to, with its pieces from this index on."""
+            return SoFar(
+                pieces=generation.pieces[at:],
+                first_ms=None if first is None else round((first - start_time) * 1000),
+                total_ms=round((self._clock() - start_time) * 1000),
+                usage=usage,
+            )
+
+        saving = None if save is None else asyncio.create_task(self._save_as_it_goes(generation, measure, save))
         try:
-            for round_ in range(MOST_TOOL_ROUNDS + 1):
+            generation.begin()
+            messages: list[Any] = tutor.messages(conversation)
+            choice = "auto"
+            for round_ in itertools.count():
                 calls: list[Any] = []
                 turn: dict[str, Any] | None = None
+                before, in_this_round = usage, 0
                 text = ""
-                # The last round lets the model call nothing, so the answer
-                # ends in words. The tools are still DECLARED: the history
-                # holds calls, which Anthropic refuses without tools, and the
-                # tools begin every provider's cached prefix.
-                is_last = round_ == MOST_TOOL_ROUNDS
-                choice = {"tool_choice": "none"} if is_last else {}
-                async for piece in tutor.converse(messages, tools, model, thinking_level, **choice):
-                    if isinstance(piece, Usage):
-                        usage = piece if usage is None else _add_usage(usage, piece)
-                    elif isinstance(piece, str):
-                        if first is None and piece:
-                            first = self._clock()
-                        text += piece
-                        await generation.add(piece)
-                    elif isinstance(piece, dict):
-                        turn = piece
-                    else:
-                        calls.append(piece)
-                if text:
-                    if parts and parts[-1]["type"] == "text":
-                        parts[-1]["text"] += text
-                    else:
-                        parts.append({"type": "text", "text": text})
-                if not calls or is_last:
+                stream = tutor.converse(messages, tools, model, thinking_level, tool_choice=choice, session=session)
+                # Closed here however this round ends, so that an answer
+                # stopped while its words are being passed on does not leave
+                # the provider's stream, and its bill, running.
+                async with contextlib.aclosing(stream):
+                    async for piece in stream:
+                        if isinstance(piece, Usage):
+                            usage = piece if before is None else _add_usage(before, piece)
+                            in_this_round = _total_tokens(piece)
+                        elif isinstance(piece, str):
+                            if first is None and piece:
+                                first = self._clock()
+                            text += piece
+                            await generation.add(piece)
+                        elif isinstance(piece, dict):
+                            turn = piece
+                        else:
+                            calls.append(piece)
+                if not calls or choice == "none":
                     break
+                if choice == "avoid":
+                    # Told it had no more calls, it made one. The same again,
+                    # and now it cannot.
+                    choice = "none"
+                    continue
                 # The model's turn goes back as the provider gave it: its
                 # calls, and whatever of its own it needs to go on from them
                 # (see `Tool` in `llms/providers/base.py`).
@@ -1239,12 +1510,18 @@ class Generations:
                         }
                     elif not on_server and call.name in preparers:
                         browser_input, result_without_browser, finish = await _prepare_call(preparers[call.name], call.input)
+                    # THE ROUND IS KEPT, from 0: the text between calls tells
+                    # rounds apart only when the model said something between
+                    # them, and how many rounds an answer took is what the
+                    # prefill is measured by (`evals/reading.py`).
                     await generation.add_event(
                         {
                             "type": "tool",
                             "id": call.id,
                             "name": call.name,
                             "input": browser_input,
+                            "asked": call.input,
+                            "round": round_,
                             "client": not on_server and result_without_browser is None,
                         }
                     )
@@ -1273,20 +1550,6 @@ class Generations:
                         "data": result.get("data"),
                     }
                     await generation.add_event({"type": "tool_result", "id": call.id, **result})
-                    # THE ROUND IS KEPT, from 0: the text between calls
-                    # tells rounds apart only when the model said something
-                    # between them, and how many rounds an answer took is
-                    # what the prefill is measured by (`evals/reading.py`).
-                    parts.append(
-                        {
-                            "type": "tool",
-                            "id": call.id,
-                            "name": call.name,
-                            "input": call.input,
-                            "result": result,
-                            "round": round_,
-                        }
-                    )
                     content: list[dict[str, Any]] = [
                         {"type": "text", "text": result["text"] or ("done" if result["ok"] else "failed")}
                     ]
@@ -1300,16 +1563,36 @@ class Generations:
                             **({} if result["ok"] else {"is_error": True}),
                         }
                     )
+                # THE LAST ROUND IS ASKED TO END IN WORDS, and only made to if
+                # it does not. The tools are still declared: the history holds
+                # calls, which Anthropic refuses without tools, and the tools
+                # begin every provider's cached prefix.
+                #
+                # The next round sends this one again and more, so an answer
+                # is out of tokens when that much would take it over.
+                spent = 0 if usage is None else _total_tokens(usage)
+                most = self._limits.tokens_per_answer
+                is_spent = most is not None and spent + in_this_round >= most
+                if is_spent:
+                    logger.warning("An answer had used %s tokens after %s rounds, and was told to finish", spent, round_ + 1)
+                if is_spent or round_ + 1 == MOST_TOOL_ROUNDS:
+                    messages.append({"role": "user", "content": FINISH_IN_WORDS})
+                    choice = "avoid"
         except asyncio.CancelledError:
-            failure = "the answer was interrupted"
-            raise
+            cut_short = generation.was_canceled()
+            if cut_short == "interrupted":
+                raise
         except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
             failure = str(reason) or reason.__class__.__name__
         finally:
             for pending in generation.pending_calls.values():
                 pending.cancel()
-            end_time = self._clock()
-            await generation.end(failure, self._now())
+            generation.pending_calls.clear()
+            whole = measure()
+            await generation.refuse_unanswered(f"Not done: the answer was {cut_short or 'cut off'}.")
+            await generation.end(failure, self._now(), cut_short)
+            if saving is not None:
+                await asyncio.wait({saving})  # so that nothing is kept beside the answer after it
             try:
                 await record(
                     AnswerRecord(
@@ -1317,32 +1600,68 @@ class Generations:
                         failure=failure,
                         model=model_name,
                         thinking_level=level,
-                        first_ms=None if first is None else round((first - start_time) * 1000),
-                        total_ms=round((end_time - start_time) * 1000),
-                        usage=usage,
-                        parts=parts if any(p["type"] == "tool" for p in parts) else None,
+                        first_ms=whole.first_ms,
+                        total_ms=whole.total_ms,
+                        usage=whole.usage,
+                        parts=parts_of(generation.pieces),
+                        cut_short=cut_short,
                     )
                 )
             except Exception as reason:  # noqa: BLE001 -- see `_write`
                 _log_lost_answer(reason)
 
-    def answer_with(self, text: str, record: Any) -> str:
+    async def _save_as_it_goes(self, generation: Generation, measure: Callable[[int], SoFar], save: Save) -> None:
+        """Keep what is new in an answer about once a second (`SAVE_EVERY`)
+        until it ends. A time that fails is made up for by the next, and never
+        gets in the way of the answer."""
+        saved, usage = 0, None
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(generation.ended.wait(), SAVE_EVERY)
+            if generation.done:
+                return
+            so_far = measure(saved)
+            if not so_far.pieces and so_far.usage == usage:
+                continue
+            try:
+                await save(saved, so_far)
+            except Exception as reason:  # noqa: BLE001 -- see above
+                logger.warning("What the tutor has said so far was not kept: %s", getattr(reason, "orig", None) or type(reason).__name__)
+                continue
+            saved, usage = saved + len(so_far.pieces), so_far.usage
+
+    def answer_with(self, text: str, record: Any, place: Place | None = None) -> str:
         """Answer with fixed text, without asking the tutor.
 
         Used when the host refuses the question -- the student still gets a
         turn in their transcript, and it says why.
         """
-        return self._launch(lambda generation: self._say(generation, text, record))
+        return self._launch(lambda generation: self._say(generation, text, record), place)
 
-    def _launch(self, work: Callable[[Generation], Any]) -> str:
+    def give_again(self, answer: ChatAnswer, place: Place) -> str:
+        """An answer that is written down, to be heard again: the tutor is not
+        asked."""
         self._forget_the_stale()
-        token = secrets.token_hex(nbytes=16)
+        generation = place.answer = Generation(
+            pieces=pieces_of(answer),
+            done=True,
+            failure=answer.failure,
+            cut_short=cast(CutShort | None, answer.cut_short),
+            finished_at=self._now(),
+        )
+        self._live[generation.token] = generation
+        return generation.token
+
+    def _launch(self, work: Callable[[Generation], Any], place: Place | None = None) -> str:
+        self._forget_the_stale()
         generation = Generation()
-        self._live[token] = generation
+        self._live[generation.token] = generation
+        if place is not None:
+            place.answer = generation
         task = asyncio.create_task(work(generation))
         self._running_tasks.add(task)
         task.add_done_callback(self._running_tasks.discard)
-        return token
+        return generation.token
 
     async def _say(self, generation: Generation, text: str, record: Any) -> None:
         await generation.add(text)
@@ -1361,6 +1680,15 @@ class Generations:
             )
         except Exception as reason:  # noqa: BLE001
             _log_lost_answer(reason)
+
+    async def interrupt(self) -> None:
+        """The server is going away: every answer under way ends where it is,
+        and is written down so. Not waited for long: what was kept as they were
+        given is written down at the next start (`recording.py`)."""
+        for generation in self._live.values():
+            generation.interrupt()
+        if self._running_tasks:
+            _ = await asyncio.wait(self._running_tasks, timeout=5)
 
     def claim(self, token: str) -> Generation | None:
         """The generation a token names, or nothing if it names none.
@@ -1397,10 +1725,12 @@ class Generations:
         See `test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked_for`.
         """
         failure: str | None = None
+        cut_short: CutShort | None = None
         start_time = self._clock()
         first: float | None = None
         usage: Usage | None = None
         try:
+            generation.begin()
             async for delta in self._tutor.answer(conversation, model, thinking_level):
                 if isinstance(delta, Usage):
                     usage = delta
@@ -1411,13 +1741,14 @@ class Generations:
                     first = self._clock()
                 await generation.add(delta)
         except asyncio.CancelledError:
-            failure = "the answer was interrupted"
-            raise
+            cut_short = generation.was_canceled()
+            if cut_short == "interrupted":
+                raise
         except Exception as reason:  # noqa: BLE001 -- reported, not swallowed
             failure = str(reason) or reason.__class__.__name__
         finally:
             end_time = self._clock()
-            await generation.end(failure, self._now())
+            await generation.end(failure, self._now(), cut_short)
             try:
                 await record(
                     AnswerRecord(
@@ -1428,6 +1759,7 @@ class Generations:
                         first_ms=None if first is None else round((first - start_time) * 1000),
                         total_ms=round((end_time - start_time) * 1000),
                         usage=usage,
+                        cut_short=cut_short,
                     )
                 )
             except Exception as reason:  # noqa: BLE001
@@ -1450,12 +1782,16 @@ class Generations:
         for token, generation in list(self._live.items()):
             if generation.finished_at is not None and generation.finished_at < cutoff:
                 del self._live[token]
+        for place in list(self._places.values()):
+            if place.answer is not None and place.answer.token not in self._live:
+                self._let_go(place)
 
 
 MOST_TOOL_ROUNDS = 12
 """How many times one answer may stop to use tools before it must finish in
-words -- a bound on cost, and on a tutor stuck redrawing the same graph.
-See `test_the_last_round_offers_no_tools_so_the_answer_ends_in_words`.
+words -- a bound on cost, and on a tutor stuck redrawing the same graph. How
+much those rounds may read is bounded apart (`Limits.tokens_per_answer`).
+See `test_the_last_round_is_told_to_end_in_words`.
 
 TWELVE SINCE EVERY QUESTION CAN LOOK AROUND (`workspace.py`). Listing the
 files, reading two of them, a search, a run's output, then pointing at lines
@@ -1464,6 +1800,13 @@ used to be cut a careful tutor off halfway through looking. Each round sends
 the conversation again, so the bound is still worth having: twelve is
 generous for looking and still stops a tutor reading the same file in a loop.
 """
+
+FINISH_IN_WORDS = (
+    "[This answer has no more tool calls. Answer now, in words, from what you have,"
+    " and say so if there was something you did not get to look at.]"
+)
+"""What the model is told, after its last calls' results, when it must finish.
+Sent to the model only: it is no part of the conversation that is kept."""
 
 
 ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, Any]]"]
@@ -1490,9 +1833,19 @@ can be large."""
 Finisher = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
+def _log_failed_answer(failure: str) -> None:
+    """Say in the log why the tutor stopped: the provider's own words, cut
+    short, and never the question. An expired key or an empty account fails
+    every student's question, and is seen nowhere else. An answer a deploy
+    interrupts has not failed (`cut_short`)."""
+    logger.error("The tutor stopped before finishing: %s", " ".join(failure.split())[:300])
+
+
 def _log_lost_answer(reason: Exception) -> None:
-    """Say in the log that an answer was shown and not kept. The database's
-    own words, not SQLAlchemy's, which quote the row: a student's answer."""
+    """Say in the log that an answer was shown and not kept: what was kept of
+    it as it was given (`recording.py`) is written down at the next start. The
+    database's own words, not SQLAlchemy's, which quote the row: a student's
+    answer."""
     logger.error("An answer was shown but not kept: %s", getattr(reason, "orig", None) or type(reason).__name__)
 
 
@@ -1547,17 +1900,19 @@ the first time loads the kernel, which can take most of a minute). After
 that the model is told the browser did not answer, and carries on."""
 
 
+def _total_tokens(usage: Usage) -> int:
+    """Everything a request read and said, from its cache or not. A provider
+    that counts nothing leaves an answer bounded by its rounds alone."""
+    counts = (usage.input_tokens, usage.cache_read_tokens, usage.cache_write_tokens, usage.output_tokens)
+    return sum(count or 0 for count in counts)
+
+
 def _add_usage(a: Usage, b: Usage) -> Usage:
     """Two rounds' usage as one answer's: every round is billed."""
 
     def add(x: int | None, y: int | None) -> int | None:
         return None if x is None and y is None else (x or 0) + (y or 0)
 
-    return Usage(
-        input_tokens=add(a.input_tokens, b.input_tokens),
-        output_tokens=add(a.output_tokens, b.output_tokens),
-        cache_read_tokens=add(a.cache_read_tokens, b.cache_read_tokens),
-        cache_write_tokens=add(a.cache_write_tokens, b.cache_write_tokens),
-    )
+    return Usage(*(add(x, y) for x, y in zip(astuple(a), astuple(b))))
 
 

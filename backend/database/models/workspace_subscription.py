@@ -30,7 +30,7 @@ class WorkspaceSubscription(
         Index("ix_workspace_subscriptions_one_per_person", "workspace_id", "user_id", unique=True),
     )
 
-    workspace_id: ID = ForeignKeyField(Workspace, index=False, description="The id of the associated workspace.")
+    workspace_id: ID = ForeignKeyField(Workspace, index=False, ondelete="CASCADE", description="The id of the associated workspace.")
     """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
     by_guest_link: bool = Field(

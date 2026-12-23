@@ -8,22 +8,31 @@ the workspace's own tree. The rule is in `routes/workspace/starter_files.py`.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
-from uuid import UUID
+from contextvars import ContextVar
+from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import status
+from sqlalchemy.event import listen, remove
 from sqlmodel import col, select
+from starlette.types import Message
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
 from database.models.course_activity import CourseActivity, ActivitySlug
 from database.models.file_system import GivenStarterFile
+from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.roles import course_with_events, someone
 from routes.__tests__.roles import tables as role_tables
+from main import app
 from routes import filesystems
 from routes.workspace import starter_files
+from utils.admission import OPENS_AN_ACTIVITY
 from utils.base58 import encode_uuid
 from wsfs import models as wsfs
 from wsfs import place as placing
@@ -146,6 +155,46 @@ async def test_a_new_workspace_gets_every_starter_file_folders_included(
     ], "paths and headers only: the text is already in the workspace"
     tree = await _tree(UUID(workspace["raw_workspace_id"]))
     assert sorted(warming) == sorted([tree["notes.md"].id, tree["week1/hello.py"].id])
+
+
+async def test_a_class_opening_an_activity_reads_its_files_once(
+    test_client: TestClient, test_session: TestSession
+):
+    """A class opens within a minute, and each open gives the same files.
+    From the second student on, their text comes from memory, and an open
+    asks once which files there are."""
+    course, event = await _activity(test_session)
+    _, admin = await someone(test_session, (course, "instructor"))
+    _, first = await someone(test_session, (course, "student"))
+    _, second = await someone(test_session, (course, "student"))
+    given_files = {f"part{number}.py": f"part = {number}\n" for number in range(5)}
+    await _set(test_client, admin, event, given_files)
+    activity_files = str(await _activity_files(test_session, event))
+    await _open(test_client, first, event)
+
+    engine = get_backend().database.engine.sync_engine
+    opening = ContextVar("opening", default=False)
+    listings: list[str] = []
+    reads_of_text: list[str] = []
+
+    def count(connection: Any, cursor: Any, statement: str, parameters: Any, *rest: Any) -> None:
+        if opening.get() and "wsfs_heads" in statement and activity_files in str(parameters):
+            listings.append(statement)
+        if opening.get() and "wsfs_text_cache" in statement and "SELECT" in statement:
+            reads_of_text.append(statement)
+
+    listen(engine, "before_cursor_execute", count)
+    token = opening.set(True)
+    try:
+        workspace = await _open(test_client, second, event)
+    finally:
+        opening.reset(token)
+        remove(engine, "before_cursor_execute", count)
+
+    assert workspace["new"] is True
+    assert await _files(UUID(workspace["raw_workspace_id"])) == given_files
+    assert len(listings) == 1, listings
+    assert reads_of_text == []
 
 
 async def test_a_starter_file_an_admin_adds_later_reaches_existing_workspaces_on_their_next_open(
@@ -273,6 +322,164 @@ async def test_editing_a_starter_files_text_changes_no_workspace_already_given_i
     assert await _files(later) == {"main.py": "print('second draft')\n"}
 
 
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _board(*pictures: bytes) -> str:
+    """A whiteboard's text, as far as its pictures go."""
+    return json.dumps({"assets": [{"src": f"asset:wsfs-{_digest(picture)}"} for picture in pictures]})
+
+
+def _notebook(figure: bytes) -> str:
+    held = {"image/png": {"digest": _digest(figure), "size": len(figure), "encoding": "base64"}}
+    output = {"output_type": "display_data", "data": {"application/vnd.wsfs.asset+json": {"held": held}}}
+    return json.dumps({"cells": [{"cell_type": "code", "source": "plot()", "outputs": [output]}]})
+
+
+async def _keep(client: TestClient, header: dict[str, str], workspace: UUID, *pictures: bytes) -> None:
+    """Pictures stored beside a workspace's files, as the page stores them."""
+    for picture in pictures:
+        answer = await client.put(
+            f"/wsfs/workspaces/{workspace}/assets/{_digest(picture)}?purpose=board", headers=header, content=picture
+        )
+        assert answer.status_code == status.HTTP_200_OK, answer.text
+
+
+async def _seen_picture(client: TestClient, header: dict[str, str], workspace: UUID, picture: bytes) -> bool:
+    answer = await client.get(f"/wsfs/workspaces/{workspace}/blobs/{_digest(picture)}", headers=header)
+    assert answer.status_code in (status.HTTP_200_OK, status.HTTP_404_NOT_FOUND), answer.text
+    assert answer.status_code == status.HTTP_404_NOT_FOUND or answer.content == picture
+    return answer.status_code == status.HTTP_200_OK
+
+
+async def test_the_pictures_in_a_starter_file_are_seen_in_the_work_given_it(
+    test_client: TestClient, test_session: TestSession
+):
+    """On a whiteboard and in a notebook. The bytes are stored once, and the
+    work has one row for each picture, however often staff uploaded it and
+    the student opens it."""
+    course, event = await _activity(test_session)
+    _, admin = await someone(test_session, (course, "instructor"))
+    _, student = await someone(test_session, (course, "student"))
+    picture, figure, unused = (f"{name} {uuid4()}".encode() for name in ("picture", "figure", "unused"))
+    await _set(test_client, admin, event, {"work.board": _board(picture), "lab/plot.ipynb": _notebook(figure)})
+    activity = await _activity_files(test_session, event)
+    await _keep(test_client, admin, activity, picture, picture, figure, unused)
+
+    work = UUID((await _open(test_client, student, event))["raw_workspace_id"])
+    await _open(test_client, student, event)
+
+    assert await _seen_picture(test_client, student, work, picture)
+    assert await _seen_picture(test_client, student, work, figure)
+    assert not await _seen_picture(test_client, student, work, unused), "no starter file names it"
+    kept = await test_session.exec(select(wsfs.LooseBlob.hash).where(col(wsfs.LooseBlob.workspace_id) == work))
+    assert sorted(kept.all()) == sorted([_digest(picture), _digest(figure)])
+
+
+async def test_a_starter_file_changed_or_made_again_comes_with_the_pictures_it_has_then(
+    test_client: TestClient, test_session: TestSession
+):
+    course, event = await _activity(test_session)
+    _, admin = await someone(test_session, (course, "instructor"))
+    _, early = await someone(test_session, (course, "student"))
+    _, late = await someone(test_session, (course, "student"))
+    first, second, third = (f"{name} {uuid4()}".encode() for name in ("first", "second", "third"))
+    await _set(test_client, admin, event, {"work.board": _board(first)})
+    activity = await _activity_files(test_session, event)
+    await _keep(test_client, admin, activity, first, second, third)
+    early_work = UUID((await _open(test_client, early, event))["raw_workspace_id"])
+
+    # Written over in `/activity`: whoever is given it from now on.
+    await _set(test_client, admin, event, {"work.board": _board(second)})
+    await _open(test_client, early, event)
+    late_work = UUID((await _open(test_client, late, event))["raw_workspace_id"])
+    assert await _seen_picture(test_client, late, late_work, second)
+    assert await _seen_picture(test_client, early, early_work, first)
+    assert not await _seen_picture(test_client, early, early_work, second)
+
+    # Deleted there and made again: given again to work with the path free.
+    held = (await _tree(activity))["work.board"]
+    await _act(test_client, admin, activity, op="delete", id=str(held.id), seen_versions=_seen(held))
+    await _set(test_client, admin, event, {"work.board": _board(third)})
+    mine = (await _tree(early_work))["work.board"]
+    await _act(test_client, early, early_work, op="delete", id=str(mine.id), seen_versions=_seen(mine))
+    await _open(test_client, early, event)
+    assert await _files(early_work) == {"work.board": _board(third)}
+    assert await _seen_picture(test_client, early, early_work, third)
+
+
+async def test_naming_a_picture_in_a_file_of_ones_own_does_not_make_it_readable(
+    test_client: TestClient, test_session: TestSession
+):
+    """Only the server's copying brings a picture along: not a file somebody
+    writes, whichever way it is sent, and not a starter file placed beside
+    it. And it brings only what could be read where it copies from. `theirs`
+    is another student's, which a starter file names too; `staffs` is in
+    `/activity`, on no starter file the student has."""
+    course, event = await _activity(test_session)
+    _, admin = await someone(test_session, (course, "instructor"))
+    _, other = await someone(test_session, (course, "student"))
+    _, student = await someone(test_session, (course, "student"))
+    theirs, staffs, given = (f"{name} {uuid4()}".encode() for name in ("theirs", "staffs", "given"))
+    other_work = UUID((await _open(test_client, other, event))["raw_workspace_id"])
+    await _keep(test_client, other, other_work, theirs)
+    work = UUID((await _open(test_client, student, event))["raw_workspace_id"])
+
+    async def assert_neither_is_seen() -> None:
+        assert not await _seen_picture(test_client, student, work, theirs)
+        assert not await _seen_picture(test_client, student, work, staffs)
+
+    text = _board(theirs, staffs)
+    await _act(
+        test_client, student, work,
+        op="create", id=str(mint()), type="file", name="typed.board", content={"type": "text", "content": text},
+    )
+    added = await test_client.post(f"/wsfs/workspaces/{work}/files", json={"files": {"added.board": text}}, headers=student)
+    assert added.status_code == status.HTTP_200_OK and added.json()["refused_paths"] == [], added.text
+    await assert_neither_is_seen()
+
+    # Starter files are given now, one of them where the student's own file is.
+    await _set(test_client, admin, event, {"work.board": _board(given, theirs), "typed.board": _board(staffs)})
+    await _keep(test_client, admin, await _activity_files(test_session, event), staffs, given)
+    await _open(test_client, student, event)
+    assert (await _files(work))["typed.board"] == text, "refused there: the path is the student's"
+    assert await _seen_picture(test_client, student, work, given)
+    await assert_neither_is_seen()
+
+
+async def test_giving_starter_files_asks_about_pictures_once_and_only_when_one_is_named(
+    test_client: TestClient, test_session: TestSession
+):
+    """A class opens an activity together, so this is counted."""
+    course, event = await _activity(test_session)
+    _, admin = await someone(test_session, (course, "instructor"))
+    _, plain = await someone(test_session, (course, "student"))
+    _, pictured = await someone(test_session, (course, "student"))
+    statements: list[str] = []
+
+    def note(_connection: object, _cursor: object, statement: str, *_: object) -> None:
+        if "wsfs_loose_blobs" in statement:
+            statements.append(statement)
+
+    engine = db.engine.sync_engine
+    listen(engine, "before_cursor_execute", note)
+    try:
+        await _set(test_client, admin, event, {f"{n}.py": f"print({n})\n" for n in range(5)})
+        await _open(test_client, plain, event)
+        assert statements == []
+
+        pictures = [f"{n} {uuid4()}".encode() for n in range(5)]
+        await _set(test_client, admin, event, {f"{n}.board": _board(one) for n, one in enumerate(pictures)})
+        await _keep(test_client, admin, await _activity_files(test_session, event), *pictures)
+        statements.clear()
+        work = UUID((await _open(test_client, pictured, event))["raw_workspace_id"])
+        assert [statement.split()[0] for statement in statements] == ["SELECT", "INSERT"], statements
+    finally:
+        remove(engine, "before_cursor_execute", note)
+    assert all([await _seen_picture(test_client, pictured, work, one) for one in pictures])
+
+
 async def test_two_opens_at_once_give_each_starter_file_once(
     test_client: TestClient, test_session: TestSession, caplog: pytest.LogCaptureFixture
 ):
@@ -294,6 +501,42 @@ async def test_two_opens_at_once_give_each_starter_file_once(
     ).all()
     assert len(given) == len(set(given)) == 2
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+async def test_an_open_never_waits_for_a_body(test_client: TestClient, test_session: TestSession):
+    """Of a request that says one is coming and sends none. Only so many may be
+    opening an activity at once (`utils.admission.OPENS_AT_ONCE`), and a few
+    such connections would be everybody's turns."""
+    course, event = await _activity(test_session)
+    _, student = await someone(test_session, (course, "student"))
+    answered: list[int] = []
+
+    async def nothing_comes() -> Message:
+        await asyncio.Event().wait()
+        raise AssertionError("nothing came")
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            answered.append(message["status"])
+
+    promises = [(b"content-type", b"application/json"), (b"content-length", b"100")]
+    signed_in = [(name.lower().encode(), value.encode()) for name, value in student.items()]
+    async with asyncio.timeout(20):
+        for method, headers in (("GET", signed_in), ("GET", []), ("POST", signed_in), ("POST", [])):
+            await app(
+                {
+                    "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "scheme": "http",
+                    "method": method, "path": OPENS_AN_ACTIVITY, "raw_path": OPENS_AN_ACTIVITY.encode(),
+                    "query_string": f"slug_or_activity_id={encode_uuid(event.id)}".encode(),
+                    "root_path": "", "headers": [*promises, *headers], "client": ("test", 1), "server": ("test", 80),
+                },
+                nothing_comes,
+                send,
+            )
+    assert answered == [
+        status.HTTP_200_OK, status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_405_METHOD_NOT_ALLOWED, status.HTTP_405_METHOD_NOT_ALLOWED,
+    ]
 
 
 async def test_starter_file_paths_no_workspace_could_hold_are_refused_when_set(

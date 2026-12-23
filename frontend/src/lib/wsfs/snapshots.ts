@@ -11,6 +11,7 @@ import type { ConfirmedView } from "./confirmed";
 import type { Id, Metadata, Response, SubmittedRequest, Transaction } from "./contract";
 import type * as effective from "./effective";
 import { mint } from "./identity";
+import { offset } from "./minted";
 import type * as outbox from "./outbox";
 import type { Options, Workspace } from "./types";
 import type { Answers } from "./waiting";
@@ -56,6 +57,8 @@ export type Wiring = {
   waitUntilHeard: Answers["awaitAnswer"];
   /** Queue a transaction and send it: `submit` in `mutations.ts`. */
   submit: (request: SubmittedRequest) => Promise<Response>;
+  /** One request that may outlive the page, and is not queued. */
+  submitLeaving: (request: SubmittedRequest) => Promise<Response>;
   /** What `connect` was given: `snapshotWaitMs` is read from it for each snapshot. */
   options: Options;
 };
@@ -64,7 +67,8 @@ export type Wiring = {
 export const createRecorder = (
   wiring: Wiring,
 ): Pick<Workspace, "snapshot" | "recordExecution" | "unsettled"> => {
-  const { confirmedView, view, queue, recordedTransactions, waitUntilHeard, submit, options } = wiring;
+  const { confirmedView, view, queue, recordedTransactions, waitUntilHeard, submit, submitLeaving, options } =
+    wiring;
 
   return {
     snapshot: (entries, { storedTransactions = new Map(), confirmedOnly = false } = {}) => {
@@ -143,17 +147,16 @@ export const createRecorder = (
       return { transaction, settled };
     },
 
-    recordExecution: (entry, snapshot, outputs, ok) => {
-      const transaction = mint();
-      const settled = submit({
+    recordExecution: (entry, snapshot, outputs, ok, { transaction = mint(), leaving = false } = {}) => {
+      const request = {
         op: "execute",
         transaction,
         id: entry,
         snapshot,
         outputs: makeStorable(outputs),
         ok,
-      } as SubmittedRequest);
-      return { transaction, settled };
+      } as SubmittedRequest;
+      return { transaction, settled: leaving ? submitLeaving({ ...request, offset: offset() }) : submit(request) };
     },
 
     /**

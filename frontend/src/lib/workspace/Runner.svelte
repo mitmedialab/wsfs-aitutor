@@ -109,6 +109,8 @@
       entry: string | undefined;
       at: string;
       result: Promise<Outcome>;
+      /** What it has printed so far, and all of it once it has ended. */
+      outputs: () => Output.Specific[];
     }) => void;
     /**
      * How much of this file's history to show -- ONE answer for the whole
@@ -262,7 +264,8 @@
 
     let resolveResult: (outcome: Outcome) => void = () => {};
     const result = new Promise<Outcome>((resolve) => (resolveResult = resolve));
-    onRun?.({ entry: sharedText.id, at, result });
+    let finished: Output.Specific[] | undefined;
+    onRun?.({ entry: sharedText.id, at, result, outputs: () => finished ?? live });
 
     /**
      * `.finally` and not only the assignment below: a pool that cannot hand
@@ -348,6 +351,7 @@
             ...sharedText.executions,
             { at, outputs: live, ok: outcome.ok, failure },
           ];
+          finished = live;
           live = [];
           failure = undefined;
           resolveResult(outcome);

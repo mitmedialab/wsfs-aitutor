@@ -26,6 +26,7 @@ reasoning on), with the text shortened:
 
 from typing import Any
 
+import pytest
 from openai.types.chat import ChatCompletionChunk
 
 from llms.providers import openrouter
@@ -306,7 +307,8 @@ async def test_a_call_streamed_without_an_id_is_given_one(monkeypatch):
     assert call.id and turn["tool_calls"][0]["id"] == call.id
 
 
-async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch):
+@pytest.mark.parametrize("choice", ["none", "avoid"])
+async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatch, choice):
     install(monkeypatch, openrouter, vendor := Vendor(KIMI_CALLS, ANSWER))
     [turn] = of_type(await events(OpenRouterProvider(), messages=ASKED, model=MODEL, tools=(WEATHER,)), "turn")
     await events(
@@ -314,8 +316,20 @@ async def test_the_last_round_may_declare_the_tools_and_allow_no_call(monkeypatc
         model=MODEL,
         messages=[*ASKED, turn, {"role": "tool", "tool_call_id": "call_8a07", "content": "sunny"}],
         tools=(WEATHER,),
-        tool_choice="none",
+        tool_choice=choice,
     )
     assert vendor.last["tools"] == vendor.requests[0]["tools"]
     assert vendor.last["tool_choice"] == "none"
     assert "tool_choice" not in vendor.requests[0]
+
+
+async def test_a_conversation_is_kept_with_one_host_and_named_to_no_other_provider(monkeypatch):
+    """Each host behind OpenRouter has a cache of its own, so a conversation
+    that moves pays full price for all of it again. `session_id` keeps it
+    with one from its first request."""
+    install(monkeypatch, openrouter, vendor := Vendor(ANSWER, ANSWER))
+    metadata = [OpenRouterProvider.ModelMetadata(reasoning_effort="low")]
+    await events(OpenRouterProvider(), messages=ASKED, model=MODEL, model_metadata=metadata, session="5f0c")
+    assert vendor.last["extra_body"] == {"reasoning": {"effort": "low"}, "session_id": "5f0c"}
+    await events(OpenRouterProvider(), messages=ASKED, model=MODEL)
+    assert "extra_body" not in vendor.last

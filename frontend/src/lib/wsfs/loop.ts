@@ -55,7 +55,7 @@ const sleep = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
  * proxy that accepts the connection and then swallows it looks like what it
  * is rather than like a quiet workspace.
  */
-const watchdog = (after: number) => {
+export const watchdog = (after: number) => {
   let bark: () => void;
   let timer: ReturnType<typeof setTimeout>;
   const expiry = new Promise<void>((wake) => (bark = wake));

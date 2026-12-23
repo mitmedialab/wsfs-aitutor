@@ -27,7 +27,7 @@
   import Clock from "@lucide/svelte/icons/clock";
   import Eye from "@lucide/svelte/icons/eye";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
-  import type { HistoryVersion } from "../wsfs/history";
+  import { listOnce, type HistoryVersion } from "../wsfs/history";
   import type { Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import { Badge } from "../components/ui/badge";
@@ -106,19 +106,19 @@
    * The cursor is the OLDEST accepted time on show, and queued work has none
    * -- it has not been accepted by anybody. So paging is anchored to the last
    * row the server actually gave us, and unsent work never moves the window.
+   * A row not listed, its write being listed already (`listOnce`), counts too.
    */
-  const oldest = () =>
-    [...versions].reverse().find((one) => one.at.accepted_at !== null)?.at
-      .accepted_at;
+  let oldest: string | undefined;
 
   const read = async (again: boolean) => {
     if (isReading) return;
     isReading = true;
     failure = undefined;
     try {
-      const before = again ? (oldest() ?? undefined) : undefined;
+      const before = again ? oldest : undefined;
       const page = await workspace.history(entry, { before, limit: PAGE });
-      versions = again ? [...versions, ...page.versions] : page.versions;
+      oldest = page.versions.findLast((one) => one.at.accepted_at !== null)?.at.accepted_at ?? before;
+      versions = listOnce(again ? [...versions, ...page.versions] : page.versions);
       more = page.more;
       serverAnswered = page.hasServerAnswered;
     } catch (reason) {
@@ -352,7 +352,8 @@
 
 <!--
   TESTS. Each version the workspace took names who saved it; a refusal and an
-  unsent write are the reader's own, and name nobody.
+  unsent write are the reader's own, and name nobody. A save the server was
+  sent more than once is listed once, as what became of it.
 -->
 {#snippet eachSavedVersionSaysWhoSavedIt(
   History: typeof Self,
@@ -371,6 +372,28 @@
       ["V-2", "by bob@example.edu"],
       ["V-1", "by ada@example.edu"],
     ]);
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}
+
+{#snippet aSaveSentTwiceIsListedOnce(
+  History: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel}>
+    <History workspace={h.workspaceWithSavesSentTwice()} entry="E-1" path="main.py" open={true} />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.sleep(100);
+    for (let page = 0; page < 5; page += 1) {
+      document.querySelector<HTMLElement>('[data-region="load-more"]')?.click();
+      await h.sleep(50);
+    }
+    expect(h.listVersions().map(([transaction]) => transaction)).toEqual(["TAKEN", "REFUSED", "V-1"]);
+    expect(document.querySelector('[data-transaction="TAKEN"]')?.getAttribute("data-standing")).toBe("applied");
     await user.keyboard("{Escape}");
     await h.sleep(300);
   })}

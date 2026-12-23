@@ -17,7 +17,9 @@ edit, rather than something that has to be run exactly once.
 IT GOES THROUGH THE ORDINARY DOOR, like `clone`: creates, writes and deletes
 are adjudicated by `service.adjudicate` and stamped by the same choke point,
 so the workspace's stream announces this as the run of ordinary events it is
-and every rule about names, nesting and CAS applies unchanged.
+and every rule about names, nesting and CAS applies unchanged. A workspace
+that has never held anything is filled as one batch, which leaves the same
+rows and events (`service.create_first`).
 
 TEXT ONLY. A path maps to a string, which is the whole of the interface. Bytes
 are a blob that has to be stored before anything can name it, and pretending
@@ -41,7 +43,7 @@ only way to reach them is to already be inside the process. See `PlaceFiles`.
 from __future__ import annotations
 
 import enum
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import final
 from uuid import UUID
@@ -49,10 +51,12 @@ from uuid import UUID
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import service
+from .clone import carry_loose_blobs, find_digests
 from .contract import (
     BinaryBody,
     Create,
     Delete,
+    Event,
     Kind,
     Refusal,
     Rejection,
@@ -268,6 +272,20 @@ class PlacementResult:
         ]
 
 
+def find_created_texts(
+    placement: PlacementResult, events: Iterable[CommittedEvent], targets: Mapping[Segments, Content]
+) -> Iterator[tuple[UUID, int, str]]:
+    """Each file this placement created with text: its entry, the position it
+    was created at, and the text as it was stored."""
+    positions = {event.event.id: event.position for event in events if event.event.type is Event.CREATE}
+    for entry in placement.entries:
+        content = targets.get(segments(entry.path))
+        if entry.change is Change.CREATED and isinstance(content, str):
+            body = _body(content)
+            assert isinstance(body, TextBody)
+            yield entry.entry, positions[entry.entry], body.content
+
+
 # -- the unit of work ------------------------------------------------------------------
 
 
@@ -277,6 +295,7 @@ async def place_into(
     *,
     prune: bool = False,
     overwrite: bool = True,
+    copied_from: UUID | None = None,
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
     """Make this workspace hold exactly these files, at these paths.
 
@@ -298,12 +317,20 @@ async def place_into(
     Folders are unaffected by it. Creating the folders a path needs takes
     nothing away from anybody, and a folder already there is reused rather
     than written, so there is nothing for the flag to protect.
+
+    `copied_from` brings along the bytes that the files which landed name.
+    See `clone.carry_loose_blobs`.
     """
     schema, session = submission.schema, submission.session
     placement = PlacementResult(workspace=submission.workspace)
     events: list[CommittedEvent] = []
 
-    current = held_paths(await schema.tree.nodes(session, submission.workspace))
+    nodes = await schema.tree.nodes(session, submission.workspace)
+    current = held_paths(nodes)
+    remaining = targets
+    if not nodes and (first := await _place_first(submission, targets)) is not None:
+        placement.entries, events = first
+        remaining = {}
     holders: dict[Segments, UUID] = {
         path: node.id for path, node in current.items() if node.is_folder
     }
@@ -333,7 +360,7 @@ async def place_into(
 
     # -- the folders the paths need, shallowest first --------------------------------
 
-    for path in folders_of(targets):
+    for path in folders_of(remaining):
         if path[:-1] in unusable:
             unusable[path] = unusable[path[:-1]]
             continue
@@ -365,7 +392,7 @@ async def place_into(
 
     # -- the files themselves ---------------------------------------------------------
 
-    for path, content in sorted(targets.items()):
+    for path, content in sorted(remaining.items()):
         pretty = join_path(path)
         if (block_reason := unusable.get(path[:-1])) is not None:
             placement.refused_paths.append(RefusedPath(pretty, block_reason))
@@ -422,6 +449,22 @@ async def place_into(
             continue
         placement.entries.append(PlacedEntry(pretty, existing.id, Type.FILE, Change.WRITTEN))
 
+    # -- the pictures they name -------------------------------------------------------
+
+    if copied_from is not None:
+        landed_paths = {entry.path for entry in placement.entries}
+        named_digests: set[str] = set()
+        for path, content in targets.items():
+            if isinstance(content, str) and join_path(path) in landed_paths:
+                named_digests |= find_digests(content)
+        await carry_loose_blobs(
+            session,
+            source=copied_from,
+            target=submission.workspace,
+            user=submission.user,
+            digests=named_digests,
+        )
+
     # -- and, if asked, everything else -----------------------------------------------
 
     if prune:
@@ -429,6 +472,37 @@ async def place_into(
 
     events.extend(await service.settle(submission))
     return placement, events
+
+
+async def _place_first(
+    submission: Submission, targets: Mapping[Segments, Content]
+) -> tuple[list[PlacedEntry], list[CommittedEvent]] | None:
+    """Every folder and file of these, created as one batch in a workspace
+    that has never held anything (`service.create_first`): what opening an
+    activity for the first time waits for. None, with nothing done, when they
+    are to be created one at a time after all."""
+    holders: dict[Segments, UUID] = {}
+    requests: list[Create] = []
+    entries: list[PlacedEntry] = []
+    paths: list[tuple[Segments, Content | None]] = [
+        *((path, None) for path in folders_of(targets)),
+        *sorted(targets.items()),
+    ]
+    for path, content in paths:
+        request = Create(
+            transaction=mint(),
+            id=mint(),
+            type=Type.FOLDER if content is None else Type.FILE,
+            name=path[-1],
+            parent=holders.get(path[:-1]),
+            content=None if content is None else _body(content),
+        )
+        if content is None:
+            holders[path] = request.id
+        requests.append(request)
+        entries.append(PlacedEntry(join_path(path), request.id, request.type, Change.CREATED))
+    events = await service.create_first(submission, requests)
+    return None if events is None else (entries, events)
 
 
 async def _prune(

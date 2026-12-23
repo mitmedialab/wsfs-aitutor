@@ -129,6 +129,7 @@ export type { Transcript } from './models/Transcript';
 export type { Turn } from './models/Turn';
 export type { TutorConfig } from './models/TutorConfig';
 export type { Type } from './models/Type';
+export type { Undelete } from './models/Undelete';
 export type { UserQuery } from './models/UserQuery';
 export type { ValidationError } from './models/ValidationError';
 export type { Version } from './models/Version';

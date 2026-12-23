@@ -229,8 +229,13 @@ try {
   check(steps[2]?.latex === "x = 2", "and C's fix is stored", JSON.stringify(steps.map((one) => one.latex)));
   for (const [name, page] of [["A", a], ["B", b], ["C", c]])
     check(await until(page, async () => (await marksIn(page)).join() === "given,ok,ok"), `${name} marks the fixed line ✓`, (await marksIn(page)).join(" "));
-  const shown = await Promise.all([a, b, c].map((page) => whyField(page, 1).inputValue().catch(() => "")));
-  check(shown.every((one) => one === why), "and every tab's field shows the merged reason", JSON.stringify(shown));
+  // A tab hears of a change by another way than the file is saved by, and on a busy machine it can hear last.
+  const shown = () => Promise.all([a, b, c].map((page) => whyField(page, 1).inputValue().catch(() => "")));
+  check(
+    await until(a, async () => (await shown()).every((one) => one === why)),
+    "and every tab's field shows the merged reason",
+    JSON.stringify(await shown()),
+  );
 
   if (process.env.SHOTS) await b.screenshot({ path: `${process.env.SHOTS}/math-tools-steps.png` });
 

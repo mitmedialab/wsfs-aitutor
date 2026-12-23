@@ -25,10 +25,19 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, final
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+    model_validator,
+)
 from pydantic_core import to_jsonable_python
 
-from utils.storable import storable
+from utils.storable import storable, with_whole_characters
 
 from .models import Type
 
@@ -38,6 +47,7 @@ class Operation(str, enum.Enum):
 
     CREATE = "create"
     DELETE = "delete"
+    UNDELETE = "undelete"
     RENAME = "rename"
     REPARENT = "reparent"
     MOVE = "move"
@@ -74,10 +84,16 @@ def to_nfc(name: str) -> str:
     return unicodedata.normalize("NFC", name)
 
 
-EntryName = Annotated[str, AfterValidator(to_nfc)]
+EntryName = Annotated[str, AfterValidator(with_whole_characters), AfterValidator(to_nfc)]
 
 
 # -- requests ---------------------------------------------------------------
+#
+# NO VALUE OF A FIELD MAY FAIL THE REQUEST IT CAME IN. What a client queued is
+# presented whole at every Initialize, so one item that fails it fails it every
+# time: nothing behind it is ever stored, and the workspace never opens. A
+# value out of bounds is brought to the nearest one there is, or its item is
+# refused by itself (`__tests__/unstorable.py`).
 #
 # DEPARTURE: every request carries `op`. The contract's outbox union is not
 # structurally discriminable, so the discriminator is explicit rather than
@@ -91,6 +107,23 @@ values that cannot be a clock at all."""
 Offset = Annotated[int, Field(ge=-FURTHEST_FROM_UTC, le=FURTHEST_FROM_UTC)]
 """Minutes EAST of UTC, as `-new Date().getTimezoneOffset()` reports them:
 Berlin in summer is +120, Los Angeles is -420."""
+
+
+def _or_unsaid(value: Any, check: ValidatorFunctionWrapHandler) -> int | None:
+    """None for an offset that cannot be one: a clock that is wrong says
+    nothing about what was typed."""
+    try:
+        return check(value)
+    except ValidationError:
+        return None
+
+
+def _within_a_column(size: int) -> int:
+    return min(max(size, 0), 2**31 - 1)
+
+
+_LONGEST_LABEL = 255
+_Label = Annotated[str, BeforeValidator(storable), AfterValidator(lambda text: text[:_LONGEST_LABEL])]
 
 
 class TransactionRequest(BaseModel):
@@ -109,7 +142,7 @@ class TransactionRequest(BaseModel):
     id: UUID
     """The entry. Client-minted too, so a create needs no round trip."""
 
-    offset: Offset | None = None
+    offset: Annotated[Offset | None, WrapValidator(_or_unsaid)] = None
     """The client's offset from UTC when it minted this, in minutes.
 
     ON THE TRANSACTION, not on the connection, and that is the whole point. An
@@ -136,11 +169,11 @@ class BinaryBody(BaseModel):
     """A file's content as a blob, uploaded first and named by its hash."""
 
     type: Literal[Kind.BINARY] = Kind.BINARY
-    hash: str
-    """The blob's sha256, in hex."""
-    size: int
+    hash: _Label
+    """The blob's sha256, in hex. Anything else names bytes never stored."""
+    size: Annotated[int, AfterValidator(_within_a_column)]
     """In bytes."""
-    mime: str
+    mime: _Label
 
 
 Body = Annotated[TextBody | BinaryBody, Field(discriminator="type")]
@@ -214,6 +247,24 @@ class Delete(TransactionRequest):
 
     op: Literal[Operation.DELETE] = Operation.DELETE
     seen_versions: SeenVersions
+
+
+class Undelete(TransactionRequest):
+    """Bring a deleted entry back, as it was: its name, its folder, its text
+    and its history. A folder brings back what was deleted with it, and not
+    what had been deleted from it before.
+
+    NO TOKEN. It asks for the entry to be there, whichever deletion took it
+    away, and takes nothing from anybody: there is no change it could be told
+    it has not seen. An entry that is there already is acknowledged.
+
+    What stands in its way moves IT, never what is there now. A name taken
+    since gives it the next free one, as a create gets (`notes (2).md`), and
+    a folder that is gone too puts it at the workspace's top level. A client
+    hears of either as a change of place just before the entry is back.
+    """
+
+    op: Literal[Operation.UNDELETE] = Operation.UNDELETE
 
 
 class Move(TransactionRequest):
@@ -327,7 +378,7 @@ class Execute(TransactionRequest):
 
 
 SubmittedRequest = Annotated[
-    Create | Delete | Rename | Reparent | Move | Write | Snapshot | Execute,
+    Create | Delete | Undelete | Rename | Reparent | Move | Write | Snapshot | Execute,
     Field(discriminator="op"),
 ]
 """Everything a client can submit -- and everything it can queue. Creates are
@@ -426,6 +477,10 @@ class Refusal:
     PINNED = "that file can't be deleted, renamed or moved"
     """A file the app acts on (`watch.py`): its name at the root is how the
     app finds it. Final, like `READ_ONLY`. Its text may still be written."""
+
+    UNREADABLE = "the file's stored text is damaged"
+    """What the file says can't be read, so there is nothing to take this
+    write's delta against. What was written is kept whole."""
 
     PATH_OCCUPIED = "something already holds that path"
     """A placement that was told to add and found the path taken.

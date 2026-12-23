@@ -31,6 +31,8 @@ list everything.
 - **The tutor's model providers** (Anthropic, Google, OpenAI, OpenRouter) are
   services with their own terms, reached with the deployment's own keys. Their
   Python SDKs are MIT (`anthropic`) or Apache-2.0 (`openai`, `google-genai`).
+  OpenRouter is also given a name for each conversation (`session_id`), which
+  does not say whose it is, to keep it with one of its hosts.
 - **A prefill decider** is another such service: OpenRouter's Decisions API
   by default whenever `OPENROUTER_API_KEY` is set (Cloudflare's Clef Flash,
   `deciders.DEFAULT`; `TUTOR_PREFILL_MODEL=off` turns it off), or TypeSafe

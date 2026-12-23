@@ -84,7 +84,8 @@ production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
    compose run --rm --no-deps app python -m wsfs.collaboration.generation reset
    ```
 
-   This forgets every room (`wsfs_rooms`, and `wsfs_local_rooms` under `none`)
+   This forgets every room (`wsfs_rooms` and the backend's copies of them,
+   `wsfs_room_copies`; `wsfs_local_rooms` too under `none`)
    and starts a new **generation** of rooms, in one transaction. Browsers learn
    the generation when a page loads, and keep copies of the current one's rooms
    only. A copy of an old room is never read again, so it cannot be merged into
@@ -101,11 +102,9 @@ production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
     is safe: a file whose old room is still there is brought to the file's
     text when it's next opened, not added to it.
 
-**To go back soon after,** before much has been saved: stop the backend, restore
-the backup
-(`compose exec -T db pg_restore --clean --if-exists -U postgres -d postgres < <the dump>`),
-put the old settings back, and start. The old rooms and their generation return
-together, so browsers' copies of them are good again. Anything saved since the
+**To go back soon after,** before much has been saved: put the old settings
+back, restore the backup (`./backend/cli/restore.sh <the dump>`), and start
+(`./backend/cli/prod.sh`). The old rooms and their generation return together, so browsers' copies of them are good again. Anything saved since the
 switch is lost. **To go back later,** follow the steps again in the other
 direction. Step 1 still applies: delete the old service's rooms first, or start
 in a fresh store or project.
@@ -172,8 +171,18 @@ it. The browser connects to it directly on `http://localhost:8002`. Set
    y-sweet serve /var/lib/y-sweet \
      --host 0.0.0.0 --port 8080 \
      --auth "$Y_SWEET_SERVER_KEY" \
+     --checkpoint-freq-seconds 1 \
      --url-prefix https://collab.example.edu
    ```
+
+   Y-Sweet writes a room to its store every 10 seconds unless told otherwise
+   (`--checkpoint-freq-seconds`), and once more when it is stopped, but only
+   for SIGINT. `docker stop` and systemd send SIGTERM, on which it exits at
+   once and loses what it had not written. So stop it with SIGINT:
+   `stop_signal: SIGINT` in a compose file, `KillSignal=SIGINT` in a unit.
+   Checked with 0.9.1. Without either, a restart loses up to ten seconds of
+   every room, which is put back
+   ([below](#when-the-service-loses-something)) but is better not lost.
 
    Put TLS in front of it (Caddy, nginx), so browsers connect with `wss://`.
    `--url-prefix` is how Y-Sweet learns that address: the client tokens it
@@ -211,9 +220,134 @@ from the Liveblocks dashboard). The backend issues each browser an access token 
 one room, with the same rule about who may have one. A reader's token has
 `room:read` and presence, and no write.
 
+**Check your plan's limits before a class.** Every text file is a room, and the
+rooms of the starter files each student is given are made ahead, whether or not
+anybody opens them: ten files for each of 50 students are 500 rooms on the first
+day. Plans limit how many rooms are used in a month, and tests count too, so
+test in a project of its own. They also limit how many people can be in one
+room, which matters for a file a whole class opens.
+
+## When the service loses something
+
+**The file is what is durable; the service only carries it.** A service that is
+restarted can come back with a room as it was some seconds ago, with an empty
+one, or with none, and it tells nobody. Whoever opened the file next would be
+shown an older text, and it would be stored over the newer one. So nobody joins
+a room before the backend has made sure it holds everything its file says.
+
+**On every save,** nothing extra is asked of the service. Five seconds after a
+room's last save (and once a minute while people keep saving), the backend reads
+the room and keeps its whole Yjs document in its own database, one row a room
+(`wsfs_room_copies`). The first copy of a room is taken at once, with its first
+save. A room nobody typed in has no copy: its first text is
+built the same way each time, so it can be built again.
+
+**On opening a file,** before the browser joins its room, it asks
+`POST /wsfs/workspaces/{id}/rooms/{entry}/open`. The backend reads the room and
+compares it with the copy and the file (`Keeper.check` in
+`backend/wsfs/keeper.py`). This is one read of the room and three small queries
+for each file opened, and none for a save. It never goes by what the backend
+remembers of the room, unlike the same path without `/open`, which runs after
+every save. Asking for a token (`GET /collaboration/token?room=`) checks as
+well, for the tabs that reconnect by themselves after Y-Sweet was away. That
+alone would not do: Liveblocks' browser client reuses a token it has.
+
+| The room | What happens |
+|---|---|
+| Holds all the file says | Nothing. Anything more it holds is typing nobody stored, and the browser stores it. |
+| Went back, is empty, or is gone | What it lacks is put back from the copy. |
+| Can't be read by Y-Sweet, whose file for it is damaged | It goes on in a new room, filled as one that is gone. |
+| Lacks text the copy had, and somebody took that text out | Nothing: a deletion is an edit like any other. |
+| Went back, and the copy is older than the file | Its text is compared with the file's versions, newest first. Text the file has had is brought to what the file says now. Text the file never had is added to it: when in doubt, both are kept. |
+| Seems to have gone back, and somebody saved in the last five seconds | The opening waits up to about ten seconds for that person's tab to reconnect with all of it, then goes by the text as above. |
+| Is behind a write from outside it | The write is carried in, as always. |
+
+**Before anybody opens a file,** its room is filled ahead, so that the first to
+open it doesn't wait for that: a starter file's when a workspace is given it,
+and the files' that are added many at once. These wait in one queue for the
+whole backend (`backend/wsfs/warming.py`), a few at a time and only while
+next to nobody is waiting for an answer, or once they have waited a minute.
+Opening a file never waits for the queue: its room is filled there and then.
+
+**While the service is away,** a browser that can still reach the backend goes
+on saving the file, and with each save the service has not confirmed it hands
+over its document, which the backend adds to its copy. Every tab does so once
+as its connection drops, too, unless the room is as the backend first filled
+it: the service may have lost the last changes it confirmed, and the backend's
+copy is seconds behind. Whoever opens the file next finds what was typed,
+though the tab that typed it is closed.
+
+**Nothing is said twice.** What comes from the copy has the identities the
+characters had, so a browser that kept its own copy of the room, or a tab that
+slept through the restart, brings back the same characters and adds nothing.
+A browser that typed with no connection and was then closed has its typing twice:
+in its copy of the room, and as saves it still owes the file. On the next visit it
+hands the server its copies first (`handOverUnsent` in
+`frontend/src/lib/workspace/unsent-rooms.ts`, and `Rooms.open` for each file as it
+is opened), and sends the saves after. The other way round, the server would find
+the file ahead of its room, bring the room to the file's text in characters of its
+own, and the browser's would stand beside them.
+There is one exception: the service confirms the last words of a room and then
+loses them, within five seconds of their being saved and before the backend's
+copy, and the tab that typed them is closed by then. The next person to open the file finds those words
+(they are in the file), but as new characters. When the browser that typed them
+opens the file again, they are there twice, in sight, and the version before is
+in the file's history. With Y-Sweet's `--checkpoint-freq-seconds 1` that takes
+a stop within a second of the last save.
+
+The browser does its half in `Room.joinTheWhole`
+(`frontend/src/lib/workspace/room.svelte.ts`): a write that lands while a file
+is being opened makes it ask and join again before it stores anything, and a
+room that stays empty under a file with text is not opened, and never stored.
+
+**Losing the whole store** (a wiped disk, a deleted project) needs nothing done:
+start the service again with an empty store, and each room is put back when its
+file is next opened. Don't `reset` the rooms for this: a reset forgets the
+copies too, and with them whatever was typed and not stored.
+
+**One room Y-Sweet can't read** needs nothing done either. A power cut or a full
+disk can leave a room's `data.ysweet` cut short, empty, or full of something
+else, and Y-Sweet then answers 500 for that room for good. The backend looks
+three times over two seconds, and only if other rooms can be read meanwhile, it
+has the room go on in a new one, named `<the file's id>-<8 characters>`
+(`other_name` in `wsfs_rooms`). It logs one line, `y-sweet can't read what it
+stored of ...`. Tabs that were open follow by themselves. The damaged file is
+left where it is, and nothing reads it any more: delete that folder, and the
+empty ones of nearly the same name beside it, whenever you like. Don't put an
+old copy of it back.
+
+**While the service is down,** can read no room at all, or says it is asked too
+much (429), whatever needs it is answered 503 with a line in the log, and no
+room is made anew. The browser asks again until the service is back.
+
+**What this relies on from the service**, whichever it is. Y-Sweet is tested on
+all of it, by killing it, stopping it and removing its store. For Liveblocks it
+is taken from their documentation and tested against a stub of it
+(`backend/wsfs/__tests__/lost_rooms.py`); it has not been tried on Liveblocks
+itself.
+
+1. It is a Yjs server: it merges updates, and keeps the client ids and clocks of
+   the characters in them.
+2. What the backend sent is there when the backend next reads the room. It may
+   be there under another client id: Y-Sweet reads one into 32 bits, and pycrdt
+   makes them of 53. So a copy is always of what was read, never of what was
+   sent.
+3. A browser that has synced has everything the room held when it joined.
+4. A room it does not have reads as empty or as not found, never as some other
+   text. Any other failure is an error, never an empty answer.
+5. Y-Sweet alone: a room that anybody is in is held in memory, and can be read
+   whatever becomes of its file.
+6. Y-Sweet alone: it asks a tab for what it lacks before it confirms anything.
+   A file closed while the service is away stays connected until all of it is
+   confirmed, and leaves then (`collaboration/ysweet.ts`).
+
+It does not rely on the service keeping anything from one day to the next.
+Under `none` the rooms are in the same database as the files, and typing is
+committed there before the save that follows it, so a room can't be behind.
+
 ## In the browser, whatever the service
 
-Two things about typing hold under every service, and are easy to break from
+Four things about typing hold under every service, and are easy to break from
 outside the room code:
 
 - **An editor is watched from the moment it exists.** A text file's editor is
@@ -234,6 +368,31 @@ outside the room code:
   `Y.UndoManager` that tracks only the editor's own binding
   (`frontend/src/lib/editors/code/undo.ts`). Nobody else's edit, and no tidy or
   settle, is undone by it, and what a tidy took out never comes back by it.
+
+- **An open file comes to say what its room does, though nobody types.**
+  Whoever makes an edit stores it, and that alone can leave the file short: a
+  laptop that was offline sends the file as it had it, without what was typed
+  elsewhere meanwhile, or the service is away and two people's saves take
+  turns. The room ends up with everybody's lines and the file with some of
+  them. So when the document and the file have both been still for two to four
+  seconds, each browser with the file open and the service in reach compares
+  them, and stores what the file lacks (`RoomStore.noteChange` in
+  `room-store.ts`). It first makes sure that it has everything the file says.
+  Until they agree, the toolbar says "Saving", then "Not saved yet", and not
+  "Synced".
+- **A tab closed without a network keeps the last words too.** Each browser
+  keeps a copy of an open file's room in IndexedDB (`collaborator.ts`), which
+  has nothing of what was typed just before a page goes. So what the service
+  has not confirmed is also put in `localStorage` as the page goes, as a Yjs
+  update, and read back when the file is next opened there. It merges once,
+  whatever else has it.
+- **The file has the last words when a page goes, not only the room.** A save
+  that the server has not answered for goes with the page. Browsers differ in
+  how far it got: Firefox can say that the page is hidden before it says that
+  it goes, and the save made for the first is still being hashed at the second.
+  So as the page goes that save is sent again, as the same transaction and in
+  a request that outlives the page (`rescue.ts` in `frontend/src/lib/wsfs`).
+  The server records it once, however many of the two arrive.
 
 ## Who else is in a file: carets and cursors
 
@@ -267,6 +426,36 @@ from everybody's editor at once, under either service. A tab that crashes
 instead is gone once the service notices: under Y-Sweet, within the thirty
 seconds an awareness waits. `e2e/browser/code-cursors.mjs` checks this
 in two tabs, and the tests in `presence.ts` the rest.
+
+## When the service is away
+
+Losing the service costs people each other's typing as it happens, and
+nothing anybody typed. What happens depends on whether the file's room was
+open by then.
+
+- **A room that was open** goes on taking edits: its document is this
+  browser's. Each is on this computer's disk at once (`y-indexeddb`, behind
+  `persist` in `frontend/src/lib/workspace/collaborator.ts`), and is sent when
+  the connection is back. A browser with no disk to offer costs the copy and
+  nothing else.
+- **A file opened meanwhile** shows its text, and its room is asked for again
+  every few seconds until it opens (`openWhenItCan` in
+  `frontend/src/lib/workspace/rooms.ts`), for as long as the file is open.
+  What is typed until then is in no room, so it is kept on the timer that
+  otherwise saves (half a second after the last key, and at least every two
+  while typing goes on): as a note on this computer's disk
+  (`frontend/src/lib/wsfs/aside.ts`), and as a draft on the server. It goes
+  into the room once, when the room opens, merged with whatever others wrote
+  in between (`early-typing.ts`).
+
+The file's bar tells the person which it is. "Saved, not live" is a room
+whose connection is away and whose file is up to date; "Not saved yet" is
+text the server has not answered for (`frontend/src/lib/workspace/saved.ts`).
+
+If the page goes first, what was typed is written to the file as it goes, on
+top of what the file says by then. If the browser is killed, the next page to
+open the workspace on that computer does it, and says "Recovered unsaved
+work". On another computer it is in the file's history, as a draft.
 
 ## Another Yjs server (Hocuspocus, y-websocket, …)
 

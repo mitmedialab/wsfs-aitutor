@@ -23,6 +23,7 @@ import time
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from PIL import Image as Pillow
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
@@ -226,6 +227,45 @@ async def test_the_focused_board_comes_first_and_nothing_open_is_said(
 
     nothing = await screen.describe_screen(view, _query(workspace_snapshot_id=snapshot))
     assert nothing.splitlines()[-1] == "Nothing of theirs is open on their screen."
+
+
+@pytest.mark.parametrize(
+    "ename, evalue, said",
+    [
+        ("ZeroDivisionError", "division by zero", "ZeroDivisionError: division by zero"),
+        ("ValueError", "two lines:\n  the second", "ValueError: two lines: the second"),
+        ("KeyboardInterrupt", "", "KeyboardInterrupt"),
+    ],
+)
+async def test_a_crashed_run_is_said_by_the_errors_name_and_message(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    ename: str,
+    evalue: str,
+    said: str,
+):
+    """As the Python kernel reports one: an output of its own, after what was printed."""
+    me = await _student(test_session, test_client, test_student, test_student_header, test_workspace)
+    main = await me.create("main.py", BUGGY)
+    snapshot = await me.snapshot()
+    traceback = ["Traceback (most recent call last):", '  File "main.py", line 2, in average', f"{ename}: {evalue}"]
+    run, answer = await me.submit(
+        op="execute",
+        id=str(main),
+        snapshot=str(snapshot),
+        outputs=[
+            {"output_type": "stream", "name": "stdout", "text": "before it\n"},
+            {"output_type": "error", "ename": ename, "evalue": evalue, "traceback": traceback},
+        ],
+        ok=False,
+    )
+    assert answer["rejected"] is False, answer
+    query = _query(_code(main, "main.py", execution_ids=[run]), workspace_snapshot_id=snapshot)
+    lines = (await screen.describe_screen(_make_view(test_workspace, test_student.id, snapshot), query)).splitlines()
+    assert lines[-1] == f"  its terminal shows 1 run; the latest raised: {said}"
 
 
 async def test_every_file_on_screen_is_listed_once_and_a_board_s_run_is_said(

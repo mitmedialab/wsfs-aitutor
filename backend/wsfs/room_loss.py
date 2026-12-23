@@ -1,0 +1,206 @@
+"""What a room should hold once the service has lost something of it.
+
+A service that was restarted may come back holding an older room, an empty
+one, or none. The file and its history are what is durable, and this host keeps
+a copy of each room besides (`Kept`). `put_back` returns what a room lacks from
+that copy; `bring_forward` decides by the text where the copy is too old. Pure,
+as `rooms.py` is: `keeper.py` reads the service and the database, and asks.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass
+from hashlib import sha256
+from itertools import pairwise
+from typing import Any, Iterator
+
+from fast_diff_match_patch import diff
+from pycrdt import Doc, Text
+
+from .rooms import CONTENT, Change, build_carry_update
+
+
+def _open(update: bytes) -> Doc[Any]:
+    doc: Doc[Any] = Doc()
+    doc[CONTENT] = Text()
+    if update:
+        doc.apply_update(update)
+    return doc
+
+
+def text_in(update: bytes) -> str:
+    """The text the document in `update` says."""
+    return str(_open(update)[CONTENT])
+
+
+def build_first_update(text: str, *, entry: str, version: str) -> bytes:
+    """A whole new document saying `text`, as an update: what fills a room.
+    `text` is what the file `entry` says at `version`.
+
+    THE SAME BYTES EVERY TIME, under a client id taken from the version. Sent
+    twice, or sent again to a room the service lost, it says the text once,
+    and a browser's own copy of the first merges with the second. It is still
+    for a room nobody filled some other way: the characters of another seed
+    are other characters."""
+    doc = Doc(client_id=seeding_client(entry, version))
+    doc[CONTENT] = Text()
+    doc[CONTENT] += text
+    return doc.get_update()
+
+
+def seeding_client(entry: str, version: str) -> int:
+    """The Yjs client id of the seed of `entry` at `version`: 32 bits, as a
+    browser's own are."""
+    return int.from_bytes(sha256(f"{entry}@{version}".encode()).digest()[:4])
+
+
+def clients_of(update: bytes) -> set[int]:
+    """Whose insertions the document in `update` holds, by Yjs client id.
+    Empty for a document nobody ever put anything in, which is not the same as
+    one whose text somebody deleted."""
+    return set(_clocks(_open(update).get_state()))
+
+
+def _clocks(state: bytes) -> dict[int, int]:
+    """A Yjs state vector, read: how far each client's insertions go."""
+    numbers: list[int] = []
+    value = shift = 0
+    for byte in state:
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            numbers.append(value)
+            value = shift = 0
+    return dict(zip(numbers[1::2], numbers[2::2]))
+
+
+@dataclass(frozen=True)
+class Kept:
+    """This host's own copy of a room's document, and the stored version whose
+    whole text it holds."""
+
+    version: str
+    document: bytes
+
+
+def put_back(live: bytes, kept: bytes) -> tuple[bytes, bytes | None]:
+    """The room with everything `kept` holds, and the update that takes it
+    there: None when it lacks nothing.
+
+    The characters are the ones the room had, so nothing is said twice, and a
+    browser that still holds them adds nothing by bringing them back."""
+    doc = _open(live)
+    state, text = doc.get_state(), str(doc[CONTENT])
+    doc.apply_update(kept)
+    if _clocks(doc.get_state()) == _clocks(state) and str(doc[CONTENT]) == text:
+        return live, None
+    return doc.get_update(), doc.get_update(state)
+
+
+def is_within(text: str, whole: str) -> bool:
+    """All of `text` is in `whole`, in order, with anything in between."""
+    if text in whole:
+        return True
+    rest = iter(whole)
+    return all(character in rest for character in text)
+
+
+def bring_forward(said: str, now: str, older: Iterable[str]) -> str:
+    """What a room saying `said` should say, whose file says `now` and said
+    `older` before that, newest first.
+
+    Only for a room no copy speaks for (`Kept`): its text is all there is to
+    tell one that went back in time from one with work nobody stored.
+
+    - Saying what the file said on its way from one version to the next, it
+      went back: the file's text, and nothing else.
+    - Nearest to the file as it is now, it is ahead: its own.
+    - Otherwise both: the file's text, with what the room says that the
+      version nearest to it did not. When in doubt that keeps too much, which
+      somebody can delete, rather than losing the only copy of something.
+    """
+    versions = [now, *older]
+    for newer, text in pairwise(versions):
+        if _is_on_the_way(said, text, newer):
+            return now
+    nearest = min(versions, key=lambda text: _distance(text, said))
+    if nearest == now:
+        return said
+    doc = _open(b"")
+    doc[CONTENT] += now
+    live = doc.get_update()
+    update = build_carry_update(live, Change(before=nearest, after=_union(nearest, said)))
+    return text_in(put_back(live, update)[0])
+
+
+def _is_on_the_way(text: str, before: str, after: str) -> bool:
+    """`text` holds everything `before` and `after` share, and nothing neither
+    has: what a document says between the two."""
+    shared = "".join(piece for op, piece in _pieces(before, after) if op == "=")
+    either = _union(before, after, twice=True)
+    if not len(shared) <= len(text) <= len(either):
+        return False
+    return is_within(shared, text) and is_within(text, either)
+
+
+def _union(before: str, after: str, *, twice: bool = False) -> str:
+    """Everything in either, each change's old text before its new.
+
+    `twice` has the old text after the new as well: replaced from the front, a
+    passage says the beginning of the new and the end of the old."""
+    said: list[str] = []
+    old = ""
+    for op, piece in [*_pieces(before, after), ("=", "")]:
+        if op == "=":
+            said += [old, piece] if twice else [piece]
+            old = ""
+        else:
+            said.append(piece)
+            old += piece if op == "-" else ""
+    return "".join(said)
+
+
+def _distance(before: str, after: str) -> int:
+    """About how many characters differ: what is on lines only one of the two
+    has, or lies between the beginning and the end they share. Cheap, since a
+    room is measured against every version of its file."""
+    mine, theirs = Counter(before.splitlines(True)), Counter(after.splitlines(True))
+    on_other_lines = sum(len(line) * n for line, n in ((mine - theirs) + (theirs - mine)).items())
+    start = _shared_length(before, after)
+    end = _shared_length(before[start:][::-1], after[start:][::-1])
+    return min(on_other_lines, len(before) + len(after) - 2 * (start + end))
+
+
+_PATIENCE = 0.05
+"""Seconds spent looking for the smallest difference between two texts. Two with
+little in common would take minutes; what is found by then is right all the
+same, and says more changed than did."""
+
+
+def _pieces(before: str, after: str) -> Iterator[tuple[str, str]]:
+    """The difference as (`=`, `-` or `+`, the text it is about). Not always
+    the smallest: see `_PATIENCE`."""
+    at = after_at = 0
+    for op, length in diff(before, after, timelimit=_PATIENCE, checklines=False):
+        if op == "+":
+            yield op, after[after_at : after_at + length]
+        else:
+            yield op, before[at : at + length]
+            at += length
+        if op != "-":
+            after_at += length
+
+
+def _shared_length(one: str, other: str) -> int:
+    """How long a beginning the two share. By halves, comparing slices, which
+    is many times faster than a character at a time."""
+    low, high = 0, min(len(one), len(other))
+    while low < high:
+        middle = (low + high + 1) // 2
+        if one[low:middle] == other[low:middle]:
+            low = middle
+        else:
+            high = middle - 1
+    return low

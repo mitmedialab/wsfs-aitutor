@@ -12,6 +12,7 @@ reports, for a before-and-after comparison.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from typing import Any
 
@@ -75,6 +76,34 @@ async def test_the_report_counts_each_read_by_what_it_was_of_and_whether_the_rul
 
     every = next(one for one in found.summaries if one.group[0] == "all")
     assert every.answers == 4 and every.reads == 2
+
+
+async def test_the_report_says_what_the_answers_cost_and_how_many_it_could_not_price(
+    test_session: TestSession, test_client: TestClient, test_db: Database
+):
+    """The scripted tutor's answers have no price, so their cost is said to be
+    left out. Given a model that has one, and what a provider would have
+    counted, each is that model's prices times its tokens."""
+    result = await run_scenario(SCENARIOS["off-by-one-average"], lambda: ScriptedTutor(ScriptPolicy()), test_session, test_client)
+    assert result.passed, result.failed()
+    page = (await reading.report(test_db.engine)).as_text()
+    assert "$0.0000 in all, - an answer (mean), - the most; 2 left out" in page
+
+    await test_session.exec(text("UPDATE wsfs_chat_answers SET model = 'claude-sonnet-5', timestamp = '2026-12-23T12:00Z'"))  # pyright: ignore[reportCallIssue, reportArgumentType]
+    await test_session.exec(  # pyright: ignore[reportCallIssue]
+        text(  # pyright: ignore[reportArgumentType]
+            "UPDATE wsfs_chat_usage SET input_tokens = 1000, output_tokens = 500, thinking_tokens = 200,"
+            " cache_read_tokens = 10000, cache_write_tokens = 4000, cache_write_1h_tokens = 3000"
+        )
+    )
+    await test_session.commit()
+    found = await reading.report(test_db.engine)
+    [summary] = found.summaries
+    each = (1000 * 2 + 500 * 10 + 10_000 * 0.20 + 1000 * 2.50 + 3000 * 4) / 1_000_000
+    assert summary.numbers["dollars_mean"] == pytest.approx(each)
+    assert summary.numbers["dollars_total"] == pytest.approx(2 * each)
+    assert "$0.0470 in all, $0.0235 an answer (mean), $0.0235 the most\n" in found.as_text()
+    assert "thinking 200" in found.as_text()
 
 
 async def test_a_read_a_decider_said_no_to_is_a_miss_and_one_it_sent_and_the_tutor_read_again_a_re_read(
@@ -271,6 +300,14 @@ def test_a_decider_asked_about_a_read_it_scored_below_the_threshold_missed_it():
     assert _seen(one) == [("read_file", reading.BEHIND, reading.MISSED), ("read_run_output", reading.RUN, reading.SENT)]
     assert one.reads[0].probability == 0.2
     assert one.prefill == "jev" and one.sent == (reading.ON_SCREEN, reading.FOCUSED, reading.RUN)
+
+
+def test_an_answer_cut_short_is_unfinished_and_not_failed():
+    """It may have ended in a round of calls, so a round after its last call
+    is not known to have been."""
+    one = dataclasses.replace(_kept([_tool("read_file", 0, path="main.py")]), cut_short="stopped")
+    assert (reading.classify(one).rounds, reading.classify(one).failed) == (1, False)
+    assert reading.classify(dataclasses.replace(one, cut_short=None)).rounds == 2
 
 
 def test_an_answer_kept_before_parts_kept_their_round_has_its_rounds_told_apart_by_its_words():

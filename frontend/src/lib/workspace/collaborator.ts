@@ -14,8 +14,9 @@
  * harder to place.
  */
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
+import * as Y from "yjs";
 import type { Persist, Host } from "./room.svelte";
-import type { Workspace } from "../wsfs";
+import { session, type Workspace } from "../wsfs";
 
 /**
  * Asking the host to fill a room now, so opening the file later is instant.
@@ -53,17 +54,112 @@ export const copyName = (entry: string) =>
   generation ? `wsfs:${generation}:${entry}` : `wsfs:${entry}`;
 
 /**
+ * WHAT WAS TYPED AS THE PAGE WENT. The copy is in IndexedDB, which has
+ * committed nothing until a later turn of the event loop, and a page that is
+ * closing gets none. With a network the last words go to the server in a
+ * request that outlives the page; without one they were nowhere. So they are
+ * put in `localStorage`, which has them when `setItem` returns (`stash.ts`),
+ * as the update they are and not as text: read into the document again, they
+ * are the same characters, once, whatever else has them too.
+ */
+const lastWords = (entry: string) => {
+  const prefix = `${copyName(entry)}:last:`;
+  return {
+    keep: (update: Uint8Array) => {
+      try {
+        const bytes = Array.from(update, (byte) => String.fromCharCode(byte)).join("");
+        localStorage.setItem(prefix + session, btoa(bytes));
+      } catch {
+        /* Full, forbidden, or absent: then the copy is all there is. */
+      }
+    },
+    /** Put into `doc` what pages left; returns how to forget it, once it is kept better. */
+    readInto: (doc: Y.Doc): (() => void) | undefined => {
+      try {
+        const keys = Object.keys(localStorage).filter((key) => key.startsWith(prefix));
+        for (const key of keys)
+          try {
+            Y.applyUpdate(doc, Uint8Array.from(atob(localStorage.getItem(key) ?? ""), (char) => char.charCodeAt(0)));
+          } catch {
+            /* Not an update: nothing in it to have, and it goes with the rest. */
+          }
+        return keys.length === 0 ? undefined : () => keys.forEach((key) => localStorage.removeItem(key));
+      } catch {
+        return undefined;
+      }
+    },
+  };
+};
+
+/** How long a room waits for its copy before opening without it. */
+const PATIENCE_MS = 5_000;
+/** How long after the disk refused to try it again. */
+const RETRY_MS = 5_000;
+
+/**
  * This machine's own copy, kept under the entry's id (and the generation's).
  *
  * Keyed by entry rather than by session so that the next tab to open the same
  * file finds it -- which is the whole point: work reaches here the moment it
  * is typed, and outlives the tab that typed it.
+ *
+ * A COPY IS WORTH HAVING AND NEVER WORTH THE ROOM. `y-indexeddb` stores each
+ * change from the document's own `update` event, and once its connection is
+ * closed -- site data cleared, a browser short of room -- that throws, which
+ * stops every listener after it: the one that sends the change to the room
+ * among them. What was typed from then on went nowhere. So a store that
+ * throws is let go of here, and a new one begins with all the document says.
  */
 export const persist: Persist = (entry, doc) => {
-  const persistence = new IndexeddbPersistence(copyName(entry), doc);
+  let persistence: IndexeddbPersistence | undefined;
+  let refusedAt = -Infinity;
+
+  const letGo = () => {
+    const refused = persistence;
+    persistence = undefined;
+    refusedAt = Date.now();
+    refused?.destroy().catch(() => undefined);
+  };
+
+  /** Settles when the copy is in the document, or there is none to be had. */
+  const begin = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (typeof indexedDB === "undefined") return resolve();
+      const opening = new IndexeddbPersistence(copyName(entry), doc);
+      persistence = opening;
+      doc.off("update", opening._storeUpdate);
+      opening.once("synced", () => resolve());
+      setTimeout(resolve, PATIENCE_MS);
+      opening._db.catch(() => {
+        if (persistence === opening) letGo();
+        resolve();
+      });
+    });
+
+  const keep = (update: Uint8Array, origin: unknown) => {
+    try {
+      persistence?._storeUpdate(update, origin);
+    } catch {
+      letGo();
+      refusedAt = -Infinity;
+    }
+    if (persistence === undefined && Date.now() - refusedAt >= RETRY_MS) void begin();
+  };
+  doc.on("update", keep);
+
+  const last = lastWords(entry);
+  const load = async () => {
+    await begin();
+    const forget = last.readInto(doc);
+    if (forget && persistence) void storeState(persistence, true).then(forget, () => undefined);
+  };
+
   return {
-    whenLoaded: persistence.whenSynced.then(() => undefined),
+    whenLoaded: load(),
+    keepAsThePageGoes: last.keep,
     stop: async () => {
+      doc.off("update", keep);
+      if (persistence === undefined) return;
       /**
        * The flush is best effort, and it has to be: a store that is already
        * closing throws from `storeState`, and that throw used to abandon the
@@ -94,15 +190,16 @@ export const persist: Persist = (entry, doc) => {
  */
 export const createHost = (workspace: Pick<Workspace, "room">): Host => ({
   settle: (entry) => workspace.room.settle(entry),
+  open: (entry) => workspace.room.open(entry),
   markStored: (entry, version) => workspace.room.reportStore(entry, version),
-  handOver: (entry, update) => workspace.room.handOver(entry, update),
+  handOver: (entry, update, options) => workspace.room.handOver(entry, update, options),
 });
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { acrossGenerations, namesOf, stopTwice } from "./collaborator.harness";
+import type { acrossGenerations, clearUnderACopy, closeBeforeTheDisk, namesOf, openWithoutADisk, stopTwice } from "./collaborator.harness";
 
 declare namespace keepCopiesOf {
   /**
@@ -136,4 +233,28 @@ declare namespace persist {
     "=",
     { once: "resolved"; twice: "resolved"; keptText: "typed" }
   >;
+
+  /**
+   * SITE DATA CLEARED UNDER AN OPEN PAGE. Every change goes on reaching the
+   * listeners after the copy's -- the provider is one, and it sends the
+   * change to the room -- and the copy is made again, whole.
+   */
+  export type ClearedUnderThePage = Expect<
+    Invoke<typeof clearUnderACopy, []>,
+    "=",
+    { reachedTheRoom: ["before", "after", "and more"]; keptText: "before after and more " }
+  >;
+
+  /**
+   * A page closed before the disk has what was typed last: the next one to
+   * open the file has it, once, and so has the copy from then on.
+   */
+  export type ClosedBeforeTheDisk = Expect<
+    Invoke<typeof closeBeforeTheDisk, []>,
+    "=",
+    { onOpen: "typed, and last"; again: "typed, and last"; notesLeft: 0 }
+  >;
+
+  /** With no IndexedDB at all a room has no copy, and opens all the same. */
+  export type WithoutADisk = Expect<Invoke<typeof openWithoutADisk, []>, "=", { reachedTheRoom: ["typed"] }>;
 }

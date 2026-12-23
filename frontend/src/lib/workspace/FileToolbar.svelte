@@ -99,7 +99,7 @@
     over the editor is what interrupts, and this is what is simply always
     true.
   -->
-  <SyncState room={openFile.sharedText?.room ?? openFile.sharedText?.openingRoom} />
+  <SyncState file={openFile.sharedText} />
 
   {#if openFile.sharedText && (!visual || textShown)}
     <!-- One setting for every editor, so it sits in each file's toolbar

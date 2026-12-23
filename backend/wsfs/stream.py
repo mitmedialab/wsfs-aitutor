@@ -13,7 +13,7 @@ from operator import attrgetter
 from typing import TypeVar, final
 from uuid import UUID
 
-from sqlalchemy import func, update
+from sqlalchemy import bindparam, func, union_all, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -46,6 +46,29 @@ class CommittedEvent:
     def __init__(self, position: int, event: StreamEvent) -> None:
         self.position = position
         self.event = event
+
+
+# Built once: every write runs both, and putting a statement together costs
+# this process as much as running it costs Postgres.
+_LOCK = (
+    select(col(WorkspaceHead.position))
+    .where(col(WorkspaceHead.workspace_id) == bindparam("workspace"))
+    .with_for_update(key_share=True)  # FOR NO KEY UPDATE
+)
+_TAKE_NEXT = (
+    update(WorkspaceHead)
+    .where(col(WorkspaceHead.workspace_id) == bindparam("workspace"))
+    .values(position=col(WorkspaceHead.position) + 1)
+    .returning(col(WorkspaceHead.position))
+    .execution_options(synchronize_session=False)  # no row of it is held as an object
+)
+_TAKE_RUN = (
+    update(WorkspaceHead)
+    .where(col(WorkspaceHead.workspace_id) == bindparam("workspace"))
+    .values(position=col(WorkspaceHead.position) + bindparam("count"))
+    .returning(col(WorkspaceHead.position))
+    .execution_options(synchronize_session=False)
+)
 
 
 @final
@@ -82,10 +105,8 @@ class Positions:
         zero for a new workspace), so a database that predates the table, or a
         row deleted by hand, costs one slow lock rather than reissued positions.
         """
-        locked = select(col(WorkspaceHead.position)).where(
-            col(WorkspaceHead.workspace_id) == workspace_id
-        ).with_for_update(key_share=True)  # FOR NO KEY UPDATE
-        last = (await session.exec(locked)).one_or_none()
+        named = {"workspace": workspace_id}
+        last = (await session.execute(_LOCK, named)).scalar_one_or_none()
         if last is None:
             seed = await stream.high_water(session, workspace_id)
             await session.exec(
@@ -93,8 +114,15 @@ class Positions:
                 .values(workspace_id=workspace_id, position=seed)
                 .on_conflict_do_nothing(index_elements=["workspace_id"])
             )
-            last = (await session.exec(locked)).one()
+            last = (await session.execute(_LOCK, named)).scalar_one()
         return cls(session, workspace_id, last)
+
+    @staticmethod
+    async def begin(session: AsyncSession, workspace_id: UUID) -> None:
+        """Give a workspace the row `lock` takes, in the transaction that makes
+        the workspace. Nothing has happened in it, so it starts at zero, and
+        its first lock need not look through its logs to find that out."""
+        await session.exec(insert(WorkspaceHead).values(workspace_id=workspace_id, position=0))
 
     @property
     def at(self) -> int:
@@ -102,17 +130,23 @@ class Positions:
         return self._last
 
     async def take(self) -> int:
-        result = await self._session.exec(
-            update(WorkspaceHead)
-            .where(col(WorkspaceHead.workspace_id) == self._workspace_id)
-            .values(position=col(WorkspaceHead.position) + 1)
-            .returning(col(WorkspaceHead.position))
-        )
+        result = await self._session.execute(_TAKE_NEXT, {"workspace": self._workspace_id})
         position = result.scalar_one()
         # The row is locked by this transaction, so nothing else moved it.
         assert position == self._last + 1, (position, self._last)
         self._last = position
         return position
+
+    async def take_run(self, count: int) -> range:
+        """The next `count` positions, in one statement: what `count` calls of
+        `take` would have answered."""
+        result = await self._session.execute(
+            _TAKE_RUN, {"workspace": self._workspace_id, "count": count}
+        )
+        first, position = self._last + 1, result.scalar_one()
+        assert position == self._last + count, (position, self._last, count)
+        self._last = position
+        return range(first, position + 1)
 
 
 @final
@@ -196,9 +230,12 @@ class Stream:
         it writes them: reading them back out of five logs to say what just
         happened would be asking the database to tell us what we told it.
         """
-        first_row = rows[0]
-        entry = await session.get(Entry, first_row.entry_id)
+        entry = await session.get(Entry, rows[0].entry_id)
         assert entry is not None
+        return self._announce(rows, entry)
+
+    def _announce(self, rows: list[TransactionRow], entry: Entry) -> CommittedEvent:
+        first_row = rows[0]
         event = find_event(rows)
         return CommittedEvent(
             position=first_row.position,
@@ -224,13 +261,23 @@ class Stream:
             ),
             key=lambda row: (row.position, row.id),
         )
+        if not all_rows:
+            return []
+        # Read together, not by `emit` one event at a time: somebody back after
+        # an afternoon away missed hundreds.
+        entries = {
+            entry.id: entry
+            for entry in await session.exec(
+                select(Entry).where(col(Entry.id).in_({row.entry_id for row in all_rows}))
+            )
+        }
         # Grouped by the transaction that wrote them, which is what actually
         # makes rows one event. Position only orders the result -- so two
         # writers that somehow collided on one would produce an ugly stream,
         # never a wrong one.
         return [
-            await self.emit(session, list(rows))
-            for _, rows in groupby(all_rows, key=attrgetter("id"))
+            self._announce(rows, entries[rows[0].entry_id])
+            for rows in (list(group) for _, group in groupby(all_rows, key=attrgetter("id")))
         ]
 
     async def since(
@@ -265,17 +312,15 @@ class Stream:
         one re-issuing positions that are already committed. The rows cannot
         lie.
         """
-        maxima: list[int | None] = [
-            (
-                await session.exec(
-                    select(func.max(col(log.position)))
-                    .join(Entry, col(Entry.id) == col(log.entry_id))
-                    .where(col(Entry.workspace_id) == workspace_id)
-                )
-            ).one()
-            for log in LOGS
-        ]
-        return max((position for position in maxima if position is not None), default=0)
+        newest = union_all(
+            *(
+                select(func.max(col(log.position)).label("position"))
+                .join(Entry, col(Entry.id) == col(log.entry_id))
+                .where(col(Entry.workspace_id) == workspace_id)
+                for log in LOGS
+            )
+        ).subquery()
+        return (await session.exec(select(func.max(newest.c.position)))).one() or 0
 
 
 SHAPES = (Name, Parent, Deletion, ContentRow)

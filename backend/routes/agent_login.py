@@ -40,9 +40,8 @@ logged quoted and cut short, and not at all when it holds something shaped
 like a token, as it does when a proxy swaps the wrong header.
 
 EVERY USE IS A WARNING in the log, a sign-in as much as a refusal. Not because
-a sign-in is wrong: the server runs under `fastapi run`, which gives the root
-logger no handler, and Python's last resort then prints warnings and nothing
-quieter. Logged as info, an agent signing in would be logged nowhere.
+a sign-in is wrong: an account acting for somebody else should stand out from
+the line each request gets.
 """
 
 from __future__ import annotations

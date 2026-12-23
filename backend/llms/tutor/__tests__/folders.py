@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from contextvars import ContextVar
+from datetime import datetime, timedelta, timezone
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import event
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
@@ -39,6 +41,7 @@ from llms.tutor import models as tutor_models
 from routes import filesystems
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.dependencies import authorize_workspace_access
+from utils.time import now
 from wsfs import main as wsfs
 from wsfs.backend import get_backend
 
@@ -561,6 +564,57 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
     monkeypatch.setattr(mounts, "FOLDER_TEXT_BUDGET", 10)
     short = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
     assert "    |" not in short and "README.md (" in short and "-- Data structures, fall" in short
+
+
+async def test_a_question_asks_the_database_no_more_in_a_course_with_more_in_it(test_session: TestSession):
+    """Which folders there are, and what the files in them say they are, go
+    with every question. Asked about an activity and a file at a time, a
+    term's worth took a hundred statements."""
+    here = await _Here.create(test_session)
+    engine = get_backend().database.engine.sync_engine
+    statements: list[str] = []
+    asking = ContextVar("asking", default=False)
+
+    def count(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        if asking.get():  # not what a write set going in the background
+            statements.append(statement)
+
+    async def statements_for_a_question() -> int:
+        # Not the first since the files changed, which leaves their texts in
+        # memory for everybody's next.
+        view, _ = await here.prepare_question(test_session)
+        await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+        statements.clear()
+        event.listen(engine, "before_cursor_execute", count)
+        token = asking.set(True)
+        try:
+            view, _ = await here.prepare_question(test_session)
+            listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
+        finally:
+            asking.reset(token)
+            event.remove(engine, "before_cursor_execute", count)
+        assert listing.count("“Earlier") == activities and listing.count("a note on") == files
+        return len(statements)
+
+    async def add(more_activities: int, more_files: int) -> None:
+        for _ in range(more_activities):
+            activity = await CourseActivity(
+                name=f"Earlier {uuid4().hex}", course_id=here.course.id, released_at=now() - timedelta(days=9)
+            ).create(test_session)
+            await work_of(test_session, here.student, activity)
+        await wsfs.place(
+            workspace=here.course_files,
+            files={f"notes/{uuid4().hex}.md": "a note on lists\n" for _ in range(more_files)},
+            user=here.staff.id,
+            warm=False,
+        )
+
+    activities, files = 1, 1
+    await add(1, 1)
+    few = await statements_for_a_question()
+    activities, files = 12, 9
+    await add(11, 8)
+    assert await statements_for_a_question() == few, statements
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@
  * stash that could not be written is exactly as bad as the situation before
  * there was one.
  */
-import type { Id, Version } from "./contract";
+import type { Id, Transaction, Version } from "./contract";
 
 export type StashedNote = {
   entry: Id;
@@ -42,6 +42,19 @@ export type StashedNote = {
   text: string;
   /** When it was taken, so a note nobody ever came back for can be aged out. */
   at: number;
+  /**
+   * What the file said when the person began typing, for text that no room
+   * holds. With it, a file somebody has written since can be given the typing
+   * as well as theirs, instead of one or the other.
+   */
+  base?: string;
+  /**
+   * The write sent as the page went, if one was. Asking the server to apply
+   * it again answers whether it landed, and changes nothing if it had.
+   */
+  transaction?: Transaction;
+  /** Which page load took it (`identity.ts`). */
+  session?: string;
 };
 
 const PREFIX = "wsfs:stash:";

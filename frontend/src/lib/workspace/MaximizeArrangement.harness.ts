@@ -48,3 +48,6 @@ export const doubleClick = (shell: HTMLElement) => {
     new MouseEvent("dblclick", { bubbles: true, cancelable: true }),
   );
 };
+
+export const press = (element: HTMLElement, key: string) =>
+  element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));

@@ -1,20 +1,32 @@
-"""What a write tells the keeper about its room, in the request that lands it.
+"""What a write tells the keeper about its room, in the transaction that lands it.
 
 A room's own store (`Write.shared`) moves the room's standing to the write
-before the answer goes back. Left to the client's later `stored` note, a
+as the write commits. Left to the client's later `stored` note, a
 settle arriving in between would find the file ahead of the room and carry
 the room's own typing back into it. Through the transaction route, as a
 client sends it; the standing is read from the keeper's table.
 """
 
+import asyncio
+from typing import Any
 from uuid import UUID
 
+import pytest
+from sqlalchemy import event
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
+from database.root import db
+from wsfs import limits
 from wsfs import models as wsfs
+from wsfs.backend import get_backend
+from wsfs.controller import StreamItem
+from wsfs.minted import mint
+from wsfs.room_loss import text_in
+from wsfs.rooms import Change, build_carry_update
+from wsfs.stream import CommittedEvent
 
 from .records import _student_in
 
@@ -58,6 +70,49 @@ async def test_only_a_room_s_own_write_that_landed_moves_its_standing(
     _, answer = await me.write(entry, first_version, "one\nfive\n", shared=True)
     assert answer["rejected"] is True, answer
     assert await _base(test_session, entry) == shared_version
+
+
+async def test_a_settle_with_nothing_to_do_reads_no_text(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """Every client with the file open settles its room each time anybody
+    saves, and nearly always finds it settled. One statement for who is
+    asking, one for the version the file is at."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, first_version = await me.create("main.py", "one\n")
+    statements: list[str] = []
+
+    def count(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
+        statements.append(statement)
+
+    async def settle() -> UUID:
+        statements.clear()
+        event.listen(db.engine.sync_engine, "before_cursor_execute", count)
+        try:
+            answer = await test_client.post(
+                f"/wsfs/workspaces/{test_workspace.id}/rooms/{entry}", headers=[test_student_header]
+            )
+        finally:
+            event.remove(db.engine.sync_engine, "before_cursor_execute", count)
+        assert answer.status_code == 200, answer.text
+        return UUID(answer.json()["base"])
+
+    assert await settle() == first_version
+    stored, _ = await me.write(entry, first_version, "one\ntwo\n", shared=True)
+    assert await settle() == stored
+    assert len(statements) == 2, statements
+
+    # Not the room's: this one has to be carried in.
+    stranger_s, _ = await me.write(entry, stored, "one\ntwo\nthree\n")
+    assert await settle() == stranger_s
+    assert get_backend().keeper.is_known_to_stand_at(str(entry), str(stranger_s))
 
 
 async def test_a_room_s_own_write_landed_by_initialize_moves_its_standing_too(
@@ -113,3 +168,103 @@ async def test_a_room_s_own_write_landed_by_initialize_moves_its_standing_too(
     assert response.status_code == 200, response.text
     assert response.json()["applied_transactions"] == [str(queued)]
     assert await _base(test_session, entry) == later
+
+
+async def test_a_room_s_own_write_and_its_standing_land_together_or_not_at_all(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Written down after the write's commit, a standing that could not be
+    left the write stored and the request failed: its retry was recognized as
+    already done, so no stream ever heard of it, and the room stood behind."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, first_version = await me.create("main.py", "one\n")
+    second_version, _ = await me.write(entry, first_version, "one\ntwo\n", shared=True)
+    workspace, queue = test_workspace.id, asyncio.Queue[StreamItem]()
+    registry = get_backend().registry
+    _ = await registry.acquire_stream(workspace, queue)
+    monkeypatch.setattr(limits, "LOCK_TIMEOUT", "200ms")
+    write = {
+        "op": "write",
+        "transaction": str(mint()),
+        "id": str(entry),
+        "content_version": str(second_version),
+        "content": {"type": "text", "content": "one\ntwo\nthree\n"},
+        "shared": True,
+    }
+
+    async with db.session() as other:  # somebody is at the room's row, and does not let go
+        await other.exec(select(wsfs.Room).where(col(wsfs.Room.entry_id) == entry).with_for_update())
+        try:
+            async with asyncio.timeout(2):
+                _ = await me.submit(**write)
+        except TimeoutError:
+            pass
+        await other.rollback()
+    test_session.expire_all()
+    is_stored = await test_session.get(wsfs.TextContent, UUID(write["transaction"])) is not None
+    assert is_stored == (await _base(test_session, entry) == UUID(write["transaction"]))
+
+    _, answer = await me.submit(**write)  # the client's retry
+    assert answer["rejected"] is False, answer
+    assert await _base(test_session, entry) == UUID(write["transaction"])
+    heard = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert [str(one.event.transaction) for one in heard if isinstance(one, CommittedEvent)] == [write["transaction"]]
+    await registry.release_stream(workspace, queue)
+
+
+async def test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """The answer to a store was lost, so the browser sends it again; by then
+    a program has written the file, and somebody is typing over what it wrote.
+    Put back at the store, the room was sent the program's line a second time."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    keeper = get_backend().keeper
+    entry, first_version = await me.create("main.py", "one\n")
+    room = str(entry)
+
+    async def settle() -> str:
+        answer = await test_client.post(f"{me.at}/rooms/{entry}", headers=[me.header])
+        assert answer.status_code == 200, answer.text
+        return text_in(await keeper.collaboration.document(room))
+
+    async def type_over(old: str, new: str) -> None:
+        live = await keeper.collaboration.document(room)
+        await keeper.collaboration.send(room, build_carry_update(live, Change(before=old, after=new)))
+
+    assert await settle() == "one\n"
+    await type_over("one\n", "one\ntwo\n")
+    store = {
+        "op": "write",
+        "transaction": str(mint()),
+        "id": room,
+        "content_version": str(first_version),
+        "content": {"type": "text", "content": "one\ntwo\n"},
+        "shared": True,
+    }
+    _, answer = await me.submit(**store)
+    assert answer["rejected"] is False, answer
+    program_s, answer = await me.write(entry, UUID(store["transaction"]), "one\ntwo\nprint(1)\n")
+    assert answer["rejected"] is False, answer
+    assert await settle() == "one\ntwo\nprint(1)\n"
+    await type_over("one\ntwo\nprint(1)\n", "one\ntwo\nprint(23)\n")
+
+    _, answer = await me.submit(**store)
+    assert answer["rejected"] is False, answer
+    assert await settle() == "one\ntwo\nprint(23)\n"
+    assert await _base(test_session, entry) == program_s

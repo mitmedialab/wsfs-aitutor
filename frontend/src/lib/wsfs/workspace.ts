@@ -18,12 +18,12 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import type { Metadata, WatchedState } from "./contract";
+import { changesNothing, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
 import { mint } from "./identity";
-import { offset } from "./minted";
+import { offset, readMintTime } from "./minted";
 import * as loop from "./loop";
 import { mutations } from "./mutations";
 import * as outbox from "./outbox";
@@ -31,6 +31,7 @@ import * as paths from "./paths";
 import { rescueAndRecovery } from "./rescue";
 import { createRecorder } from "./snapshots";
 import type { ChangeListener, Options, Workspace } from "./types";
+import { countQueue } from "./unsaved";
 import { createAnswers, createArrivals } from "./waiting";
 import { createWarmer } from "./warming";
 
@@ -76,11 +77,19 @@ export const connect = (options: Options): Workspace => {
   let effectiveView = effective.of(map, []);
   let index = paths.index(effectiveView.view);
 
-  const { answeredTransactions, recordAnswer, awaitAnswer } = createAnswers(store, restoredOutbox.answeredTransactions);
+  const answers = createAnswers(store, restoredOutbox.answeredTransactions);
+  const { answeredTransactions, recordAnswer, awaitAnswer } = answers;
 
   const content: Content = cache((entry, version) =>
     transport.content(workspace, entry, version),
   );
+
+  /** Queued changes to files the server has yet to answer for, oldest first. */
+  const unanswered = () =>
+    queue
+      .entries()
+      .filter(({ request }) => !changesNothing(request) && !answeredTransactions.has(request.transaction));
+  const stopCounting = countQueue(() => unanswered().length > 0);
 
   /**
    * The one door state leaves by. What is announced is the difference between
@@ -120,8 +129,12 @@ export const connect = (options: Options): Workspace => {
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
     if (event.type === "write") content.forget(event.id);
+    // One of this client's own, whose answer was lost on the way: this is it.
+    if (queue.find(event.transaction) !== undefined) recordAnswer(event.transaction);
     bytes.forget(queue.evict([event.transaction]));
     recompute();
+    // Off the queue, it is never sent from here, and one that another window sent has no other answer.
+    flight.settle(event.transaction, { rejected: false });
     arrivals();
     warmEntry(map.get(event.id));
   };
@@ -156,10 +169,10 @@ export const connect = (options: Options): Workspace => {
     index: () => index,
     entryAt,
     recompute: recompute,
-    recordAnswer,
+    answers,
     nudge: () => sync.nudge(),
   });
-  const { submit, writeEntry, flight } = mutator;
+  const { submit, writeEntry, unheard, flight } = mutator;
 
   const recorder = createRecorder({
     confirmedView: () => map,
@@ -168,15 +181,41 @@ export const connect = (options: Options): Workspace => {
     recordedTransactions: answeredTransactions,
     waitUntilHeard: awaitAnswer,
     submit,
+    submitLeaving: (request) => transport.submit(workspace, request, { keepalive: true }),
     options,
   });
+
+  /**
+   * What an entry said at one version.
+   *
+   * The outbox first, because it holds versions the server has never heard
+   * of. Asking the wire for one of those gets a 404, which is the right
+   * answer to the wrong question: this client is the only place that write
+   * exists, and it is right here.
+   *
+   * Safe for every caller. A room reconciling asks about versions it read off
+   * the STREAM, and those are applied by definition -- they cannot be sitting
+   * in this queue.
+   */
+  const readAt: Workspace["at"] = async (entry, version) => {
+    const queuedItem = queue.find(version);
+    if (queuedItem !== undefined) {
+      const text = await outbox.textOf(queuedItem, queue, bytes);
+      return { kind: "text", text };
+    }
+    return transport.content(workspace, entry, version);
+  };
 
   const rescuer = rescueAndRecovery({
     workspace,
     transport,
     content,
+    readAt,
     view: () => effectiveView.view,
     written: writeEntry,
+    toFollow: flight.toFollow,
+    unheard,
+    merge: options.merge,
   });
 
   const sync = loop.run(
@@ -199,7 +238,27 @@ export const connect = (options: Options): Workspace => {
           );
           options.onLoss?.(unreadable);
         }
+        /**
+         * WHAT THE SNAPSHOT SHOWS LEAVES THE QUEUE, presented or not. The
+         * stream begins after the snapshot, so nothing else would ever take
+         * it off, and the last of a file's saves left there is what every
+         * later one is sent after, and refused for.
+         *
+         * Only the first of a file's saves is presented. Those behind it land
+         * by themselves when the server is back before the stream is: they
+         * were answered before this asks, or the snapshot stands at the last
+         * of them.
+         */
+        const answeredBefore = queue
+          .entries()
+          .map(({ request }) => request.transaction)
+          .filter((transaction) => answeredTransactions.has(transaction));
         const snapshot = await transport.initialize(workspace, presented);
+        const shown = snapshot.entries.flatMap(({ id, content_version }) => {
+          const saves = queue.chain(id).map(({ request }) => request.transaction);
+          return saves.slice(0, saves.findIndex((transaction) => transaction === content_version) + 1);
+        });
+        const applied = new Set([...snapshot.applied_transactions, ...answeredBefore, ...shown]);
         /**
          * Replay is an answer like any other, and it used to be the one that
          * was not written down. A draft sent during Initialize left the queue
@@ -207,12 +266,18 @@ export const connect = (options: Options): Workspace => {
          * own landed work unsettled for ever -- which is exactly the question
          * a consumer asks before handing a snapshot to anybody else.
          */
-        const answers = [
-          ...snapshot.applied_transactions,
+        const ruled = [
+          ...applied,
           ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
         ];
-        answers.forEach(recordAnswer);
-        bytes.forget(queue.evict(answers));
+        ruled.forEach(recordAnswer);
+        for (const transaction of applied) {
+          const { draft = false } = (queue.find(transaction)?.request ?? {}) as { draft?: boolean };
+          flight.settle(transaction, { rejected: false, draft });
+        }
+        for (const { transaction, reason, version } of snapshot.rejected_transactions)
+          flight.settle(transaction, { rejected: true, reason, version });
+        bytes.forget(queue.evict(ruled));
         map = confirmed.snapshot(snapshot.entries);
         recompute();
         // The other door `map` changes by, so anybody waiting to hear that
@@ -267,24 +332,7 @@ export const connect = (options: Options): Workspace => {
      * never asked about -- and reconciling is rare enough that a read costs
      * less than a second cache keyed a second way.
      */
-    at: async (entry, version) => {
-      /**
-       * The outbox first, because it holds versions the server has never
-       * heard of. Asking the wire for one of those gets a 404, which is the
-       * right answer to the wrong question: this client is the only place
-       * that write exists, and it is right here.
-       *
-       * Safe for every other caller. A room reconciling asks about versions
-       * it read off the STREAM, and those are applied by definition -- they
-       * cannot be sitting in this queue.
-       */
-      const queuedItem = queue.find(version);
-      if (queuedItem !== undefined) {
-        const text = await outbox.textOf(queuedItem, queue, bytes);
-        return { kind: "text", text };
-      }
-      return transport.content(workspace, entry, version);
-    },
+    at: readAt,
 
     answered: async (transaction, within = 30_000) => {
       if (queue.find(transaction) === undefined) return;
@@ -336,6 +384,7 @@ export const connect = (options: Options): Workspace => {
           offset: query.offset ?? offset(),
         }),
       hear: (token) => transport.hear(workspace, token),
+      stop: (message) => transport.stopAnswer(workspace, message),
       submitToolAnswer: (token, call, answer) =>
         transport.submitToolAnswer(workspace, token, call, answer),
       submitCardChoice: (cardChoice) => transport.submitCardChoice(workspace, cardChoice),
@@ -363,9 +412,13 @@ export const connect = (options: Options): Workspace => {
         await knownToTheServer(entry);
         return transport.settleRoom(workspace, entry);
       },
+      open: async (entry) => {
+        await knownToTheServer(entry);
+        return transport.openRoom(workspace, entry);
+      },
       warm: (entry) => transport.warmRoom(workspace, entry),
       reportStore: (entry, version) => transport.reportRoomStore(workspace, entry, version),
-      handOver: (entry, update) => transport.handOver(workspace, entry, update),
+      handOver: (...given) => transport.handOver(workspace, ...given),
     },
 
     snapshot: recorder.snapshot,
@@ -373,6 +426,8 @@ export const connect = (options: Options): Workspace => {
     restore: mutator.restore,
     write: mutator.write,
     rescue: rescuer.rescue,
+    setAside: rescuer.setAside,
+    takeBack: rescuer.takeBack,
     recover: rescuer.recover,
 
     clearDrafts: (transactions) => transport.clearDrafts(workspace, transactions),
@@ -383,14 +438,21 @@ export const connect = (options: Options): Workspace => {
     folder: mutator.folder,
     move: mutator.move,
     remove: mutator.remove,
+    undelete: mutator.undelete,
     unsettled: recorder.unsettled,
+    unansweredSince: (entry) => {
+      // Oldest first, so the first one unanswered is the answer.
+      const waiting = unanswered().find(({ request }) => (request as { id?: string }).id === entry);
+      const transaction = waiting?.request.transaction ?? unheard(entry)?.transaction;
+      return transaction === undefined ? undefined : readMintTime(transaction)?.getTime();
+    },
 
     /**
      * Warming stops with the workspace: its debouncer holds timers and page
      * listeners, and a stopped workspace warming content nobody will read is
      * a request made on behalf of something that no longer exists.
      */
-    stop: () => (warmer.stop(), flight.stop(), sync.stop()),
+    stop: () => (stopCounting(), warmer.stop(), mutator.stop(), sync.stop()),
     nudge: sync.nudge,
   };
 };
@@ -401,7 +463,11 @@ export const connect = (options: Options): Workspace => {
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  saveAfterAnOutage,
+  saveTurnedAwayAtFirst,
+  savesAnotherWindowSent,
   afterAReload,
+  answerAWriteByReconnecting,
   atVersions,
   createEndToEnd,
   forwardCalls,
@@ -498,6 +564,29 @@ declare namespace connect.followWatchedFiles {
 }
 
 declare namespace connect.content {
+  /**
+   * A file whose save the server turned away is unanswered from the moment
+   * it was made, through every attempt, until one is answered -- and no
+   * longer: the stream has not carried this one yet, and the caller, whose
+   * own attempt failed, was never told. Another file's is not its business.
+   */
+  export type Unanswered = Expect<
+    Invoke<typeof saveTurnedAwayAtFirst, []>,
+    "=",
+    { before: undefined; atOnce: "since it was made"; whileTurnedAway: "since it was made"; otherFile: undefined; onceAnswered: undefined; unsettled: [] }
+  >;
+
+  /**
+   * A save this page never sent, because another window of the workspace
+   * did, is answered by the stream that carries it. Nothing else will say so,
+   * and the file would be unsaved here for as long as the page is open.
+   */
+  export type AnsweredByTheStream = Expect<
+    Invoke<typeof savesAnotherWindowSent, []>,
+    "=",
+    { before: true; after: undefined; answer: { rejected: false } }
+  >;
+
   /**
    * Content across writes. While this client's write is queued, the file
    * still reads as the server last said -- the token is the server's, and
@@ -600,6 +689,36 @@ declare namespace connect.reconnect {
     }
   >;
 
+  /** A write the reconnect answered for, before it was ever sent, is answered to whoever waits for it. */
+  export type AnsweredByReconnecting = Expect<
+    Invoke<typeof answerAWriteByReconnecting, []>,
+    "=",
+    { answer: { rejected: false; draft: false }; sentBesides: 0 }
+  >;
+
+  /**
+   * Saves that landed while no stream was open leave the queue by the
+   * snapshot that shows them: only the first of a file's is presented, and no
+   * event will say so of the others. Left there, the last of them is what
+   * every later save is sent after, and each is refused, a reload included.
+   */
+  export type LandedBeforeIt = Expect<
+    Invoke<typeof saveAfterAnOutage, ["before"]>,
+    "=",
+    { presented: 1; answers: ["stored", "stored"] }
+  >;
+  export type LandedDuringIt = Expect<
+    Invoke<typeof saveAfterAnOutage, ["during"]>,
+    "=",
+    { presented: 1; answers: ["stored", "stored"] }
+  >;
+  /** With another person's save on top, the snapshot can't show it. The next save is refused once, and that settles it. */
+  export type LandedUnderAnother = Expect<
+    Invoke<typeof saveAfterAnOutage, ["during, and somebody else's"]>,
+    "=",
+    { presented: 1; answers: ["refused", "stored"] }
+  >;
+
   /**
    * The outbox a previous page load left is presented to the first
    * Initialize. A row whose bytes are gone can never be sent, so it is said
@@ -675,6 +794,7 @@ declare namespace connect.room {
       settledVersion: "V-ROOM";
       calls: [
         ["settleRoom", "WS-1", "MAIN"],
+        ["openRoom", "WS-1", "MAIN"],
         ["warmRoom", "WS-1", "MAIN"],
         ["reportRoomStore", "WS-1", "MAIN", "V-2"],
         ["handOver", "WS-1", "MAIN", [1, 2, 3]],
@@ -720,6 +840,7 @@ declare namespace connect.passThrough {
       givenId: "M-1";
       rest: [
         ["hear", "WS-1", "K"],
+        ["stopAnswer", "WS-1", "M-1"],
         ["submitToolAnswer", "WS-1", "K", "C-1", { ok: true }],
         ["submitCardChoice", "WS-1", { message_id: "M-1"; call: "C-1"; choice: "dismissed" }],
         ["readSent", "WS-1", "M-1", { entry: "E-1"; picture: true }],

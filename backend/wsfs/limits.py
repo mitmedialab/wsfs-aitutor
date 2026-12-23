@@ -40,6 +40,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from database.away import is_away, sqlstate_of
+
 QUEUE_WAIT_SECONDS = 10.0
 """Longest a write waits for the writes ahead of it, in this process, on the
 same workspace. A save takes milliseconds; ten seconds of queue is a workspace
@@ -95,37 +97,14 @@ async def bound_the_hold(session: AsyncSession) -> None:
 
 
 def busy_from(error: BaseException) -> WorkspaceBusy | None:
-    """The `WorkspaceBusy` a database error amounts to, if it was one of the
-    limits above tripping; None for anything else, which stays an error."""
+    """The `WorkspaceBusy` a database error amounts to: one of the limits
+    above tripping, or the connection lost, which is how `IDLE_TIMEOUT` shows.
+    None for anything else, which stays an error."""
     if not isinstance(error, DBAPIError):
         return None
-    sqlstate = _sqlstate(error.orig)
+    sqlstate = sqlstate_of(error.orig)
     if sqlstate in BUSY_SQLSTATES:
         return WorkspaceBusy(f"the workspace is busy ({sqlstate})")
-    if error.connection_invalidated or _connection_went_away(error.orig):
-        # Postgres ends the connection when `IDLE_TIMEOUT` trips, and asyncpg
-        # reports only that it is gone. Whatever closed it, the unit of work
-        # did not commit, or committed and will be recognized by id when the
-        # client sends it again: trying again is right either way.
+    if is_away(error):
         return WorkspaceBusy("the workspace's connection was closed mid-write")
     return None
-
-
-def _sqlstate(orig: BaseException | None) -> str | None:
-    """asyncpg's error code, through SQLAlchemy's adaptation of it."""
-    for candidate in (orig, getattr(orig, "__cause__", None)):
-        code = getattr(candidate, "sqlstate", None)
-        if isinstance(code, str):
-            return code
-    return None
-
-
-def _connection_went_away(orig: BaseException | None) -> bool:
-    from asyncpg.exceptions import ConnectionDoesNotExistError, InterfaceError
-
-    for candidate in (orig, getattr(orig, "__cause__", None)):
-        if isinstance(candidate, ConnectionDoesNotExistError):
-            return True
-        if isinstance(candidate, InterfaceError) and "connection is closed" in str(candidate):
-            return True
-    return False

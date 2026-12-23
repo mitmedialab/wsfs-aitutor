@@ -13,8 +13,9 @@ pays is in the tables already. For each answer:
                          question's snapshot (`load`);
   WHAT THE TUTOR READ    every read tool it called, in order, and the round
                          of the tool loop it was called in (`ChatAnswer.parts`);
-  WHAT IT COST           tokens (`ChatUsage`) and time (`ChatTiming`, and
-                         `ChatPrefill.milliseconds`).
+  WHAT IT COST           tokens (`ChatUsage`), dollars (the tokens at the
+                         prices in `llms/prices.py`) and time (`ChatTiming`,
+                         and `ChatPrefill.milliseconds`).
 
 Each read is classified twice. By TARGET: the focused file, another file on
 screen, a tab behind, the instructions shown above a starter file, a file not
@@ -49,12 +50,13 @@ import statistics
 from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Iterable, Mapping, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from llms import prices
 from llms.tutor import mounts, prefill
 from llms.tutor.screen import BOARD, CODE
 
@@ -126,10 +128,17 @@ class Kept:
     `start_line`, `path_glob`), `ok`, and `round` when it was kept."""
     on_screen_entries: int
     """How many entries the question's rows name (`ChatAttachment`)."""
+    cut_short: str | None = None
+    """Stopped or interrupted (`ChatAnswer.cut_short`), so unfinished, though
+    not failed."""
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    thinking_tokens: int | None = None
+    cache_write_1h_tokens: int | None = None
+    answered: datetime | None = None
+    """When it ended, for what its model cost that day (`llms/prices.py`)."""
     first_ms: int | None = None
     total_ms: int | None = None
     prefill: Mapping[str, Any] | None = None
@@ -187,6 +196,10 @@ class Reading:
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
+    thinking_tokens: int | None = None
+    dollars: float | None = None
+    """What those tokens cost. None when nothing was counted, or the model
+    has no price (`llms/prices.py`)."""
     first_ms: int | None = None
     total_ms: int | None = None
 
@@ -325,7 +338,7 @@ def _target_and_key(
     return _where(screen, resolved), (None if why else f"read_file {resolved}"), why
 
 
-def _rounds(parts: Sequence[Mapping[str, Any]], failed: bool) -> tuple[list[tuple[int, bool]], int, bool]:
+def _rounds(parts: Sequence[Mapping[str, Any]], is_unfinished: bool) -> tuple[list[tuple[int, bool]], int, bool]:
     """Each tool part's round, how many rounds the answer took, and whether
     that is exact.
 
@@ -335,15 +348,15 @@ def _rounds(parts: Sequence[Mapping[str, Any]], failed: bool) -> tuple[list[tupl
     a new round, but two calls with nothing said between them may be one
     round or two. Then each call's round, and the count, are at least what
     is given. The answer's last round calls nothing, so a finished answer
-    took one more round than its last call's; one that failed may have
-    ended in a round of calls."""
+    took one more round than its last call's; one that failed or was cut
+    short may have ended in a round of calls."""
     tools = [one for one in parts if one.get("type") == "tool"]
     if not tools:
         return [], 1, True
     if all(isinstance(one.get("round"), int) for one in tools):
         rounds = [(int(one["round"]), True) for one in tools]
         last = max(number for number, _ in rounds)
-        return rounds, last + (1 if failed else 2), not failed
+        return rounds, last + (1 if is_unfinished else 2), not is_unfinished
     rounds, group, after_words = [], 0, False
     for one in parts:
         if one.get("type") == "tool":
@@ -353,7 +366,7 @@ def _rounds(parts: Sequence[Mapping[str, Any]], failed: bool) -> tuple[list[tupl
             rounds.append((group, False))
         else:
             after_words = True
-    return rounds, group + (1 if failed else 2), False
+    return rounds, group + (1 if is_unfinished else 2), False
 
 
 def classify(kept: Kept) -> Reading:
@@ -374,7 +387,7 @@ def classify(kept: Kept) -> Reading:
         ]
     rule_would = screen.rule_would_send() if screen is not None else frozenset()
 
-    rounds, total_rounds, exact = _rounds(kept.parts, kept.failure is not None)
+    rounds, total_rounds, exact = _rounds(kept.parts, kept.failure is not None or kept.cut_short is not None)
     tool_parts = [one for one in kept.parts if one.get("type") == "tool"]
     reads: list[Read] = []
     others: list[str] = []
@@ -456,6 +469,8 @@ def classify(kept: Kept) -> Reading:
         output_tokens=kept.output_tokens,
         cache_read_tokens=kept.cache_read_tokens,
         cache_write_tokens=kept.cache_write_tokens,
+        thinking_tokens=kept.thinking_tokens,
+        dollars=prices.dollars(kept.model, kept, (kept.answered or datetime.now(timezone.utc)).date()),
         first_ms=kept.first_ms,
         total_ms=kept.total_ms,
     )
@@ -588,7 +603,12 @@ def _summarize(group: tuple[str, str, str], readings: Sequence[Reading]) -> Summ
         "output_tokens_mean": _rounded(_mean([one.output_tokens for one in readings])),
         "cache_read_tokens_mean": _rounded(_mean([one.cache_read_tokens for one in readings])),
         "cache_write_tokens_mean": _rounded(_mean([one.cache_write_tokens for one in readings])),
+        "thinking_tokens_mean": _rounded(_mean([one.thinking_tokens for one in readings])),
         "answers_with_usage": sum(1 for one in readings if one.input_tokens is not None or one.output_tokens is not None),
+        "dollars_mean": _mean([one.dollars for one in readings]),
+        "dollars_most": max((one.dollars for one in readings if one.dollars is not None), default=None),
+        "dollars_total": sum(one.dollars for one in readings if one.dollars is not None),
+        "answers_with_price": sum(1 for one in readings if one.dollars is not None),
         "first_ms_median": _median([one.first_ms for one in readings]),
         "first_ms_p90": _percentile([one.first_ms for one in readings], 0.9),
         "total_ms_median": _median([one.total_ms for one in readings]),
@@ -626,6 +646,10 @@ def _number(value: float | int | None, unit: str = "") -> str:
     return f"{value:,.0f}{unit}" if isinstance(value, int) or float(value).is_integer() else f"{value:,.1f}{unit}"
 
 
+def _dollars(value: float | None) -> str:
+    return "-" if value is None else f"${value:,.4f}" if value < 1 else f"${value:,.2f}"
+
+
 def as_text(summaries: Sequence[Summary], readings: Sequence[Reading] = (), each: bool = False, skipped: int = 0) -> str:
     """The report as plain text, in Markdown: counts and categories only.
     With `each`, a line per answer too, numbered in the order asked, with
@@ -641,8 +665,8 @@ def as_text(summaries: Sequence[Summary], readings: Sequence[Reading] = (), each
         return "\n".join(lines)
     lines += [
         "",
-        "| model | prefill | text budget | answers | rounds (mean) | reads per answer | sent per answer | input tokens | output tokens | cache read | total ms (median) | prefill ms (median, p90) |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| model | prefill | text budget | answers | rounds (mean) | reads per answer | sent per answer | input tokens | output tokens | cache read | dollars per answer | total ms (median) | prefill ms (median, p90) |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for one in summaries:
         n = one.numbers
@@ -650,7 +674,7 @@ def as_text(summaries: Sequence[Summary], readings: Sequence[Reading] = (), each
             f"| {one.group[0]} | {one.group[1]} | {one.group[2]} | {one.answers} | {one.rounds_mean:.2f} | "
             f"{_number(n['reads_per_answer'])} | {_number(n['sent_per_prefilled_answer'])} | "
             f"{_number(n['input_tokens_mean'])} | {_number(n['output_tokens_mean'])} | {_number(n['cache_read_tokens_mean'])} | "
-            f"{_number(n['total_ms_median'])} | {_number(n['prefill_ms_median'])}, {_number(n['prefill_ms_p90'])} |"
+            f"{_dollars(n['dollars_mean'])} | {_number(n['total_ms_median'])} | {_number(n['prefill_ms_median'])}, {_number(n['prefill_ms_p90'])} |"
         )
     for one in summaries:
         n = one.numbers
@@ -687,6 +711,13 @@ def as_text(summaries: Sequence[Summary], readings: Sequence[Reading] = (), each
             f"- tokens per answer (mean, of {n['answers_with_usage']} with usage): input {_number(n['input_tokens_mean'])},"
             f" output {_number(n['output_tokens_mean'])}, cache read {_number(n['cache_read_tokens_mean'])},"
             f" cache write {_number(n['cache_write_tokens_mean'])}"
+            f" (of the output, thinking {_number(n['thinking_tokens_mean'])}, where the provider says)"
+        )
+        unpriced = one.answers - (n["answers_with_price"] or 0)
+        lines.append(
+            f"- cost, from those tokens and the prices in llms/prices.py: {_dollars(n['dollars_total'])} in all,"
+            f" {_dollars(n['dollars_mean'])} an answer (mean), {_dollars(n['dollars_most'])} the most"
+            + (f"; {unpriced} left out, with no usage kept or no price for their model" if unpriced else "")
         )
         lines.append(
             f"- time: first character median {_number(n['first_ms_median'])} ms (p90 {_number(n['first_ms_p90'])}),"
@@ -754,11 +785,12 @@ _PARTS = (
 round, outcome and what it read. The texts never leave the database."""
 
 QUERY = f"""
-SELECT a.model, a.failure, {_PARTS} AS parts,
+SELECT a.model, a.failure, a.cut_short, {_PARTS} AS parts,
     q.id AS question_id, q.workspace_id, q.user_id, q.snapshot,
     (SELECT count(DISTINCT c.entry_id) FROM wsfs_chat_attachments c
         WHERE c.message_id = q.id AND c.editor IS NOT NULL) AS on_screen,
     u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens,
+    u.thinking_tokens, u.cache_write_1h_tokens, a.timestamp AS answered,
     t.first_ms, t.total_ms,
     p.id AS prefill_id, p.decider, p.outcome, p.milliseconds, p.decision_milliseconds, p.text_budget
 FROM wsfs_chat_answers a
@@ -948,12 +980,16 @@ async def _load(connection: AsyncConnection, where: str, params: Mapping[str, An
             Kept(
                 model=row["model"],
                 failure=row["failure"],
+                cut_short=row["cut_short"],
                 parts=_json(row["parts"]) or [],
                 on_screen_entries=int(row["on_screen"] or 0),
                 input_tokens=row["input_tokens"],
                 output_tokens=row["output_tokens"],
                 cache_read_tokens=row["cache_read_tokens"],
                 cache_write_tokens=row["cache_write_tokens"],
+                thinking_tokens=row["thinking_tokens"],
+                cache_write_1h_tokens=row["cache_write_1h_tokens"],
+                answered=row["answered"],
                 first_ms=row["first_ms"],
                 total_ms=row["total_ms"],
                 prefill=prefilled,

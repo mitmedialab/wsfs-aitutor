@@ -15,7 +15,7 @@ export type { Recovery } from "./workspace";
  * `unsaved.ts` -- but a SvelteKit host navigating WITHIN the app never fires
  * that event, so it has to ask this and stop the navigation itself.
  */
-export { anythingUnsaved } from "./unsaved";
+export { anythingUnsaved, everythingSent } from "./unsaved";
 export type {
   ChangeListener,
   Creation,
@@ -44,7 +44,7 @@ export type {
   UserQuery,
 } from "./contract";
 
-export { http } from "./transport";
+export { http, NotStored, Refusal } from "./transport";
 export type { Authorizer, Transport } from "./transport";
 
 export { mint, session } from "./identity";

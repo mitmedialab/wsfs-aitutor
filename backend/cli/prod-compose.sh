@@ -46,4 +46,22 @@ if [ ! -f "$BACKEND_DIR/.env" ]; then
     exit 1
 fi
 
+# One checkout, one image. Docker otherwise writes into each image when it was
+# built, so building the same again gave another: prod.sh replaced a backend
+# that was up to date, and `--previous` went back to the same version.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+
+# Building takes the tag `latest` off the image that is running, and Docker may
+# drop one no tag names. prod.sh tags each version it starts `serving`; one that
+# was started before it did is given that here, to go back to.
+if [ "${1:-}" = "build" ] && ! docker image inspect "$COMPOSE_PROJECT_NAME-app:serving" >/dev/null 2>&1; then
+    # shellcheck source=host.sh
+    source "$BACKEND_DIR/cli/host.sh"
+    if answers; then
+        # Dropped already, it can't be named: no reason not to build the next.
+        docker tag "$(docker inspect -f '{{.Image}}' "$AI_TUTOR_BACKEND_CONTAINER")" "$COMPOSE_PROJECT_NAME-app:serving" \
+            || echo "The image of the backend that is running is gone: there is nothing to go back to after this update." >&2
+    fi
+fi
+
 exec docker compose --env-file "$BACKEND_DIR/.env" -f "$BACKEND_DIR/docker/prod.compose.yml" "$@"

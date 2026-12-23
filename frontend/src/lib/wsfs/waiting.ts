@@ -46,9 +46,10 @@ export type Answers = {
   recordAnswer: (transaction: Transaction) => void;
   /**
    * Settles once the server has answered `transaction`, however it ruled --
-   * or once `within` has passed. Resolves to which of the two it was.
+   * or once `within` has passed, if it is given. Resolves to whether it was
+   * answered.
    */
-  awaitAnswer: (transaction: Transaction, within: number) => Promise<boolean>;
+  awaitAnswer: (transaction: Transaction, within?: number) => Promise<boolean>;
 };
 
 /**
@@ -70,7 +71,7 @@ export const createAnswers = (store: OutboxStore, transactions: Iterable<Transac
     waiters?.forEach((wake) => wake());
   };
 
-  const awaitAnswer = (transaction: Transaction, within: number): Promise<boolean> =>
+  const awaitAnswer = (transaction: Transaction, within?: number): Promise<boolean> =>
     new Promise<boolean>((resolve) => {
       if (recordedTransactions.has(transaction)) return resolve(true);
       const waiters = awaitingAnswer.get(transaction) ?? new Set<() => void>();
@@ -81,7 +82,7 @@ export const createAnswers = (store: OutboxStore, transactions: Iterable<Transac
         resolve(wasAnswered);
       };
       const answer = settle(true);
-      const timer = setTimeout(settle(false), within);
+      const timer = within === undefined ? undefined : setTimeout(settle(false), within);
       waiters.add(answer);
       awaitingAnswer.set(transaction, waiters);
     });

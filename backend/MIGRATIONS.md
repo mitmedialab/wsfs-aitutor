@@ -3,9 +3,8 @@
 `alembic/versions/initial.py` was the last squash, on 2026-12-23, before any deployment held a
 row: it folded in `0001_heads` to `0006_prefill_screens`, and the redundant indexes they and the
 first `initial` built. From the first deployment on, history is append-only: every change is a new
-revision, applied by the image as it starts (`backend.Dockerfile`, `alembic upgrade head`). Take a
-backup before every deploy that carries a revision (automating that in `prod.sh` is not on this
-branch yet).
+revision, applied by the image as it starts (`backend.Dockerfile`, `alembic upgrade head`).
+`prod.sh` takes a backup before every deploy that carries a revision, and stops if it can't.
 
 The chain is linear, one revision per change, numbered from `0001_...` after `initial`.
 
@@ -22,6 +21,9 @@ The chain is linear, one revision per change, numbered from `0001_...` after `in
 5. **Nothing is deleted without a copy.** Rows a migration removes or rewrites are first written,
    whole, to `migration_archive (revision, table_name, row jsonb, archived_at)`. No model owns it,
    `alembic/env.py` keeps autogenerate away from it, and no downgrade drops it.
+   A new foreign key is `RESTRICT` (`ForeignKeyField`'s default), so that one `DELETE` can't take a
+   term of work with it. `CASCADE` is for a row worth nothing without its parent: a cache, a
+   credential, a membership, a setting.
 6. **Duplicates are resolved by a stated rule, deterministically** (a ranking, ties to the smallest
    id), never by "whichever the scan meets first".
 7. **Expand, then contract, across releases.** Add the new column or table (nullable or with a
@@ -34,9 +36,13 @@ The chain is linear, one revision per change, numbered from `0001_...` after `in
    (`with op.get_context().autocommit_block(): op.create_index(..., postgresql_concurrently=True)`),
    then attached (`ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX ...`). Backfills of big
    tables run in batches, outside the revision if they take minutes.
+   Each revision is a transaction of its own (`alembic/env.py`), so one that fails leaves those before
+   it done. An autocommit block commits what came before it in its own revision, so a revision with one
+   must be safe to run again from the start: `if_not_exists`, `if_exists`.
 9. **Downgrades restore the schema, not the data**, and must never destroy data an upgrade kept.
-   The real way back from a bad migration is the backup taken before the deploy, restored and
-   checked beforehand on a scratch server.
+   `prod.sh --previous` runs them, after a backup, to start the version before on this database.
+   The real way back from a bad migration is the backup taken before the deploy (`restore.sh`;
+   DEPLOY.md, "Restoring one"), checked beforehand on a scratch server.
 10. **Deploy outside class hours**, and read the revision's docstring before deploying it.
 
 ## Worked example: `0002_one_membership_each` (audit finding D7)

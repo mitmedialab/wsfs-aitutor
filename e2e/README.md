@@ -71,8 +71,8 @@ about its work coming back through the stream.
 
 Clean up afterwards — the users are all prefixed `loadtest-`:
 
-```sql
-DELETE FROM users WHERE email LIKE 'loadtest-%';  -- cascades
+```bash
+./backend/cli/delete-people.sh 'loadtest-%'
 ```
 
 ## Real browsers

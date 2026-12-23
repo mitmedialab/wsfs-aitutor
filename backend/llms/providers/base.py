@@ -147,14 +147,17 @@ class Event:
 
 
     class Usage(NamedTuple):
-        """What the request cost, merged from every count the vendor sent.
-        Last in the stream, even after an `Error`."""
+        """What the request has cost so far, merged from every count the vendor
+        has sent. Said as soon as it is known and again whenever it changes,
+        each in place of the one before, so that a reader who stops early has
+        been told what it owes. The last is the request's cost, whether it
+        finished or failed."""
 
         payload: TokenUsage
         type: Literal["usage"]
 
     class Error(NamedTuple):
-        """The stream failed, with what it raised. Nothing but `Usage` follows."""
+        """The stream failed, with what it raised. Nothing follows."""
 
         payload: Exception
         type: Literal["error"]
@@ -187,17 +190,19 @@ def uses_tools(messages: Sequence[Any]) -> bool:
     )
 
 
-def uncached(total: int | None, cached: int | None) -> int | None:
-    """Input read at full price: a vendor's total less what its cache served.
+def uncached(total: int | None, *cached: int | None) -> int | None:
+    """Input read at full price: a vendor's total less what its cache served
+    and what was written to it.
 
     ONE MEANING FOR `Usage.input_tokens` ACROSS VENDORS. Anthropic reports
-    input that was not served from its cache; OpenAI, Gemini and OpenRouter
-    report every input token, cached or not, with the cached ones counted
-    again apart. Summed, compared or budgeted without this, a cached Gemini
-    answer reads as several times the cost of the same Claude one."""
-    if total is None or not cached:
-        return total
-    return max(0, total - cached)
+    input its cache had no part in; OpenAI, Gemini and OpenRouter report
+    every input token, with those read from the cache, and those written to
+    it, counted again apart. Summed, compared or budgeted without this, a
+    cached Gemini answer reads as several times the cost of the same Claude
+    one, and a first gpt-5.6 question as over twice its own."""
+    if total is None:
+        return None
+    return max(0, total - sum(count or 0 for count in cached))
 
 
 def call_arguments(raw: str) -> dict[str, Any]:
@@ -325,13 +330,27 @@ class Provider(ABC):
             tools: Sequence[Tool] = ()
             """Offered to the model. Empty -- the default -- is a plain text
             stream exactly as before tools existed."""
-            tool_choice: Literal["auto", "none"] = "auto"
+            tool_choice: Literal["auto", "avoid", "none"] = "auto"
             """`none`: the tools are declared but the model may not call
             any, so it answers in words. HOW TO END A TOOL LOOP: the
             conversation keeps the tools it was asked with -- Anthropic
             refuses `tool_use` blocks in a request that declares no tools,
             and every provider's prompt cache begins with the tools, so
-            dropping them on the last round misses the whole cache."""
+            dropping them on the last round misses the whole cache.
+
+            `"avoid"`, for a caller that has just told the model, in its last
+            message, to call nothing more: `"none"` where that costs nothing,
+            and on Anthropic with its cache in use, nothing at all. There a
+            changed `tool_choice` misses the cached MESSAGES, which at the
+            end of a long loop are most of the request, and full price for
+            them is several times what the round costs otherwise. The model
+            may then call a tool all the same; ask again with `"none"`."""
+            session: str | None = None
+            """A name for the conversation this belongs to, the same for every
+            request of it, and meaning nothing to anybody else: it is sent to
+            the provider. OpenRouter sends requests of one name to one host,
+            whose cache then holds what the last one sent; the other
+            providers route by the prompt itself and are not given it."""
 
         @classmethod
         async def FromChunks[ChunkT](
@@ -357,6 +376,7 @@ class Provider(ABC):
             i = 0
             accumulated_text = ""
             usage: TokenUsage | None = None
+            said: TokenUsage | None = None
             interrupted = False
 
             try:
@@ -369,6 +389,9 @@ class Provider(ABC):
                         chunk_usage = usage_from_chunk(chunk)
                         if chunk_usage is not None:
                             usage = chunk_usage if usage is None else usage.merge(chunk_usage)
+                        if usage is not None and usage != said:
+                            said = usage
+                            yield Event.Usage(type="usage", payload=usage)
 
                     if events_from_chunk is not None:
                         for event in events_from_chunk(chunk):
@@ -389,9 +412,6 @@ class Provider(ABC):
                         yield event
             except Exception as e:
                 yield Event.Error(type="error", payload=e)
-
-            if usage is not None:
-                yield Event.Usage(type="usage", payload=usage)
 
         @classmethod
         async def Select(

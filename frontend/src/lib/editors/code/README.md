@@ -42,6 +42,11 @@ file.presence = {
 };
 ```
 
+A file renamed or moved keeps its editor. The editor steps onto a model of its
+own at once, and onto the new path's when that is ready, with the text, the
+caret and the keyboard carried across. It can't stay at the old path: Monaco
+has one model per path, and the next file to be given that path would share it.
+
 ---
 
 ## Bringing your own filesystem

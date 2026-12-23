@@ -24,7 +24,7 @@ import os
 
 import mode
 from llms import deciders
-from llms.tutor import prefill
+from llms.tutor import limits, prefill
 from llms.tutor.llm import Tutor
 
 TUTOR = Tutor(model=os.getenv("TUTOR_MODEL") or None)
@@ -58,6 +58,10 @@ def _prefill_settings() -> prefill.Settings:
         deadline=int(deadline) / 1000 if deadline else prefill.DEADLINE_SECONDS,
         threshold=float(threshold) if threshold else prefill.THRESHOLD,
     )
+
+
+LIMITS = limits.from_environment()
+"""What the tutor may spend here (`limits.py`)."""
 
 
 PREFILL = _prefill_settings()

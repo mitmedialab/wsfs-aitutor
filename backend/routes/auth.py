@@ -18,7 +18,7 @@ import mode
 from database.root import db
 from database.models.user import User
 from database.models.workspace_subscription import WorkspaceSubscription
-from database.sqlmodel_utils.associations import ID
+from database.sqlmodel_utils.associations import ID, now
 
 from fastapi import (
     Depends,
@@ -58,6 +58,9 @@ refresh_token_cookie_key = "refresh_token"
 user_id_in_token_key = "sub"
 version_in_token_key = version_key
 refresh_token_expiration = timedelta(days=7)
+sign_in_expiration = timedelta(days=1)
+"""How long a sign-in that was begun may take. After it, it still signs in,
+and lands on the home page."""
 access_token_expiration = timedelta(minutes=15)
 state_length_bytes = 16
 state_length_chars = state_length_bytes * 2
@@ -124,6 +127,11 @@ async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
     path (`local_route`), is dropped, and the sign-in lands on the home page."""
     route = local_route(b64url_decode_to_str(route)) if route else None
     if route is not None:
+        # Those of sign-ins nobody finished: this is the one place that adds
+        # any. Committed with the new one, below.
+        await db_session.execute(
+            delete(AfterAuthRedirect).where(col(AfterAuthRedirect.created_at) < now() - sign_in_expiration)
+        )
         max_attempts = 10
         for _ in range(max_attempts):
             state = secrets.token_hex(state_length_bytes)
@@ -135,12 +143,37 @@ async def create_state(db_session: AsyncSession, route: Optional[str]) -> str:
     return secrets.token_hex(state_length_bytes)
 
 
+def set_state_cookie(response: Response, state: str) -> None:
+    """Remember in this browser the sign-in it has begun (`check_state`)."""
+    response.set_cookie(
+        key="state",
+        value=state,
+        httponly=True,
+        secure=base_uri.startswith("https://"),
+        # Sent when the provider sends the browser back, which is a page load.
+        samesite="lax",
+    )
+
+
 def check_state(request: Request):
     """400 unless the callback's `state` is the one this browser's cookie
-    holds: a callback begun in another browser is refused."""
-    if request.query_params.get("state") != request.cookies.get("state"):
+    holds: a callback begun in another browser is refused, and one nobody
+    began, which has neither."""
+    state = request.cookies.get("state")
+    if not state or request.query_params.get("state") != state:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="State mismatch"
+        )
+
+
+def refuse_unverified(claims: dict) -> None:
+    """400 for an id token whose email the provider says it has not checked:
+    anybody can have written it there, and here an email names an account.
+    One that says nothing about it is taken, as many providers say nothing."""
+    if str(claims.get("email_verified")).lower() == "false":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Your sign-in provider has not verified your email address.",
         )
 
 
@@ -149,6 +182,7 @@ async def delete_redirect(redirect_id: ID):
         await session.execute(
             delete(AfterAuthRedirect).where(col(AfterAuthRedirect.id) == redirect_id)
         )
+        await session.commit()
 
 
 async def get_redirect_uri(
@@ -428,7 +462,7 @@ async def start_oidc_login(route: Optional[str], db_session: DBSessionDependency
     response = RedirectResponse(
         config.get_auth_url(state), status_code=status.HTTP_302_FOUND
     )
-    response.set_cookie(key="state", value=state, httponly=True)
+    set_state_cookie(response, state)
     return response
 
 
@@ -476,7 +510,7 @@ async def finish_oidc_login(
                 break
 
         if not key:
-            raise Exception("Public key not found in JWKS")
+            raise HTTPException(status_code=400, detail="Public key not found in JWKS")
 
         # The algorithms this provider says it signs with (or the one
         # OIDC_SIGNING_ALGORITHM names), never just what the token's own
@@ -495,6 +529,7 @@ async def finish_oidc_login(
             access_token=json["access_token"],
         )
 
+        refuse_unverified(decoded_token)
         email: str = decoded_token["email"]
         email = email.lower()
 
@@ -552,7 +587,7 @@ async def start_microsoft_login(route: Optional[str], db_session: DBSessionDepen
     response = RedirectResponse(
         microsoft_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
     )
-    response.set_cookie(key="state", value=state, httponly=True)
+    set_state_cookie(response, state)
     return response
 
 
@@ -601,6 +636,7 @@ async def finish_microsoft_login(
         if decoded_token.get("tid") != microsoft_tenant:
             raise HTTPException(status_code=400, detail="Signed in to another organization.")
 
+        refuse_unverified(decoded_token)
         email = decoded_token.get("email") or decoded_token.get("preferred_username")
         if not email:
             raise HTTPException(status_code=400, detail="No email in token")
@@ -643,7 +679,7 @@ async def start_github_login(route: Optional[str], db_session: DBSessionDependen
     response = RedirectResponse(
         github_config.get_auth_url(state), status_code=status.HTTP_302_FOUND
     )
-    response.set_cookie(key="state", value=state, httponly=True)
+    set_state_cookie(response, state)
     return response
 
 

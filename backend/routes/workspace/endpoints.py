@@ -26,6 +26,7 @@ from routes.tutor_settings import answers, layout_for, require_model, thinking_f
 from utils.base58 import encode_uuid, decode_uuid
 from wsfs import place as placing
 from wsfs.backend import get_backend
+from wsfs.stream import Positions
 from typing import Any, Literal
 from uuid import UUID
 
@@ -413,19 +414,18 @@ class DefaultWorkspaceForActivity:
             @classmethod
             async def FromQuery(
                 cls,
-                activity_id: UUID,
+                activity: starter_files.ActivityFiles,
                 db_session: AsyncSession,
             ):
                 """The files the activity's settings name as starter files,
                 as they are in its files now: folders opened out, and a path
                 that names nothing there yet left out."""
-                entries, held_nodes = await starter_files.read_activity_files(db_session, activity_id)
+                entries, held_nodes = activity
                 metadata_files = starter_files.find_metadata_files(entries, held_nodes)
-                schema = get_backend().schema
                 texts: dict[UUID, str | None] = {}
                 for _, node in metadata_files.values():
                     if node.id not in texts:
-                        texts[node.id] = await placing.text_of(schema, db_session, node)
+                        texts[node.id] = await starter_files.read_text(db_session, node)
                 return [
                     cls(
                         path=placing.join_path(path),
@@ -595,9 +595,8 @@ async def _default_workspace(
             .where(CourseActivity.id == activity_id)
         )
     ).one()
-    starter_files = await DefaultWorkspaceForActivity.Response.StarterFile.FromQuery(
-        activity_id, db_session
-    )
+    activity = await starter_files.read_activity_files(db_session, activity_id)
+    shown_files = await DefaultWorkspaceForActivity.Response.StarterFile.FromQuery(activity, db_session)
 
     tutor = await describe_tutor(
         db_session,
@@ -616,7 +615,7 @@ async def _default_workspace(
 
     workspace_id, new = await _work_for(db_session, user_id, activity_id)
     if give_starter_files:
-        await _give(db_session, workspace_id, activity_id, user_id)
+        await _give(db_session, workspace_id, activity, user_id)
     workspace_id_str = encode_uuid(workspace_id)
     workspace = await get_workspace(
         GetWorkspace.Request(workspace_id=workspace_id_str),
@@ -630,7 +629,7 @@ async def _default_workspace(
         activity_name=activity_name,
         raw_workspace_id=workspace_id,
         new=new,
-        starter_files=starter_files,
+        starter_files=shown_files,
         encoded_user_id=encode_uuid(user_id),
         **tutor,
     )
@@ -646,9 +645,9 @@ async def _work_for(
     (`ix_workspaces_one_work`). A first open in two tabs at once would have
     both find none and both make one, and the second would break that rule.
     So a request that finds none takes a lock (`one_at_a_time`) and looks
-    again; the workspace and its owner's subscription are made in the one
-    commit that ends the lock, so the second request, let through, finds
-    both. An open that finds its workspace, which is every open but the
+    again; the workspace, the row its changes take their positions from, and
+    its owner's subscription are made in the one commit that ends the lock, so
+    the second request, let through, finds them. An open that finds its workspace, which is every open but the
     first, takes no lock. Should anything make one without the lock, the
     insert does nothing on the index (`ON CONFLICT DO NOTHING`) and this
     answers the one that is there.
@@ -678,12 +677,13 @@ async def _work_for(
         return existing, False
     workspace_id = inserted_row[0]
     db_session.add(WorkspaceSubscription(user_id=user_id, workspace_id=workspace_id))
+    await Positions.begin(db_session, workspace_id)
     await db_session.commit()
     return workspace_id, True
 
 
 async def _give(
-    db_session: AsyncSession, workspace_id: UUID, activity_id: UUID, owner_id: UUID
+    db_session: AsyncSession, workspace_id: UUID, activity: starter_files.ActivityFiles, owner_id: UUID
 ) -> None:
     """`starter_files.give`, which never stops the workspace opening.
 
@@ -695,7 +695,7 @@ async def _give(
         await starter_files.give(
             db_session,
             workspace_id=workspace_id,
-            activity_id=activity_id,
+            activity=activity,
             owner_id=owner_id,
         )
     except Exception:

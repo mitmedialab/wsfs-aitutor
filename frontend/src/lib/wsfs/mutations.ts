@@ -9,7 +9,7 @@
  * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
  * and `flight` itself.
  */
-import { digestOf, type Store } from "./bytes";
+import { asBytes, digestOf, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
 import type { Content } from "./content";
 import {
@@ -20,24 +20,38 @@ import {
   type Metadata,
   type Response,
   type SubmittedRequest,
+  type Transaction,
   type Write,
 } from "./contract";
 import type * as effective from "./effective";
 import { mint } from "./identity";
+import { jitter } from "./loop";
 import { offset } from "./minted";
 import type * as outbox from "./outbox";
 import * as paths from "./paths";
-import type { Transport } from "./transport";
+import { NotStored, type Transport } from "./transport";
 import type { Creation, Options, Submission, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
-import { toPayload } from "./writes";
+import { RETRY, toPayload } from "./writes";
 
 /** What a write's content is when nobody says otherwise. */
 export const TEXT = "text/plain";
 
 const isText = (content: string | Uint8Array): content is string =>
   typeof content === "string";
+
+/**
+ * The most a text can come to as JSON, in bytes. The server's proxy refuses a
+ * request over 70 MB (`backend/Caddyfile`), and one that was queued first
+ * would be in every `initialize` after it: the workspace would not open again
+ * in this browser. As much as a file of bytes may be (`backend/wsfs/backend.py`).
+ */
+const MOST_TEXT = 64 * 2 ** 20;
+/** A character takes six bytes at most (`\u0007`), so a short text needs no measuring. */
+const isTooLong = (text: string) =>
+  text.length > MOST_TEXT ||
+  (text.length > MOST_TEXT / 6 && asBytes(JSON.stringify(text)).byteLength > MOST_TEXT);
 
 /** What the operations read and send through, lent by `connect`. */
 export type Wiring = {
@@ -58,7 +72,7 @@ export type Wiring = {
   entryAt: (path: paths.Path) => Metadata;
   /** The view worked out again, and what changed announced: `connect`'s one door. */
   recompute: () => void;
-  recordAnswer: Answers["recordAnswer"];
+  answers: Answers;
   /** Go back through Initialize now: the sync loop's `nudge`. */
   nudge: () => void;
 };
@@ -66,7 +80,7 @@ export type Wiring = {
 /** What `mutations` hands back: the operations, and what `connect` itself sends through. */
 export type Mutations = Pick<
   Workspace,
-  "restore" | "write" | "keep" | "writeShared" | "create" | "folder" | "move" | "remove"
+  "restore" | "write" | "keep" | "writeShared" | "create" | "folder" | "move" | "remove" | "undelete"
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
@@ -86,8 +100,17 @@ export type Mutations = Pick<
     draft?: boolean,
     shared?: boolean,
   ) => Submission;
-  /** The pump content writes go through (`writes.ts`): resumed after each Initialize, stopped with the workspace. */
+  /**
+   * The last text this page wrote to an entry and has not heard back about,
+   * from the moment the write is minted. Reaching the queue takes a few
+   * awaits, and until then nothing else knows of it. `shared` as it was
+   * written: whether the file's room said it first.
+   */
+  unheard: (entry: Id) => { transaction: Transaction; text: string; shared: boolean } | undefined;
+  /** The pump content writes go through (`writes.ts`): resumed after each Initialize. */
   flight: writes.Pump;
+  /** Cancel every retry waiting to be made, the pump's included. */
+  stop: () => void;
 };
 
 /** Every way to change the files, over what `connect` lends. */
@@ -104,9 +127,10 @@ export const mutations = (wiring: Wiring): Mutations => {
     index,
     entryAt,
     recompute,
-    recordAnswer,
+    answers: { recordAnswer, awaitAnswer },
     nudge,
   } = wiring;
+  let isStopped = false;
 
   /**
    * The offset is stamped HERE rather than at each mint, so that every
@@ -141,6 +165,17 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (payload !== undefined)
       content.remember(request.transaction, toPayload(payload, mime));
     recompute();
+    try {
+      return await sendInTurn(request);
+    } catch (reason) {
+      void sendUntilAnswered(request);
+      throw reason;
+    }
+  };
+
+  const sendInTurn = async (request: SubmittedRequest): Promise<Response> => {
+    const creates = needs(request).flatMap((entry) => findBarrier(entry) ?? []);
+    if (creates.length > 0) await Promise.all(creates);
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction);
     if (isSettledHere(response)) {
@@ -152,6 +187,31 @@ export const mutations = (wiring: Wiring): Mutations => {
   };
 
   /**
+   * TRIED AGAIN ON ITS OWN, at the pace the pump tries a write, once the first
+   * attempt has failed and its caller has been told. It used to wait for the
+   * stream to reconnect, which a server that was only busy never makes it
+   * do, while the writes behind it went out, were refused for naming an entry
+   * nobody had made, and left the outbox.
+   *
+   * Over when anybody hears the answer: a reconnect presents the outbox too.
+   */
+  const sendUntilAnswered = async (request: SubmittedRequest): Promise<void> => {
+    for (let wait = RETRY.minMs; ; wait = Math.min(wait * 2, RETRY.maxMs)) {
+      if (await awaitAnswer(request.transaction, jitter(wait))) return;
+      if (isStopped || queue.find(request.transaction) === undefined) return;
+      const answer = await sendInTurn(request).catch(() => undefined);
+      if (answer !== undefined) return;
+    }
+  };
+
+  /** The entries a request cannot be applied without. */
+  const needs = (request: SubmittedRequest): Id[] =>
+    [
+      request.op !== "create" && "id" in request ? request.id : undefined,
+      "parent" in request ? request.parent : undefined,
+    ].filter((id) => id != null);
+
+  /**
    * A write names bytes by hash, so the bytes have to be stored before the
    * write that names them -- and storing is idempotent, so a retry is free.
    */
@@ -159,7 +219,10 @@ export const mutations = (wiring: Wiring): Mutations => {
     payload: string | Uint8Array,
     mime: string,
   ): Promise<Body> => {
-    if (isText(payload)) return { type: "text", content: payload };
+    if (isText(payload)) {
+      if (isTooLong(payload)) throw new NotStored("A text file can be 64 MB at most.");
+      return { type: "text", content: payload };
+    }
     const hash = await digestOf(payload);
     await transport.store(workspace, hash, payload, mime);
     return { type: "binary", hash, size: payload.byteLength, mime };
@@ -176,13 +239,21 @@ export const mutations = (wiring: Wiring): Mutations => {
    * work in flight. See `writes.ts`.
    */
   /**
-   * Entries whose create has been sent and not yet answered.
+   * Creates this page made, from the moment each is minted until it is
+   * answered.
    *
    * Creates do not go through the pump -- `submit` puts them on the wire as
-   * soon as they are minted -- so this is the only thing that knows a write
-   * has a create in front of it. See `Wiring.findBarrier`.
+   * soon as they are minted -- so this is what knows that something has a
+   * create in front of it.
    */
   const pendingCreates = new Map<Id, Promise<unknown>>();
+
+  /**
+   * What to wait for before asking anything of `entry`: its create, until the
+   * server has answered it. A refusal is an answer, and what waits then goes
+   * and is refused in its turn. A failure is not one.
+   */
+  const findBarrier = (entry: Id) => pendingCreates.get(entry);
 
   const flight = writes.pump({
     queue,
@@ -190,6 +261,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     send: (request) => transport.submit(workspace, request),
     announce: recompute,
     remember: content.remember,
+    answered: recordAnswer,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
     /**
@@ -198,9 +270,10 @@ export const mutations = (wiring: Wiring): Mutations => {
      * implements one has implemented both.
      */
     onLoss: options.onLoss,
-    findBarrier: (entry) => pendingCreates.get(entry),
+    findBarrier,
   });
 
+  const unheardWrites = new Map<Transaction, { entry: Id; text: string; shared: boolean }>();
   const writeEntry = (
     entry: Metadata,
     payload: string | Uint8Array,
@@ -232,16 +305,28 @@ export const mutations = (wiring: Wiring): Mutations => {
         payload,
         mime,
       );
-      recordAnswer(transaction);
       return answer;
     })();
+    if (isText(payload) && !draft) {
+      unheardWrites.set(transaction, { entry: entry.id, text: payload, shared });
+      const forget = () => void unheardWrites.delete(transaction);
+      void outcome.then(forget, forget);
+    }
     return { transaction, settled: outcome };
   };
 
   return {
     submit,
     writeEntry,
+    unheard: (entry) => {
+      const last = [...unheardWrites].findLast(([, write]) => write.entry === entry);
+      return last && { transaction: last[0], text: last[1].text, shared: last[1].shared };
+    },
     flight,
+    stop: () => {
+      isStopped = true;
+      flight.stop();
+    },
 
     restore: async (entry, version) => {
       const payload = await transport.content(workspace, entry, version);
@@ -289,6 +374,7 @@ export const mutations = (wiring: Wiring): Mutations => {
         parent: parentOf(path),
         content: null,
       });
+      holdUntilAnswered(entry, transaction, outcome);
       return { entry, transaction, settled: outcome };
     },
 
@@ -323,6 +409,9 @@ export const mutations = (wiring: Wiring): Mutations => {
       });
       return { transaction, settled: outcome };
     },
+
+    undelete: (entry) =>
+      transport.submit(workspace, { op: "undelete", transaction: mint(), id: entry, offset: offset() }),
   };
 
   function heldEntry(entry: Id): Metadata {
@@ -373,26 +462,28 @@ export const mutations = (wiring: Wiring): Mutations => {
         mime,
       ))();
 
-    /**
-     * Recorded BEFORE this returns, so it is already there when the caller
-     * writes to the file on the next line -- which is what somebody making a
-     * file and typing into it does. Registering it inside the async work
-     * above would leave exactly the gap this closes.
-     *
-     * Rejections are folded away because this is an ordering barrier and not
-     * an answer: whoever asked for the create is holding `settled` and hears
-     * about a refusal there.
-     */
-    const there = outcome.then(
-      () => undefined,
-      () => undefined,
+    holdUntilAnswered(entry, transaction, outcome);
+    return { entry, transaction, settled: outcome };
+  }
+
+  /**
+   * Hold what is asked of `entry` until its create is answered.
+   *
+   * Recorded BEFORE the create's caller has it, so it is already there when
+   * they write to the file on the next line -- which is what somebody making a
+   * file and typing into it does.
+   *
+   * Rejections are folded away because this is an ordering barrier and not
+   * an answer: whoever asked for the create is holding `settled` and hears
+   * about a refusal there. One that never reached the outbox (its bytes could
+   * not be put on the server first) will never be answered, and is let go.
+   */
+  function holdUntilAnswered(entry: Id, transaction: Transaction, outcome: Promise<unknown>): void {
+    const there = outcome.catch(() =>
+      queue.find(transaction) === undefined ? undefined : awaitAnswer(transaction),
     );
     pendingCreates.set(entry, there);
-    void there.then(() => {
-      if (pendingCreates.get(entry) === there) pendingCreates.delete(entry);
-    });
-
-    return { entry, transaction, settled: outcome };
+    void there.then(() => pendingCreates.delete(entry));
   }
 };
 
@@ -401,8 +492,9 @@ export const mutations = (wiring: Wiring): Mutations => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of `workspace.ts` (`e2e/clients/run.mts`).
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  createThroughAnOutage,
   foldersAndDeletes,
   keepThenShare,
   keepADeletedFile,
@@ -410,9 +502,49 @@ import type {
   restoreBytes,
   writeSharedAfterARename,
   writeANewPath,
+  writeMoreThanARequestHolds,
   writeOnTheNextLine,
   writeWhileCreating,
+  undeleteAFile,
 } from "./workspace.harness";
+
+declare namespace connect.undelete {
+  /** Asked of the server and not queued; shown where the stream says it is, and not before. */
+  export type BackWhenTheServerSays = Expect<
+    Invoke<typeof undeleteAFile, []>,
+    "=",
+    {
+      whileAway: "threw";
+      queued: 0;
+      answer: { rejected: false };
+      request: { op: "undelete"; id: "MAIN" };
+      beforeTheStream: false;
+      after: ["main (2).py"];
+    }
+  >;
+}
+
+declare namespace connect.create {
+  /**
+   * What was made while the server was away arrives once it is back, with
+   * nothing to prompt it, and in an order it can be applied in: the folder,
+   * the file in it, and only then what was typed. A write that overtook its
+   * create was refused, and what was typed left the outbox with it. A create
+   * the server REFUSED lets go of the writes behind it, to be refused in turn.
+   */
+  export type ThroughAnOutage = [
+    Expect<
+      Invoke<typeof createThroughAnOutage, ["accepted"]>,
+      "=",
+      { caller: "told it failed"; whileAway: 0; then: ["create folder", "create file", "typed", "typed on"]; waiting: undefined }
+    >,
+    Expect<
+      Invoke<typeof createThroughAnOutage, ["refused"]>,
+      "=",
+      { caller: "told it failed"; whileAway: 0; then: ["create folder", "create file", "typed", "typed on"]; waiting: undefined }
+    >,
+  ];
+}
 
 declare namespace connect.restore {
   /**
@@ -543,5 +675,22 @@ declare namespace connect.write {
         { id: "MAIN"; text: "from a panel"; shared: false },
       ];
     }
+  >;
+}
+
+declare namespace connect.create {
+  /**
+   * A text no request could carry is refused here, and never queued: once in
+   * the outbox it would be sent with every `initialize` and refused with it,
+   * and the workspace would not open again in this browser. Quotes and line
+   * ends take two bytes each on the way, so it is what is sent that counts.
+   */
+  export type TooLong = Table<
+    typeof writeMoreThanARequestHolds,
+    [
+      [args: [text: "x"], expected: { refusal: "A text file can be 64 MB at most."; requests: 0; queued: 0 }],
+      [args: [text: "\n"], expected: { refusal: "A text file can be 64 MB at most."; requests: 0; queued: 0 }],
+      [args: [text: "x", megabytes: 1], expected: { refusal: null; requests: 1; queued: 1 }],
+    ]
   >;
 }

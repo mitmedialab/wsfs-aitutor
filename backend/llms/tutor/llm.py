@@ -123,11 +123,16 @@ CACHE_SETTINGS: Mapping[type, Mapping[str, Any]] = {
 }
 """What each provider is told about caching the prompt's prefix.
 
-Only Anthropic needs telling: OpenAI, Gemini and Moonshot read a repeated
-prefix from their caches on their own, and Anthropic caches nothing until
-asked. What it marks is the system prompt and the conversation before the
-final message -- see `_to_messages` in its provider -- which is why `prompt`
-in `tutor.py` keeps everything that changes per question out of both.
+Only Anthropic is told from here: it caches nothing until asked, and a write
+costs more than plain input. What it marks is the system prompt, for an hour,
+and the end of the conversation before the question and of the question itself
+-- see `_mark_cacheable` in its provider -- which is why `prompt` in `tutor.py`
+keeps everything that changes per question out of the first two.
+
+Gemini and Moonshot read a repeated prefix from their caches on their own,
+when they can, and charge nothing to write it. OpenAI did too, until gpt-5.6:
+from then on it caches only up to a breakpoint, and its provider places them
+(`mark_reusable`).
 """
 
 
@@ -356,8 +361,8 @@ class Tutor(ITutor):
     ) -> AsyncIterator[str | Usage]:
         """See `ITutor.answer`. Without tools; `converse` is the same with them.
 
-        Raises what the provider's stream failed with, as it arrives. Text
-        already yielded stays said.
+        Raises what the provider's stream failed with. What was already
+        yielded -- text, and what it had cost by then -- stays said.
         """
         model_name = model or self._model
         offer = self._offers.get(model_name)
@@ -375,12 +380,7 @@ class Tutor(ITutor):
             if event.type == "error":
                 raise event.payload
             if event.type == "usage":
-                yield Usage(
-                    input_tokens=event.payload.input_tokens,
-                    output_tokens=event.payload.output_tokens,
-                    cache_read_tokens=event.payload.cache_read_tokens,
-                    cache_write_tokens=event.payload.cache_write_tokens,
-                )
+                yield Usage(**event.payload._asdict())
                 continue
             if event.type != "chunk":
                 continue  # tool events: none without tools, which `answer` never offers
@@ -397,18 +397,24 @@ class Tutor(ITutor):
         tools: Sequence[Tool],
         model: str | None = None,
         thinking_level: ThinkingEffort | None = None,
-        tool_choice: Literal["auto", "none"] = "auto",
+        tool_choice: Literal["auto", "avoid", "none"] = "auto",
+        session: str | None = None,
     ) -> AsyncIterator[str | Usage | ToolCall | dict[str, Any]]:
         """`answer`, with tools, over messages already in the library's shape.
 
-        Yields text deltas as they stream, a `Usage`, every `ToolCall` the
+        Yields text deltas as they stream, what the request has cost so far
+        (each `Usage` in place of the one before), every `ToolCall` the
         model made, and -- once it has finished -- the turn as a dict
         (`Event.Turn`): the assistant's message. To answer the calls and go
         on, append that dict to `messages` as it is, then one
         `{"role": "tool", "tool_call_id": call.id, "content": ...}` per call
-        (`"is_error": True` for one that failed), and call this again. Offer
-        no tools, or `tool_choice="none"` with the same tools, to make the
-        model finish in words; the second keeps the provider's cache.
+        (`"is_error": True` for one that failed), and call this again.
+
+        TO MAKE THE MODEL FINISH IN WORDS, say so in a last user message and
+        give `tool_choice="avoid"` with the same tools, which keeps the
+        provider's cache; if it calls a tool even so, ask again with
+        `"none"`, which it cannot refuse. See `tool_choice` in the library
+        for what each costs, and `session` there for what that names.
 
         THE SAME FOR EVERY MODEL HERE. Each provider sends the tools, reads
         the calls and takes the results back in its own API's shape --
@@ -428,6 +434,7 @@ class Tutor(ITutor):
                 model_metadata=self._metadata(offer, level),
                 tools=tuple(tools),
                 tool_choice=tool_choice,
+                session=session,
             ),
             *self._providers,
         )
@@ -435,12 +442,7 @@ class Tutor(ITutor):
             if event.type == "error":
                 raise event.payload
             if event.type == "usage":
-                yield Usage(
-                    input_tokens=event.payload.input_tokens,
-                    output_tokens=event.payload.output_tokens,
-                    cache_read_tokens=event.payload.cache_read_tokens,
-                    cache_write_tokens=event.payload.cache_write_tokens,
-                )
+                yield Usage(**event.payload._asdict())
                 continue
             if event.type == "tool_call":
                 yield event.payload

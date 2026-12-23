@@ -56,9 +56,14 @@
   `min-h-0` with `flex-1` because a flex child's default `min-height: auto`
   refuses to shrink below its content, which would push the bound off the
   bottom of the panel and take the scrollbar with it.
+
+  `tabindex`, so that the arrow keys can scroll it: not every browser gives
+  the keyboard an element for being scrollable.
 -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   bind:this={ref}
+  tabindex="0"
   class={cn("flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto p-4", className)}
   {...restProps}
 >

@@ -333,6 +333,73 @@ async def test_a_reader_is_refused_every_change(
     assert kept == [Refusal.READ_ONLY, Refusal.READ_ONLY]
 
 
+async def test_only_whoever_wrote_a_draft_says_it_got_out(
+    test_session: TestSession, test_client: TestClient
+):
+    """A stranded draft is the one sign that somebody's work never left their
+    machine. A reader can see the list; were they to clear it, it would be gone
+    for the person whose work it is."""
+    await tables(test_session)
+    course, _, _ = await a_course(test_session)
+    _, students = await someone(test_session, (course, "student"))
+    _, instructors = await someone(test_session, (course, "instructor"))
+    files = await filesystems.ensure_workspace(test_session, "course", course_id=course.id)
+    at = f"/wsfs/workspaces/{files}"
+    entry = uuid4()
+    create = created(entry, "syllabus.md")
+    _ = await test_client.post(f"{at}/transactions", headers=instructors, json=create)
+    draft = {
+        "op": "write",
+        "transaction": str(mint()),
+        "id": str(entry),
+        "content_version": create["transaction"],
+        "content": {"type": "text", "content": "typed on a train"},
+        "draft": True,
+    }
+    kept = await test_client.post(f"{at}/transactions", headers=instructors, json=draft)
+    assert kept.status_code == 200, kept.text
+
+    async def stranded() -> list[str]:
+        answer = await test_client.get(f"{at}/drafts", headers=instructors)
+        return [one["transaction"] for one in answer.json()["drafts"]]
+
+    named = {"transactions": [draft["transaction"]]}
+    assert await stranded() == named["transactions"]
+    _ = await test_client.post(f"{at}/drafts/cleared", headers=students, json=named)
+    assert await stranded() == named["transactions"]
+    _ = await test_client.post(f"{at}/drafts/cleared", headers=instructors, json=named)
+    assert await stranded() == []
+
+
+async def test_a_readers_run_is_recorded_with_its_picture_in_it(
+    test_session: TestSession, test_client: TestClient
+):
+    """Reading is running too: what somebody ran in a workspace they may not
+    change is kept, and its plot with it when the plot could not be stored
+    beside it (`frontend/src/lib/workspace/recording.ts`)."""
+    await tables(test_session)
+    course, _, _ = await a_course(test_session)
+    _, students = await someone(test_session, (course, "student"))
+    _, instructors = await someone(test_session, (course, "instructor"))
+    files = await filesystems.ensure_workspace(test_session, "course", course_id=course.id)
+    at = f"/wsfs/workspaces/{files}"
+    main = created(uuid4(), "plot.py")
+    assert (await test_client.post(f"{at}/transactions", headers=instructors, json=main)).status_code == 200
+
+    snapshot, run = str(mint()), str(mint())
+    versions = {f"{part}_version": main["transaction"] for part in ("name", "parent", "deleted", "content")}
+    outputs = [{"output_type": "display_data", "metadata": {}, "data": {"image/png": "YSBwbG90"}}]
+    for request in (
+        {"op": "snapshot", "transaction": snapshot, "id": main["id"], "entries": [{"id": main["id"], **versions}]},
+        {"op": "execute", "transaction": run, "id": main["id"], "snapshot": snapshot, "outputs": outputs, "ok": True},
+    ):
+        response = await test_client.post(f"{at}/transactions", headers=students, json=request)
+        assert response.status_code == 200, response.text
+
+    recorded = await test_client.get(f"{at}/entries/{main['id']}/executions", headers=students)
+    assert [(one["transaction"], one["outputs"]) for one in recorded.json()["executions"]] == [(run, outputs)]
+
+
 async def test_a_room_is_entered_read_only_by_a_reader(
     test_session: TestSession, test_client: TestClient
 ):

@@ -6,8 +6,7 @@
 # for that the name's DNS must point at this host, and ports 80 and 443 must
 # reach it. See DEPLOY.md.
 {$SITE_ADDRESS} {
-	# The C++ compiler is about 100 MB of wasm, fetched the first time a
-	# student runs C++; compressed, it is about a quarter of that.
+	# What the backend answers. The build's own files are compressed already.
 	encode zstd gzip
 
 	# HTTPS only, from a browser's first visit on (this name alone, not the
@@ -19,23 +18,74 @@
 		-Server
 	}
 
+	# The build's hashed files, compressed when they were built
+	# (frontend/config/precompress.js) and sent from the disk: the backend has
+	# one processor for everybody, and a class running C++ for the first time
+	# asks for 75 MB each. With the headers the backend gives them, or the
+	# kernels don't run (backend/utils/__tests__/caddyfile.py). One that isn't
+	# there is the backend's to answer.
+	@built {
+		path /_app/immutable/*
+		file {
+			root /srv/static
+		}
+	}
+	handle @built {
+		root /srv/static
+		header Cache-Control "public, max-age=31536000, immutable"
+		header Cross-Origin-Embedder-Policy "require-corp"
+		header Cross-Origin-Opener-Policy "same-origin"
+		header Cross-Origin-Resource-Policy "cross-origin"
+		file_server {
+			precompressed zstd gzip
+		}
+	}
+
 	# Streams (a settings file's standing, the tutor's answer) pass through
 	# as they are written: Caddy flushes `text/event-stream` at once.
-	reverse_proxy app:80
+	#
+	# Each request gets an id, in this log and in the backend's
+	# (backend/utils/logs.py), and in what the browser gets back.
+	handle {
+		reverse_proxy app:80 {
+			header_up X-Request-Id {http.request.uuid}
+		}
+	}
+	header X-Request-Id {http.request.uuid}
+	log_append request_id {http.request.uuid}
 
-	# Nothing a browser sends is this big except a file's bytes (64 MB at most,
-	# wsfs/backend.py): refuse the rest before the backend reads it.
-	request_body {
+	# How much a request may carry, refused before the backend reads it.
+	# THE RULE: a route that carries what is in files is @work, and any other
+	# is a form. Under /wsfs is people's work: a file's bytes (64 MB at most,
+	# wsfs/backend.py), or a text file whole each time it is saved, and what
+	# was typed offline all at once. A save refused here is work lost, so this
+	# stays above anything a page sends. And an activity's starter files come
+	# all in one request. backend/utils/__tests__/big_bodies.py holds every
+	# route with a body to one or the other.
+	@work path /wsfs/* /admin/fs/starter_files
+	request_body @work {
 		max_size 70MB
+	}
+	@forms not path /wsfs/* /admin/fs/starter_files
+	request_body @forms {
+		max_size 2MB
 	}
 
 	# Read by backend/cli/health.sh. Caddy rolls it at 100 MB. Readable by
 	# the operator who runs that: Caddy runs as root in its container and
 	# would otherwise make it 0600, root's.
+	#
+	# Without what follows a `?`, or the address of the page before: those
+	# carry sign-in codes, stream tokens and the emails an LMS sends. (Caddy
+	# leaves out cookies and Authorization by itself.)
 	log {
 		output file /var/log/caddy/access.log {
 			mode 0644
 		}
-		format json
+		format filter {
+			request>uri regexp \?.* ?...
+			request>headers>Referer delete
+			resp_headers>Location delete
+		}
 	}
 }

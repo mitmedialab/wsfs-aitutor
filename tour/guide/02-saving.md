@@ -13,7 +13,7 @@ Nothing in the workspace is ever overwritten. Every file is a log, and each save
 
 ## In the browser: the outbox
 
-Every change goes into an outbox first. It's a queue kept in IndexedDB, so a save survives a closed tab, a dead network or a crashed browser. The file's header explains the design, and the history of why:
+Every change goes into an outbox first. It's a queue in memory with a copy in IndexedDB, so a save survives a closed tab, a dead network or a crashed browser. A browser that won't keep the copy (its storage is off, full, or cleared while the page is open) still sends everything, and a banner asks the person to keep the page open until each file says "Synced". The file's header explains the design, and the history of why:
 
 ```snippet
 file: frontend/src/lib/wsfs/outbox.ts
@@ -33,7 +33,7 @@ to: export type Chain = Expect<
 cd frontend && npx vitest run src/lib/wsfs/outbox.ts
 ```
 
-The transport sends one write per file at a time. A save that is never answered is given up after a deadline and tried again. **Sending twice is safe**: the server records each transaction id once and answers a repeat with the first answer.
+The transport sends one write per file at a time. A save that is never answered is given up after a deadline and tried again. So is making a file, and what is written to a new file waits until the server has answered for the file itself. **Sending twice is safe**: the server records each transaction id once and answers a repeat with the first answer.
 
 ```snippet
 file: frontend/src/lib/wsfs/transport.ts
@@ -47,6 +47,14 @@ Some answers mean "try again", and 503 is one of them. That matters for the next
 file: frontend/src/lib/wsfs/transport.ts
 from: const TRANSIENT = new Set(
 lines: 1
+```
+
+The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends one last write in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. If the next visit finds text the file has moved on from, the server keeps it in the file's history as "not accepted", and a toast says to look there.
+
+```snippet
+file: frontend/src/lib/workspace/saved.ts
+from: /** What to say of an open file at `now`
+to: return SYNCED;
 ```
 
 ## On the server: one write at a time, per workspace
@@ -166,6 +174,18 @@ to: };
 
 ```run
 DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/history.py
+```
+
+A deleted file isn't gone either. Once something is deleted, **Deleted files** appears under the file list, and each comes back with its text and its whole history. When somebody else deletes the file you have open, the notice that says so has a **Bring it back** button, which opens the file again. The browser asks the server and shows the file when the workspace's stream says it's there, because only the server knows whether its name has been taken since. [FILESYSTEMS.md](FILESYSTEMS.md) has the rules:
+
+```snippet
+file: frontend/src/lib/workspace/deleted.ts
+from: export const bringBack = async (
+to: };
+```
+
+```run
+DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/undelete.py
 ```
 
 ### A bug this tour found, and how it was fixed

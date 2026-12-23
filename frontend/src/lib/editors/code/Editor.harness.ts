@@ -21,9 +21,10 @@ export { sleep } from "$lib/harness";
  * A file whose shared text is there before its editor is, as a file whose room
  * opened first is, and the editor's props: `onEditor` watches the person's
  * edits the way the workspace does (`UserEdits`). `events` is the order the
- * editor was watched and bound in; `edits` what the watching reported.
+ * editor was watched and bound in; `edits` what the watching reported. Not
+ * `isShared`, it is a file whose room has not opened.
  */
-export const createSharedFile = (name: string, source = "print('hi')\n") => {
+export const createSharedFile = (name: string, source = "print('hi')\n", { isShared = true } = {}) => {
   const doc = new Y.Doc();
   const text = doc.getText("content");
   text.insert(0, source);
@@ -33,7 +34,7 @@ export const createSharedFile = (name: string, source = "print('hi')\n") => {
     name,
     parent: { path: "/home/pyodide" },
     source,
-    sourceSync: text,
+    sourceSync: isShared ? text : undefined,
   });
   return {
     file,
@@ -42,13 +43,33 @@ export const createSharedFile = (name: string, source = "print('hi')\n") => {
     edits,
     onEditor: (editor: monaco.editor.IStandaloneCodeEditor) => {
       events.push("editor");
-      const userEdits = new UserEdits(editor, text);
+      const userEdits = new UserEdits(editor, isShared ? text : undefined);
       userEdits.subscribe({ edit: (edit) => edits.push(edit) });
       return userEdits;
     },
     onBinding: () => void events.push("binding"),
   };
 };
+
+/**
+ * One whose room is open and one whose room is not. Made here rather than in
+ * the snippet: a path derived while a template is being drawn does not follow
+ * its file's name afterwards.
+ */
+export const toBeRenamed = {
+  shared: createSharedFile("renamed-shared.py", ""),
+  alone: createSharedFile("renamed-alone.py", "", { isShared: false }),
+};
+
+/** A file about to be renamed, and the one then made under the name it had. Made here for the same reason. */
+export const sameNameTwice = {
+  renamed: createSharedFile("same-name.py", "work that matters\n"),
+  made: createSharedFile("same-name.py", ""),
+};
+
+/** Every editor there is inside `host`, on screen or not. */
+export const editorsIn = (host: HTMLElement) =>
+  monaco.editor.getEditors().filter((editor) => host.contains(editor.getContainerDomNode()));
 
 /**
  * The editor inside `host`, the first moment a page task can see it: checked
@@ -69,6 +90,20 @@ export const editorIn = (host: HTMLElement, ms = 30_000) =>
     };
     look();
   });
+
+/**
+ * Type `letters` a key at a time, about as fast as anybody does, each into
+ * whichever editor has the keyboard as it is struck -- or into nothing.
+ */
+export const typeAtWhateverHasFocus = async (letters: string) => {
+  for (const text of letters) {
+    monaco.editor
+      .getEditors()
+      .find((editor) => editor.hasTextFocus())
+      ?.trigger("keyboard", "type", { text });
+    await new Promise((next) => setTimeout(next, 30));
+  }
+};
 
 /** Resolves once `ready` says so, checked every 20ms, or fails after `ms`. */
 export const until = async (ready: () => boolean, ms = 30_000) => {

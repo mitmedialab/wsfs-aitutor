@@ -1,4 +1,5 @@
 # pyright: reportMissingParameterType=false
+import logging
 from abc import ABC as IsAbstractClass
 from collections.abc import Coroutine
 from typing import Any, Callable, TypeVar, Self
@@ -8,9 +9,22 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
+from database.away import is_away
+
 from .associations import WithID, get_id
+from .locks import find_violated_constraint
+
+logger = logging.getLogger(__name__)
 
 TSomeModel = TypeVar("TSomeModel", bound=SQLModel)
+
+
+def _describe(error: Exception) -> str:
+    """What went wrong, without the row it went wrong with, which may hold
+    somebody's email: Postgres quotes it in what it says of a clash."""
+    if isinstance(error, IntegrityError):
+        return f"IntegrityError ({find_violated_constraint(error)})"
+    return type(error).__name__
 
 
 async def try_create(
@@ -18,7 +32,7 @@ async def try_create(
 ) -> TSomeModel | None:
     """Insert and commit `element`, and return it refreshed.
 
-    On any error the session is rolled back and the error printed; then
+    On any error the session is rolled back and the error logged; then
     None, or the error itself with `raise_on_exception`.
     """
     try:
@@ -27,7 +41,7 @@ async def try_create(
         await db.refresh(element)
         return element
     except Exception as e:
-        print(f"Error trying to add {str(element)[:200]}: {str(e)[:200]}")
+        logger.warning("A %s was not added: %s", type(element).__name__, _describe(e))
         await db.rollback()
         if raise_on_exception:
             raise e
@@ -45,7 +59,8 @@ async def create_with_retries(
 
     ANY integrity error is retried, not only an id that collided: a row that
     breaks another unique constraint (an email already taken, say) is tried
-    `max_attempts` times and gives None. Any other error is raised, wrapped.
+    `max_attempts` times and gives None. Any other error is raised, wrapped,
+    except the database going away, which `main.py` answers for.
     See `test_a_clash_on_another_unique_column_gives_none`.
     """
     for _ in range(max_attempts):
@@ -55,14 +70,14 @@ async def create_with_retries(
                 return element
             raise Exception
         except IntegrityError:
-            print(
-                f"IntegrityError raised when trying to add {str(element)[:100]}. Retrying with new id..."
-            )
+            logger.info("Trying the %s again with a new id", type(element).__name__)
             element.id = get_id()
             continue
         except Exception as e:
+            if is_away(e):
+                raise
             raise Exception(
-                f"Unexpected exception raised when trying to add {str(element)[:100]}: {str(e)[:200]}"
+                f"Unexpected exception raised when trying to add a {type(element).__name__}: {_describe(e)}"
             )
     return None
 
@@ -146,14 +161,16 @@ class Factory(WithID, IsAbstractClass):
     @classmethod
     async def Delete(cls, db_session: AsyncSession, *instances: Self) -> None:
         """Delete the instances and commit. On an error the session is rolled
-        back and the error printed, not raised."""
+        back and the error logged, not raised, unless the database went away."""
         try:
             for instance in instances:
                 await db_session.delete(instance)
             await db_session.commit()
         except Exception as e:
-            print(f"Error trying to delete {str(instances)[:100]}: {str(e)[:200]}")
+            logger.warning("%d %s were not deleted: %s", len(instances), cls.__name__, _describe(e))
             await db_session.rollback()
+            if is_away(e):
+                raise
 
     async def delete(self, db_session: AsyncSession) -> None:
         """Delete this row and commit; see `Delete`."""

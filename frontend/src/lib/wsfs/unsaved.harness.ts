@@ -3,7 +3,7 @@
  * way, so the window's listener calls are counted. Imported as a type only.
  */
 import { onTestFinished } from "vitest";
-import { anythingUnsaved, forgetAll, hold, release } from "./unsaved";
+import { anythingUnsaved, countQueue, everythingSent, forgetAll, hold, release } from "./unsaved";
 
 const countListeners = () => {
   let listeners = 0;
@@ -60,4 +60,24 @@ export const firePrompt = () => {
   };
   handlers[0]!(event as unknown as Event);
   return { defaultPrevented: event.defaultPrevented, returnValue: event.returnValue as string };
+};
+
+/** What is asked about work of each kind, by somebody willing to wait 250 ms. */
+export const waitUntilSent = async (
+  held:
+    | "nothing"
+    | "typing, for a moment"
+    | "a queue, for a moment"
+    | "a queue"
+    | "a queue whose workspace closed",
+) => {
+  forgetAll();
+  onTestFinished(forgetAll);
+  let isWaiting = held.startsWith("a queue");
+  const stopCounting = countQueue(() => isWaiting);
+  onTestFinished(stopCounting);
+  if (held.startsWith("typing")) hold("FILE-1");
+  if (held.endsWith("closed")) stopCounting();
+  if (held.endsWith("moment")) setTimeout(() => (release("FILE-1"), (isWaiting = false)), 50);
+  return everythingSent(250);
 };

@@ -64,7 +64,7 @@ class LtiDeployment(WithID, _name_table("deployments"), table=True):
         UniqueConstraint("platform_id", "deployment_id"),
     )
 
-    platform_id: ID = ForeignKeyField(LtiPlatform, index=False)  # led by a unique or composite index, which serves as its index
+    platform_id: ID = ForeignKeyField(LtiPlatform, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     deployment_id: str = Field(nullable=False)
 
 
@@ -77,9 +77,9 @@ class LtiPerson(WithID, _name_table("people"), table=True):
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (UniqueConstraint("platform_id", "sub"),)
 
-    platform_id: ID = ForeignKeyField(LtiPlatform, index=False)  # led by a unique or composite index, which serves as its index
+    platform_id: ID = ForeignKeyField(LtiPlatform, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     sub: str = Field(nullable=False)
-    user_id: ID = ForeignKeyField(User)
+    user_id: ID = ForeignKeyField(User, ondelete="CASCADE")
 
 
 class LtiContext(WithID, _name_table("contexts"), table=True):
@@ -97,7 +97,7 @@ class LtiContext(WithID, _name_table("contexts"), table=True):
         UniqueConstraint("platform_id", "deployment_id", "context_id"),
     )
 
-    platform_id: ID = ForeignKeyField(LtiPlatform, index=False)  # led by a unique or composite index, which serves as its index
+    platform_id: ID = ForeignKeyField(LtiPlatform, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     deployment_id: str = Field(nullable=False)
     context_id: str = Field(nullable=False)
     title: str | None = Field(default=None, nullable=True)
@@ -112,7 +112,7 @@ class LtiLaunch(_name_table("launches"), table=True):
 
     state: str = Field(primary_key=True)
     nonce: str = Field(nullable=False)
-    platform_id: ID = ForeignKeyField(LtiPlatform)
+    platform_id: ID = ForeignKeyField(LtiPlatform, ondelete="CASCADE")
     expires_at: datetime = Field(sa_type=_WHEN, nullable=False)
 
 

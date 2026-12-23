@@ -140,10 +140,12 @@ async def mounts_for(
             candidates.append(("tutor", {"for_workspace_id": here.id, "user_id": learner}))
             if course is not None:
                 candidates.append(("memory", {"course_id": course, "user_id": learner}))
+    reach = await filesystems.access_to_each(
+        session, asker, [Workspace(kind=kind, name="", **scope) for kind, scope in candidates]
+    )
     mounts: list[Mount] = []
-    for kind, scope in candidates:
-        probe = Workspace(kind=kind, name="", **scope)
-        if await filesystems.access_to(session, asker, probe) is None:
+    for (kind, scope), level in zip(candidates, reach):
+        if level is None:
             continue
         mounts.append(
             Mount(
@@ -210,18 +212,18 @@ async def _other_activities(
         )
     ).all():
         slugs.setdefault(event_id, slug)
-    works: dict[UUID, UUID] = {}
-    for work_id, event_id in (
+    works: dict[UUID, Workspace] = {}
+    for one in (
         await session.exec(
-            select(Workspace.id, Workspace.activity_id).where(
+            select(Workspace).where(
                 Workspace.kind == "work",
                 Workspace.user_id == learner,
                 col(Workspace.activity_id).in_(event_ids),
             )
         )
     ).all():
-        assert event_id is not None
-        works[event_id] = work_id
+        assert one.activity_id is not None
+        works[one.activity_id] = one
     activity_files: dict[UUID, UUID] = {}
     for files_id, event_id in (
         await session.exec(
@@ -239,24 +241,28 @@ async def _other_activities(
                 select(Workspace.id, Workspace.for_workspace_id).where(
                     Workspace.kind == "tutor",
                     Workspace.user_id == learner,
-                    col(Workspace.for_workspace_id).in_(list(works.values())),
+                    col(Workspace.for_workspace_id).in_([one.id for one in works.values()]),
                 )
             )
         ).all():
             assert work_id is not None
             tutor_files[work_id] = tutor_id
 
+    # One rule for every activity: the asker may read these three only if
+    # they may open the activity itself (enrolled, not blocked, released).
+    probes = [Workspace(kind="activity", name="", activity_id=event_id) for event_id in event_ids]
+    may_open = dict(zip(event_ids, await filesystems.access_to_each(session, asker, probes)))
+    # And somebody else's work only where they are in it.
+    of_others = [] if learner == asker else list(works.values())
+    may_open_work = dict(zip(works, await filesystems.access_to_each(session, asker, of_others)))
     mounts: list[Mount] = []
     for event_id, title in events:
-        # One rule for every activity: the asker may read these three only if
-        # they may open the activity itself (enrolled, not blocked, released).
-        probe = Workspace(kind="activity", name="", activity_id=event_id)
-        if await filesystems.access_to(session, asker, probe) is None:
+        if may_open[event_id] is None:
             continue
         name = _folder_name(slugs.get(event_id) or encode_uuid(event_id))
         base = f"{OTHER_ACTIVITIES}/{name}"
-        work = works.get(event_id)
-        if learner == asker or (work is not None and await filesystems.access(session, asker, work)):
+        work = works[event_id].id if event_id in works else None
+        if learner == asker or may_open_work.get(event_id):
             mounts.append(
                 Mount(
                     at=f"{base}/work",
@@ -791,12 +797,17 @@ async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
     says it is (`describe_file`), and the other activities a line each. Headed by
     the day it was asked, for dating the progress files."""
     folder_files = await view.folder_files()
+    described = {
+        path: file
+        for path, file in folder_files.items()
+        if file.content is not None and file.content.kind == "text" and file.content.size <= 200_000
+    }
+    await view.read_texts(described.values())
     texts: dict[str, str] = {}
-    for path, file in folder_files.items():
-        if file.content is not None and file.content.kind == "text" and file.content.size <= 200_000:
-            body = await view.text(file)
-            if body is not None:
-                texts[path] = body
+    for path, file in described.items():
+        body = await view.text(file)
+        if body is not None:
+            texts[path] = body
     paths_in_order = [path for path in PATHS_WRITTEN_OUT_FIRST if path in texts] + sorted(
         path
         for path in texts

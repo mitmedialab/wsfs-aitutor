@@ -132,12 +132,13 @@ async def require_activity(
 ) -> None:
     """Refuse (403) unless this user may administer the activity's course.
 
-    A platform admin passes whether or not the activity exists, so a route
-    answers them as it always has (a 404, say). Anybody else is refused for an
-    activity there is no course to check against."""
-    if await is_platform_admin(session, user_id):
-        return
+    For an activity that doesn't exist, a platform admin is told so (404), and
+    anybody else is refused as for one that isn't theirs."""
     course_id = await course_of_activity(session, activity_id)
+    if await is_platform_admin(session, user_id):
+        if course_id is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="There is no such activity.")
+        return
     if course_id is None or not await may_administer_course(
         session, user_id, course_id
     ):

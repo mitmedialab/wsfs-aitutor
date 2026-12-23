@@ -17,10 +17,12 @@ from typing import Literal, cast
 
 from database.root import Database
 
+from .asking import ServiceAway
 from .liveblocks import Liveblocks
 from .local import Local, RoomNotFound
 from .memory import InMemory
-from .protocol import ICollaboration
+from .names import RoomNames
+from .protocol import ICollaboration, UnreadableRoom
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
@@ -65,7 +67,7 @@ def from_environment(database: Database) -> ICollaboration:
     """
     kind = read_collaboration_kind()
     if kind == "y-sweet":
-        return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"))
+        return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"), names=RoomNames(database))
     if kind == "liveblocks":
         return Liveblocks(_require_variable("LIVEBLOCKS_SECRET_KEY"))
     return Local(database)
@@ -79,6 +81,8 @@ __all__ = [
     "Liveblocks",
     "Local",
     "RoomNotFound",
+    "ServiceAway",
+    "UnreadableRoom",
     "YSweet",
     "from_environment",
     "implementations",

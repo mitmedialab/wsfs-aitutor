@@ -18,6 +18,7 @@ import {
   startPersistence,
 } from "./indexed";
 import type { Entry } from "./outbox";
+import { anythingUnsaved } from "./unsaved";
 
 type Says = "yes" | "no" | "nothing" | "throws";
 
@@ -155,6 +156,7 @@ export const bytesAcrossALoad = async () => {
   const before = await persistenceMechanism("W-1");
   const text = await before.bytes.put("print('hi')");
   const binary = await before.bytes.put(new Uint8Array([0, 1, 255]));
+  await before.flush();
   const after = await persistenceMechanism("W-1");
   return {
     isContentAddressed: text === (await digestOf("print('hi')")),
@@ -177,6 +179,7 @@ export const forgetAcrossTabs = async () => {
   const digest = await mine.bytes.put("named by the other tab");
   const unnamedDigest = await mine.bytes.put("named by nobody");
   await otherWorkspace.bytes.put("named by nobody");
+  await Promise.all([mine.flush(), otherWorkspace.flush()]);
   otherTab.outboxStore.recordChange({ entries: [makeEntry("TX-1", digest)] });
   await otherTab.flush();
   await mine.bytes.forget([digest, unnamedDigest]);
@@ -187,17 +190,22 @@ export const forgetAcrossTabs = async () => {
   };
 };
 
-/** The next IndexedDB `put` throws `reason`; every one after it works. */
-const failNextPut = (reason: unknown) => {
+/** IndexedDB `put`s throw `reason` while `isRefused` of their store says so. */
+const failPuts = (reason: unknown, isRefused: (store: string) => boolean) => {
   const real = IDBObjectStore.prototype.put;
-  let left = 1;
   IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<typeof real>) {
-    if (left-- > 0) throw reason;
+    if (isRefused(this.name)) throw reason;
     return real.apply(this, args);
   };
   onTestFinished(() => {
     IDBObjectStore.prototype.put = real;
   });
+};
+
+/** The next IndexedDB `put` throws `reason`; every one after it works. */
+const failNextPut = (reason: unknown) => {
+  let left = 1;
+  failPuts(reason, () => left-- > 0);
 };
 
 const reasons = {
@@ -261,7 +269,7 @@ export const recoverAlone = async () => {
   failNextPut(new Error("the disk is on fire"));
   outbox.outboxStore.recordChange({ entries: [makeEntry("TX-1")] });
   await outbox.flush();
-  const before = outbox.readTrouble()?.message;
+  const before = outbox.readTrouble()?.reason;
   await new Promise((wake) => setTimeout(wake, 80));
   await outbox.flush();
   return {
@@ -285,38 +293,128 @@ export const evictWhileOwed = async () => {
   };
 };
 
-/** A payload the store refuses: what its `put` answers, and what the outbox says. */
-export const refusePayload = async () => {
-  disk();
-  const outbox = await persistenceMechanism("W-1");
-  failNextPut(new Error("the disk is on fire"));
-  const storeResult = await outbox.bytes.put("lost", "D-1").then(
-    () => "stored",
-    (reason: Error) => `refused: ${reason.message}`,
-  );
-  return { outcome: storeResult, message: outbox.readTrouble()?.message };
+/** What the next page load is handed, and the text stored under `digest`. */
+const nextLoad = async (digest: string) => {
+  const next = await persistenceMechanism("W-1");
+  return { entries: transactions(next.restoredOutbox.entries), text: await next.bytes.text(digest) };
 };
 
-const describeReason = (reason: unknown) =>
-  reason instanceof Error ? `${reason.name}: ${reason.message}` : String(reason);
+/** Queue one write as a client does: its row and its bytes in one breath. */
+const type = async (outbox: Awaited<ReturnType<typeof persistenceMechanism>>, transaction: string, text: string) => {
+  const digest = await digestOf(text);
+  outbox.outboxStore.recordChange({ entries: [makeEntry(transaction, digest)] });
+  await outbox.bytes.put(text, digest);
+  return digest;
+};
 
 /**
- * Opening, when it cannot be done. `missing`: no IndexedDB at all. `newer`:
- * a database a later build upgraded, met by this one. `blocked`: another tab
- * holding the database open at an older version and not letting go.
+ * A row, and its payload, which the store refuses: what reads back, what the
+ * outbox says, and what a next page would find -- then, and once the retry
+ * has come round.
  */
-export const openWhen = async (state: "missing" | "newer" | "blocked") => {
+export const refusePayload = async () => {
+  disk();
+  const outbox = await persistenceMechanism("W-1", { retryMs: 60 });
+  let onFire = true;
+  failPuts(new Error("the disk is on fire"), (store) => onFire && store === "bytes");
+  const digest = await type(outbox, "TX-1", "typed");
+  const read = await outbox.bytes.text(digest);
+  await outbox.flush();
+  const reason = outbox.readTrouble()?.reason;
+  const atOnce = await nextLoad(digest);
+  onFire = false;
+  await tick(120);
+  return { read, reason, nextLoad: atOnce, onceRetried: await nextLoad(digest) };
+};
+
+/**
+ * Site data cleared while a page is open, with one write waiting since the
+ * last visit and another to come: every connection is closed and the database is gone. What the page
+ * can read, what it says, and what the next page finds.
+ */
+export const clearUnderThePage = async () => {
+  const factory = disk();
+  const open = factory.open.bind(factory);
+  const requests: ReturnType<typeof open>[] = [];
+  factory.open = (...given) => {
+    const request = open(...given);
+    requests.push(request);
+    return request;
+  };
+  const lastVisit = await persistenceMechanism("W-1");
+  const before = await type(lastVisit, "TX-1", "typed before");
+  await lastVisit.flush();
+  const outbox = await persistenceMechanism("W-1");
+  for (const request of requests) request.result.close();
+  await new Promise((resolve) => (factory.deleteDatabase("wsfs").onsuccess = resolve));
+  const after = await type(outbox, "TX-2", "typed after");
+  const read = [await outbox.bytes.text(before), await outbox.bytes.text(after)];
+  await outbox.flush();
+  const next = await persistenceMechanism("W-1");
+  return {
+    read,
+    trouble: outbox.readTrouble(),
+    entries: transactions(next.restoredOutbox.entries),
+    texts: [await next.bytes.text(before), await next.bytes.text(after)],
+  };
+};
+
+/**
+ * Opening, when the disk will not have it. `missing`: no IndexedDB at all.
+ * `newer`: a database a later build upgraded, met by this one. `blocked`:
+ * another tab holding the database open at an older version and not letting
+ * go. `silent`: a browser that never answers. One write is queued, read back
+ * and let go of.
+ */
+export const openWhen = async (state: "missing" | "newer" | "blocked" | "silent") => {
   if (state === "missing") replace(globalThis, "indexedDB", undefined);
   else {
     const factory = disk();
-    const old = await new Promise<IDBDatabase>((resolve) => {
+    if (state === "silent") factory.open = () => ({}) as ReturnType<typeof factory.open>;
+    else {
       const request = factory.open("wsfs", state === "newer" ? 3 : 1);
-      request.onsuccess = () => resolve(request.result);
-    });
-    if (state === "newer") old.close();
-    else onTestFinished(() => old.close());
+      await new Promise((resolve) => (request.onsuccess = resolve));
+      if (state === "newer") request.result.close();
+      else onTestFinished(() => request.result.close());
+    }
   }
-  return persistenceMechanism("W-1").then(() => "opened", describeReason);
+  const outbox = await persistenceMechanism("W-1", { patienceMs: 30 });
+  const digest = await type(outbox, "TX-1", "typed");
+  const read = await outbox.bytes.text(digest);
+  const said = outbox.readTrouble()?.reason;
+  const asksBeforeLeaving = [anythingUnsaved()];
+  outbox.outboxStore.recordChange({ removals: ["TX-1"] });
+  asksBeforeLeaving.push(anythingUnsaved());
+  await outbox.bytes.forget([digest]);
+  const forgotten = await outbox.bytes.text(digest).catch(() => undefined);
+  // a VersionError's words are the browser's own
+  return { read, reason: state === "newer" && said ? "VersionError" : said, asksBeforeLeaving, forgotten };
+};
+
+/** A browser whose first answer comes after the outbox has stopped waiting for it. */
+export const openLate = async () => {
+  const factory = disk();
+  const open = factory.open.bind(factory);
+  factory.open = (...given) => {
+    const late = {} as { onupgradeneeded?: () => void; onsuccess?: () => void; result?: unknown };
+    setTimeout(() => {
+      const request = open(...given);
+      const pass = (name: "onupgradeneeded" | "onsuccess") => () => {
+        late.result = request.result;
+        late[name]?.();
+      };
+      request.onupgradeneeded = pass("onupgradeneeded");
+      request.onsuccess = pass("onsuccess");
+    }, 60);
+    return late as unknown as ReturnType<typeof open>;
+  };
+  const outbox = await persistenceMechanism("W-1", { patienceMs: 20, retryMs: 30 });
+  const digest = await type(outbox, "TX-1", "typed");
+  const before = outbox.readTrouble()?.reason;
+  await tick(200);
+  await outbox.flush();
+  factory.open = open;
+  return { before, after: outbox.readTrouble(), ...(await nextLoad(digest)) };
 };
 
 /**
@@ -338,6 +436,7 @@ export const upgradeDatabase = async () => {
   const outbox = await persistenceMechanism("W-1");
   outbox.outboxStore.recordAnswers(["TX-0"]);
   const digest = await outbox.bytes.put("after the upgrade");
+  await outbox.flush();
   const after = await persistenceMechanism("W-1");
   return {
     entries: transactions(after.restoredOutbox.entries),
@@ -386,6 +485,15 @@ export const startPage = async () => {
     orphan: await after.bytes.text(orphan),
     namedPayload: await after.bytes.text(digest),
   };
+};
+
+/** A page starting where there is no IndexedDB: what it has been told once it has started. */
+export const startPageWithoutADisk = async () => {
+  replace(globalThis, "indexedDB", undefined);
+  const said: (string | undefined)[] = [];
+  const { unwatch } = await startPersistence("W-1", (issue) => said.push(issue?.message));
+  unwatch();
+  return [...new Set(said)];
 };
 
 /**

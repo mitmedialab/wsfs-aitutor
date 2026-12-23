@@ -21,6 +21,7 @@
    * children happen to be there. Being a component is what lets a test render
    * it both ways and measure.
    */
+  import type { ComponentProps } from "svelte";
   import type { StorageTrouble, Reclamation, Workspace as WSFS } from "../../wsfs/";
   import Workspace, { Model, type Layout } from "../Workspace.svelte";
   import type { WorkspaceAddOn } from "../../addons";
@@ -41,6 +42,7 @@
     layout = { kind: "full" },
     readonly = false,
     addons = [],
+    onFileDeleted,
   }: {
     /** The open workspace, from `connect`. */
     workspace: WSFS;
@@ -89,6 +91,8 @@
      * the notices above, because this is the column that has room for them.
      */
     addons?: WorkspaceAddOn[];
+    /** An open file was deleted by somebody else. See `Workspace.svelte`. */
+    onFileDeleted?: ComponentProps<typeof Workspace>["onFileDeleted"];
   } = $props();
 
   /**
@@ -114,10 +118,10 @@
     <p
       class="bg-destructive/10 text-destructive border-destructive/30 shrink-0 border-b px-3 py-2 text-sm"
       data-region="storage-trouble"
+      title={storage.reason}
     >
-      {storage.message}.{storage.full
-        ? " Free some space — until then, anything typed here only lives in this tab."
-        : " Anything typed here only lives in this tab until it is sent."}
+      {storage.message}. It is still being sent as you type: keep this page open
+      until each file says “Synced”{storage.full ? ", and free some space if you can" : ""}.
     </p>
   {/if}
   {#if shortOf}
@@ -151,6 +155,7 @@
       {layout}
       {readonly}
       {addons}
+      {onFileDeleted}
     />
   </div>
 </div>

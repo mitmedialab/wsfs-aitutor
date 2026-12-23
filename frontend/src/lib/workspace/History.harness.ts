@@ -44,6 +44,35 @@ export const workspace = (versions: HistoryVersion[] = VERSIONS) =>
     history: async () => ({ versions, more: false, hasServerAnswered: true }),
   }) as unknown as Workspace;
 
+/**
+ * A file with a save that went out again as its page went: refused then, taken
+ * on the next visit. And one refused both times. Two rows to a page.
+ */
+export const workspaceWithSavesSentTwice = () => {
+  const row = (transaction: string, minute: number, standing: "applied" | "refused"): HistoryVersion => ({
+    transaction,
+    at: at(`2026-12-18T10:0${minute}:00Z`),
+    standing,
+    kind: "text",
+    size: 1,
+    why: null,
+  });
+  const rows = [
+    row("TAKEN", 6, "applied"),
+    row("REFUSED", 5, "refused"),
+    row("REFUSED", 4, "refused"),
+    row("REFUSED", 3, "refused"),
+    row("TAKEN", 2, "refused"),
+    row("V-1", 1, "applied"),
+  ];
+  return {
+    history: async (_: string, { before }: { before?: string } = {}) => {
+      const left = rows.filter((one) => before === undefined || one.at.accepted_at! < before);
+      return { versions: left.slice(0, 2), more: left.length > 2, hasServerAnswered: true };
+    },
+  } as unknown as Workspace;
+};
+
 /** Each version listed, as `[transaction, who saved it]`: null where it names nobody. */
 export const listVersions = (): [string | undefined, string | null][] =>
   [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].map((row) => [

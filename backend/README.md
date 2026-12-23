@@ -133,7 +133,8 @@ models with that database. The database must be at head, as any `./dev.sh`
 since the last migration leaves it. Read the revision before committing: rename the file and
 its `revision` to a word or two that say what it does, as `initial` does, and
 add by hand what autogenerate cannot see, such as rows to insert or rewrite, a
-check constraint changed in place, or a type to drop on the way down.
+check constraint changed in place, a column's compression, or a type to drop on
+the way down.
 `database/__tests__/migrations.py` upgrades an empty database to head, asks
 `alembic check` whether the models hold anything it lacks, and takes it down
 to nothing and up again. A migration that rewrites stored rows also gets a
@@ -147,3 +148,42 @@ devcontainer sets it), the stack's volume: `docker volume rm
 wsfs-aitutor_ai_tutor_db`, or `wsfs-aitutor-<id>_ai_tutor_db` for a stack with
 an id (`cli/instance.sh`). The next `./dev.sh` makes the tables and seeds the
 people again.
+
+## How big the database gets
+
+Measured on a made-up semester: 300 students, 12 activities, 1.95 million
+saves (a page saves about 27 times for each minute somebody works in it), run
+through the routes for their shape and multiplied in SQL. It came to about
+1.0 GB, or **3.3 MB for each student**, with their files' whole history.
+
+| What | Share |
+|---|---|
+| the save log (`wsfs_text_content`), about 370 bytes a save, a quarter of it indexes | 70% |
+| runs (`wsfs_executions`) | 10% |
+| the newest text of every file (`wsfs_text_cache`) | 4% |
+| everything else, the tutor's conversations included | 16% |
+
+Pictures and uploaded files are in the blob store, not in this.
+
+The log is kept forever, so a change that makes it smaller makes a save, a
+run or an index entry smaller. **These were tried on that database and are
+not worth it:**
+
+| Idea | What it gave |
+|---|---|
+| `bigint` keys for UUIDs | 54 MB, for a change to every table, and ids are made in the browser, offline |
+| edits as text or `bytea` rather than JSONB | 2% of them |
+| lz4 on edits, or on runs | 0.1% of the edits, too small to compress; runs grow by a quarter |
+| columns reordered to lose their padding | 1.2% |
+| a file's whole text stored now and then in a long history | an old version reads faster only past about 4,000 saves |
+| the text cache written on every tenth save | less WAL for whiteboards, but the newest text is no longer in one place |
+| no text cache | 4%, and each open and each save replays the file's history: 13 ms at 1,000 saves, 110 ms at 4,000 |
+| `content_id` and `base` without an index, so more updates are HOT | under 1 MB, and deleting a workspace takes 0.9 s, from 42 ms |
+| `fillfactor` on the heads, autovacuum settings | nothing: head updates are all HOT already, and the text cache holds its size on the defaults |
+
+Partitioning the log was not tried: every query that matters finds its rows
+by key, so there is nothing for it to skip.
+
+Only the count of a period's rows reads the big logs by time (`health.sh`),
+which is why `timestamp` has a BRIN index there and no b-tree. With a b-tree
+the planner may read a file's newest saves by walking everybody's.

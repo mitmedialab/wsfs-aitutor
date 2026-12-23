@@ -35,7 +35,7 @@ class CourseEnrollment(
         Index("ix_course_enrollments_one_per_person", "user_id", "course_id", unique=True),
     )
 
-    user_id: ID = ForeignKeyField(User, index=False, description="The id of the user associated with this item.")
+    user_id: ID = ForeignKeyField(User, index=False, ondelete="CASCADE", description="The id of the user associated with this item.")
     """Indexed by `..._one_per_person`, which it leads: one index, not two."""
 
     role: str = Field(

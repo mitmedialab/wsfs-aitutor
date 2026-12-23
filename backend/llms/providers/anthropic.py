@@ -50,10 +50,13 @@ SUPPORTED_IMAGE_MEDIA_TYPES = {
 
 
 def _blocks_of(parts) -> list[Any]:
+    """The parts as this API's blocks. Blank text is left out, and a picture it
+    can't read: with either in it, it refuses the whole request."""
     blocks: list[Any] = []
     for part in parts:
         if isinstance(part, Part.Text):
-            blocks.append({"type": "text", "text": part.text})
+            if part.text.strip():
+                blocks.append({"type": "text", "text": part.text})
         elif isinstance(part, Part.UrlImage):
             blocks.append({"type": "image", "source": {"type": "url", "url": part.url}})
         elif isinstance(part, Part.DataImage):
@@ -84,7 +87,8 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
     The messages are OpenAI's, as everywhere in this package, with one
     addition: an assistant message may carry `anthropic_content`, the blocks
     this API itself produced (see `Event.Turn`), which are sent back exactly
-    -- thinking and its signature included, which this API requires. One
+    -- thinking and its signature included, which this API requires -- but for
+    text that is blank, which it says between calls and refuses to be told. One
     without them (another provider's turn) is rebuilt from its text and
     `tool_calls`; any other provider's own record on it is ignored.
 
@@ -119,7 +123,9 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
             if native:
                 # A deep copy, because `_mark_cacheable` writes into it. See
                 # `test_the_cache_mark_never_reaches_the_turn_the_caller_holds`.
-                out.append({"role": "assistant", "content": copy.deepcopy(list(native))})
+                said = [block for block in native if block.get("type") != "text" or block.get("text", "").strip()]
+                if said:
+                    out.append({"role": "assistant", "content": copy.deepcopy(said)})
                 continue
             blocks = _blocks_of(normalize_parts(message.get("content")))
             for call in message.get("tool_calls") or []:
@@ -160,7 +166,8 @@ def _to_messages(request: "Provider.TextStream.Request", cache_prefix: bool = Fa
         blocks: list[Any] = []
         for part in message.parts:
             if isinstance(part, Part.Text):
-                blocks.append({"type": "text", "text": part.text})
+                if part.text.strip():
+                    blocks.append({"type": "text", "text": part.text})
                 continue
 
             if isinstance(part, Part.UrlImage):
@@ -210,25 +217,50 @@ def _to_messages(request: "Provider.TextStream.Request", cache_prefix: bool = Fa
             {
                 "type": "text",
                 "text": system_prompt,
-                "cache_control": {"type": "ephemeral"},
+                "cache_control": {"type": "ephemeral", "ttl": SYSTEM_CACHE_TTL},
             }
         ]
     return system, messages
 
 
-def _mark_cacheable(messages: list[MessageParam]) -> None:
-    """A cache breakpoint on the last block before the final message.
+SYSTEM_CACHE_TTL = "1h"
+"""How long the tools and the system prompt are kept once written. The
+messages' marks say nothing, which is five minutes.
 
-    Everything up to there is the conversation so far, which the next request
-    repeats verbatim and can then read back instead of paying for again. The
-    final message is left alone: it carries whatever changes every time -- the
-    question, the files -- and a breakpoint after it would be written once and
-    never read.
+AN HOUR, because these are the same bytes for everybody in an activity: one
+student's quiet five minutes is another's question, but a class's homework
+evening has gaps longer than that, and each would write the whole prefix
+again. An hour's write costs 2x the input price against 1.25x, and every read
+starts the hour over, so it is paid back by the second read it saves. A
+conversation is one person's, read again within minutes or not at all, so an
+hour there costs more than it saves. (Over a simulated semester of 300
+students: the system prompt at an hour cost 9% less than at five minutes, and
+both at an hour 3% less.)
+
+A longer life must come before a shorter one in the request, and it does: the
+system prompt is before every message."""
+
+
+def _mark_cacheable(messages: list[MessageParam]) -> None:
+    """Cache breakpoints on the last block of the final message, and of the
+    one before it.
+
+    THE ONE BEFORE is where the conversation so far ends, which the next
+    QUESTION repeats verbatim: what the final message carries -- the screen,
+    the files -- is not sent again with it (`tutor.prompt`).
+
+    THE FINAL ONE is for the next ROUND of the same question, which repeats
+    all of this and adds the calls and their results. Without it a round's new
+    text is paid for twice: as plain input now, and as the cache write the
+    next round makes of it. A question answered in one round pays a quarter
+    more for its final message and never reads it back, so this pays once about
+    a fifth of questions take a second round (`tutor-reading.sh` says how many do).
+
+    With the system prompt's that is three marks, of the four the API takes.
     """
-    if len(messages) < 2:
-        return
-    blocks = cast(list[dict[str, Any]], messages[-2]["content"])
-    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    for message in messages[-2:]:
+        blocks = cast(list[dict[str, Any]], message["content"])
+        blocks[-1]["cache_control"] = {"type": "ephemeral"}
 
 
 class _TurnCollector:
@@ -373,7 +405,15 @@ def usage_from_chunk(chunk: RawMessageStreamEvent) -> Usage | None:
         output_tokens=getattr(usage, "output_tokens", None),
         cache_read_tokens=getattr(usage, "cache_read_input_tokens", None),
         cache_write_tokens=getattr(usage, "cache_creation_input_tokens", None),
+        # Newer than the installed SDK's types, which keep a field they do
+        # not know as plain JSON.
+        thinking_tokens=_field(getattr(usage, "output_tokens_details", None), "thinking_tokens"),
+        cache_write_1h_tokens=_field(getattr(usage, "cache_creation", None), "ephemeral_1h_input_tokens"),
     )
+
+
+def _field(value: Any, name: str) -> Any:
+    return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
 async def produce_raw_chunks(request: "Provider.TextStream.Request"):
@@ -405,7 +445,8 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
             {"name": t.name, "description": t.description, "input_schema": t.input_schema}
             for t in request.tools
         ]
-        if request.tool_choice == "none":
+        is_caching = anthropic_metadata is not None and anthropic_metadata.cache_prefix
+        if request.tool_choice == "none" or (request.tool_choice == "avoid" and not is_caching):
             create_args["tool_choice"] = {"type": "none"}
 
     return await client().messages.create(**create_args)
@@ -455,10 +496,11 @@ class AnthropicProvider(Provider):
         """Whether to mark the prompt for this API's cache.
 
         Off by default because a cache write costs more than a plain read and
-        only pays off when the same prefix comes back. On, the system prompt
-        and the conversation before the final message are marked -- see
-        `_to_messages` -- so a caller that keeps both stable from one request
-        to the next pays a fraction for them after the first.
+        only pays off when the same prefix comes back. On, the system prompt,
+        the conversation before the final message and the final message are
+        marked -- see `_to_messages` and `_mark_cacheable` -- so a caller that
+        keeps them stable from one request to the next pays a fraction for
+        them after the first.
         """
 
     async def try_prepare_text_stream(self, request) -> GetTextStream | None:

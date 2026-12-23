@@ -1,0 +1,492 @@
+"""A collaboration service that comes back holding less than it was given.
+
+Y-Sweet restarted, even politely, comes back with each room as it last wrote
+it to its store; one whose store was lost comes back with none; and nothing
+says so. Whoever opens the file next must find in the room everything the file
+says, once, whatever their browser kept of the room before (`Keeper.check`).
+And what the room holds that the file never had must still be there to store.
+
+No database: the services, file and table of rooms of `keeper.py`'s tests.
+Every test runs against each service.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import random
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+from pycrdt import Doc, Text
+
+from wsfs import keeper as keeping
+from wsfs.collaboration import InMemory, Liveblocks, YSweet
+from wsfs.keeper import Keeper
+from wsfs.room_loss import text_in
+from wsfs.rooms import CONTENT
+
+from .keeper import ENTRY, _doc, _File, _Standings, _StubbedLiveblocks, _StubbedYSweet
+
+QUIET = 0.03
+
+
+@pytest.fixture(autouse=True)
+def _soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(keeping, "_QUIET", QUIET)
+
+
+@pytest.fixture(params=["in-memory", "y-sweet, stubbed", "liveblocks, stubbed"])
+def world(request: pytest.FixtureRequest) -> "_World":
+    if request.param == "in-memory":
+        memory = InMemory()
+        return _World(memory, memory.rooms)
+    if request.param == "y-sweet, stubbed":
+        stub = _StubbedYSweet()
+        return _World(YSweet("ys://127.0.0.1:8080", transport=httpx.MockTransport(stub)), stub.rooms)
+    stub = _StubbedLiveblocks()
+    return _World(Liveblocks("sk_test", transport=httpx.MockTransport(stub)), stub.rooms)
+
+
+class _World:
+    """One file, its room, and the service that carries it."""
+
+    room: str = ENTRY
+    """What the service knows the room by."""
+
+    def __init__(self, service: Any, rooms: dict[str, Doc[Any]]) -> None:
+        self.rooms = rooms
+        self.file, self.standings, self.service = _File(), _Standings(), service
+        self.keeper = Keeper(collaboration=service, files=self.file, standings=self.standings)
+
+    def text(self) -> str:
+        return text_in(self.rooms[self.room].get_update()) if self.room in self.rooms else ""
+
+    def store(self, text: str) -> str:
+        """A program writes the file, outside its room."""
+        version = f"v{len(self.file.versions) + 1}"
+        self.file.store(version, text)
+        return version
+
+    async def quiet(self) -> None:
+        """Long enough for the room's copy to be taken."""
+        await asyncio.sleep(QUIET * 1.5)
+        while self.keeper._copying:
+            await asyncio.sleep(QUIET / 5)
+
+    def restart_backend(self) -> None:
+        self.keeper = Keeper(collaboration=self.service, files=self.file, standings=self.standings)
+        self.keeper._started -= QUIET
+
+    # -- what a service does --
+
+    def written_to_disk(self) -> bytes:
+        return self.rooms[self.room].get_update()
+
+    def go_back(self, to: bytes) -> None:
+        self.rooms[self.room] = Doc()
+        self.rooms[self.room].apply_update(to)
+
+    def lose_the_room(self) -> None:
+        del self.rooms[self.room]
+
+    def blank_the_room(self) -> None:
+        self.rooms[self.room] = Doc()
+
+    def ways_to_lose_it(self, on_disk: bytes) -> list[Callable[[], None]]:
+        return [self.lose_the_room, self.blank_the_room, lambda: self.go_back(on_disk)]
+
+
+class _Browser:
+    """One browser with the file open, and its own copy of the room."""
+
+    def __init__(self, world: _World) -> None:
+        self.world = world
+        self.doc = _doc()
+        self.doc[CONTENT] = Text()
+
+    async def open(self) -> "_Browser":
+        """As `Rooms.open` does it: `POST .../open` (`check`), then synced."""
+        assert await self.world.keeper.check(ENTRY) == self.world.standings.base
+        self.sync()
+        return self
+
+    def sync(self) -> None:
+        room = self.world.rooms[self.world.room]
+        self.doc.apply_update(room.get_update())
+        room.apply_update(self.doc.get_update())
+
+    def type(self, text: str, at: int | None = None) -> None:
+        self.doc[CONTENT].insert(len(self.text().encode()) if at is None else at, text)
+
+    def text(self) -> str:
+        return str(self.doc[CONTENT])
+
+    def save(self, *, syncs: bool = True) -> None:
+        """The room's own store, as `apply_within` lands it."""
+        if syncs:
+            self.sync()
+        version = f"v{len(self.world.file.versions) + 1}"
+        self.world.keeper.expect_own(ENTRY, version)
+        self.world.file.store(version, self.text())
+        self.world.standings.base = version
+        self.world.keeper.stand_at(ENTRY, version)
+
+
+async def _a_session(world: _World) -> tuple[_Browser, bytes]:
+    """A student opens a starter file, types and stores, and is done. What the
+    service had written to its store part way through is handed back."""
+    world.store("def f():\n    pass\n")
+    student = await _Browser(world).open()
+    student.type("# first\n")
+    student.save()
+    on_disk = world.written_to_disk()
+    student.type("# last\n")
+    student.save()
+    return student, on_disk
+
+
+DONE = "def f():\n    pass\n# first\n# last\n"
+
+
+async def test_a_room_that_went_back_is_put_forward_before_anybody_joins(world: _World) -> None:
+    student, on_disk = await _a_session(world)
+    await world.quiet()
+    world.go_back(on_disk)
+
+    assert (await _Browser(world).open()).text() == DONE
+    student.sync()  # the student's own browser comes back with all of it
+    assert world.text() == DONE == student.text()
+
+
+async def test_a_blank_room_is_filled_again_and_no_old_copy_doubles_it(world: _World) -> None:
+    student, _ = await _a_session(world)
+    await world.quiet()
+    for lose in (world.blank_the_room, world.lose_the_room):
+        lose()
+        assert (await _Browser(world).open()).text() == DONE
+        student.sync()
+        assert world.text() == DONE
+
+
+async def test_a_room_remembered_as_current_is_read_all_the_same(world: _World) -> None:
+    """The service restarts and this process does not, so everything it
+    remembers says the room is where its file is. That is no answer to
+    somebody opening it."""
+    _, on_disk = await _a_session(world)
+    await world.quiet()
+    for lose in (lambda: world.go_back(on_disk), world.lose_the_room, world.blank_the_room):
+        lose()
+        assert world.keeper._room_states[ENTRY] == (True, world.file.head)
+        assert await world.keeper.ensure(ENTRY) == world.file.head
+        assert world.text() != DONE, "nothing but opening it looks"
+        assert await world.keeper.check(ENTRY) == world.file.head
+        assert world.text() == DONE
+
+
+async def test_a_lost_room_nobody_typed_in_is_seeded_as_it_was(world: _World) -> None:
+    starter = world.store("starter\n")
+    reader = await _Browser(world).open()
+    await world.quiet()
+    assert world.standings.copy is None, "a seed is not worth keeping"
+    world.lose_the_room()
+    assert (await _Browser(world).open()).text() == "starter\n"
+    reader.sync()
+    assert world.text() == "starter\n"
+    assert world.standings.base == starter
+
+
+async def test_a_program_s_write_finds_a_lost_room_and_fills_it_first(world: _World) -> None:
+    """Carried into a blank room, the write's own line was all the file then
+    said, once somebody opened it."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    world.lose_the_room()
+    version = world.store(DONE + "print(f())\n")
+    assert await world.keeper.ensure(ENTRY) == version
+    assert world.text() == DONE + "print(f())\n"
+    student.sync()
+    assert world.text() == DONE + "print(f())\n"
+
+
+async def test_typing_nobody_stored_is_still_there(world: _World) -> None:
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# not stored\n", at=0)
+    student.sync()  # it reached the room, and the tab died
+
+    assert (await _Browser(world).open()).text() == "# not stored\n" + DONE
+
+
+@pytest.mark.parametrize("typed_in", [True, False])
+@pytest.mark.parametrize("sends", ["the whole document", "the rest of it"])
+@pytest.mark.parametrize("saved", [True, False])
+async def test_typing_while_the_service_is_away_is_there_next_time_once(
+    world: _World, typed_in: bool, sends: str, saved: bool
+) -> None:
+    """The browser can reach this host and not the service. It hands over what
+    it typed, saves it or does not, and is closed. That is there for whoever
+    opens the file next, and once when the browser comes back with its own
+    copy. Saved and not handed over, it was there twice."""
+    if typed_in:
+        student, _ = await _a_session(world)
+    else:  # so there is no copy to add to
+        world.store(DONE)
+        student = await _Browser(world).open()
+    await world.quiet()
+    confirmed = student.doc.get_state()
+    student.type("# during the outage\n")
+
+    async def is_away(*_: Any) -> None:
+        raise httpx.ConnectError("All connection attempts failed")
+
+    world.service.send = world.service.document = is_away
+    if saved:
+        student.save(syncs=False)
+    update = student.doc.get_update() if sends == "the whole document" else student.doc.get_update(confirmed)
+    if saved and not typed_in and sends == "the rest of it":
+        # The room holds its seed and nothing else, and the save has moved the
+        # version that says which seed. The browser is told, as when nothing
+        # was kept. It sends the rest alone only as its page goes, within a
+        # second of the first words typed in the room.
+        with pytest.raises(httpx.ConnectError):
+            await world.keeper.hand_over(ENTRY, update)
+        return
+    await world.keeper.hand_over(ENTRY, update)
+    await world.quiet()
+    del world.service.send, world.service.document
+
+    for _ in range(2):
+        assert (await _Browser(world).open()).text() == DONE + "# during the outage\n"
+    student.sync()
+    assert world.text() == DONE + "# during the outage\n"
+
+
+async def test_an_open_tab_comes_back_to_its_own_words_however_long_the_outage(world: _World) -> None:
+    """The service confirms the last words, loses them, and is away for longer
+    than a room is waited for. The tab hands over what it has as its connection
+    drops (`RoomStore.handOverWhatMayBeLost`); without that, the words had been
+    put back from the file's text by the time the tab was let in with its own."""
+    student, on_disk = await _a_session(world)
+
+    async def is_away(*_: Any) -> None:
+        raise httpx.ConnectError("All connection attempts failed")
+
+    world.service.send = world.service.document = is_away
+    await world.keeper.hand_over(ENTRY, student.doc.get_update())
+    await world.quiet()
+    world.go_back(on_disk)
+    del world.service.send, world.service.document
+
+    _ = await world.keeper.check(ENTRY)  # it asks for a token
+    student.sync()
+    assert world.text() == DONE
+
+
+async def test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice(world: _World) -> None:
+    """The first words ever typed into a file, stored, the tab closed, and the
+    service crashes having written down nothing of the room. Filled again from
+    the file, it holds other characters than the browser that comes back."""
+    world.store("def f():\n    pass\n")
+    student = await _Browser(world).open()
+    student.type("# first\n")
+    student.save()
+    await asyncio.sleep(QUIET / 3)  # long before the room is quiet
+    world.lose_the_room()
+    assert (await _Browser(world).open()).text() == "def f():\n    pass\n# first\n"
+    _ = await student.open()
+    assert world.text() == "def f():\n    pass\n# first\n"
+
+
+async def test_the_rest_of_the_typing_is_kept_though_the_copy_is_older(world: _World) -> None:
+    """The page goes during the outage, and hands over what the service had not
+    confirmed. That follows words it had confirmed a moment before, which this
+    host had not copied yet: kept in a document of its own it was dropped, and
+    the client told that it was kept."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# confirmed\n")
+    student.save()
+    confirmed = student.doc.get_state()
+    student.type("# during the outage\n")
+
+    async def is_away(*_: Any) -> None:
+        raise httpx.ConnectError("All connection attempts failed")
+
+    world.service.send = world.service.document = is_away
+    for _ in range(2):  # sent again, it is kept once
+        await world.keeper.hand_over(ENTRY, student.doc.get_update(confirmed))
+    student.save(syncs=False)
+    await world.quiet()
+    del world.service.send, world.service.document
+
+    whole = DONE + "# confirmed\n# during the outage\n"
+    assert (await _Browser(world).open()).text() == whole
+    student.sync()
+    assert world.text() == whole
+
+
+async def test_an_update_there_is_nothing_to_keep_with_is_refused_as_before(world: _World) -> None:
+    """A room nobody filled, or one whose first text was put there by an older
+    version of this host: the browser is told, and has its draft."""
+    world.store(DONE)
+    stranger = _Browser(world)
+    stranger.type("one\n")
+    confirmed = stranger.doc.get_state()
+    stranger.type("two\n")
+
+    async def is_away(*_: Any) -> None:
+        raise httpx.ConnectError("All connection attempts failed")
+
+    _ = await world.keeper.check(ENTRY)
+    world.service.send = is_away
+    with pytest.raises(httpx.ConnectError):
+        await world.keeper.hand_over(ENTRY, stranger.doc.get_update(confirmed))
+    assert world.standings.copy is None
+
+
+async def test_both_sides_changed_and_both_are_there(world: _World) -> None:
+    """The service went back, a program wrote the file, and a browser that was
+    offline comes with typing nobody has seen."""
+    student, on_disk = await _a_session(world)
+    offline = await _Browser(world).open()
+    offline.type("# offline\n", at=0)
+    await world.quiet()
+    world.go_back(on_disk)
+    world.store(DONE + "# program\n")
+
+    await offline.open()
+    assert offline.text() == "# offline\n" + DONE + "# program\n"
+    student.sync()
+    assert world.text() == offline.text()
+
+
+async def test_text_somebody_deleted_stays_deleted(world: _World) -> None:
+    """All of it, even: a room whose text was taken out is not a lost one."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    del student.doc[CONTENT][0 : len(DONE)]
+    student.sync()
+    assert (await _Browser(world).open()).text() == ""
+
+
+# -- when the backend had no time to take a copy ---------------------------------------
+
+
+async def test_a_room_that_went_back_with_no_copy_is_judged_by_its_text(world: _World) -> None:
+    student, on_disk = await _a_session(world)
+    world.keeper._copying[ENTRY].cancel()  # the backend stopped as well
+    world.restart_backend()
+    world.go_back(on_disk)
+    assert world.standings.copy is None
+
+    assert (await _Browser(world).open()).text() == DONE
+    await world.quiet()
+    assert world.standings.copy is not None
+    assert world.standings.copy.version == world.standings.base
+    for _ in range(3):  # and the copy is of what the service holds, not of what it was sent
+        assert (await _Browser(world).open()).text() == DONE
+
+
+async def test_a_room_whose_writer_is_coming_back_waits_for_them(world: _World) -> None:
+    """Brought forward by its text at once, it would be told the same again by
+    the tab that wrote it, in other characters."""
+    student, on_disk = await _a_session(world)
+    world.go_back(on_disk)  # a moment after the last save
+    opening = asyncio.create_task(_Browser(world).open())
+    await asyncio.sleep(QUIET / 3)
+    student.sync()  # reconnected
+    assert (await opening).text() == DONE == world.text()
+
+
+async def test_a_copy_that_could_not_be_taken_loses_nothing(world: _World) -> None:
+    student, on_disk = await _a_session(world)
+    await world.quiet()
+    copy = world.standings.copy
+
+    async def fails(*_: Any) -> None:
+        raise ConnectionError("the database is away")
+
+    world.standings.keep = fails  # pyright: ignore[reportAttributeAccessIssue]
+    student.type("# after\n")
+    student.save()
+    await world.quiet()
+    assert world.standings.copy is copy and not world.keeper._copying
+    world.go_back(on_disk)
+    del world.standings.keep
+    assert (await _Browser(world).open()).text() == DONE + "# after\n"
+
+
+async def test_saves_in_a_row_are_copied_once_after_the_first(world: _World) -> None:
+    kept = list[str]()
+    keep = world.standings.keep
+
+    async def counted(entry: str, copy: Any) -> None:
+        kept.append(copy.version)
+        await keep(entry, copy)
+
+    world.standings.keep = counted  # pyright: ignore[reportAttributeAccessIssue]
+    student, _ = await _a_session(world)
+    first = world.standings.base
+    for _ in range(10):
+        await asyncio.sleep(QUIET / 10)
+        student.type("x\n")
+        student.save()
+    await world.quiet()
+    assert kept == [first, world.standings.base]
+
+
+# -- everything at once ----------------------------------------------------------------
+
+
+async def test_whatever_the_service_loses_each_line_is_there_once(world: _World) -> None:
+    """People typing, offline and on, programs writing, and a service that goes
+    back or loses the room at any moment its copy is not being waited for.
+    Whoever opens the file finds every line it says, once, and every line a
+    browser brought that nobody had stored."""
+    for seed in range(8):
+        world.rooms.clear()
+        await _lose_at_random(_World(world.service, world.rooms), seed)
+
+
+async def _lose_at_random(here: _World, seed: int) -> None:
+    rng = random.Random(seed)
+    lines = list[str]()
+
+    def new_line() -> str:
+        lines.append(f"{chr(97 + len(lines) % 26) * 3}{len(lines):03d}\n")
+        return lines[-1]
+
+    here.store(new_line() + new_line())
+    people = [await _Browser(here).open() for _ in range(3)]
+    on_disk = [here.written_to_disk()]
+    for _ in range(25):
+        person = rng.choice(people)
+        match rng.randrange(6):
+            case 0 | 1 | 2:  # a person types at the start of a line, and it is stored or it is not
+                said = person.text().splitlines(True)
+                person.type(new_line(), at=len("".join(said[: rng.randint(0, len(said))])))
+                if rng.random() < 0.6:
+                    person.sync()
+                    _ = await here.keeper.ensure(ENTRY)
+                    person.save()
+            case 3:
+                assert here.file.head is not None
+                here.store(here.file.versions[here.file.head] + new_line())
+                _ = await here.keeper.ensure(ENTRY)
+            case 4:
+                on_disk.append(here.written_to_disk())
+            case _:
+                await here.quiet()
+                rng.choice(here.ways_to_lose_it(rng.choice(on_disk)))()
+                newcomer = await _Browser(here).open()
+                assert here.file.head is not None
+                stored = here.file.versions[here.file.head].splitlines(True)
+                said = newcomer.text().splitlines(True)
+                assert not [line for line in stored if said.count(line) != 1], (seed, said)
+    for person in people:
+        await person.open()
+    await here.quiet()
+    said = here.text().splitlines(True)
+    assert sorted(said) == sorted(lines), seed

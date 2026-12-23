@@ -58,6 +58,15 @@ these were added for the math shapes and apply to every record):
   ways (`mergeOnto`): last read, this write, and the text now. It then
   carries only this client's change and doesn't undo theirs. Without this,
   a soak whose clients read late lost 77 of 1,829 typed characters.
+- **Writes made before a settling.** Two people's changes can meet in a
+  record and leave it broken until the next frame settles them. A change made
+  in that frame used to be refused, as one to a record somebody is typing by
+  hand is, and was put back with nothing to say so: a double-clicked point
+  stayed closed. The writer now settles first (`#getSettledLook`).
+- **A number line is never quite empty.** A new one's `points` and
+  `intervals` each hold one item that is gone already (`pointsJson`), so an
+  item is always added after another, with its comma. Into `{}`, two people's
+  first points landed side by side with none.
 
 And in `binding.ts`, the tldraw store's changes go to the text **at once**,
 through store side effects. They used to go through `store.listen`, which

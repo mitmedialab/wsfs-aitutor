@@ -91,6 +91,8 @@ from: ## In the browser, whatever the service
 to: settle, is undone by it, and what a tidy took out never comes back by it.
 ```
 
+Somebody else can also rename, move or delete the file you have open. Your editor goes along with a rename or a move, and typing isn't interrupted. A deletion closes the tab, and a notice says that the file was deleted, with a button that brings it back. The workspace knows which deletions were asked for in this browser's own file list, and says nothing about those (`tree-model.ts`, `removal`).
+
 The e2e scripts for this open two tabs and type in both at once:
 
 ```run

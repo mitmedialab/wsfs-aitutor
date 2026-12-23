@@ -68,7 +68,16 @@ def include_object(object, name, type_, reflected, compare_to):
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, include_object=include_object)
+    # Each revision is committed, and written down as done, before the next one
+    # starts. In one transaction for all, an `autocommit_block` commits what
+    # its revision did, and a later revision that fails takes back the note
+    # that it was done: every start after that does it again, and stops there.
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        include_object=include_object,
+        transaction_per_migration=True,
+    )
 
     with context.begin_transaction():
         context.run_migrations()

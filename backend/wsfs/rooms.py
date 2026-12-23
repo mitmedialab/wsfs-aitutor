@@ -12,9 +12,13 @@ browser's editor binds to.
 from __future__ import annotations
 
 import os.path
-from dataclasses import dataclass
-from difflib import SequenceMatcher
-from typing import Any, Iterator, Union
+import time
+from bisect import bisect_left, bisect_right
+from collections import deque
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
+from itertools import accumulate, chain
+from typing import Any, Union
 
 from fast_diff_match_patch import diff
 
@@ -179,149 +183,305 @@ def build_carry_update(live: bytes, change: Change) -> bytes:
 
     Built on the room's LIVE state, because a Yjs update computed against a
     stale one is dropped without a word.
+
+    TAKES UP TO `MERGE_SECONDS`, so call it off the event loop: the
+    comparisons let other threads run, and the document made here is this
+    call's own.
     """
     doc = _open_doc(live)
     was = doc.get_state()
-    _carry(doc[CONTENT], change)
+    text = doc[CONTENT]
+    with doc.transaction():
+        for edit in _in_bytes(str(text), merge(str(text), change)):
+            if edit.remove:
+                del text[edit.at : edit.at + edit.remove]
+            if edit.insert:
+                text.insert(edit.at, edit.insert)
     return doc.get_update(was)
 
 
 # -- carrying one writer's change into a room that has moved on ------------------------
+#
+# Three texts: `before`, where the writer started; `after`, what they stored;
+# and the room, which began at `before` too and has been typed in since. It is
+# done a PASSAGE at a time: a stretch of lines the writer changed, with those
+# of the room's own changes that touch it. Where only the writer changed
+# anything the room simply gets it. Where both did:
+#
+# NOTHING TYPED IS EVER REMOVED. A deletion takes the characters of the
+# writer's own `before` that are still in the room, one by one, and never a
+# span between two of them. Text typed inside a deleted paragraph stays, as it
+# would had both people been in the room.
+#
+# That holds however bad the comparisons are, which is what lets them stop
+# at `MERGE_SECONDS`. One that ran out of time calls more of the text removed
+# and typed again than really was; so more is kept, some of it out of place.
+#
+# THE SAME TYPING IS SAID ONCE. The room often holds the writer's change
+# already, or half of it: a page saved as it closed, a store that raced its
+# own note. See `_is_typed_further`.
+#
+# `__tests__/rooms.py` checks all of it, over thousands of made-up edits.
+
+MERGE_SECONDS = 2.0
+"""The longest one change is compared for. An edit takes milliseconds; two
+texts of 40,000 characters with nothing in common would take five seconds,
+and ten times the text a hundred times that."""
+
+SMALLEST_PIECE = 8
+"""How many characters of somebody's typing there have to be to each place
+where the other text has more inside it, to be called the same typing
+(`_is_typed_further`). With fewer, short words found in pieces of somebody
+else's paragraph are taken for held already, and lost. With more, one person's
+quick changes here and there are taken for two people's, and said twice."""
 
 
 @dataclass(frozen=True)
 class Edit:
-    """One writer's change, at a position in the text they started from."""
+    """At `at` in the room, `remove` characters go and then `insert` comes."""
 
     at: int
-    remove: int
-    insert: str
+    remove: int = 0
+    insert: str = ""
 
 
-def _edits(change: Change) -> Iterator[Edit]:
-    """`change` as edits positioned in `change.before`.
+@dataclass(frozen=True)
+class _Passage:
+    """The same stretch of lines in the three texts, and where it is in the room."""
 
-    Both sides are stored versions, so this describes only what that writer
-    did. See `test_a_carried_change_keeps_another_member_s_unsaved_typing`.
+    before: str
+    after: str
+    room: str
+    at: int
+
+
+@dataclass(frozen=True)
+class _Step:
+    """One step from a text `x` to a text `y`: a run of characters both have
+    (`=`), only `x` has (`-`) or only `y` has (`+`), and where it is in each."""
+
+    op: str
+    x: int
+    y: int
+    length: int
+
+
+def merge(live: str, change: Change) -> list[Edit]:
+    """The edits that take the room from `live` to what `change` makes of it,
+    in order, each placed in `live` as it is now: apply them latest first."""
+    ends_at = time.monotonic() + MERGE_SECONDS
+    # Asked of the whole text too: a blank line typed among blank lines can
+    # have its beginning and its end taken for different passages.
+    if _is_one_place_typed_further(change.before, change.after, live):
+        return []
+    if _is_one_place_typed_further(change.before, live, change.after):
+        return _to_edits(_compare(live, change.after, ends_at), change.after)
+    return [
+        replace(edit, at=passage.at + edit.at)
+        for passage in _find_passages(change, live, ends_at)
+        for edit in _merge_passage(passage, ends_at)
+    ]
+
+
+def _merge_passage(passage: _Passage, ends_at: float) -> list[Edit]:
+    before, after, room = passage.before, passage.after, passage.room
+    if after in (before, room):
+        return []
+    if room == before:
+        # Tidied, so that a line typed anew is replaced in one piece.
+        return _to_edits(_compare(room, after, ends_at, tidied=True), after)
+
+    written = _compare(before, after, ends_at)
+    drift = _compare(before, room, ends_at)
+    if _is_typed_further((before, after, room), written, drift, _compare(after, room, ends_at), ends_at):
+        return []
+    rest = _compare(room, after, ends_at)
+    if _is_typed_further((before, room, after), drift, written, rest, ends_at):
+        return _to_edits(rest, after)
+
+    if any(step.op == "-" for step in drift):
+        # The room's lines were rewritten too. Without tidying, bits of the
+        # old ones are found by chance in what was typed instead, and removed.
+        drift = _compare(before, room, ends_at, tidied=True)
+    kept = [step for step in drift if step.op == "="]
+    edits: list[Edit] = []
+    for step in _compare(before, after, ends_at, tidied=True):
+        if step.op == "-":
+            edits.extend(_remove_kept(kept, step.x, step.x + step.length))
+        elif step.op == "+":
+            inserted = after[step.y : step.y + step.length]
+            edits.append(Edit(at=_find_end_of_kept(kept, step.x), insert=inserted))
+    return edits
+
+
+def _is_typed_further(
+    texts: tuple[str, str, str],
+    first: Sequence[_Step],
+    both: Sequence[_Step],
+    second: Sequence[_Step],
+    ends_at: float,
+) -> bool:
+    """Whether `texts` are one text being typed: `late` is `early` with more
+    done to it, not something else done to `before`.
+
+    `first` goes from `before` to `early`, `second` from there to `late`, and
+    `both` from `before` to `late`. If `early` lies on the way, what the two
+    halves change adds up to what the whole does. Changes in different places
+    never do. Nor may what was typed first be gone, or be found only in bits.
     """
-    at = 0
-    after_at = 0
-    for op, length in diff(change.before, change.after, timelimit=0, checklines=False):
-        if op == "=":
-            at += length
-            after_at += length
-        elif op == "-":
-            yield Edit(at=at, remove=length, insert="")
-            at += length
-        else:
-            yield Edit(at=at, remove=0, insert=change.after[after_at : after_at + length])
-            after_at += length
-
-
-def _elsewhere(before: str, live: str):
-    """Where a position in `before` has ended up in `live`.
-
-    The room has drifted from the version the change was written against, so
-    the positions have to be found again rather than trusted.
-    """
-    blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
-
-    def map_position(at: int) -> int:
-        for starts, lands, size in blocks:
-            if at < starts:
-                return lands
-            if at < starts + size:
-                return lands + (at - starts)
-        return len(live)
-
-    return map_position
-
-
-def _upto(before: str, live: str):
-    """Where a span ENDING at a position in `before` ends in `live`.
-
-    Not where the position itself moved to: that moves forward past anything
-    typed between two matched runs. This answers with the end of the run the
-    span was in. See `test_a_deletion_spares_what_somebody_typed_just_after_it`.
-    """
-    blocks = SequenceMatcher(None, before, live, autojunk=False).get_matching_blocks()
-
-    def ending(at: int) -> int:
-        end = 0
-        for starts, lands, size in blocks:
-            if at <= starts:
-                break
-            if at <= starts + size:
-                return lands + (at - starts)
-            end = lands + size
-        return end
-
-    return ending
-
-
-def _present(live: str, at: int, insert: str, after: str = "") -> int:
-    """How much of `insert` the room already holds at `at`.
-
-    The writer's text and the room's are usually the SAME typing, seen at two
-    moments -- a page saved as it closed, a store that raced its own note --
-    so what is missing is at most a tail. Inserting the whole thing again is
-    how a line came to be said twice.
-
-    A shared beginning is NOT enough, because text repeats itself: a JSON
-    list's new item `{"id": "amp7og", ...}` put in front of `{"id":
-    "a2gdfe", ...}` begins with the same fourteen characters as the item it
-    is put in front of. Taken as held, those were skipped and the room was
-    left with `{ 2gdfe"`. The room's copy of the typing is followed by what
-    followed the insertion in the writer's text (`after`, from `before`), so
-    the longest prefix that is ALSO followed by that is what is held; when
-    none is (the room has moved on right there), the shared beginning is all
-    there is to go on, as before.
-    """
-    longest = len(os.path.commonprefix([live[at : at + len(insert)], insert]))
-    window = after[:_FOLLOWING_LENGTH]
-    for have in range(longest, -1, -1):
-        if live[at + have : at + have + len(window)] == window:
-            return have
-    return longest
-
-
-# How much of what follows an insertion has to follow the room's copy of it too.
-_FOLLOWING_LENGTH = 16
-
-
-def _carry(text: Text, change: Change) -> None:
-    """Apply `change` to `text` as edits, latest first.
-
-    Latest first so that earlier positions stay valid as it goes, which is the
-    whole of the bookkeeping this would otherwise need.
-    """
-    live = str(text)
-    live_position = _elsewhere(change.before, live)
-    ending = _upto(change.before, live)
-
-    def byte(at: int) -> int:
-        """pycrdt (0.14) indexes a Text by UTF-8 byte; positions here are
-        characters. The text before `at` is untouched by the edits after
-        it, which go first, so it is measured as the text stands now."""
-        return len(str(text)[:at].encode("utf-8"))
-
-    for edit in sorted(_edits(change), key=lambda edit: edit.at, reverse=True):
-        if not edit.remove:
-            # Anchored where the run before it ends, which is where the room's
-            # own copy of this insertion starts if it has one.
-            at = ending(edit.at)
-            have = _present(str(text), at, edit.insert, change.before[edit.at :])
-            if have < len(edit.insert):
-                text.insert(byte(at + have), edit.insert[have:])
+    if _is_one_place_typed_further(*texts):
+        return True
+    if time.monotonic() >= ends_at or _measure(both) != _measure(first) + _measure(second):
+        return False
+    for typed in first:
+        if typed.op != "+":
             continue
-        at = live_position(edit.at)
-        if edit.remove:
-            # Both ends are placed in the room, not the start plus a length:
-            # the span may be shorter here, and pycrdt panics rather than
-            # raising when a deletion runs past the text. See
-            # `test_a_deletion_never_reaches_past_a_room_that_has_shrunk`.
-            end = ending(edit.at + edit.remove)
-            if end > at:
-                del text[byte(at) : byte(end)]
-        if edit.insert:
-            text.insert(byte(at), edit.insert)
+        start, end = typed.y, typed.y + typed.length
+        if any(step.op == "-" and step.x < end and start < step.x + step.length for step in second):
+            return False
+        cuts = sum(step.op == "+" and start <= step.x < end for step in second)
+        if typed.length < cuts * SMALLEST_PIECE:
+            return False
+    return True
+
+
+def _is_one_place_typed_further(before: str, early: str, late: str) -> bool:
+    """`_is_typed_further`, of typing in one place alone, where it is certain
+    however short: `late` begins with all of `early` up to where the typing
+    stops, and ends with all of `before` that follows it. A place may be
+    several: an `x` typed between the two of `xx` could be any of three."""
+    typed = len(early) - len(before)
+    if typed <= 0:
+        return False
+    end, early_end, late_end = before[::-1], early[::-1], late[::-1]
+    first = len(before) - min(_count_shared(end, early_end), _count_shared(end, late_end))
+    last = min(_count_shared(before, early), _count_shared(early, late) - typed)
+    return first <= last and len(late) >= len(early)
+
+
+def _count_shared(a: str, b: str) -> int:
+    """How many characters both begin with."""
+    return len(os.path.commonprefix((a, b)))
+
+
+def _measure(steps: Sequence[_Step]) -> int:
+    return sum(step.length for step in steps if step.op != "=")
+
+
+def _to_edits(steps: Sequence[_Step], y: str) -> list[Edit]:
+    """`steps` from the room to `y`, as edits of the room."""
+    return [
+        Edit(at=step.x, remove=step.length)
+        if step.op == "-"
+        else Edit(at=step.x, insert=y[step.y : step.y + step.length])
+        for step in steps
+        if step.op != "="
+    ]
+
+
+def _remove_kept(kept: Sequence[_Step], start: int, end: int) -> Iterator[Edit]:
+    """The characters of `before[start:end]` still in the room, removed."""
+    for run in kept[max(0, bisect_right(kept, start, key=lambda run: run.x) - 1) :]:
+        if run.x >= end:
+            return
+        first, last = max(start, run.x), min(end, run.x + run.length)
+        if first < last:
+            yield Edit(at=run.y + first - run.x, remove=last - first)
+
+
+def _find_end_of_kept(kept: Sequence[_Step], at: int) -> int:
+    """Where in the room the text before `at` in `before` ends. Not where
+    `at` itself has moved to, which is past anything typed just there."""
+    index = bisect_left(kept, at, key=lambda run: run.x) - 1
+    if index < 0:
+        return 0
+    run = kept[index]
+    return run.y + min(at - run.x, run.length)
+
+
+def _compare(x: str, y: str, ends_at: float, *, tidied: bool = False) -> list[_Step]:
+    """The steps from `x` to `y`, as few characters as there is time to find.
+
+    `tidied`: a word both have, between two longer pieces they do not, is said
+    as replaced with them, as a person would describe it."""
+    steps: list[_Step] = []
+    at_x = at_y = 0
+    for op, length in diff(
+        x,
+        y,
+        timelimit=max(ends_at - time.monotonic(), 1e-6),  # zero is no limit at all
+        checklines=False,
+        cleanup="Semantic" if tidied else "No",
+    ):
+        steps.append(_Step(op, at_x, at_y, length))
+        at_x += 0 if op == "+" else length
+        at_y += 0 if op == "-" else length
+    return steps
+
+
+# Lines are compared as text with one character for each different line. The
+# first is past the surrogates, which no text may hold.
+_FIRST_LETTER = 0xE000
+_LETTERS = 0x110000 - _FIRST_LETTER
+
+
+def _find_passages(change: Change, live: str, ends_at: float) -> Iterator[_Passage]:
+    """Where the writer or the room changed whole lines, in order.
+
+    BY WHOLE LINES, because two people's code has the same words in it.
+    Character by character, a line is as well found in pieces of somebody
+    else's, and deleting it took those pieces out of theirs."""
+    lines_of = {text: text.splitlines(keepends=True) for text in (change.before, change.after, live)}
+    letters: dict[str, str] = {}
+    for line in chain(*lines_of.values()):
+        if line in letters:
+            continue
+        if len(letters) == _LETTERS:
+            yield _Passage(change.before, change.after, live, at=0)
+            return
+        letters[line] = chr(_FIRST_LETTER + len(letters))
+    spelled = {text: "".join(map(letters.__getitem__, lines)) for text, lines in lines_of.items()}
+    starts_of = {
+        text: list(accumulate(map(len, lines), initial=0)) for text, lines in lines_of.items()
+    }
+
+    def find_changed(text: str, side: int) -> Iterator[tuple[int, int, int, int]]:
+        """Each run of lines removed or added: where it starts and ends in
+        `before`, how much longer that makes `text`, and `side`."""
+        before_starts, starts = starts_of[change.before], starts_of[text]
+        for step in _compare(spelled[change.before], spelled[text], ends_at):
+            start = before_starts[step.x]
+            if step.op == "-":
+                end = before_starts[step.x + step.length]
+                yield start, end, start - end, side
+            elif step.op == "+":
+                yield start, start, starts[step.y + step.length] - starts[step.y], side
+
+    changed = deque(sorted([*find_changed(change.after, 0), *find_changed(live, 1)]))
+    ahead = [0, 0]  # how much longer `after` and the room are than `before`, by now
+    while changed:
+        start, end, *_ = changed[0]
+        after_start, room_start = start + ahead[0], start + ahead[1]
+        while changed and changed[0][0] <= end:
+            _, run_end, longer, side = changed.popleft()
+            end = max(end, run_end)
+            ahead[side] += longer
+        yield _Passage(
+            before=change.before[start:end],
+            after=change.after[after_start : end + ahead[0]],
+            room=live[room_start : end + ahead[1]],
+            at=room_start,
+        )
+
+
+def _in_bytes(live: str, edits: Sequence[Edit]) -> list[Edit]:
+    """`edits`, latest first, placed and measured as pycrdt (0.14) does: by
+    UTF-8 byte. Latest first, so that each earlier place stays true."""
+    placed: list[Edit] = []
+    at_character = at_byte = 0
+    for edit in edits:
+        at_byte += len(live[at_character : edit.at].encode())
+        at_character = edit.at
+        removed = live[edit.at : edit.at + edit.remove]
+        placed.append(Edit(at=at_byte, remove=len(removed.encode()), insert=edit.insert))
+    return placed[::-1]

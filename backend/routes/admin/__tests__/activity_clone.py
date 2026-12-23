@@ -1,6 +1,7 @@
 """Copying an activity: what the copy takes with it, where it may go, and
 what is refused."""
 
+import hashlib
 import json
 
 from conftest import TestSession, TestClient, TestAdmin, TestAdminHeader, TestCourse
@@ -17,6 +18,8 @@ from database.models.workspace import Workspace
 from database.models.relationships import ActivityAssociation
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes import filesystems, settings_files
+from routes.__tests__.roles import someone
+from routes.__tests__.roles import tables as role_tables
 from routes.admin import activity as admin_activity
 from routes.admin.activity import CloneActivity
 from utils.base58 import encode_uuid, decode_uuid
@@ -314,3 +317,50 @@ async def test_clone_needs_an_admin(
         ).model_dump(),
     )
     assert response.status_code in (401, 403)
+
+
+async def test_the_pictures_in_a_copys_files_are_seen_in_it_and_in_the_work_it_starts(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_admin: TestAdmin,
+    test_admin_header: TestAdminHeader,
+    test_course: TestCourse,
+):
+    """In a copy of a copy too. A picture no file names is left behind."""
+    await role_tables(test_session)
+    await tables(test_session)
+    _, student = await someone(test_session, (test_course, "student"))
+    source = await source_event(test_session, test_course, test_admin.id)
+    files = await filesystems.find(test_session, "activity", activity_id=source.id)
+    assert files is not None
+    picture, unused = (f"{name} {uuid.uuid4()}".encode() for name in ("picture", "unused"))
+    digests = {data: hashlib.sha256(data).hexdigest() for data in (picture, unused)}
+    for data, digest in digests.items():
+        answer = await test_client.put(
+            f"/wsfs/workspaces/{files}/assets/{digest}?purpose=board", headers=[test_admin_header], content=data
+        )
+        assert answer.status_code == 200, answer.text
+    await place(
+        workspace=files,
+        files={"main.py": f"# asset:wsfs-{digests[picture]}\n"},
+        user=test_admin.id,
+        warm=False,
+    )
+
+    activity_id = encode_uuid(source.id)
+    for _ in range(2):
+        response = await clone(
+            test_client, test_admin_header, CloneActivity.Request(activity_id=activity_id, name=unique_name("Copy"))
+        )
+        assert response.status_code == 200, response.text
+        activity_id = response.json()["id"]
+        copy_files = await filesystems.find(test_session, "activity", activity_id=decode_uuid(activity_id))
+        opened = await test_client.get(
+            "/workspace/default", params={"slug_or_activity_id": activity_id}, headers=student
+        )
+        assert opened.status_code == 200, opened.text
+        for workspace in (copy_files, opened.json()["raw_workspace_id"]):
+            at = f"/wsfs/workspaces/{workspace}/blobs"
+            seen = await test_client.get(f"{at}/{digests[picture]}", headers=student)
+            assert (seen.status_code, seen.content) == (200, picture)
+            assert (await test_client.get(f"{at}/{digests[unused]}", headers=student)).status_code == 404

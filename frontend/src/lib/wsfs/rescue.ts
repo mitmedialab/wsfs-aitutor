@@ -1,47 +1,209 @@
 /**
- * Work typed in the last seconds before a page goes, and what the next
- * session does with it: the one unacknowledged write made as the page goes
- * (`Workspace.rescue`), beside a note left on this machine (`stash.ts`), and
- * the notes acted on once the next session has its first snapshot
- * (`Workspace.recover`).
+ * Work a page was still holding when it went, and what the next session does
+ * with it. Two notes are left on this machine: one as the page goes, beside
+ * the one unacknowledged write made then (`Workspace.rescue`, `stash.ts`), and
+ * one on the typing timer for text no room holds yet (`Workspace.setAside`,
+ * `aside.ts`), which a page that is killed leaves too. Both are acted on once
+ * the next session has its first snapshot (`Workspace.recover`).
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring` and hands
  * them out on the `Workspace` it returns.
  */
-import type { Content } from "./content";
-import type { Id, SubmittedRequest } from "./contract";
+import * as aside from "./aside";
+import type { Content, Payload } from "./content";
+import type { Id, Metadata, SubmittedRequest } from "./contract";
 import type * as effective from "./effective";
-import { mint } from "./identity";
+import { mint, session } from "./identity";
 import { offset } from "./minted";
 import { TEXT, type Mutations } from "./mutations";
-import { forget, stash, listStashed, STALE_MS } from "./stash";
+import { forget, stash, listStashed, STALE_MS, type StashedNote } from "./stash";
 import type { Transport } from "./transport";
-import type { Recovery, Workspace } from "./types";
+import type { Options, Recovery, Workspace } from "./types";
 
 /** What rescue and recovery read and write through, lent by `connect`. */
 export type Wiring = {
   workspace: Id;
   transport: Transport;
   content: Content;
+  /** What an entry said at a version, a write still queued here included. */
+  readAt: Workspace["at"];
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
   /** An ordinary write, through the pump: `writeEntry` in `mutations.ts`. */
   written: Mutations["writeEntry"];
+  /** The version a write that skips the pump should follow: `Pump.toFollow`. */
+  toFollow: Mutations["flight"]["toFollow"];
+  /** What this page wrote last and has not heard back about: `Mutations.unheard`. */
+  unheard: Mutations["unheard"];
+  /** See `Options.merge`. */
+  merge: Options["merge"];
 };
+
+const textIn = (payload: Payload | undefined) => (payload?.kind === "text" ? payload.text : undefined);
+
+/**
+ * One note per page and file, the newest. A page that closed properly left two
+ * about text no room held: its last timer's and the one it left as it went.
+ */
+const newestOfEach = (notes: StashedNote[]): StashedNote[] => {
+  const newest = new Map<string, StashedNote>();
+  for (const note of notes) {
+    const key = `${note.entry}:${note.session ?? ""}`;
+    if ((newest.get(key)?.at ?? -1) < (note.at ?? 0)) newest.set(key, note);
+  }
+  return [...newest.values()];
+};
+
+/**
+ * What a browser takes in a request that outlives its page, all of them
+ * together, is 64KB, and it refuses one that is larger outright. A larger file
+ * is sent the ordinary way, which may still get out before the page is gone.
+ */
+const fitsKeepalive = (text: string) => new TextEncoder().encode(JSON.stringify(text)).length < 60_000;
+
+/**
+ * What became of one note. `refused` is one the server kept in the file's
+ * history instead; `contested` one it was not given, and `later` one it could
+ * not be asked about: those two stay on this machine.
+ */
+type Fate = "replayed" | "landed" | "refused" | "contested" | "dropped" | "later";
 
 /** The last attempt as a page goes, and the notes it leaves acted on. */
 export const rescueAndRecovery = (
   wiring: Wiring,
-): Pick<Workspace, "rescue" | "recover"> => {
-  const { workspace, transport, content, view, written } = wiring;
+): Pick<Workspace, "rescue" | "setAside" | "takeBack" | "recover"> => {
+  const { workspace, transport, content, readAt, view, written, toFollow, unheard, merge } = wiring;
+
+  /**
+   * `text` as the file should have it: with `base` known, the typing alone,
+   * on top of what the file says now. Undefined where that cannot be told.
+   */
+  const onTopOf = (theirs: string | undefined, text: string, base: string | undefined) => {
+    if (base === undefined) return text;
+    if (theirs === undefined) return undefined;
+    return theirs === base ? text : merge?.(base, text, theirs);
+  };
+
+  type Rescue = Pick<StashedNote, "entry" | "basis" | "text" | "transaction">;
+  const sendRescue = (one: Rescue, { shared = false, ...options }: { shared?: boolean; keepalive?: boolean } = {}) =>
+    transport.submit(
+      workspace,
+      {
+        op: "write",
+        transaction: one.transaction!,
+        id: one.entry,
+        content_version: one.basis,
+        content: { type: "text", content: one.text },
+        draft: false,
+        shared,
+        offset: offset(),
+      } as SubmittedRequest,
+      options,
+    );
+
+  /** What was put back just now, by file: a second page's note about it goes on top of that. */
+  const putBack = new Map<Id, string>();
+  const replay = (metadata: Metadata, text: string): Fate => {
+    putBack.set(metadata.id, text);
+    void written(metadata, text, TEXT).settled.catch(() => undefined);
+    return "replayed";
+  };
+
+  const actOn = async (note: StashedNote): Promise<Fate> => {
+    const metadata = view().get(note.entry);
+
+    /**
+     * Gone, or too old to act on without being asked.
+     *
+     * Two weeks is not a judgment about how long work matters; it is how long
+     * a note that nobody ever came back for should be allowed to sit in a
+     * store this small before it is somebody else's problem.
+     */
+    if (metadata?.content_version == null || Date.now() - (note.at ?? 0) > STALE_MS) return "dropped";
+
+    /**
+     * NOBODY HAS WRITTEN SINCE. Then the difference between the note and the
+     * file is this person's own last few seconds of typing, and nothing else
+     * -- which is exactly what makes replaying it safe.
+     */
+    const isUntouched = metadata.content_version === note.basis;
+    if (isUntouched && note.base === undefined && note.transaction === undefined)
+      return replay(metadata, note.text);
+
+    /**
+     * Somebody has. Usually that somebody is the rescue write this note was
+     * taken beside, which landed after all -- so the file already says what
+     * the note says, and the note has done its job by being unnecessary.
+     * Asked of the CONTENT rather than the version, because the version
+     * moving is what both cases look like.
+     */
+    const theirs =
+      putBack.get(note.entry) ??
+      textIn(
+        content.peek(metadata) ??
+          (await readAt(note.entry, metadata.content_version).catch(() => undefined)),
+      );
+    if (theirs === note.text) return "landed";
+
+    /**
+     * It may have landed and been written over since. The server remembers
+     * every transaction it was given, so sending the same one again says which
+     * -- and applies it, if it never arrived and nobody has written.
+     */
+    if (note.transaction !== undefined) {
+      const answer = await sendRescue(note).catch(() => undefined);
+      if (answer === undefined) return "later";
+      if (!answer.rejected) return isUntouched ? "replayed" : "landed";
+    }
+
+    /** Typing no room held: added to whatever the file says now. */
+    const merged = note.base === undefined ? undefined : onTopOf(theirs, note.text, note.base);
+    if (merged !== undefined) return merged === theirs ? "landed" : replay(metadata, merged);
+
+    /**
+     * KEPT, NOT APPLIED. Something else is on top of this file, and writing
+     * the note over it would be this session taking away work it never saw.
+     */
+    return note.transaction === undefined ? "contested" : "refused";
+  };
 
   return {
-    rescue: (entry, text) => {
+    rescue: (entry, text, { base, inRoom = false } = {}) => {
       const metadata = view().get(entry);
-      const version = metadata?.content_version;
       // Nothing to follow means nothing the server would accept, and there is
-      // no time here to go and find out what it should have been.
-      if (metadata === undefined || version == null) return;
+      // no time here to go and find out what it should have been. (A file whose
+      // create is not answered has no version but the one it shows.)
+      if (metadata?.content_version == null) return;
+      const version = toFollow(entry) ?? metadata.content_version;
+      if (inRoom) {
+        /**
+         * The last write may say the same already, and its own request, if it
+         * was made at all, goes with the page. The server records a
+         * transaction once however often it arrives, so that one is sent.
+         */
+        const last = unheard(entry);
+        const isLast = last?.text === text;
+        if (!isLast && textIn(content.peek({ ...metadata, content_version: version })) === text) return;
+        // An older version put back a moment ago: the room does not have it yet, and has nothing the file did not.
+        if (last?.shared === false && textIn(content.peek(metadata)) === text) return;
+        const one = isLast
+          ? { entry, text, basis: toFollow(entry, last.transaction) ?? version, transaction: last.transaction }
+          : { entry, text, basis: version, transaction: mint() };
+        void sendRescue(one, { shared: true, keepalive: fitsKeepalive(text) }).catch(() => undefined);
+        return;
+      }
+      const theirs = base === undefined ? undefined : textIn(content.peek(metadata));
+      const next = onTopOf(theirs, text, base);
+      const note: StashedNote = {
+        entry,
+        basis: version,
+        text: next ?? text,
+        at: Date.now(),
+        session,
+        // What `text` is now a change to, for a session that has to merge it again.
+        ...(base === undefined ? {} : { base: next === undefined ? base : theirs }),
+        ...(next === undefined ? {} : { transaction: mint() }),
+      };
       /**
        * THE NOTE FIRST, THE REQUEST SECOND, and the order is the point.
        *
@@ -51,77 +213,34 @@ export const rescueAndRecovery = (
        * the certain thing before the uncertain one is what makes the text
        * survive the cases `keepalive` cannot reach.
        */
-      stash(workspace, { entry, basis: version, text, at: Date.now() });
-      void transport
-        .submit(
-          workspace,
-          {
-            op: "write",
-            transaction: mint(),
-            id: entry,
-            content_version: version,
-            content: { type: "text", content: text },
-            draft: false,
-            offset: offset(),
-          } as SubmittedRequest,
-          { keepalive: true },
-        )
-        .catch(() => undefined);
+      stash(workspace, note);
+      if (next !== undefined) void sendRescue(note, { keepalive: fitsKeepalive(note.text) }).catch(() => undefined);
     },
+
+    setAside: (entry, text, base) => {
+      const version = view().get(entry)?.content_version;
+      if (version == null) return;
+      void aside.setAside(workspace, { entry, basis: version, text, base, at: Date.now() });
+    },
+
+    takeBack: (entry) => aside.takeBack(workspace, entry),
 
     recover: async () => {
       const answer: Recovery = { replayedEntries: [], landedEntries: [], contestedNotes: [] };
-      for (const note of listStashed(workspace)) {
-        const metadata = view().get(note.entry);
-
-        /**
-         * Gone, or too old to act on without being asked.
-         *
-         * Two weeks is not a judgment about how long work matters; it is
-         * how long a note that nobody ever came back for should be allowed to
-         * sit in a store this small before it is somebody else's problem.
-         */
-        if (metadata === undefined || Date.now() - (note.at ?? 0) > STALE_MS) {
+      const notes = [...listStashed(workspace), ...(await aside.listAside(workspace))];
+      for (const note of newestOfEach(notes)) {
+        const fate = await actOn(note);
+        if (fate === "later") continue;
+        const inHistory = fate === "refused";
+        if (inHistory || fate === "contested")
+          answer.contestedNotes.push({ entry: note.entry, text: note.text, inHistory });
+        if (fate === "contested") continue;
+        // `stash.ts` has room for one note a file, and it may be another page's by now.
+        if (listStashed(workspace).some(({ entry, session }) => entry === note.entry && session === note.session))
           forget(workspace, note.entry);
-          continue;
-        }
-
-        /**
-         * NOBODY HAS WRITTEN SINCE. Then the difference between the note and
-         * the file is this person's own last few seconds of typing, and
-         * nothing else -- which is exactly what makes replaying it safe.
-         */
-        if (metadata.content_version === note.basis) {
-          void written(metadata, note.text, TEXT).settled.catch(() => undefined);
-          forget(workspace, note.entry);
-          answer.replayedEntries.push(note.entry);
-          continue;
-        }
-
-        /**
-         * Somebody has. Usually that somebody is the rescue write this note
-         * was taken beside, which landed after all -- so the file already
-         * says what the note says, and the note has done its job by being
-         * unnecessary. Asked of the CONTENT rather than the version, because
-         * the version moving is what both cases look like.
-         */
-        try {
-          const now = await content.read(metadata);
-          if (now?.kind === "text" && now.text === note.text) {
-            forget(workspace, note.entry);
-            answer.landedEntries.push(note.entry);
-            continue;
-          }
-        } catch {
-          /* Cannot say. Then it is contested, which is the careful answer. */
-        }
-
-        /**
-         * KEPT, NOT APPLIED. Something else is on top of this file, and
-         * writing the note over it would be this session taking away work it
-         * never saw. The note stays where it is so it can be offered.
-         */
-        answer.contestedNotes.push({ entry: note.entry, text: note.text });
+        if (note.session !== undefined) void aside.takeBack(workspace, note.entry, note.session);
+        if (fate === "replayed") answer.replayedEntries.push(note.entry);
+        if (fate === "landed") answer.landedEntries.push(note.entry);
       }
       return answer;
     },
@@ -133,12 +252,18 @@ export const rescueAndRecovery = (
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of `workspace.ts` (`e2e/clients/run.mts`).
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   recoverNotes,
+  recoverOneOfTwo,
+  recoverTypingNoRoomHeld,
+  recoverWhatLandedLongAgo,
   rescueAsThePageGoes,
+  rescueJustAfterARestore,
+  rescueTypingNoRoomHeld,
   rescueNothing,
   rescueOffline,
+  rescueWhatTheRoomHolds,
 } from "./workspace.harness";
 
 declare namespace connect.rescue {
@@ -162,11 +287,60 @@ declare namespace connect.rescue {
   >;
 
   /**
+   * A version just put back is not undone by the page going: the room does
+   * not have it yet, and what the room says would be written over it. Unless
+   * somebody typed there since, which is kept.
+   */
+  export type JustAfterARestore = Table<
+    typeof rescueJustAfterARestore,
+    [
+      [args: [isTyped: false], expected: { sentBefore: ["as it was"]; sentAsItGoes: [] }],
+      [args: [isTyped: true], expected: { sentBefore: ["as it was"]; sentAsItGoes: ["server's MAIN, and more"] }],
+    ]
+  >;
+
+  /**
    * Nothing to follow is nothing the server would accept: a folder has no
    * content token and an unknown entry has no token at all, and there is no
    * time here to find out what it should have been.
    */
   export type NothingToFollow = Expect<Invoke<typeof rescueNothing, []>, "=", { requests: 0; notes: 0 }>;
+
+  /**
+   * Typing no room held goes on top of what the file says NOW. Sent as it
+   * stood, it would take away what somebody else wrote since the person opened
+   * the file. Where what the file says is not in hand, only the note is left.
+   */
+  export type TypingNoRoomHeld = Expect<
+    Invoke<typeof rescueTypingNoRoomHeld, []>,
+    "=",
+    { sent: "# theirs\na = 1\nb = 2\n"; unknown: { requests: 0; note: "typed blind" } }
+  >;
+
+  /**
+   * Text the file's room holds is written as the room's own, so the server
+   * carries nothing back into the room, and leaves no note. It follows the
+   * write on its way, not one behind it that the server has not heard of.
+   *
+   * Where a write already made says the same, that one is sent again as it
+   * is, whether or not it has reached the queue: its own request goes with
+   * the page. Once the server has answered it, nothing is sent. One too large
+   * to outlive the page is sent the ordinary way rather than refused by the
+   * browser.
+   */
+  export type WhatTheRoomHolds = Expect<
+    Invoke<typeof rescueWhatTheRoomHolds, []>,
+    "=",
+    {
+      alone: { text: "typed last"; shared: true; keepalive: true; against: "V-1" };
+      behindOthers: { text: "typed last"; shared: true; keepalive: true; against: "what is on its way" };
+      alreadyGoing: { again: "typed last"; shared: true; keepalive: true; against: "V-1" };
+      notQueuedYet: { again: "typed last"; shared: true; keepalive: true; against: "V-1" };
+      alreadyAnswered: "nothing sent";
+      tooLarge: false;
+      notes: 0;
+    }
+  >;
 
   /**
    * With no network the request fails, and it fails quietly -- a page going
@@ -198,9 +372,65 @@ declare namespace connect.recover {
     {
       replayedEntries: ["MAIN"];
       landedEntries: ["SAME"];
-      contestedNotes: [{ entry: "THEIRS"; text: "mine" }, { entry: "BROKEN"; text: "unreadable" }];
+      contestedNotes: [
+        { entry: "THEIRS"; text: "mine"; inHistory: false },
+        { entry: "BROKEN"; text: "unreadable"; inHistory: false },
+      ];
       requests: [{ id: "MAIN"; against: "V-1"; text: "typed last"; draft: false }];
       notesLeft: ["THEIRS", "BROKEN"];
+    }
+  >;
+
+  /**
+   * TYPING NO ROOM HELD, from pages that are gone: put in as typing, on top of
+   * whatever the file says now. Where nobody has written it is the note as it
+   * is; where somebody has, both are kept. A page that closed properly left
+   * two notes about one file, and only the later one is acted on; two pages
+   * that died with the same file open left one each, and both are. A tab still
+   * open keeps its own.
+   */
+  export type TypingNoRoomHeld = Expect<
+    Invoke<typeof recoverTypingNoRoomHeld, []>,
+    "=",
+    {
+      replayedEntries: ["TWICE", "MAIN", "MAIN", "THEIRS"];
+      contestedNotes: [];
+      written: { MAIN: "a = 1\nz = 0\nb = 2\n"; THEIRS: "# theirs\na = 1\nb = 2\n"; TWICE: "a = 1\nb = 2\nc = 3\n" };
+      notesLeft: [];
+    }
+  >;
+
+  /** Acting on one page's note leaves another's about the same file where it is, for when the server can be asked. */
+  export type OneOfTwo = Expect<
+    Invoke<typeof recoverOneOfTwo, []>,
+    "=",
+    { replayedEntries: ["MAIN"]; notesLeft: ["a\nin the closed tab\n"] }
+  >;
+
+  /**
+   * A write made as a page went, that landed and was then written over -- by
+   * the same person, on another machine, say -- is not work that could not be
+   * restored. The server is asked by the write's own id, and says it had it.
+   */
+  export type LandedLongAgo = Expect<
+    Invoke<typeof recoverWhatLandedLongAgo, []>,
+    "=",
+    { landedEntries: ["MAIN"]; contestedNotes: []; sameTransaction: true; notesLeft: [] }
+  >;
+
+  /**
+   * One it had to refuse, since the file had moved on, is in the file's
+   * history from then on. That is where the person is sent, and once: the note
+   * has nothing the server does not.
+   */
+  export type RefusedIsInHistory = Expect<
+    Invoke<typeof recoverWhatLandedLongAgo, [isRefused: true]>,
+    "=",
+    {
+      landedEntries: [];
+      contestedNotes: [{ entry: "MAIN"; text: "typed last"; inHistory: true }];
+      sameTransaction: true;
+      notesLeft: [];
     }
   >;
 }

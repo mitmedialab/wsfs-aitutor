@@ -1,8 +1,9 @@
 """How an answer is produced, kept and written down: `Generations` and the
 `Generation` it runs, behind the routes that ask and hear.
 
-No model and no database: the tutor says what each test scripts, the clocks
-move when the script says so, and `record` keeps the `AnswerRecord` it is handed.
+No model and no database: the tutor says what each test scripts (or a fake
+provider's stream does), the clocks move when the script says so, and `record`
+keeps the `AnswerRecord` it is handed.
 """
 
 from __future__ import annotations
@@ -11,12 +12,19 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Sequence
+from uuid import uuid4
 
 import pytest
 
+from llms.providers import anthropic
+from llms.providers.__tests__ import anthropic_tools
+from llms.providers.__tests__.fakes import Vendor, install
+from llms.providers.anthropic import AnthropicProvider
 from llms.providers.base import Tool, ToolCall
 from llms.tutor import tutor as tutoring
-from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, ThinkingEffort, Usage
+from llms.tutor.limits import Limits
+from llms.tutor.llm import Tutor
+from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, ITutor, ThinkingEffort, Usage, name_conversation
 
 ASKED = [ChatMessage(role="user", text="Why does this loop never end?")]
 
@@ -91,7 +99,7 @@ class _Scripted:
     def answer(self, conversation: Sequence[ChatMessage], model: str | None = None, thinking_level: Any = None) -> AsyncIterator[Any]:
         return self._said(self.script)
 
-    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any, tool_choice: str = "auto") -> AsyncIterator[Any]:
+    def converse(self, messages: list[Any], tools: Sequence[Any], model: Any, thinking_level: Any, tool_choice: str = "auto", session: str | None = None) -> AsyncIterator[Any]:
         self.conversations.append((list(messages), tools))
         self.choices.append(tool_choice)
         # A model told to call nothing answers as one offered nothing.
@@ -177,6 +185,17 @@ async def test_a_failed_answer_is_recorded_with_the_model_and_level_it_was_asked
     assert (result.model, result.thinking_level) == ("other-model", "low")
 
 
+async def test_a_failed_answer_is_in_the_log_with_its_reason_and_not_the_question(caplog: pytest.LogCaptureFixture):
+    """An expired key fails every student's question, and the log is where
+    whoever runs the app looks."""
+    generations, recorder = Generations(_Scripted(RuntimeError("invalid x-api-key")), now=_Wall()), _Recorded()
+    generations.start(ASKED, recorder)
+    _ = await recorder.wait()
+
+    assert "invalid x-api-key" in caplog.text
+    assert ASKED[0].text not in caplog.text
+
+
 # -- an answer that uses tools ---------------------------------------------------------
 
 DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
@@ -189,27 +208,76 @@ def _always_a_call(tools: Sequence[Any]) -> list[Any]:
     return [DRAW, Usage(10, 1, None, None)] if tools else ["In words.", Usage(10, 1, None, None)]
 
 
-async def _with_tools(tutor: _Scripted, server: dict[str, Any]) -> AnswerRecord:
+async def _with_tools(tutor: ITutor, server: dict[str, Any], limits: Limits = Limits()) -> AnswerRecord:
     async def pictures(_: Any) -> list[dict[str, Any]]:
         return []
 
-    generations, recorder = Generations(tutor, now=_Wall()), _Recorded()
+    generations, recorder = Generations(tutor, now=_Wall(), limits=limits), _Recorded()
     generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
     return await recorder.wait()
 
 
-async def test_the_last_round_offers_no_tools_so_the_answer_ends_in_words():
+async def test_a_conversation_that_cannot_be_put_to_the_model_ends_the_answer(monkeypatch: pytest.MonkeyPatch):
+    """It ended nothing: the page waited, and the person had one answer fewer
+    of the two they may have at once until the server started again."""
+    tutor = _Scripted(rounds=_always_a_call)
+
+    def messages(_: Sequence[ChatMessage]) -> list[Any]:
+        raise ValueError("a picture it can't read")
+
+    monkeypatch.setattr(tutor, "messages", messages)
+    result = await _with_tools(tutor, {})
+    assert (result.text, result.failure) == ("", "a picture it can't read")
+
+
+async def test_the_last_round_is_told_to_end_in_words():
     """A bound on cost, and on a tutor stuck redrawing the same graph. The
     tools are still declared on the last round -- the history holds calls,
     which Anthropic refuses without tools, and the tools begin the cached
-    prefix -- but the model may call none of them."""
+    prefix -- but the model is told it may call none of them."""
     tutor = _Scripted(rounds=_always_a_call)
     result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
     assert len(tutor.conversations) == tutoring.MOST_TOOL_ROUNDS + 1
     assert all(tools for _, tools in tutor.conversations)
-    assert tutor.choices[-2:] == ["auto", "none"]
+    assert tutor.choices[-2:] == ["auto", "avoid"]
+    last, _ = tutor.conversations[-1]
+    assert last[-1] == {"role": "user", "content": tutoring.FINISH_IN_WORDS}
+    assert last[-2]["role"] == "tool", "after what its last calls gave it"
     assert result.text == "In words."
+
+
+async def test_an_answer_that_has_used_its_tokens_finishes_in_words():
+    """Rounds bound how often a model may look, not how much it reads: eight
+    long files a round is several dollars by the twelfth. So the tokens are
+    bounded too, the cached ones with the rest, and the answer still ends in
+    words rather than in the middle."""
+
+    def reading(tools: Sequence[Any]) -> list[Any]:
+        return [DRAW, Usage(100, 50, 40_000, 10_000)] if tools else ["What I have so far.", Usage(100, 50, 0, 0)]
+
+    tutor = _Scripted(rounds=reading)
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}}, Limits(tokens_per_answer=100_000))
+    assert tutor.choices == ["auto", "avoid"], "50,150 a round, and another would be over"
+    assert (result.text, result.failure) == ("What I have so far.", None)
+
+    unlimited = _Scripted(rounds=reading)
+    await _with_tools(unlimited, {"draw": lambda _: {"ok": True}}, Limits(tokens_per_answer=None))
+    assert len(unlimited.choices) == tutoring.MOST_TOOL_ROUNDS + 1
+
+
+async def test_a_model_that_calls_a_tool_when_told_to_finish_is_made_to_answer():
+    """Told to finish and still able to call, for the sake of the provider's
+    cache, a model may call all the same. That call is not carried out, and
+    it is asked once more with no way to make one."""
+    drawn: list[Any] = []
+    tutor = _Scripted()
+    tutor.converse = lambda messages, tools, model, level, tool_choice="auto", session=None: tutor._said(  # type: ignore[method-assign]
+        ["In words."] if tool_choice == "none" else [DRAW]
+    )
+    result = await _with_tools(tutor, {"draw": lambda tool_input: drawn.append(tool_input) or {"ok": True}})
+    assert len(drawn) == tutoring.MOST_TOOL_ROUNDS
+    assert (result.text, result.failure) == ("In words.", None)
 
 
 async def test_a_call_on_the_last_round_is_not_carried_out():
@@ -217,7 +285,7 @@ async def test_a_call_on_the_last_round_is_not_carried_out():
     the answer ends there."""
     drawn: list[Any] = []
     tutor = _Scripted(rounds=lambda _: [DRAW, Usage(10, 1, None, None)])
-    tutor.converse = lambda messages, tools, model, level, tool_choice="auto": tutor._said([DRAW, Usage(10, 1, None, None)])  # type: ignore[method-assign]
+    tutor.converse = lambda messages, tools, model, level, tool_choice="auto", session=None: tutor._said([DRAW, Usage(10, 1, None, None)])  # type: ignore[method-assign]
     result = await _with_tools(tutor, {"draw": lambda tool_input: drawn.append(tool_input) or {"ok": True}})
 
     assert len(drawn) == tutoring.MOST_TOOL_ROUNDS
@@ -230,6 +298,23 @@ async def test_every_round_is_billed():
 
     rounds = tutoring.MOST_TOOL_ROUNDS + 1
     assert result.usage == Usage(10 * rounds, rounds, None, None)
+
+
+async def test_a_round_that_failed_is_billed_too(monkeypatch: pytest.MonkeyPatch):
+    """A stream that breaks halfway was still charged for what it read and
+    said, so the answer's cost counts it (`providers.base.Event`)."""
+    install(monkeypatch, anthropic, Vendor([*anthropic_tools.ANSWER[:3], RuntimeError("overloaded")]))
+    generations, recorder = Generations(Tutor(providers=(AnthropicProvider(),), fallback=None), now=_Wall()), _Recorded()
+    generations.start(ASKED, recorder)
+    result = await recorder.wait()
+
+    assert (result.text, result.failure) == ("Sunny.", "overloaded")
+    assert result.usage is not None and result.usage.input_tokens == 100
+
+    install(monkeypatch, anthropic, Vendor([*anthropic_tools.ANSWER[:3], RuntimeError("overloaded")]))
+    result = await _with_tools(Tutor(providers=(AnthropicProvider(),), fallback=None), {})
+    assert (result.text, result.failure) == ("Sunny.", "overloaded")
+    assert result.usage is not None and result.usage.input_tokens == 100
 
 
 async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
@@ -311,3 +396,17 @@ async def test_a_server_tool_that_fails_is_told_to_the_model_and_the_answer_goes
         "content": [{"type": "text", "text": "That tool failed: the database went away. Carry on without it."}],
         "is_error": True,
     }
+
+
+def test_a_conversation_s_name_is_its_own_and_says_nothing_of_whose_it_is(monkeypatch: pytest.MonkeyPatch):
+    """It is sent to OpenRouter. The same for one person's every question in a
+    workspace; another's is another; and made with a key only this process
+    has, so knowing the ids is not enough to know the name."""
+    work, ada, ben = uuid4(), uuid4(), uuid4()
+    name = name_conversation(work, ada)
+    assert name == name_conversation(work, ada)
+    assert len({name, name_conversation(work, ben), name_conversation(uuid4(), ada)}) == 3
+    assert not any(one.hex in name or name in one.hex for one in (work, ada))
+
+    monkeypatch.setattr(tutoring, "_CONVERSATION_KEY", b"another process")
+    assert name_conversation(work, ada) != name

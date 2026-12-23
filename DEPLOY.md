@@ -18,8 +18,10 @@ browser ──https──▶ Caddy (ports 80, 443) ──▶ backend (FastAPI) �
 All three run in Docker, started by `backend/cli/prod.sh` from
 `backend/docker/prod.compose.yml`. The backend is built on the host from the
 checkout. The frontend is built separately: it is static files in
-`backend/static`, which the backend serves. The backend's own port, 8001, is
-published on the host's loopback only. Postgres is published nowhere.
+`backend/static`. Caddy sends its scripts, styles and compilers
+(`_app/immutable/`) from there, compressed when they were built, and the
+backend serves the pages. The backend's own port, 8001, is published on the
+host's loopback only. Postgres is published nowhere.
 
 One backend process serves every workspace, and it must stay one: see
 `WEB_CONCURRENCY` in `backend/.env.example`.
@@ -27,13 +29,20 @@ One backend process serves every workspace, and it must stay one: see
 ## What the host needs
 
 - Linux on x86-64 or arm64, with Docker Engine and its Compose plugin (`docker
-  compose version` answers), git and bash. Your user should be in the `docker`
-  group. Nothing else: Node and Python run in containers.
+  compose version` answers), git, bash and curl. Your user should be in the
+  `docker` group. Nothing else: Node and Python run in containers.
 - Memory. Running takes well under 1 GB. Building the frontend takes about
   3 GB for a minute or two (with swap to spare, it can share a 4 to 6 GB host
   with what is running). With less, build the frontend elsewhere (see
   [Building the frontend elsewhere](#building-the-frontend-elsewhere)).
-- Disk: about 3.5 GB for images and the build, more as the database grows.
+  Postgres is set up for a host of about 4 GB. For a bigger one, set
+  `POSTGRES_SHARED_BUFFERS` (a quarter of the memory) and
+  `POSTGRES_EFFECTIVE_CACHE_SIZE` (half of it) in `backend/.env`, as in `2GB`
+  and `4GB` for 8 GB, and run `./backend/cli/prod.sh`. That matters once the
+  database has outgrown memory; until then it changes little.
+- Disk: about 4 GB for images and the build, more as the database, the files
+  and the backups grow: 20 GB is comfortable, and `alert.sh` warns under 5 GB
+  free ([Being told](#being-told)).
   `docker system df` shows what Docker holds, and `docker image prune` and
   `docker builder prune` free what is unused.
 - A DNS name (`tutor.example.edu`) whose A record (and AAAA, if the host has
@@ -41,6 +50,18 @@ One backend process serves every workspace, and it must stay one: see
   Caddy gets its certificate from Let's Encrypt through them. Nothing else on
   the host may listen on 80 or 443: stop any earlier site there first
   (`sudo ss -ltnp | grep -E ':(80|443) '` shows what holds them).
+
+## What the people using it need
+
+A browser no older than Safari 16.4 (iPadOS 16.4 on an iPad), Firefox 128 or
+Chrome 112. Older ones lack what the scripts, the styles (Tailwind 4) or
+Python (Pyodide) are built on. Running C++ needs Safari 17.4 or Chrome 119,
+and running Rust needs Firefox 145. These are read from the build and from
+what those projects say they support, not tried in browsers that old.
+
+The code editor (Monaco) is not supported on tablets and phones by the people
+who make it. Try the app on the tablets a class will use before the class
+does.
 
 ## Before you start: the services
 
@@ -69,7 +90,8 @@ One backend process serves every workspace, and it must stay one: see
   The backend checks at start that it can reach the bucket, and does not
   start if it can't. Any service with S3's API works too (Cloudflare R2,
   MinIO): set `BLOB_S3_ENDPOINT_URL`. Without a bucket, files are kept in
-  `backend/blobs` on the host, and then that folder must be backed up too.
+  `backend/blobs` on the host, and `backup.sh` backs them up with the database
+  ([Backups](#backups)).
 - **A model provider's key**, at least one. With several, `TUTOR_MODEL` says
   which answers. See [TUTOR.md](TUTOR.md).
 - **A sign-in provider.** Every provider signs in only people who already
@@ -113,6 +135,7 @@ production:
 | `BLOB_S3_BUCKET`, `BLOB_S3_PREFIX`, `AWS_REGION`, `BLOB_S3_ACCESS_KEY_ID`, `BLOB_S3_SECRET_ACCESS_KEY` | the bucket, a prefix such as `blobs/`, its region, and the IAM user's keys |
 | `CLAUDE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | the providers you use |
 | `TUTOR_PREFILL_MODEL`, `TYPESAFE_API_KEY` | optional: a decider that guesses what else to send with each question ([TUTOR.md](TUTOR.md), "The prefill"). Unset, OpenRouter's Clef Flash whenever `OPENROUTER_API_KEY` is set, whichever model answers: it is sent each question and a few lines about what is on screen ([THIRD_PARTY.md](THIRD_PARTY.md) lists it all); `off` asks nobody, and sends small files, boards and documents by a fixed rule alone |
+| `TUTOR_MOST_TOKENS_PER_ANSWER`, `TUTOR_MOST_ANSWERS_AT_ONCE`, `TUTOR_MOST_QUESTIONS_PER_HOUR`, `TUTOR_MOST_DOLLARS_PER_PERSON_PER_DAY`, `TUTOR_MOST_DOLLARS_PER_DAY` | optional: what the tutor may spend ([TUTOR.md](TUTOR.md), "What it may spend"). Whatever it says, set a spend limit in the console of each provider you use: only the provider counts what is billed |
 | `OIDC_*`, `GITHUB_*`, `MICROSOFT_*` | the sign-in providers you use |
 | `ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`, `DESMOS_API_KEY` | if you use them |
 
@@ -149,11 +172,11 @@ same way), which a browser fetches only when a program names one.
 ```
 
 It refuses to start while `backend/.env` lacks what production needs, and
-says what is missing, or while another program listens on port 80 or 443. Then it builds the backend's image, starts Postgres,
-the backend and Caddy, and waits until the backend answers. The backend
-brings the database up to date (its migrations) every time it starts. The
-first start also has Caddy get the certificate, which takes a few seconds once
-DNS and ports are right.
+says what is missing, or while another program listens on port 80 or 443. Then
+it builds the backend's image, starts Postgres, the backend and Caddy, and
+waits until the site answers. The backend brings the database up to date (its
+migrations) every time it starts. The first start also has Caddy get the
+certificate, which takes a few seconds once DNS and ports are right.
 
 The containers restart by themselves after a crash or a reboot.
 
@@ -170,7 +193,17 @@ The email is the one your sign-in provider gives for you. Sign in at
 `https://tutor.example.edu/login`, then open `/admin` to make courses and
 add people. Platform admins can make other platform admins there.
 
-### 6. Check it
+### 6. Back it up
+
+Set up the hourly backup, and its copy off this host: see [Backups](#backups).
+Nothing does so until you do.
+
+### 7. Hear about trouble
+
+Set up the check that tells you, and one from outside this host: see [Being
+told](#being-told).
+
+### 8. Check it
 
 ```bash
 ./backend/cli/health.sh 1
@@ -186,24 +219,68 @@ the other browser.
 
 ```bash
 cd ~/wsfs-aitutor
-./backend/cli/backup.sh                  # before anything that migrates
 git pull
-./backend/cli/prod-compose.sh build app  # the slow part, while the old one serves
-./backend/cli/build-frontend.sh          # when frontend/ changed
-./backend/cli/prod.sh
+./backend/cli/prod.sh              # the backend; the site is away for some seconds
+./backend/cli/build-frontend.sh    # the pages, when frontend/ changed
 ```
 
-The order keeps short the time in which the new frontend is served by the
-old backend: `build-frontend.sh` puts the new pages in place at once, so the
-backend's image is built first and `prod.sh` then only swaps it in. A changed
-`backend/Caddyfile` is noticed by `prod.sh`, which restarts Caddy with it.
+In this order: a page of the last version works with the new backend, as every
+page that was open does, and one of the new version may ask an older backend
+for what it doesn't have.
 
-`prod.sh` rebuilds the backend's image and, when it changed, replaces its
-container: a few seconds in which requests fail, which the app retries. A new frontend
-build is served at once. Pages already open are offered a refresh. Browsers
-keep the build's hashed files (`_app/immutable/`) for good, and ask again for
-everything else, so no browser keeps a page from the build before
+`prod.sh` builds the new image while the old version serves, then replaces the
+backend: ten to twenty seconds in which requests fail, longer on a busy host,
+which the app retries. What people type meanwhile stays in their page and is
+saved after. An answer the tutor was writing is cut short: what it had written
+is kept, marked as interrupted, and the student asks again. So update outside
+class hours.
+
+When the new version changes the database, `prod.sh` takes a backup first
+(`...-before-deploy.dump`), and stops if it can't. A changed
+`backend/Caddyfile` restarts Caddy. Run again with nothing changed, `prod.sh`
+replaces nothing.
+
+A new frontend build is served at once. Pages already open are offered a
+refresh, and until they take it the files of their own build stay, for a week.
+Browsers keep the build's hashed files (`_app/immutable/`) for good, and ask
+again for everything else, so no browser keeps a page from the build before
 (`backend/utils/frontend.py`).
+
+### Going back
+
+When a new version turns out bad, or never answers:
+
+```bash
+./backend/cli/prod.sh --previous
+```
+
+starts the backend that ran before it, whose image is kept on the host, in
+about half a minute. If the new version had changed the database, that is
+undone first (its migrations' `downgrade`), after a backup
+(`...-before-going-back.dump`). What people saved since the deploy is kept,
+but for what only the new version knew how to store.
+
+`prod.sh` stops waiting for a version that keeps exiting as it starts, shows
+its log, and names this command. The site is down until you run it.
+
+Then put the code back too, so that the next `prod.sh` doesn't start the bad
+version again, and the pages, if you had built the new ones:
+
+```bash
+git checkout 'HEAD@{1}'                  # the commit before `git pull`; `git reflog` lists them
+./backend/cli/build-frontend.sh          # when the new version changed frontend/
+```
+
+Until that build is done, the new version's pages can miss what the older
+backend doesn't have: a notebook may not open, say. What is typed is saved.
+Before the next update, `git checkout main` again.
+
+If the downgrade fails, or the new version damaged what it touched, restore
+the backup made just before the deploy ([Restoring one](#restoring-one); its
+name ends in `-before-deploy`), then `./backend/cli/prod.sh --previous`. What
+was saved since the deploy is then only in the dump `restore.sh` makes.
+
+`docker image prune -a` deletes the kept image; without `-a` it doesn't.
 
 ### Building the frontend elsewhere
 
@@ -211,13 +288,14 @@ On a machine with Docker (or Node 24) and enough memory, in a checkout of
 the same commit:
 
 ```bash
-./backend/cli/build-frontend.sh --into /tmp/wsfs-static
-rsync -a --delete /tmp/wsfs-static/ <you>@<host>:wsfs-aitutor/backend/static/
+./backend/cli/build-frontend.sh --into ~/wsfs-static
+rsync -a --delete ~/wsfs-static/ <you>@<host>:wsfs-aitutor/backend/static/
 ```
 
-then run `./backend/cli/prod.sh` on the host as usual. Copy into the folder,
-as `rsync` does, rather than replacing it: the running backend keeps serving
-the folder it started with.
+in place of `build-frontend.sh` on the host. Use the same `~/wsfs-static` each
+time: it also holds the files that pages opened before the update still ask
+for. Copy into the folder, as `rsync` does, rather than replacing it: the
+running backend and Caddy keep serving the folder they started with.
 
 ## Backups
 
@@ -225,26 +303,198 @@ the folder it started with.
 ./backend/cli/backup.sh
 ```
 
-dumps the database to `~/wsfs-aitutor-backups/` and keeps the newest 14.
-(`BACKUP_DIR` and `KEEP` change both.) To run it every night, add this with
-`crontab -e`:
+writes a backup to `~/wsfs-aitutor-backups/`, and reads it back whole before
+calling it one. Run it every hour. Add this with `crontab -e`:
 
 ```
-0 3 * * * mkdir -p ~/wsfs-aitutor-backups && cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
+17 * * * * mkdir -p ~/wsfs-aitutor-backups && cd ~/wsfs-aitutor && ./backend/cli/backup.sh >> ~/wsfs-aitutor-backups/backup.log 2>&1
 ```
 
-A dump holds every student's work. Keep the backups where the checkout's
-files can't take them (they are outside it by default), copy them off the
-host now and then, and never commit one. Files' bytes are in S3, not in the
-dump: the bucket's versioning keeps those.
+It keeps every backup of the last day, and the last of each day for two weeks;
+and for two weeks each one that `prod.sh` and `restore.sh` make before what
+they do.
+A term's work (a database of 1.2 GB, two million saves) took 10 seconds to
+dump, while the app ran, and 89 MB; allow 5 GB for the backups of such a term.
 
-To restore one, stop the backend, restore, and start it again:
+**Get them off this host**, or one lost disk takes the work and its backups.
+Name a command in `backend/.env`, and each backup is copied as it is made:
+
+```sh
+BACKUP_COPY_COMMAND='aws s3 sync "$BACKUP_DIR" s3://my-backups/wsfs/'
+```
+
+or `rsync -a "$BACKUP_DIR/" me@elsewhere:wsfs/`, or anything else. Give it a
+bucket or an account that cannot delete what it was sent. The backups hold
+every student's work: keep them where only those who may read it can, and
+never commit one.
+
+**Or have another computer fetch them,** such as a laptop. It needs SSH access
+to the host with a key that asks nothing, and this script in its crontab, with
+the host's name in place of `aitutor`:
 
 ```bash
-./backend/cli/prod-compose.sh stop app
-./backend/cli/prod-compose.sh exec -T db pg_restore -U postgres -d postgres --clean --if-exists --no-owner < ~/wsfs-aitutor-backups/<the dump>
+#!/bin/bash
+HOST=aitutor
+KEEP="$HOME/wsfs-aitutor-backups"
+
+mkdir -p "$KEEP" && chmod 700 "$KEEP"
+ssh -o BatchMode=yes "$HOST" 'cd ~/wsfs-aitutor && ./backend/cli/backup.sh'; made=$?
+# Copied even when the new backup failed: an earlier one may still be there.
+rsync -a --exclude='*.partial' --exclude=.lock "$HOST:wsfs-aitutor-backups/" "$KEEP/"; copied=$?
+[ "$made" -eq 0 ] && [ "$copied" -eq 0 ] || { echo "$(date) BACKUP FAILED (made: $made, copied: $copied)" >&2; exit 1; }
+```
+
+It copies the whole folder because the uploaded files are beside the dumps, and
+only what is new. Nothing is deleted from the copy, so delete old dumps there
+now and then. A laptop that is asleep or away makes no backup: keep the hourly
+line above on the host too, and the script then brings all it missed.
+
+**Be told when one fails.** `backup.sh` leaves with 1 and says why, to
+`ALERT_WEBHOOK_URL` or `ALERT_COMMAND` too if `backend/.env` sets one.
+`prod.sh` warns when none was made for a day, not counting those it makes itself.
+
+| | In the backup? |
+|---|---|
+| The database: accounts, courses, all work and its history, chats, runs | yes |
+| Uploaded files, with no bucket (`backend/blobs`) | yes, in `blobs/` beside the dumps, each once |
+| Uploaded files, with a bucket | **no**: turn on the bucket's versioning |
+| Y-Sweet's rooms, on this host | only when `Y_SWEET_STORE` in `backend/.env` names the folder it keeps them in |
+| Y-Sweet's rooms elsewhere; Liveblocks's | **no**. They hold only what was typed in the last seconds and not yet saved |
+| `backend/.env`: every key and password | **no**. Keep a copy where your other secrets are. A new host needs it |
+| Caddy's certificate, logs | no. Caddy gets a new one |
+
+### Restoring one
+
+```bash
+./backend/cli/restore.sh ~/wsfs-aitutor-backups/<the dump>
 ./backend/cli/prod.sh
 ```
+
+It reads the dump whole first, says what it is about to replace, and asks. Then
+it stops the backend, dumps the present database, restores the backup beside
+it, and swaps the two only once the restore is complete: if anything fails,
+the database is the one it was. Everything saved since the backup is lost from
+the app, but is in the dump it made (`...-before-restore.dump`).
+
+**On a new host,** do steps 1 to 3 of [First deployment](#first-deployment)
+with the `backend/.env` you kept, copy the backups to it, and run the two
+commands above in place of step 4. Rooms the collaboration service has lost
+need nothing: each is put back as its file is opened, from the copy in the
+database ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
+A backup from before the database kept such copies (December 2026) has none:
+where `Y_SWEET_STORE` is empty too, `restore.sh` makes the rooms anew by itself,
+or files would open with their text in them twice.
+
+**On the same host,** the collaboration service still has its rooms, and they
+are newer than the backup. As a file is opened, what was typed in it since
+comes back from its room, so less is lost than the backup lacks; a file first
+opened after the backup was made says what the backup says. If you restore to
+be rid of what was typed, say `restore.sh <the dump> --new-rooms`: every file
+is then as it is in the backup, and typing that was never stored is lost too.
+Either way, the dump the restore made has everything that was stored.
+
+**Practice it** before the term, on another machine: a backup is only known to
+be good once it has been restored.
+
+### Losing less than an hour
+
+A lost disk loses what was saved since the last backup that left the host. To
+lose less, choose one:
+
+- **More often.** `*/10` in place of `17` above, with `KEEP_HOURS=6` in
+  `backend/.env`. Nothing new to look after, and one core busy for some seconds
+  every ten minutes.
+- **A managed Postgres** with point-in-time recovery, if your cloud has one.
+  It isn't set up here: `backend/docker/common.compose.yml` names the
+  database's host, and `backup.sh` and `restore.sh` expect it in a container.
+- **Postgres's own log** (its WAL), copied away every minute. The most to look
+  after. Hourly dumps should go on beside it: they are easier to restore, and
+  this can't be read by another version of Postgres. Set it up once:
+
+  ```bash
+  ./backend/cli/prod-compose.sh exec -u postgres db mkdir -p /var/lib/postgresql/data/archived
+  ./backend/cli/prod-compose.sh exec db psql -U postgres \
+      -c "alter system set archive_mode = on" -c "alter system set archive_timeout = 60" \
+      -c "alter system set archive_command = 'gzip < %p > archived/%f.part && mv archived/%f.part archived/%f.gz'"
+  ./backend/cli/prod-compose.sh restart db
+  mkdir -p ~/wsfs-aitutor-wal/archived
+  ```
+
+  and in the crontab, a copy of the whole database each night to start from,
+  the log since every minute, and your own command to take `~/wsfs-aitutor-wal`
+  off the host:
+
+  ```
+  23 4 * * * cd ~/wsfs-aitutor && ./backend/cli/prod-compose.sh exec -T db pg_basebackup -U postgres -D - -Ft -X none -c fast | gzip > ~/wsfs-aitutor-wal/base-$(date +\%F).tar.gz
+  * * * * * docker cp -q wsfs-aitutor-db:/var/lib/postgresql/data/archived/. ~/wsfs-aitutor-wal/archived/ && docker exec wsfs-aitutor-db find /var/lib/postgresql/data/archived -type f -mmin +120 -delete
+  ```
+
+  If the second line stops running, the log piles up on this disk. To restore,
+  on a host whose database is empty or may be replaced:
+
+  ```bash
+  ./backend/cli/prod-compose.sh stop app db
+  docker run --rm -v wsfs-aitutor_db_data:/data -v ~/wsfs-aitutor-wal:/wal:ro pgvector/pgvector:pg16 bash -c '
+    set -e; find /data -mindepth 1 -delete
+    tar -C /data -xzf "$(ls /wal/base-*.tar.gz | tail -n 1)"
+    cp /wal/archived/*.gz /data/archived/
+    echo "restore_command = '"'"'gunzip < archived/%f.gz > %p'"'"'" >> /data/postgresql.auto.conf
+    touch /data/recovery.signal; chown -R postgres:postgres /data'
+  ./backend/cli/prod.sh
+  ```
+
+## Being told
+
+Nobody is told anything until you set this up.
+
+1. In `backend/.env`, set `ALERT_WEBHOOK_URL` (a Slack or Teams incoming
+   webhook, or anything that takes `{"text": "..."}`) or `ALERT_COMMAND` (gets
+   the message on its standard input: `mail -s wsfs-aitutor you@example.edu`).
+2. Add these with `crontab -e`:
+
+   ```
+   */5 * * * * cd ~/wsfs-aitutor && ./backend/cli/alert.sh >/dev/null 2>&1
+   41 4 * * * cd ~/wsfs-aitutor && ./backend/cli/alert.sh --nightly >/dev/null 2>&1
+   ```
+
+   The first checks that the site answers over HTTPS and the backend is ready,
+   the space left on each disk, the newest backup's age, and the requests and
+   the tutor's answers that failed in the last ten minutes. The second adds
+   what reads the whole database: whether every version of every file can still
+   be read, and every stored file is there ([Damaged work](#damaged-work)). You
+   hear when something goes wrong, every six hours while it stays so, and when
+   it is over. What could not be sent is sent again at the next run. Its top
+   lists the limits.
+   Try it: `ALERT_MIN_FREE_DISK_MB=99999999 ./backend/cli/alert.sh`.
+3. A host that is down tells nobody. Have a monitor somewhere else (any uptime
+   service) ask `https://<your name>/readyz` every few minutes. It answers 503
+   when the database can't be reached or written to, or a disk has less than
+   `READY_MIN_FREE_DISK_MB` (1024) left: on a full disk every page still
+   opens, and every save fails.
+
+## Limits
+
+What one person can take from everybody else is bounded by these. Each is
+above what anybody's work needs:
+
+- **A file** can be 64 MB (`MAX_BLOB_BYTES` in `backend/wsfs/backend.py`, and
+  `MOST_TEXT` in `frontend/src/lib/wsfs/mutations.ts` for text).
+- **A day's files.** One person can store 1 GB of new files, pictures and
+  plots in a day (`DAILY_UPLOAD_MB`), and a guest, or somebody who may only
+  read, 200 MB (`DAILY_UPLOAD_MB_GUESTS`); all the guests of one workspace
+  together get what one person does. Past it the page says so, and nothing
+  that was stored goes. 0 is no limit. The count is kept in memory: it starts
+  again at midnight UTC, and when the backend restarts. Text people type is
+  not counted: refusing a save would lose work.
+- **A request.** Caddy refuses one over 70 MB where files are carried and
+  over 2 MB anywhere else (`backend/Caddyfile`), and the backend reads no more
+  than 1 MB from somebody who isn't signed in.
+- **Memory.** The backend runs in about 200 MB. Saving a 60 MB text takes it
+  to 500 MB while it lasts, and several at once add up. Nothing holds it back
+  by default, and on a host that runs out Linux kills whatever is largest,
+  which can be the database. On a host with 4 GB or less, set
+  `BACKEND_MEMORY_LIMIT=2g` in `backend/.env`: then it is the backend that is
+  stopped, and it is back in a few seconds.
 
 ## Day to day
 
@@ -260,19 +510,104 @@ password.
 | restart the backend | `./backend/cli/prod-compose.sh restart app` |
 | open the database | `./backend/cli/prod-compose.sh exec db psql -U postgres` |
 | see how it is doing | `./backend/cli/health.sh` (`--hourly`, `--sample`: see its top) |
+| give somebody, or their school, all that is kept about them | `./backend/cli/export-person.sh their@email` (read only; a zip: every version of their files, their chats, runs and pictures) |
+| delete somebody and their work | `./backend/cli/delete-people.sh their@email`: read [below](#deleting-somebodys-work) first |
 | see how the tutor reads | `./backend/cli/tutor-reading.sh` (read only; [TUTOR.md](TUTOR.md), "How the tutor reads") |
 | stop everything | `./backend/cli/prod-compose.sh stop` |
 
 Never run `down -v`: `-v` deletes the database's volume. `prod-compose.sh`
 refuses it.
 
-Logs are kept: Docker's own for each container (rolled at 50 MB, five
-kept), which hold the backend's (`prod-compose.sh logs app`), and Caddy's
-access log in `backend/caddy_logs` (rolled at 100 MB).
+Logs:
+
+- the backend's, in `backend/backend_logs` (rolled at 50 MB, ten kept). Each
+  line has its time (UTC) and its request's id; a deploy doesn't erase it.
+  What is printed before the app starts, a failing migration for one, is only
+  in Docker's own: `prod-compose.sh logs app`, which starts afresh with each
+  deploy;
+- every request, in `backend/caddy_logs` (rolled at 100 MB, ten kept), under
+  the same id (`request_id`). The browser gets it too, as `X-Request-Id`.
+
+They hold no names, emails, tokens or anything people wrote, but they do hold
+people's ids and IP addresses.
+
+A computer whose clock is ahead makes the save log's main index grow to twice
+its size, and harms nothing else. If the database seems large for its saves,
+rebuild it between terms; the app can stay up: `REINDEX INDEX CONCURRENTLY
+wsfs_text_content_pkey`, in `psql`.
 
 To change collaboration service later (to Y-Sweet, say), follow
 [COLLABORATION.md](COLLABORATION.md#changing-service): it is more than a
 setting.
+
+### Deleting somebody's work
+
+Nothing in the app does, and the database refuses to delete a user, a course,
+an activity, a workspace or a file that holds any (`ON DELETE RESTRICT`),
+rather than taking the work along. When somebody asks for theirs to be deleted,
+take a backup and run
+[`backend/cli/delete-people.sh`](backend/cli/delete-people.sh), which says at
+its top what it deletes and what it leaves. It refuses somebody who also wrote
+in another person's workspace. The backups still hold the work until they age
+out, for two weeks, and any copies of them for as long as you keep those.
+
+## Damaged work
+
+A disk that goes bad, or a wrong repair by hand, can damage what is stored
+without anybody noticing. This reads every version of every file, and says:
+
+```bash
+./backend/cli/prod-compose.sh run --rm --no-deps -T app python scripts/check_history.py
+```
+
+It only reads, and can run during class: a million versions take some three
+minutes, half of which it rests. `alert.sh --nightly` runs it every night
+([Being told](#being-told)); run it yourself after an update, and after
+restoring a backup. The app itself reads past much of it: an old version whose
+length is wrong is read from the other end of the file's history, and is an
+error if that fails too.
+
+When it finds something, delete nothing, and copy the newest backups
+somewhere they won't be cleared away. Then, by what it says:
+
+- **`its cached text is not what was last saved`.** Nothing is lost: that text
+  is a copy. `DELETE FROM wsfs_text_cache WHERE entry_id = '<the file>'`.
+- **`its history is damaged at <a change>`.** It says whether versions can't be
+  read until it is put back, or may be shown wrong. Put back all of that file's
+  changes from the last backup made before the damage: the ones that are well
+  stay as they are. Restore it beside the real database, not over it:
+
+  ```bash
+  ./backend/cli/prod-compose.sh exec db createdb -U postgres wsfs_before
+  ./backend/cli/prod-compose.sh exec -T db pg_restore -U postgres -d wsfs_before --no-owner < <the dump>
+  ./backend/cli/prod-compose.sh exec -T db psql -U postgres -d wsfs_before -At -c "SELECT format('UPDATE wsfs_text_content SET delta = %L, seed = %L, size = %L WHERE id = %L;', delta, seed, size, id) FROM wsfs_text_content WHERE entry_id = '<the file>'" \
+      | ./backend/cli/prod-compose.sh exec -T db psql -U postgres
+  ./backend/cli/prod-compose.sh exec db dropdb -U postgres wsfs_before
+  ./backend/cli/prod-compose.sh restart app
+  ```
+
+  Then run the check again. If it still says so, the changes are right and the
+  cached text is not: delete that, as above.
+- **`the stored file <hash> is missing or damaged`.** Put it back under that
+  name in `backend/blobs`, from the backup's `blobs` folder, or bring back the
+  bucket's earlier version.
+- **Many at once** is a disk giving up. Look for `invalid page` in the
+  database's log, and move to another host before repairing anything.
+
+**Checksums.** A database made since `--data-checksums` was added to
+`backend/docker/common.compose.yml` has them: Postgres then refuses to read a
+page that its disk changed. `./backend/cli/prod-compose.sh exec db psql -U
+postgres -c 'show data_checksums'` says whether yours does. To turn them on for
+one that doesn't, back it up, and outside class hours:
+
+```bash
+./backend/cli/prod-compose.sh stop app db
+./backend/cli/prod-compose.sh run --rm --no-deps -u postgres db pg_checksums --enable --progress -D /var/lib/postgresql/data
+./backend/cli/prod.sh
+```
+
+It rewrites every page once, and the app is down until it is done. An
+interrupted run is simply run again.
 
 ## When something is wrong
 
@@ -280,15 +615,27 @@ setting.
   `./backend/cli/prod-compose.sh logs caddy`. Usually the DNS name doesn't
   point at this host yet, or ports 80 and 443 don't reach it (a cloud
   provider's firewall, or another program holding them).
+- **`prod.sh` says the backend answers but the site doesn't.** Caddy doesn't
+  run, or has no certificate yet: its log, which `prod.sh` shows, says which. A
+  changed `backend/Caddyfile` it can't read keeps it restarting.
 - **`prod.sh` says the backend didn't answer.** It shows the backend's log.
-  A migration that fails stops the start: restore the last backup, or fix
-  the cause and run `prod.sh` again. A bucket it can't reach also stops it:
-  check the `BLOB_S3_*` settings and the IAM policy.
+  After an update, go back first ([Going back](#going-back)) and look for the
+  cause after. A migration that fails stops the start. Those before it stay
+  done, and the next start goes on from there; going back undoes them. A bucket
+  it can't reach also stops it: check the `BLOB_S3_*` settings and the IAM
+  policy.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
+- **Somebody's file says "Not saved" and stays so.** Nothing is lost: what
+  they typed is in the file's room, and each save that was refused is kept.
+  `health.sh` lists such files. Have them reload, and open the file: that
+  stores it. (Versions before December 2026 could leave a file so whenever the
+  backend restarted while somebody typed, and a reload did not help until the
+  page was a newer one.)
 - **People are turned away with "busy" (503).** The backend admits a set
   number of requests at once (`backend/utils/admission.py`); the app retries
-  them.
+  them. Of those, six may be opening an activity: the others who open one wait
+  their turn, for up to 20 s.
   `health.sh` counts them. A save is also answered 503 when its workspace
   is held too long by a write ahead of it (`backend/wsfs/limits.py`: 10 s
   queued in the backend, 5 s waiting on the database's lock, 30 s for one
@@ -299,3 +646,9 @@ setting.
   workspace's connection was closed mid-write`. One now and then is a slow moment; many for one
   workspace point at a stuck write, and Postgres's `pg_stat_activity` shows
   which session holds it.
+- **503, and the log says `no connection to the database`.** Postgres is
+  down, starting, or out of connections or disk (`backend/database/away.py`).
+  The backend keeps up to 50 connections open (`backend/database/root.py`) of
+  the 100 Postgres allows; the rest are for psql, backups and migrations.
+  The app retries by itself, and the backend needs no restart once Postgres
+  is back. A restart of Postgres alone looks like this for a few seconds.

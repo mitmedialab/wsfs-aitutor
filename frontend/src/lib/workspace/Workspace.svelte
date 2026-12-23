@@ -93,11 +93,13 @@
   import { openFilesOverride } from "./override";
   import { cppRunnerFor, kernelPoolFor } from "./kernels";
   import { addonHandle, codeHands, createReach } from "./handles";
+  import { createGoingRuns } from "./going-runs";
   import { createRunRecorder, type Model } from "./recording";
   import { createTutorAsker } from "./tutor-question";
   import { keepOnLeaving } from "./leaving";
   import { fileTabs } from "./tabs";
   import { Activity } from "./activity";
+  import { bringBack } from "./deleted";
 
   let {
     model,
@@ -105,6 +107,7 @@
     enter,
     onEditor,
     onSnapshot,
+    onFileDeleted,
     oneFileAtATime = false,
     layout = { kind: "full" },
     tutor = true,
@@ -135,6 +138,13 @@
     /** Handed the snapshot taker once there is one, for anything outside
      *  this component that needs to describe what the user is looking at. */
     onSnapshot?: (take: (options?: SnapshotOptions) => Snapshot) => void;
+    /**
+     * Told of an open file deleted anywhere but in this page's file list, by
+     * anybody: its tab closes, and somebody may have been typing
+     * in it. Said by the page, in its own way. `bringBack` brings it back and
+     * opens it again; it throws if the server won't, or can't be reached.
+     */
+    onFileDeleted?: (entry: FileTreeModel.Entry & { bringBack: () => Promise<void> }) => void;
     /**
      * One file open at a time: opening a second closes the first.
      *
@@ -349,6 +359,7 @@
       enter,
       createHost(workspace),
       persist,
+      readonly,
     );
 
     const openFiles = new Map<Id, OpenFile>();
@@ -550,8 +561,11 @@
     /** Where an entry is now, for the add-ons, which know files by path. */
     const pathOf = (entry: Id) => openFiles.get(entry)?.path ?? workspace.index().of(entry) ?? "";
 
+    /** What the runs still going have printed, kept should this page go first. See `going-runs.ts`. */
+    const goingRuns = createGoingRuns(workspace);
+
     /** A run, recorded against what was on screen as it started. See `recording.ts`. */
-    const onCodeExecution = createRunRecorder({ workspace, snapshot, openFiles, model, reportAction });
+    const onCodeExecution = createRunRecorder({ workspace, snapshot, openFiles, goingRuns, model, reportAction });
 
     /** A question, sent with what the person is looking at. See `tutor-question.ts`. */
     const askTheTutor = createTutorAsker({
@@ -601,6 +615,15 @@
         onRunEnd: (outcome: Outcome) => reportRunEnd(id, outcome),
         onRun: onCodeExecution,
       }),
+      onFileDeleted: ({ id, path }) =>
+        onFileDeleted?.({
+          id,
+          path,
+          bringBack: async () => {
+            const now = await bringBack(workspace, id);
+            if (now !== undefined) await openEntry({ id, path: now });
+          },
+        }),
     });
     const openEntry = dockTabs.open;
 
@@ -613,7 +636,7 @@
     );
 
     /** Leaving the page, or hiding it, keeps what was typed. See `leaving.ts`. */
-    cleanup.add(keepOnLeaving(openFiles));
+    cleanup.add(keepOnLeaving(openFiles, goingRuns.leave));
 
     cleanup.add(...dockTabs.keepInStep());
 

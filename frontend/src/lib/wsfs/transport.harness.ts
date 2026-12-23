@@ -5,7 +5,7 @@
  */
 import { onTestFinished } from "vitest";
 import type { StreamEvent, SubmittedRequest, WatchedState } from "./contract";
-import { http, RETRY_POLICY, type RetryPolicy, type Transport } from "./transport";
+import { http, Refusal, RETRY_POLICY, type RetryPolicy, type Transport } from "./transport";
 
 /**
  * What the NEXT call gets: a status (and headers), a body, or a failure
@@ -106,10 +106,18 @@ export const runRetries = async (name: string) => {
   return { requests: requests.length, outcome: result };
 };
 
-export const askOnceHowever = async () => {
-  const requests = fetchScripted({ status: 503 });
-  const result = await outcome(() => transport().ask("WS-1", { question: "why?" } as never));
-  return { requests: requests.length, outcome: result };
+export const askUntilHeard = async () => {
+  const requests = fetchScripted("unreachable", { status: 503 }, { status: 200, body: '{"message_id":"M-1","token":"K"}' });
+  const { token } = await transport().ask("WS-1", { message_id: "M-1", text: "why?" });
+  const ids = requests.map(({ init }) => (JSON.parse(String(init.body)) as { message_id: string }).message_id);
+  return { requests: requests.length, ids, token };
+};
+
+/** A question answered 429 with this body: what the refusal says to the person. */
+export const readRefusal = async (body: string) => {
+  const requests = fetchScripted({ status: 429, body });
+  const reason: unknown = await transport().ask("WS-1", { message_id: "M-1", text: "why?" } as never).catch((one) => one);
+  return { requests: requests.length, sentence: (reason instanceof Refusal ? reason.sentence : undefined) ?? null };
 };
 
 export const refusalsAreAnswers = async (status: number) => {
@@ -213,6 +221,33 @@ export const hearAnswer = async () => {
   return result;
 };
 
+/** An answer with a long pause in it, heartbeats and all; and one that goes silent for good. */
+export const hearSilence = async () => {
+  const line = (type: string) => `data: ${JSON.stringify({ type, delta: "x", text: "x" })}\n`;
+  const result: string[] = [];
+  const body = (...said: [at: number, text: string][]) =>
+    new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        for (const [at, text] of said) setTimeout(() => controller.enqueue(new TextEncoder().encode(text)), at);
+      },
+      cancel: () => void result.push("given back"),
+    });
+  const hear = async (stream: ReadableStream<Uint8Array>) => {
+    fetchScripted({ status: 200, headers: { "content-type": "text/event-stream" }, body: stream });
+    result.length = 0;
+    try {
+      for await (const one of transport({ ...IMPATIENT, hearingWatchdogMs: 400 }).hear("WS-1", "TOKEN")) result.push(one.type);
+    } catch (reason) {
+      result.push((reason as Error).message);
+    }
+    return [...result];
+  };
+  const heartbeats = [100, 200, 300, 400, 500].map((at): [number, string] => [at, ": hb\n\n"]);
+  const thinking = await hear(body([0, line("delta")], ...heartbeats, [600, line("end")]));
+  const silent = await hear(body([0, line("delta")]));
+  return { thinking: thinking.filter((one) => one !== "given back"), silent };
+};
+
 // ── every endpoint, on the wire and answered ────────────────────────────────
 
 /** One call on the transport, named the way a test names it. */
@@ -230,6 +265,7 @@ const CALLS = {
   fetchAsset: async (wire) => ({ blob: (await wire.fetchAsset("WS-1", "D-1")).size }),
   clearDrafts: (wire) => wire.clearDrafts("WS-1", ["TX-1"]),
   settleRoom: (wire) => wire.settleRoom("WS-1", "E-1"),
+  openRoom: (wire) => wire.openRoom("WS-1", "E-1"),
   warmRoom: (wire) => wire.warmRoom("WS-1", "E-1"),
   reportRoomStore: (wire) => wire.reportRoomStore("WS-1", "E-1", "V-1"),
   handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),
@@ -239,6 +275,7 @@ const CALLS = {
     for await (const one of wire.hear("WS-1", "TOKEN")) result.push(one.type);
     return result;
   },
+  stopAnswer: (wire) => wire.stopAnswer("WS-1", "M-1"),
   submitToolAnswer: (wire) => wire.submitToolAnswer("WS-1", "T/1 &", "C-1", { ok: true, text: "ran" }),
   submitCardChoice: (wire) => wire.submitCardChoice("WS-1", { message_id: "M-1", call: "C-1", choice: "applied" }),
   readSent: (wire) => wire.readSent("WS-1", "M-1", { entry: "E-1", execution: "X-1", picture: false }),

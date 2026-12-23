@@ -45,6 +45,7 @@ export const fileTabs = ({
   readOnly,
   oneFileAtATime,
   params,
+  onFileDeleted,
 }: {
   tabsAPI: TabsAPI;
   /** The file tree, which opens files here and is told which tab is active. */
@@ -73,6 +74,8 @@ export const fileTabs = ({
   oneFileAtATime: () => boolean;
   /** The rest of a file's panel params, for the tab of entry `id`. */
   params: (id: Id) => FileParams;
+  /** An open file was deleted, and not in this tree: its tab has just closed under whoever was in it. */
+  onFileDeleted?: (entry: FileTreeModel.Entry) => void;
 }) => {
   const openInProgress = new Set<Id>();
 
@@ -99,7 +102,13 @@ export const fileTabs = ({
    */
   const open = async (entry: FileTreeModel.Entry) => {
     const panel = tab(entry);
-    if (panel) return panel.api.setActive();
+    /**
+     * Not where it is in front already. The tree asks again whenever its
+     * selection is made anew, a rename by somebody else included, and
+     * bringing a tab forward puts its element into the page again, which
+     * takes the keyboard from whoever is typing in it.
+     */
+    if (panel) return panel.api.isActive ? undefined : panel.api.setActive();
     const { id, path } = entry;
     if (openInProgress.has(id)) return;
     openInProgress.add(id);
@@ -195,8 +204,11 @@ export const fileTabs = ({
           panel.api.updateParameters({ workspace, path });
           panel.api.setTitle(nameOf(path));
         },
-        removal: ({ id }) => {
-          tab(id)?.api.close();
+        removal: (entry, isOwn) => {
+          const { id } = entry;
+          const panel = tab(id);
+          panel?.api.close();
+          if (panel && !isOwn) onFileDeleted?.(entry);
           openFiles.get(id)?.sharedText?.dispose();
           openFiles.delete(id);
         },

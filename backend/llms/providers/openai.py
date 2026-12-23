@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import functools
 import json
 import os
+import re
 from typing import Any, Literal, Sequence
 
 load_dotenv()
@@ -65,11 +66,13 @@ def usage_from_chunk(chunk: ChatCompletionChunk) -> Usage | None:
     if usage is None:
         return None
     details = getattr(usage, "prompt_tokens_details", None)
+    read, written = getattr(details, "cached_tokens", None), getattr(details, "cache_write_tokens", None)
     return Usage(
-        input_tokens=uncached(getattr(usage, "prompt_tokens", None), getattr(details, "cached_tokens", None)),
+        input_tokens=uncached(getattr(usage, "prompt_tokens", None), read, written),
         output_tokens=getattr(usage, "completion_tokens", None),
-        cache_read_tokens=getattr(details, "cached_tokens", None),
-        cache_write_tokens=getattr(details, "cache_write_tokens", None),
+        cache_read_tokens=read,
+        cache_write_tokens=written,
+        thinking_tokens=getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None),
     )
 
 
@@ -260,27 +263,69 @@ def usage_from_event(event: Any) -> Usage | None:
     if usage is None:
         return None
     details = getattr(usage, "input_tokens_details", None)
+    read, written = getattr(details, "cached_tokens", None), getattr(details, "cache_write_tokens", None)
     return Usage(
-        input_tokens=uncached(usage.input_tokens, getattr(details, "cached_tokens", None)),
+        input_tokens=uncached(usage.input_tokens, read, written),
         output_tokens=usage.output_tokens,
-        cache_read_tokens=getattr(details, "cached_tokens", None),
-        cache_write_tokens=getattr(details, "cache_write_tokens", None),
+        cache_read_tokens=read,
+        cache_write_tokens=written,
+        thinking_tokens=getattr(getattr(usage, "output_tokens_details", None), "reasoning_tokens", None),
     )
+
+
+def _takes_cache_breakpoints(model: str) -> bool:
+    """Whether `model` caches by breakpoint: gpt-5.6 and later."""
+    version = re.match(r"gpt-(\d+)(?:\.(\d+))?", model)
+    return version is not None and (int(version[1]), int(version[2] or 0)) >= (5, 6)
+
+
+def mark_reusable(items: list[dict[str, Any]]) -> None:
+    """Cache breakpoints, in place, where a later request repeats what came before.
+
+    FROM GPT-5.6 ON, A PREFIX IS CACHED ONLY UP TO A BREAKPOINT, and by itself
+    the API makes one, at the end of the latest message. A question's last
+    message holds the screen and the files, which the next question does not
+    repeat, so that one serves this question's own rounds and nothing after
+    them: every question would pay a cache write, 1.25x the input price, on
+    all of its prompt. So three more:
+
+      * the end of the instructions, which a class shares;
+      * the last two questions already asked. Two, so that the one the last
+        request wrote is still marked in this one. The questions and not their
+        answers: an assistant's message takes no breakpoint.
+
+    With the API's own that is four, the most a request may write.
+
+    BY OPENAI'S DOCUMENTATION, NOT BY MEASUREMENT: `prompt_cache_options` and
+    `prompt_cache_breakpoint` in its Python SDK (`types/responses/
+    response_create_params.py`), read 2026-12-23. TUTOR.md, "What the cache
+    is told to keep", says how to see it work with a key.
+    """
+    system = [at for at, item in enumerate(items) if item.get("role") in ("system", "developer")]
+    asked = [at for at, item in enumerate(items) if item.get("role") == "user"]
+    for at in (*system[-1:], *asked[:-1][-2:]):
+        content = items[at]["content"]
+        parts = [{"type": "input_text", "text": content}] if isinstance(content, str) else content
+        last = {**parts[-1], "prompt_cache_breakpoint": {"mode": "explicit"}}
+        items[at] = {**items[at], "content": [*parts[:-1], last]}
 
 
 async def produce_response_events(request: "Provider.TextStream.Request"):
     """Start a streamed `responses.create`, storing nothing at OpenAI."""
     metadata = Provider.model_metadata(request, OpenAIProvider.ModelMetadata)
+    items = response_input(request.messages)
+    if _takes_cache_breakpoints(request.model):
+        mark_reusable(items)
     args: dict[str, Any] = {
         "model": request.model,
-        "input": response_input(request.messages),
+        "input": items,
         "stream": True,
         "store": False,
         "include": ["reasoning.encrypted_content"],
     }
     if request.tools:
         args["tools"] = response_tools(request.tools)
-        if request.tool_choice == "none":
+        if request.tool_choice != "auto":
             args["tool_choice"] = "none"
     if metadata is not None and metadata.reasoning_effort is not None:
         args["reasoning"] = {"effort": metadata.reasoning_effort}

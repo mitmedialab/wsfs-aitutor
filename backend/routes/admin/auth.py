@@ -7,7 +7,7 @@ from routes.dependencies import (
     CourseAdminIDDependency,
     PlatformAdminIDDependency,
 )
-from utils.base58 import encode_uuid, decode_uuid, UUID
+from utils.base58 import NotAnId, encode_uuid, decode_uuid, UUID
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -39,7 +39,10 @@ async def check_admin(
 )
 async def encode_id(uuid: str, user_id: PlatformAdminIDDependency) -> str:
     """A UUID (`8-4-4-4-12` hex) as the API spells ids. Platform admins only."""
-    return encode_uuid(UUID(uuid))
+    try:
+        return encode_uuid(UUID(uuid))
+    except ValueError as reason:
+        raise NotAnId(f"{uuid!r} is not a UUID") from reason
 
 
 @router.get(

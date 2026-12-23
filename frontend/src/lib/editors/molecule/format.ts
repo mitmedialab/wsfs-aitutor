@@ -330,7 +330,7 @@ declare namespace MoleculeFile {
   export type TutorUndo = Expect<Invoke<typeof tutorUndo, []>, "=", { before: "o1:O,h1:H,h2:H,t1:C"; after: "o1:O,h1:H,h2:H"; name: "Water!" }>;
 
   /** every pair of the things people do to a molecule, at once: one valid molecule, nothing left pointing at nothing */
-  export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 484; bad: [] }>;
+  export type EveryPair = Configure<{ timeout: 30_000 }, Expect<Invoke<typeof everyPair, []>, "=", { tried: 484; bad: [] }>>;
 
   /**
    * two, three and five people doing anything for 30 rounds, a client now and

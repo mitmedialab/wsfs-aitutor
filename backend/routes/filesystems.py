@@ -54,10 +54,11 @@ request.
 
 from __future__ import annotations
 
-from typing import Literal, Unpack
+from functools import cache
+from typing import Literal, Sequence, Unpack
 
 from fastapi import HTTPException
-from sqlalchemy import TIMESTAMP, Boolean, String, Uuid, column, text
+from sqlalchemy import TIMESTAMP, BigInteger, Boolean, String, Uuid, column, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -135,21 +136,37 @@ async def access_to(session: AsyncSession, user_id: ID, workspace: Workspace) ->
     """`access`, for a workspace already read -- or never saved: the tutor
     asks it of probes it builds (`llms/tutor/mounts.py`), so the workspace's
     own columns are taken from the object, not the table."""
+    [answer] = await access_to_each(session, user_id, [workspace])
+    return answer
+
+
+async def access_to_each(
+    session: AsyncSession, user_id: ID, workspaces: Sequence[Workspace]
+) -> list[Access | None]:
+    """`access_to` each of these, in order, in one statement however many
+    there are: a question to the tutor asks about every activity of a course."""
+    if not workspaces:
+        return []
     params = {
         "user_id": user_id,
-        "id": workspace.id,
-        "kind": workspace.kind,
-        "course_id": workspace.course_id,
-        "activity_id": workspace.activity_id,
-        "for_workspace_id": workspace.for_workspace_id,
-        "owner_id": workspace.user_id,
-        "force_readonly_for_others": workspace.force_readonly_for_others,
+        "ids": [one.id for one in workspaces],
+        "kinds": [one.kind for one in workspaces],
+        "course_ids": [one.course_id for one in workspaces],
+        "activity_ids": [one.activity_id for one in workspaces],
+        "for_workspace_ids": [one.for_workspace_id for one in workspaces],
+        "owner_ids": [one.user_id for one in workspaces],
+        "force_readonly_for_others": [one.force_readonly_for_others for one in workspaces],
     }
-    facts = (await session.exec(_facts_query(_GIVEN), params=params)).first()  # type: ignore[call-overload]
-    assert facts is not None
-    if _needs_the_long_way(facts):
-        return await access_to_by_queries(session, user_id, workspace)
-    return _decide(facts, user_id)
+    rows = (await session.exec(_facts_query(_GIVEN), params=params)).all()  # type: ignore[call-overload]
+    facts_by_place = {facts.place: facts for facts in rows}
+    answers: list[Access | None] = []
+    for place, workspace in enumerate(workspaces, start=1):
+        facts = facts_by_place[place]
+        if _needs_the_long_way(facts):
+            answers.append(await access_to_by_queries(session, user_id, workspace))
+        else:
+            answers.append(_decide(facts, user_id))
+    return answers
 
 
 async def access_to_by_queries(
@@ -215,18 +232,15 @@ async def access_to_by_queries(
 # asks whether both are students.
 
 _BY_ID = """(SELECT id, kind, course_id, activity_id, for_workspace_id,
-                    user_id, force_readonly_for_others
+                    user_id, force_readonly_for_others, 1 AS place
              FROM workspaces WHERE id = :workspace_id)"""
 
-_GIVEN = """(SELECT CAST(:id AS uuid) AS id, CAST(:kind AS varchar) AS kind,
-                    CAST(:course_id AS uuid) AS course_id,
-                    CAST(:activity_id AS uuid) AS activity_id,
-                    CAST(:for_workspace_id AS uuid) AS for_workspace_id,
-                    CAST(:owner_id AS uuid) AS user_id,
-                    CAST(:force_readonly_for_others AS boolean) AS force_readonly_for_others)"""
+_GIVEN = """unnest(CAST(:ids AS uuid[]), CAST(:kinds AS varchar[]), CAST(:course_ids AS uuid[]),
+                   CAST(:activity_ids AS uuid[]), CAST(:for_workspace_ids AS uuid[]), CAST(:owner_ids AS uuid[]),
+                   CAST(:force_readonly_for_others AS boolean[])) WITH ORDINALITY"""
 
 _FACTS = """
-SELECT w.kind, w.user_id AS owner_id, w.force_readonly_for_others,
+SELECT w.place, w.kind, w.user_id AS owner_id, w.force_readonly_for_others,
        sub.found IS NOT NULL AS subscribed, sub.by_guest_link,
        a.id IS NOT NULL AS activity_found, a.released_at, a.peer_to_peer,
        a.workspace_config,
@@ -242,7 +256,8 @@ SELECT w.kind, w.user_id AS owner_id, w.force_readonly_for_others,
                WHERE b.activity_id = w.activity_id AND b.user_id = w.user_id) AS owner_user_blocked,
        EXISTS (SELECT 1 FROM activity_role_access_blocks b
                WHERE b.activity_id = w.activity_id AND b.role = owner_role.role) AS owner_role_blocked
-FROM {workspace} AS w
+FROM {workspace} AS w(id, kind, course_id, activity_id, for_workspace_id, user_id,
+                      force_readonly_for_others, place)
 LEFT JOIN LATERAL (SELECT true AS found, s.by_guest_link FROM workspace_subscriptions s
                    WHERE s.workspace_id = w.id AND s.user_id = :user_id LIMIT 1) AS sub ON true
 LEFT JOIN course_activities a ON a.id = w.activity_id
@@ -264,8 +279,10 @@ LEFT JOIN LATERAL (SELECT e.role FROM course_enrollments e
 """
 
 
+@cache
 def _facts_query(workspace: str):
     return text(_FACTS.format(workspace=workspace)).columns(
+        column("place", BigInteger),
         column("kind", String),
         column("owner_id", Uuid),
         column("force_readonly_for_others", Boolean),

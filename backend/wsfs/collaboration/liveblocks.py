@@ -14,6 +14,7 @@ from typing import final
 
 import httpx
 
+from .asking import ask
 
 API = "https://api.liveblocks.io"
 
@@ -28,9 +29,9 @@ class Liveblocks:
 
     Not through the published SDK: it checks the shape of the secret before
     sending anything, which rules out a proxy's secret. `transport` replaces
-    the network, for tests. Every method raises `RuntimeError` when Liveblocks
-    answers 4xx or 5xx, except `document`, which reads such an answer as an
-    empty room.
+    the network, for tests. Every method raises `ServiceAway` when Liveblocks
+    can't be reached, and `RuntimeError` when it answers any other 4xx or 5xx,
+    but for `document`, which reads a 404 as an empty room.
 
     ONE CLIENT, KEPT, rather than one per call. A fresh `httpx.AsyncClient`
     builds an SSL context (~20 ms of CPU, on the event loop) and opens a new
@@ -119,9 +120,7 @@ class Liveblocks:
 
     async def _ask(self, method: str, path: str, **carrying) -> httpx.Response:
         headers = {**self._headers, **carrying.pop("headers", {})}
-        return await self._connection().request(
-            method, path, headers=headers, **carrying
-        )
+        return await ask(self._connection(), method, path, headers=headers, **carrying)
 
     async def _send(self, method: str, path: str, **carrying) -> None:
         answer = await self._ask(method, path, **carrying)

@@ -22,6 +22,8 @@
       ? "The tutor changes your files without asking (each change can be undone). Click to have it ask first."
       : "The tutor asks before changing your files. Click to let it change them without asking.",
   );
+  /** Also the start of its name, so that saying what is on the button finds it. */
+  const shown = $derived(consent.changesWithoutAsking ? "Edits on" : "Asks first");
 </script>
 
 {#if consent.offered}
@@ -31,12 +33,12 @@
     ? 'bg-primary/15 text-foreground'
     : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'}"
   aria-pressed={consent.changesWithoutAsking}
-  aria-label="Let the tutor change my files without asking"
+  aria-label="{shown}: let the tutor change my files without asking"
   {title}
   data-region="changes-without-asking"
   onclick={() => (consent.changesWithoutAsking = !consent.changesWithoutAsking)}
 >
   <PencilLine class="size-3.5" />
-  {consent.changesWithoutAsking ? "Edits on" : "Asks first"}
+  {shown}
 </button>
 {/if}

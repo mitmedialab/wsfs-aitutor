@@ -296,12 +296,18 @@ async def produce_raw_chunks(request: "Provider.TextStream.Request"):
     }
     if request.tools:
         create_args["tools"] = tool_definitions(request.tools)
-        if request.tool_choice == "none":
+        if request.tool_choice != "auto":
             create_args["tool_choice"] = "none"
 
     reasoning = _openrouter_reasoning_from_metadata(openrouter_metadata)
-    if reasoning is not None:
-        create_args["extra_body"] = {"reasoning": reasoning}
+    # What the SDK has no argument for. `session_id` keeps a conversation with
+    # the host that answered its last request, from the first one on; without
+    # it OpenRouter does so only once it has seen that host's cache hit, and
+    # every host's cache is its own (openrouter.ai/docs, "Prompt caching").
+    extra = {"reasoning": reasoning, "session_id": request.session}
+    extra = {name: value for name, value in extra.items() if value is not None}
+    if extra:
+        create_args["extra_body"] = extra
 
     if openrouter_metadata is not None and openrouter_metadata.max_tokens is not None:
         create_args["max_tokens"] = openrouter_metadata.max_tokens

@@ -27,6 +27,7 @@ change what was accepted: by the time anything here runs, the answer is given.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -44,6 +45,7 @@ from .contract import (
     Reparent,
     SubmittedRequest,
     TextBody,
+    Undelete,
     Write,
 )
 from .diff import apply_deltas, diff_to_delta
@@ -61,7 +63,9 @@ from .models import (
     UnknownEntry,
     find_refused_table,
 )
-from .text import Text
+from .text import DamagedText, Text
+
+_log = logging.getLogger(__name__)
 
 ELSEWHERE = {Refusal.ENTRY_UNKNOWN, Refusal.ID_TAKEN}
 
@@ -110,8 +114,8 @@ def _read_wanted_parent(request: SubmittedRequest) -> tuple[UUID | None, UUID | 
 
 
 def _read_wanted_deletion(request: SubmittedRequest) -> tuple[bool, UUID | None] | None:
-    """A create asks to be alive; a delete asks to be gone."""
-    if isinstance(request, Create):
+    """A create and an undelete ask to be alive; a delete asks to be gone."""
+    if isinstance(request, (Create, Undelete)):
         return False, None
     if isinstance(request, Delete):
         return True, request.seen_versions.deleted_version
@@ -169,37 +173,68 @@ async def _find_named_refusal(
 async def text_of(session: AsyncSession, text: Text, row: RefusedText) -> str:
     """What a refused write was trying to say.
 
-    Walks `basis` back to something the accepted history can answer -- a
-    position, or the empty text a file had before anyone wrote to it -- and
-    folds forwards. The cache usually cuts this to nothing; it is a walk at
-    all only for a refusal older than the newest one this client made.
+    Its cached text when this is the newest the client kept for the entry.
+    Otherwise walks `basis` back to something the accepted history can answer
+    -- a position, or the empty text a file had before anyone wrote to it --
+    and folds forwards.
+
+    WHICH OF THOSE TWO IT WAS CANNOT BE READ OFF THE TOKEN. A token nobody had
+    issued when the row was written, because the write overtook the create it
+    depends on, names a real version once that create lands: the row's delta
+    is its whole text, and folded onto the starter it says the starter twice.
+    So both are folded, and `size` says which one is the text that was sent:
+    the two differ by the length of the base, all the way down the chain.
+    Raises `DamagedText` when neither is.
     """
+    cached = await _read_cache(session, row)
+    if cached is not None and _is_as_sent(row, cached):
+        return cached
+
     chain: list[RefusedText] = []
     chain_ids: set[UUID] = set()
     link: RefusedText | None = row
-
     while link is not None:
         if link.id in chain_ids:
-            raise ValueError(f"refused write {link.id} is its own basis")
+            raise DamagedText(f"refused write {link.id} is its own basis")
         chain_ids.add(link.id)
         chain.append(link)
-
-        cache_hit = await _read_cache(session, link)
-        if cache_hit is not None:
-            return apply_deltas(cache_hit, [refusal.delta for refusal in reversed(chain[:-1])])
         link = (
             None
             if link.basis is None
             else await session.get(RefusedText, link.basis)
         )
 
-    anchor = chain[-1]
-    base = ""
-    if anchor.basis is None and anchor.presented_version is not None:
-        position = await _position_of(session, anchor.presented_version)
-        if position is not None:
-            base = await text.at(session, anchor.entry_id, position)
-    return apply_deltas(base, [refusal.delta for refusal in reversed(chain)])
+    bases = {"", await _read_presented(session, text, chain[-1])}
+    readings = [_fold_onto(base, chain) for base in bases]
+    for reading in readings:
+        if reading is not None and _is_as_sent(row, reading):
+            return reading
+    raise DamagedText(f"refused write {row.id} does not read back as the {row.size} bytes it was")
+
+
+def _is_as_sent(row: RefusedText, content: str) -> bool:
+    return len(content.encode()) == row.size
+
+
+def _fold_onto(base: str, chain: list[RefusedText]) -> str | None:
+    """`base` with the chain (newest first) folded onto it, or None when its
+    deltas do not fit there, which is ordinary for the base they were not
+    taken against."""
+    try:
+        return apply_deltas(base, [refusal.delta for refusal in reversed(chain)])
+    except ValueError:
+        return None
+
+
+async def _read_presented(session: AsyncSession, text: Text, anchor: RefusedText) -> str:
+    """The accepted text the oldest of a chain presented, empty if none."""
+    if anchor.presented_version is None:
+        return ""
+    position = await _position_of(session, anchor.presented_version)
+    try:
+        return "" if position is None else await text.at(session, anchor.entry_id, position)
+    except DamagedText:
+        return ""  # this one may have been kept whole, and then reads without it
 
 
 async def _position_of(session: AsyncSession, presented_version: UUID) -> int | None:
@@ -302,15 +337,24 @@ async def _base_for(
         submission, getattr(request, "predecessor", None), request.id
     )
     if previous_refusal is not None:
-        return (
-            await text_of(submission.session, submission.text, previous_refusal),
-            previous_refusal.id,
-        )
+        try:
+            return (
+                await text_of(submission.session, submission.text, previous_refusal),
+                previous_refusal.id,
+            )
+        except DamagedText:
+            # Only a saving is lost: this one is kept against the accepted
+            # text instead, and must not go down with the one before it.
+            _log.exception("a kept write to %s cannot be read", request.id)
 
     position = await _accepted_position(submission, presented_version)
     if position is None:
         return "", None
-    return await submission.text.at(submission.session, request.id, position), None
+    try:
+        return await submission.text.at(submission.session, request.id, position), None
+    except DamagedText:
+        # What was typed is kept whole, whatever became of the file under it.
+        return "", None
 
 
 def _property_row(
@@ -373,9 +417,11 @@ async def record(submission: Any, request: SubmittedRequest, reason: str, *logs:
 
 
 async def clear(
-    session: AsyncSession, workspace_id: UUID, transactions: list[UUID]
+    session: AsyncSession, workspace_id: UUID, user_id: UUID, transactions: list[UUID]
 ) -> None:
-    """Mark these drafts as work that has since reached everybody else.
+    """Mark these drafts of `user_id`'s as work that has since reached everybody
+    else. Another person's stay as they are: only the browser that had the work
+    knows that it got out, and whoever may read a workspace may ask.
 
     Cleared rather than deleted: the row is still the record of what that
     client had, and a snapshot may still name it.
@@ -387,6 +433,7 @@ async def clear(
             await session.exec(
                 select(table).where(
                     col(table.workspace_id) == workspace_id,
+                    col(table.user_id) == user_id,
                     col(table.transaction).in_(transactions),
                     col(table.reason) == Refusal.NOT_SHARED,
                 )

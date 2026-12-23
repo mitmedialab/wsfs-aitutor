@@ -2,6 +2,7 @@
  * What `writes.ts`'s tests call: a pump with the wire held open, so what it
  * chose to send can be inspected. Imported by `writes.ts` as a type only.
  */
+import { expect, vi } from "vitest";
 import { inMemory, type Store } from "./bytes";
 import { UNSOUND, type Id, type Response, type SubmittedRequest, type Write } from "./contract";
 import { queue as makeQueue } from "./outbox";
@@ -256,7 +257,7 @@ export const adoptedTailIsNotChained = async () => {
   });
   void flight.write(ENTRY, makeWrite("OURS-1", `${FIRST}print(1)\n`), `${FIRST}print(1)\n`, "text/plain");
   void flight.write(ENTRY, makeWrite("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`, "text/plain");
-  await settle();
+  await vi.waitFor(() => expect(queue.find("OURS-2")).toBeDefined());
   flight.stop();
   return {
     behindTheirs: queue.find("OURS-1")?.basis?.after ?? "whole",

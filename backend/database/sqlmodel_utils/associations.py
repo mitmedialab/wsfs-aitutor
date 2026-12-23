@@ -36,11 +36,13 @@ def now(zone=UTC):
     return datetime.now(zone)
 
 
-def TimestampField():
+def TimestampField(*, index: bool = True):
+    """`index=False` where nothing asks for a table's rows by when they were
+    made: a class that inherits `WithTime` then declares its own."""
     return Field(
         sa_type=TIMESTAMP(timezone=True),  # pyright: ignore[reportArgumentType]
         nullable=False,
-        index=True,
+        index=index,
         default_factory=now,
         description="The time the model was created.",
     )
@@ -130,13 +132,15 @@ def ForeignKeyField(
     nullable: bool = False,
     index: bool = True,
     description: str | None = None,
-    ondelete: OnDelete | None = "CASCADE",
+    ondelete: OnDelete | None = "RESTRICT",
 ) -> Any:
     """A column holding the id of a row of `table` (a model, or a table's name).
 
-    Indexed and not nullable unless told otherwise. A deleted parent takes
-    the row with it (`CASCADE`) unless `ondelete` says otherwise; `SET NULL`
-    needs `nullable=True` (`ValueError` without).
+    Indexed and not nullable unless told otherwise. A parent can't be deleted
+    while the row is there (`RESTRICT`), so that no one `DELETE` takes a term of
+    work with it. Say `ondelete="CASCADE"` for a row that is worth nothing
+    without its parent: a cache, a credential, a membership, a setting.
+    `SET NULL` needs `nullable=True` (`ValueError` without).
 
     Type the attribute as `ID` (`ID | None` when nullable): the annotation,
     not this function, is what SQLModel gives the column its type from.

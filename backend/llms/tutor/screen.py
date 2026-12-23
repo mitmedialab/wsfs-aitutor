@@ -581,10 +581,16 @@ async def _list_files(view: workspace_kit.TutorView, student: Any) -> list[str]:
     if not paths:
         return [f"The workspace has no files, {student.as_of}."]
     lines = [f"The workspace {student.as_of}: {_count(len(paths), 'file')}."]
-    for path in paths[:MOST_FILES_LISTED]:
-        file = student.files[path]
+    listed = [student.files[path] for path in paths[:MOST_FILES_LISTED]]
+    described = {
+        file.path: file
+        for file in listed
+        if file.content is not None and file.content.kind == "text" and 0 < file.content.size <= MOST_BYTES_DESCRIBED
+    }
+    await view.read_texts(described.values())
+    for file in listed:
         line = f"  {workspace_kit._listing_line(file)}"  # pyright: ignore[reportPrivateUsage]
-        if file.content is not None and file.content.kind == "text" and 0 < file.content.size <= MOST_BYTES_DESCRIBED:
+        if file.path in described:
             body = await view.text(file)
             first = mounts.describe_file(body) if body and not body.lstrip().startswith(("{", "[")) else ""
             if re.search(r"\w", first) and first != "(empty)":
@@ -763,7 +769,7 @@ async def load_owned_picture(
     Named `name` for the model (`Image n: <name>`), else by its digest."""
     async with backend.database.session() as session:
         for holder in holders:
-            if await is_blob_referenced(backend, session, holder, digest):
+            if await is_blob_referenced(session, holder, digest):
                 break
         else:
             return None

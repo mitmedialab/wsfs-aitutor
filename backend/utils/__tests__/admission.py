@@ -30,7 +30,10 @@ def _app(
     wait_seconds: float = 0.05,
     hold_seconds: float = 0.0,
     model_limit: int = 20,
+    upload_limit: int = 100,
     on_the_model: float = 0.0,
+    opens_at_once: int = 6,
+    open_wait_seconds: float = 5.0,
 ):
     """An app whose one route can be made to occupy its slot for `hold_seconds`."""
     concurrency = {"now": 0, "most": 0}
@@ -58,8 +61,10 @@ def _app(
     app = Starlette(
         routes=[
             Route("/slow", slow),
+            Route("/workspace/default", slow),
             Route("/health", lambda _r: PlainTextResponse("alive")),
             Route("/workspaces/x/stream", slow),
+            Route("/workspaces/{who}/blobs/{digest}", slow, methods=["PUT"]),
             Route("/wsfs/workspaces/x/progress", judging, methods=["POST"]),
             Route("/wsfs/workspaces/x/study/hints", judging, methods=["POST"]),
         ]
@@ -69,7 +74,10 @@ def _app(
         limit=limit,
         wait_seconds=wait_seconds,
         model_limit=model_limit,
+        upload_limit=upload_limit,
         waits_on_a_model=MODEL_ROUTES,
+        opens_at_once=opens_at_once,
+        open_wait_seconds=open_wait_seconds,
     )
     return app, concurrency
 
@@ -149,6 +157,105 @@ async def test_a_stream_is_waved_through_rather_than_counted():
     assert [s.status_code for s in streams] == [200] * 4
 
 
+async def test_a_class_opening_an_activity_takes_turns_and_keeps_nobody_else_out():
+    """Those waiting hold no slot, so whoever is already in is answered; and
+    they wait longer than a slot is waited for, instead of being told to come
+    back and join the end of the line."""
+    app, concurrency = _app(limit=4, wait_seconds=0.05, hold_seconds=0.1, opens_at_once=2)
+    async with _client(app) as client:
+        opens = asyncio.gather(*(client.get("/workspace/default") for _ in range(8)))
+        await asyncio.sleep(0.02)
+        others = await asyncio.gather(*(client.get("/slow") for _ in range(2)))
+        assert [answer.status_code for answer in others] == [200, 200]
+        assert concurrency["most"] == 4, "two opens and the two others"
+        assert [answer.status_code for answer in await opens] == [200] * 8
+
+
+async def test_an_open_whose_turn_does_not_come_is_shed_and_costs_no_turn():
+    app, _ = _app(limit=4, hold_seconds=0.3, opens_at_once=1, open_wait_seconds=0.05)
+    async with _client(app) as client:
+        answers = await asyncio.gather(*(client.get("/workspace/default") for _ in range(3)))
+        assert sorted(answer.status_code for answer in answers) == [200, 503, 503]
+        assert all(answer.headers["Retry-After"] == "2" for answer in answers if answer.status_code == 503)
+        assert (await client.get("/workspace/default")).status_code == 200
+
+
+async def test_an_answer_slowly_taken_holds_up_nobody_elses_open():
+    """A phone on a bad connection: all of its answer was ready long before
+    all of it is through."""
+    taken = asyncio.Event()
+
+    async def answer(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def take_slowly(message):
+        if message["type"] == "http.response.body":
+            await taken.wait()
+
+    async def nothing_comes():
+        await asyncio.Event().wait()
+
+    async def take_at_once(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    gate = Admission(answer, limit=4, opens_at_once=1, open_wait_seconds=0.1)
+    scope = {"type": "http", "method": "GET", "path": "/workspace/default"}
+    statuses: list[int] = []
+    phone = asyncio.ensure_future(gate(scope, nothing_comes, take_slowly))
+    await asyncio.sleep(0.02)
+    for _ in range(3):
+        await gate(scope, nothing_comes, take_at_once)
+    assert statuses == [200] * 3
+    assert not phone.done()
+    taken.set()
+    await phone
+    await gate(scope, nothing_comes, take_at_once)
+    assert statuses == [200] * 4 and gate.in_flight == 0
+
+
+async def test_the_gate_knows_how_many_are_waiting_for_an_answer():
+    """Those with a slot, those without one yet, and those waiting to open an
+    activity; not a file on its way in, and nobody once they are answered,
+    refused or gone."""
+    app, _ = _app(limit=1, wait_seconds=0.2, hold_seconds=0.1, opens_at_once=1)
+    async with _client(app) as client:
+        requests = [
+            asyncio.ensure_future(answer)
+            for answer in (
+                client.get("/slow"), client.get("/slow"), client.get("/slow"), client.get("/slow"),
+                client.get("/workspace/default"), client.put("/workspaces/x/blobs/abc"),
+            )
+        ]
+        await asyncio.sleep(0.05)
+        gate = Admission.latest
+        assert gate is not None and gate.in_flight == 5
+        requests[3].cancel()
+        answers = await asyncio.gather(*requests, return_exceptions=True)
+        assert 503 in [getattr(answer, "status_code", None) for answer in answers]
+        assert gate.in_flight == 0
+
+
+async def test_files_on_their_way_in_keep_nobody_else_out():
+    """Each takes as long as its sender's connection does: a class handing in
+    photos over one slow network, and somebody who only wants to save."""
+    app, concurrency = _app(limit=2, wait_seconds=0.05, hold_seconds=0.5)
+    async with _client(app) as client:
+        uploads = asyncio.gather(*(client.put(f"/workspaces/{who}/blobs/abc") for who in range(8)))
+        await asyncio.sleep(0.1)
+        assert (await client.get("/slow")).status_code == 200
+        assert [answer.status_code for answer in await uploads] == [200] * 8
+    assert concurrency["most"] == 9, "all eight at once, and the one who saved"
+
+
+async def test_so_many_files_may_be_on_their_way_and_no_more():
+    app, _ = _app(limit=1, upload_limit=2, wait_seconds=0.05, hold_seconds=0.3)
+    async with _client(app) as client:
+        answers = await asyncio.gather(*(client.put(f"/workspaces/{who}/blobs/abc") for who in range(5)))
+    assert sorted(answer.status_code for answer in answers) == [200, 200, 503, 503, 503]
+
+
 def test_paths_are_classified_the_way_the_names_say():
     gate = Admission(None, limit=1, waits_on_a_model=MODEL_ROUTES)  # pyright: ignore[reportArgumentType]
     assert gate.is_waved_through("/health")
@@ -157,6 +264,11 @@ def test_paths_are_classified_the_way_the_names_say():
     assert not gate.is_waved_through("/collaboration/rooms")
     assert not gate.is_waved_through("/wsfs/workspaces/abc/entries/d/content")
     assert not gate.is_waved_through("/streaming-not-a-stream")
+
+    assert gate.is_an_upload("PUT", "/wsfs/workspaces/abc/blobs/d1")
+    assert gate.is_an_upload("PUT", "/wsfs/workspaces/abc/assets/d1")
+    assert not gate.is_an_upload("GET", "/wsfs/workspaces/abc/blobs/d1"), "a database read"
+    assert not gate.is_an_upload("PUT", "/wsfs/workspaces/abc/transactions")
 
     assert gate.waits_on_a_model("/wsfs/workspaces/abc/progress")
     assert gate.waits_on_a_model("/wsfs/workspaces/abc/study/hints")

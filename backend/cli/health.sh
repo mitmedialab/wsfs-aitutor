@@ -12,7 +12,7 @@
 #                                        samples.log; meant for cron
 #
 # Run it on the production host, from the checkout. It reads only: the
-# backend's container log, Caddy's access log, `docker stats`, and a handful
+# backend's log (backend/backend_logs), Caddy's access log, `docker stats`, and a handful
 # of counting queries against Postgres (each on an indexed timestamp).
 #
 # Times are in HEALTH_TZ (an IANA zone such as America/Chicago; UTC when
@@ -41,6 +41,8 @@ if [ -f "$BACKEND_DIR/cli/instance.sh" ]; then
     # shellcheck source=instance.sh
     source "$BACKEND_DIR/cli/instance.sh"
 fi
+# shellcheck source=host.sh
+source "$BACKEND_DIR/cli/host.sh"
 APP="${AI_TUTOR_BACKEND_CONTAINER:-wsfs-aitutor-backend}"
 DB="${AI_TUTOR_DB_CONTAINER:-wsfs-aitutor-db}"
 CADDY_LOG="${CADDY_LOG:-$BACKEND_DIR/caddy_logs/access.log}"
@@ -82,7 +84,7 @@ section() { printf '\n== %s\n' "$1"; }
 
 section "Serving"
 if [ -f "$STATIC_DIR/BUILD_INFO" ]; then
-    sed 's/^/  frontend /' "$STATIC_DIR/BUILD_INFO" | grep -E "repo commit|packed:" || true
+    sed 's/^/  frontend /' "$STATIC_DIR/BUILD_INFO" | grep -E "commit:|built:" || true
 else
     echo "  frontend: no BUILD_INFO in $STATIC_DIR"
 fi
@@ -100,19 +102,22 @@ fi
 section "Backend log, last ${HOURS}h"
 LOG="$(mktemp)"
 trap 'rm -f "$LOG"' EXIT
-$DOCKER logs --since "${HOURS}h" "$APP" > "$LOG" 2>&1 || echo "  (could not read the log of $APP)"
+# Its file, which outlives a deploy (utils/logs.py). A backend that stops as
+# it starts says why only in Docker's log.
+backend_log $((HOURS * 60)) >"$LOG"
+[ -s "$LOG" ] || echo "  (nothing in $BACKEND_DIR/backend_logs for these hours; see also: ./backend/cli/prod-compose.sh logs app)"
 count() { grep -cE "$1" "$LOG" || true; }
-echo "  errors:      $(count ' - ERROR - |^ERROR:|\bERROR\b') ERROR lines, $(count '^Traceback') tracebacks"
+echo "  errors:      $(count '^[^ ]+ (ERROR|CRITICAL) ') ERROR lines, $(count '^Traceback') tracebacks"
 # Logged by `utils.admission` (too many requests at once) and by `main`'s
-# `WorkspaceBusy` handler (a workspace held too long); nothing configures a
-# log format, so a warning is its bare message: `503 POST /path: reason`.
-echo "  turned away: $(count '^503 [A-Z]+ /') (\"503 ... already in flight\": too many at once; \"503 ... workspace ...\": one workspace held too long)"
-echo "  responses:   $(count '" 5[0-9][0-9] ') logged 5xx by the app server"
-if grep -qE 'Traceback|ERROR' "$LOG"; then
+# `WorkspaceBusy` handler (a workspace held too long).
+echo "  turned away: $(count ' WARNING [^ ]+ (main|utils\.admission): 503 ') (\"503 ... already in flight\": too many at once; \"503 ... workspace ...\": one workspace held too long)"
+echo "  responses:   $(count " utils\.logs: .*' 5[0-9][0-9] [0-9]+ ms$") answered 500 or above"
+if grep -qE '^[^ ]+ ERROR ' "$LOG"; then
     echo "  most frequent error lines (emails, ids and numbers blanked):"
-    grep -E ' - ERROR - |^ERROR:|^[A-Za-z_.]+(Error|Exception):' "$LOG" \
-        | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g; s/[0-9a-f]{8}-[0-9a-f-]{27}/<id>/g; s/[0-9]+(\.[0-9]+)?/N/g; s/^N-N-N N:N:N,N - //' \
+    grep -E '^[^ ]+ ERROR |^[A-Za-z_.]+(Error|Exception)\b' "$LOG" \
+        | sed -E 's/^[^ ]+Z ERROR [^ ]+ //; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g; s/[0-9a-f]{8}-[0-9a-f-]{27}/<id>/g; s/[0-9]+(\.[0-9]+)?/N/g' \
         | cut -c1-160 | sort | uniq -c | sort -rn | head -8 | sed 's/^/    /'
+    echo "  (backend/backend_logs/backend.log has them whole; the third word of a line is its request's id)"
 fi
 
 section "HTTP, last ${HOURS}h (Caddy)"
@@ -239,8 +244,20 @@ select window_ as "window",
     (select count(*) filter (where not ok) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as "runs w/ error",
     (select count(*) from wsfs_chat_questions a where a.timestamp >= lo and a.timestamp < hi) as asks,
     (select count(*) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as answers,
-    (select count(*) filter (where failure is not null) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
+    (select count(*) filter (where failure is not null or cut_short = 'interrupted') from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
 from w;
+
+\echo
+\echo 'Files whose saves have been refused since the last one that was stored: what was typed may be in no version yet. Should be none; opening the file stores what its room holds.'
+select r.entry_id as file, w.user_id as owner, h.content_accepted_at as "last stored", max(r.timestamp) as "last refused", count(*) as refused
+from wsfs_refused_text_content r
+join wsfs_heads h on h.entry_id = r.entry_id
+join workspaces w on w.id = h.workspace_id
+where r.timestamp >= now() - make_interval(hours => :h) and r.timestamp > h.content_accepted_at
+    and r.reason = 'content was already updated' and not h.deleted
+group by r.entry_id, w.user_id, h.content_accepted_at
+having count(*) >= 5
+order by "last refused" desc limit 10;
 
 \echo
 \echo 'Why writes were refused (this week). "content was already updated" is the normal race between two saves or tabs; anything new here is worth a look.'

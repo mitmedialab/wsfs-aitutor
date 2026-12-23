@@ -6,7 +6,8 @@ files, and which are on their screen (`backend/llms/tutor/screen.py`). The
 tutor reads what is in them with its tools, but for small documents, which go
 with the question whole. The model answers in up to
 twelve rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in
-words.
+words. What an answer may use before it must finish is limited too ("What it
+may spend").
 
 ## One tutor
 
@@ -36,6 +37,31 @@ behaves (how it teaches, what it may change, whether it keeps notes or runs
 code, which model answers) is set by the course and the activity, never by
 the editor. A question with the same things open in the same activity gets
 the same start every time, so a provider can serve it from its cache.
+
+**What the cache is told to keep.** On Claude the tools and the system prompt
+are kept for an hour, since everybody in the activity begins with them, and
+the conversation and the question for five minutes: the conversation for the
+person's next question, the question for its own next round
+(`_mark_cacheable` in `llms/providers/anthropic.py`). A read costs a tenth of
+the input price, so a first question costs over four times what the same
+question costs once somebody else in the activity has asked one.
+
+GPT-5.6 also caches only up to a breakpoint, and makes one itself after the
+question, where the next question no longer agrees. So three more are placed:
+after the instructions, and after each of the last two questions
+(`mark_reusable` in `llms/providers/openai.py`). That is from OpenAI's
+documentation, not from a measurement. To see it work, with `OPENAI_API_KEY`
+and `TUTOR_MODEL=gpt-5.6-terra`: ask one question each as two people in the
+same activity within half an hour, then `./backend/cli/tutor-reading.sh --days
+1`. The second person's question should have a cache read of several thousand
+tokens; if the model's `cache read` stays at 0, the breakpoints are not read
+back and every question is paying to write its whole prompt.
+
+Gemini and Kimi cache on their own, when they can. Kimi is served by several
+hosts behind OpenRouter, each with a cache of its own, so every request names
+its conversation (`session_id`) and OpenRouter keeps it with one host. The name
+is a keyed hash that only this server could tie to a person, and only until it
+restarts (`name_conversation` in `tutor.py`).
 
 A tool call the model makes that it was not offered is refused, and never
 reaches the browser (`_converse` in `tutor.py`).
@@ -316,7 +342,7 @@ answer, the focused file's kind, how many files were on screen and tabs
 behind, what went up front, every read the tutor made itself
 (`read_file`, `read_run_output`,
 `search_files`, `list_files`, `file_history`) and the round it made it in,
-and tokens and time. Each read is told apart by what it was of (the
+and what it cost in tokens, dollars and time. Each read is told apart by what it was of (the
 focused file, another on screen, a tab behind, the instructions above a
 starter file, a file not open, a picture, a run's output, the tutor's own
 folders, a search or listing) and by whether the prefill could have made
@@ -331,6 +357,14 @@ running, production included:
 ./backend/cli/tutor-reading.sh --each      # a line per answer too
 ./backend/cli/tutor-reading.sh --json      # the counts as JSON
 ```
+
+**What an answer cost** is kept in tokens, as the provider counted them over
+every round, a round that failed included (`ChatUsage`): input at full price,
+output, cache reads, cache writes, and of those how much of the output was
+thinking and how much of the writing was for an hour. The report turns them
+into dollars at the prices in `backend/llms/prices.py`, each with its source and
+the day it was read. That is an estimate, not the bill, and an answer whose
+model has no price there is left out of the total, which says how many were.
 
 It reads only, twice over: its connection makes every transaction read only
 (`default_transaction_read_only`), and the report runs in one `READ ONLY`
@@ -477,6 +511,54 @@ the reason added.
 **A tool that fails** on the server is told to the model as a failure, and the
 answer goes on without it (`_carried_out` in `tutor.py`).
 
+## A question sent again
+
+The browser names a question before it sends it (`message_id`), and sends it
+again when no receipt came back. The same name again gets the answer it has:
+the one being given, or the one written down, never a second (`Place` in
+`tutor.py`, `routes.ask`). A question is put to the tutor again only when its
+answer never began, or was lost before it could be written.
+
+## How an answer ends
+
+It is finished, or it is one of these three, and what the tutor had said by
+then is kept with what it cost (`ChatAnswer`), shown in the transcript, and
+replayed with the next question:
+
+| Kept as | When | The panel says |
+| --- | --- | --- |
+| `failure`: why | the provider or the tutor's own code raised | in red, that it stopped before finishing, and to ask again. Why is in the row, and in the log |
+| `cut_short`: `stopped` | the student pressed Stop | "You stopped the tutor here." |
+| `cut_short`: `interrupted` | the server went away while it was being given | that it was cut off, with a button to ask again |
+
+**A server that dies loses about a second of an answer** (`recording.py`).
+What is new in it is kept every second while it is being given
+(`wsfs_chat_said_so_far`), and the commit that writes the answer takes that out
+again. A server that starts writes down whatever it finds there as an
+interrupted answer, before it takes a request. Each second costs one small
+insert; the table is empty when nobody is being answered. The tutor is not
+asked to go on by itself: "Ask again" puts the same words to it as a new
+question, because the old one has its answer.
+An answer that ends while the database is restarting is written once it is
+back, if that takes less than two minutes (`AGAIN_AFTER`).
+
+**A page whose connection is lost looks for its answer**: it reads the
+transcript until the server is back, up to a minute, and then hears the rest of
+the answer or shows how it ended. The stream says every five seconds that it is
+there, so that one that says nothing for fifteen is known to be gone.
+
+**Stop** (`POST /chat/{message_id}/stop`, the asker's own answers only) ends
+the answer on the server: it closes the provider's stream, so that no more is
+written, and asks for no further round. A tool the browser
+had not finished is answered "Not done", since a call must have a result to be
+replayed. Every page listening hears the end. Leaving the page is not Stop: the
+answer is finished and kept, and a page opened meanwhile hears it from its
+beginning (`Turn.token`).
+
+What a stopped answer used is what its provider had said by then. Claude and
+Gemini say it as they go, Claude the output only in part; OpenAI and OpenRouter
+say it at the end, so for them the round that was stopped is not counted.
+
 ## Adding a tool
 
 A tool belongs to a kit (`kit.py`): the paragraphs that say what it is for,
@@ -504,6 +586,38 @@ Words alone are not enough. Kimi, shown its own earlier "Done -- retries is
 now 5" with no call before it, said "Done" to every later edit and made
 none. With the calls replayed it made them. GPT and Gemini made them either
 way.
+
+## What it may spend
+
+A question costs about a cent, and nothing else in the app keeps a script from
+asking for hours. So there are limits (`backend/llms/tutor/limits.py`), each an
+environment variable; unset is the default, and `0` is no limit.
+
+| Variable | Default | What it limits |
+| --- | --- | --- |
+| `TUTOR_MOST_TOKENS_PER_ANSWER` | 300,000 | The tokens one answer may use over all its rounds, those from the cache included. When another round would take it over, the tutor is told to finish in words with what it has, as after the twelfth round. |
+| `TUTOR_MOST_ANSWERS_AT_ONCE` | 2 | One person's questions being answered at a time, in all their workspaces. |
+| `TUTOR_MOST_QUESTIONS_PER_HOUR` | 60 | One person's questions in any sixty minutes. |
+| `TUTOR_MOST_DOLLARS_PER_PERSON_PER_DAY` | 5 | What one person's answers may cost in any 24 hours: about three hundred questions. |
+| `TUTOR_MOST_DOLLARS_PER_DAY` | none | The same for everybody together. Only the deployment knows how many people it has, so this one is off until it is set. |
+
+A question over one of the last four is refused before anything is written
+(`429`): the panel says why and when to ask again, and what was typed is back in
+the box. The people who teach are held to them too.
+
+The dollars are counted from the tokens each answer used and the prices in
+`backend/llms/prices.py`, which are dated and can go stale. An answer still
+being written is not in them yet, nor is what chose the reads that went with a
+question (a small fraction of a cent each).
+
+**Set a spend limit at the provider as well**, in its console. These count what
+the app asks for; only the provider counts what is billed.
+
+How an answer is made to finish: the model is told so in words after its last
+tool results (`FINISH_IN_WORDS` in `tutor.py`). On every provider but Claude it
+is also not allowed another call. On Claude that would cost the cache of the
+whole conversation, so there it is only told, and is made to if it calls a
+tool anyway.
 
 ## Thinking levels
 

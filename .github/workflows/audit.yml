@@ -1,0 +1,57 @@
+# Known vulnerabilities in what this depends on: reported in the run's summary, never a failure.
+# An advisory is published on somebody else's day, and most are in tools nobody can reach from
+# outside; a red cross on an unrelated change would only teach people to ignore it. Somebody
+# should read the newest one now and then: each week's run is there for that.
+name: audit
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  push:
+    paths:
+      - backend/poetry.lock
+      - frontend/package-lock.json
+      - .github/workflows/audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: The backend's packages, as poetry.lock has them
+        working-directory: backend
+        env:
+          POETRY_VIRTUALENVS_IN_PROJECT: "true"
+        run: |
+          pipx install poetry==2.3.2
+          poetry install --only main --no-root
+          # Asked, not guessed: of a folder that isn't there, pip-audit says that all is well.
+          packages="$(poetry run python -c 'import site; print(site.getsitepackages()[0])')"
+          {
+            echo "## Backend (pip-audit)"
+            pipx run pip-audit==2.10.1 --path "$packages" \
+              --format markdown --progress-spinner off 2>&1 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: The frontend's packages, as package-lock.json has them
+        working-directory: frontend
+        run: |
+          {
+            echo "## Frontend (npm audit)"
+            echo "What the build uses, then all of it, tests and tools included, then the high and critical ones."
+            echo '```'
+            npm audit --omit=dev --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true
+            npm audit --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true
+            npm audit --audit-level=high --package-lock-only 2>&1 | grep -B1 -E "^Severity: (high|critical)" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

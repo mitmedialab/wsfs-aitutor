@@ -39,6 +39,7 @@
   import type { Maximization } from "./maximized.svelte";
   import type { CppRunner, KernelPool } from "./kernels";
   import type { OpenFile } from "./open-file.svelte";
+  import type { RunStart } from "./recording";
   import type { Payload } from "../wsfs/content";
   import type { RunHistory } from "./runs.svelte";
   import { TextSize } from "./textsize.svelte";
@@ -95,11 +96,7 @@
     /** Every run, as it ends. */
     onRunEnd: (outcome: Outcome) => void;
     /** Every run as it starts, with the promise it will finish by. */
-    onRun?: (runStart: {
-      entry: string | undefined;
-      at: string;
-      result: Promise<Outcome>;
-    }) => void;
+    onRun?: (runStart: RunStart) => void;
     /**
      * Where the workspace's watched files stand, which decides whether a file
      * at its root opens as a form. The workspace's own, fetched once and then

@@ -1,9 +1,10 @@
 """Keeping `models.Head` in step with the logs.
 
-Called by the choke point (`service.approve`) and nothing else, with the rows
-of one transaction after they are stamped, inside the same database
-transaction. A create makes the entry's head; every later transaction
-overwrites the properties it wrote, and the entry's mtime.
+Called by the choke point (`service.approve`, and `service.create_first` for
+a new workspace's first files) and nothing else, with the rows of a
+transaction after they are stamped, inside the same database transaction. A
+create makes the entry's head; every later transaction overwrites the
+properties it wrote, and the entry's mtime.
 
 A change is one UPDATE by primary key, not an ORM load-and-modify: the head
 the unit of work judged against was read as a value (`tree.Node`), and the
@@ -91,6 +92,15 @@ def _born(workspace_id: UUID, rows: Sequence[TransactionRow]) -> Head:
 def _is_create(rows: Sequence[TransactionRow]) -> bool:
     logs = {type(row) for row in rows}
     return {Name, Parent, Deletion} <= logs
+
+
+async def begin(
+    session: AsyncSession, workspace_id: UUID, creates: Sequence[Sequence[TransactionRow]]
+) -> None:
+    """The heads of many creates at once, each a stamped transaction's rows,
+    which must already be flushed: the rows `advance` would insert."""
+    session.add_all(_born(workspace_id, rows) for rows in creates)
+    await session.flush()
 
 
 async def advance(
