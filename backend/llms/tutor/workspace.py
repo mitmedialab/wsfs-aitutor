@@ -28,14 +28,17 @@ writes only its own folders (`mounts.py`).
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import re
+import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol, Sequence
 from uuid import UUID
 
+import regex
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -321,6 +324,10 @@ MOST_MATCHES = 50
 
 LONGEST_MATCH_SHOWN = 200
 """Characters of each matching line shown; minified files have long lines."""
+
+LONGEST_SEARCH_SECONDS = 2.0
+"""How long one search may spend matching. Some patterns (`(a+)+$`) take
+longer than anybody will wait on a line of forty characters."""
 
 MOST_RUNS = 5
 """How many runs one `read_run_output` answers with at most."""
@@ -763,11 +770,12 @@ class TutorView:
         pattern = str(tool_input.get("pattern") or "")
         if pattern == "":
             return _refuse("Give a pattern to search for.")
-        flags = re.IGNORECASE if tool_input.get("ignore_case") else 0
+        flags = regex.IGNORECASE if tool_input.get("ignore_case") else 0
         try:
-            matcher = re.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
-        except re.error as reason:
+            matcher = regex.compile(pattern if tool_input.get("regex") else re.escape(pattern), flags)
+        except regex.error as reason:
             return _refuse(f"That is not a regular expression Python can read: {reason}.")
+        seconds_left = LONGEST_SEARCH_SECONDS
         glob = str(tool_input.get("path_glob") or "").strip()
         if glob.startswith("/"):
             # Up to the first wildcard: `/activities/week-2/*` opens that activity.
@@ -789,15 +797,16 @@ class TutorView:
             body = await self.text(file)
             if not body:
                 continue
-            matches_here = 0
-            for number, line in enumerate(body.split("\n"), start=1):
-                if matcher.search(line) is None:
-                    continue
-                matches_here += 1
-                if len(matches) < MOST_MATCHES:
-                    excerpt = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
-                    matches.append(f"{path}:{number}: {excerpt}")
-            files_matching += 1 if matches_here else 0
+            started = time.monotonic()
+            try:
+                found = await asyncio.to_thread(_matching_lines, matcher, body, started + seconds_left)
+            except TimeoutError:
+                return _refuse("That pattern takes too long to match. Search for plain text, or a simpler pattern.")
+            seconds_left -= time.monotonic() - started
+            for number, line in found[: MOST_MATCHES - len(matches)]:
+                excerpt = line if len(line) <= LONGEST_MATCH_SHOWN else line[:LONGEST_MATCH_SHOWN] + "…"
+                matches.append(f"{path}:{number}: {excerpt}")
+            files_matching += 1 if found else 0
         too_large_note = f"\nNot searched, too large: {', '.join(too_large)}." if too_large else ""
         if not matches:
             return _ok(f"Nothing matches {pattern!r}, {files.as_of}.{too_large_note}", matches=0)
@@ -928,6 +937,17 @@ def _first_line_asked(tool_input: Mapping[str, Any]) -> int:
     return max(1, _as_int(tool_input.get("start_line"), 1))
 
 
+def _matching_lines(matcher: regex.Pattern[str], body: str, deadline: float) -> list[tuple[int, str]]:
+    """The lines a pattern matches, with their numbers. Raises `TimeoutError`
+    at `deadline` (`time.monotonic`). For a thread of its own: `concurrent`
+    lets the server go on answering everybody else, which `re` would not."""
+    found: list[tuple[int, str]] = []
+    for number, line in enumerate(body.split("\n"), start=1):
+        if matcher.search(line, concurrent=True, timeout=max(0.001, deadline - time.monotonic())) is not None:
+            found.append((number, line))
+    return found
+
+
 def _number_lines(body: str, tool_input: Mapping[str, Any]) -> tuple[str, int]:
     """The lines a `read_file` asks for, numbered, and the last one given:
     fewer than asked when that is long, and then it says where to read on."""
@@ -943,6 +963,11 @@ def _number_lines(body: str, tool_input: Mapping[str, Any]) -> tuple[str, int]:
         if len(numbered) >= MOST_LINES_SHOWN or characters > MOST_CHARACTERS_SHOWN:
             break
         numbered.append(line)
+    if not numbered:
+        # One line longer than a whole answer: a data file, or a program made small.
+        line = lines[start - 1]
+        note = f"(Line {start} is {len(line):,} characters long. Only its start is shown.)"
+        numbered.append(f"{start:>{width}}\t{line[:MOST_CHARACTERS_SHOWN]}…\n{note}")
     last = start - 1 + len(numbered)
     if last < end:
         numbered.append(f"(Stopped at line {last} to keep this short. Read on with start_line={last + 1}.)")

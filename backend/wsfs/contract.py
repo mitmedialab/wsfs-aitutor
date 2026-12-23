@@ -25,8 +25,10 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, final
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 from pydantic_core import to_jsonable_python
+
+from utils.storable import storable
 
 from .models import Type
 
@@ -127,7 +129,7 @@ class TextBody(BaseModel):
     """A file's content as text."""
 
     type: Literal[Kind.TEXT] = Kind.TEXT
-    content: str
+    content: Annotated[str, BeforeValidator(storable)]
 
 
 class BinaryBody(BaseModel):
@@ -320,7 +322,7 @@ class Execute(TransactionRequest):
 
     op: Literal[Operation.EXECUTE] = Operation.EXECUTE
     snapshot: UUID
-    outputs: list[Any] = Field(default_factory=list)
+    outputs: Annotated[list[Any], BeforeValidator(storable)] = Field(default_factory=list)
     ok: bool = True
 
 

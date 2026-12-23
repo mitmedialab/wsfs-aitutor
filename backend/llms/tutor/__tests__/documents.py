@@ -28,6 +28,14 @@ def test_a_long_document_is_cut_and_says_where_to_read_on():
     assert "…(cut in line 3: read_file with start_line reads on)" in description and "As their editor showed it" not in description
 
 
+def test_all_that_is_said_of_the_longest_document_and_board_is_kept():
+    """The tool loop keeps 32,000 characters of a result: what says it was cut is among them."""
+    longest = document.describe_document("a.json", "json", "x" * 1_000_000, "y" * 1_000_000)
+    assert len(longest) < 32_000 and "read_file with start_line reads on" in longest
+    crowded = board.describe_board("a.board", {"items": [{"text": "x" * 100}] * 1_000})
+    assert len(crowded) < 32_000 and "(cut: the board has more items" in crowded
+
+
 def test_a_question_says_only_what_the_document_is_and_how_big():
     """Its format, its size, and its description's first two lines."""
     summary = document.brief("cards", DECK, "Deck: Cells -- for Friday\n1 cards; in boxes 1-5: 1, 0, 0, 0, 0\n\n[0] front: What makes ATP?")

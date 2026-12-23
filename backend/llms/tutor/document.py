@@ -231,10 +231,12 @@ def kit(changes: bool, formats: Iterable[str] | None = None) -> Kit:
     return Kit(system=f"{told}\n\n{CHANGES_SYSTEM}", tools=tuple(TOOLS))
 
 
-MOST_TEXT = 60_000
-"""How much of a document's JSON text `read_file` answers with."""
+MOST_TEXT = 22_000
+"""How much of a document's JSON text `read_file` answers with. With
+`MOST_WORDS`, under the 32,000 characters the tool loop keeps of any result,
+so that what says it was cut is not cut too."""
 
-MOST_WORDS = 20_000
+MOST_WORDS = 8_000
 """How much of a document's description `read_file` answers with."""
 
 

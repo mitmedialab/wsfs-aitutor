@@ -127,8 +127,9 @@ GRAPH_KIT = Kit(
 say it was shown. The browser draws the graph from the call itself."""
 
 
-MOST_BOARD_CHARACTERS = 40_000
-"""How much of a board's items `read_file` answers with, in characters."""
+MOST_BOARD_CHARACTERS = 30_000
+"""How much of a board's items `read_file` answers with, in characters: under
+the 32,000 the tool loop keeps of any result, so that it says it was cut."""
 
 
 def describe_board(path: str, summary: dict[str, Any]) -> str:
@@ -137,7 +138,7 @@ def describe_board(path: str, summary: dict[str, Any]) -> str:
     two boards on screen may share a name."""
     body = json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
     if len(body) > MOST_BOARD_CHARACTERS:
-        body = body[:MOST_BOARD_CHARACTERS] + "…(cut)"
+        body = body[:MOST_BOARD_CHARACTERS] + "…(cut: the board has more items than fit here)"
     return (
         f"The whiteboard `{path or 'the board'}` as it was when they asked. "
         f"Everything on it (viewport = what they were looking at):\n"

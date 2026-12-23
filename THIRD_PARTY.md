@@ -38,9 +38,12 @@ list everything.
   for providers that neither keep nor train on it (`data_collection: deny`,
   `zdr`); OpenRouter accepts that, and its answer does not say whether it
   routed by it. It is sent each question's text, the last four lines of the
-  conversation before it, and what the tutor is told of the files on screen:
-  their paths and sizes, the lines in view, how the latest run ended (its error
-  line), a board's items by kind and a document's title. Never a file's text.
+  conversation before it (up to 400 characters each, the tutor's too), and what
+  the tutor is told of the files on screen: their paths and sizes, the lines in
+  view, the last line a failed run printed, a board's items by kind and the
+  first two lines of a document's description (its title, and what is under it,
+  which can be words the student wrote). Also the paths and sizes of the files
+  in tabs behind and of up to six that are not open. Never a file's text.
   It is reached over HTTP (`httpx`, BSD-3-Clause) with the deployment's own key.
 
 ## Running code in the browser

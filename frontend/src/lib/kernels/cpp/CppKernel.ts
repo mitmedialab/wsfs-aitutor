@@ -19,6 +19,7 @@ import { compile, warm as warmCompiler } from "./compiler";
 import * as go from "../go/interpreter";
 import * as rust from "../rust/compiler";
 import { hasTestsBesideMain, isTestCrate } from "../rust/tests";
+import { contents } from "../python/contents";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -116,13 +117,6 @@ const collect = async (fs: Environment["fs"]) => {
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** Text if it is text, because that is what the workspace stores a text file as. */
-const decodeIfText = (bytes: Uint8Array) => {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return bytes;
-  }
-};
 
 const MAIN = /\bmain\s*\(/;
 
@@ -448,7 +442,7 @@ export default class CppKernel {
     if (!put) return;
     for (const { path, bytes } of writtenFiles) {
       try {
-        await put(path, decodeIfText(bytes));
+        await put(path, contents.fromBytes(bytes));
       } catch (reason) {
         emit(
           make("stream", "err", `Could not save ${path}: ${reason instanceof Error ? reason.message : reason}\n`),

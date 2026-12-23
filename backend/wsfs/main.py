@@ -242,6 +242,12 @@ async def mint_token(
     until this commits. So it is exactly what the snapshot alongside it
     shows: no gap, no repeat.
     """
+    # Those nobody claimed: a page closed before its stream opened.
+    await session.exec(
+        delete(StreamToken).where(
+            col(StreamToken.workspace_id) == submission.workspace, col(StreamToken.expires_at) < func.now()
+        )
+    )
     token = secrets.token_hex(nbytes=16)
     session.add(
         StreamToken(

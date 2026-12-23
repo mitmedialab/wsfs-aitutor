@@ -10,7 +10,13 @@ export type Contents = string | Uint8Array;
 
 const isText = (value: Contents): value is string => typeof value === "string";
 
-const decodeText = (bytes: Uint8Array): string | undefined => {
+/**
+ * These bytes as text, if they are text: valid UTF-8 with no NUL in it. A
+ * small binary file is often valid UTF-8, and its zero bytes are what tell it
+ * apart; the server keeps no text with one.
+ */
+export const decodeText = (bytes: Uint8Array): string | undefined => {
+  if (bytes.includes(0)) return undefined;
   try {
     return strictDecoder.decode(bytes);
   } catch {
@@ -27,7 +33,7 @@ export const contents = {
     isText(value) ? encoder.encode(value) : value,
 
   /**
-   * Bytes become text whenever they are valid UTF-8, so text written by Python
+   * Bytes become text whenever they read as text ({@link decodeText}), so text written by Python
    * arrives as text and anything else arrives untouched.
    */
   fromBytes: (bytes: Uint8Array): Contents => decodeText(bytes) ?? bytes,

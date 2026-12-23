@@ -21,13 +21,19 @@ def png(width: int, height: int) -> bytes:
 
 def test_small_image_goes_as_it_is() -> None:
     data = png(64, 64)
-    image = fit_image("plot.png", "image/png", data)
+    image = fit_image("plot.png", data)
     assert image == Image(name="plot.png", mime="image/png", data=data)
 
 
+def test_small_image_is_said_to_be_what_it_is() -> None:
+    for format, mime in [("JPEG", "image/jpeg"), ("WEBP", "image/webp"), ("GIF", "image/gif"), ("PNG", "image/png")]:
+        data = flat(format, 64, 64)
+        assert fit_image("picture.png", data) == Image(name="picture.png", mime=mime, data=data)
+
+
 def test_non_image_is_not_an_image() -> None:
-    assert fit_image("notes.pdf", "application/pdf", b"%PDF") is None
-    assert fit_image("photo.png", "image/png", b"not really a png") is None
+    assert fit_image("notes.pdf", b"%PDF") is None
+    assert fit_image("photo.png", b"not really a png") is None
 
 
 def test_wide_but_small_image_is_shrunk_too() -> None:
@@ -35,7 +41,7 @@ def test_wide_but_small_image_is_shrunk_too() -> None:
     Pillow.new("RGB", (6000, 200), "white").save(out, format="PNG")
     data = out.getvalue()
     assert len(data) < MOST_IMAGE_BYTES
-    image = fit_image("banner.png", "image/png", data)
+    image = fit_image("banner.png", data)
     assert image is not None and image.mime == "image/jpeg"
     with Pillow.open(io.BytesIO(image.data)) as shrunk:
         assert shrunk.size[0] <= 1568
@@ -44,7 +50,7 @@ def test_wide_but_small_image_is_shrunk_too() -> None:
 def test_transparent_background_becomes_white() -> None:
     out = io.BytesIO()
     Pillow.new("RGBA", (2000, 2000), (0, 0, 0, 0)).save(out, format="PNG")
-    image = fit_image("plot.png", "image/png", out.getvalue())
+    image = fit_image("plot.png", out.getvalue())
     assert image is not None
     with Pillow.open(io.BytesIO(image.data)) as flat:
         assert flat.getpixel((10, 10)) == (255, 255, 255)
@@ -53,7 +59,7 @@ def test_transparent_background_becomes_white() -> None:
 def test_big_image_is_shrunk() -> None:
     data = png(3000, 2200)
     assert len(data) > MOST_IMAGE_BYTES
-    image = fit_image("photo.png", "image/png", data)
+    image = fit_image("photo.png", data)
     assert image is not None
     assert image.mime == "image/jpeg"
     assert len(image.data) <= MOST_IMAGE_BYTES
@@ -62,7 +68,7 @@ def test_big_image_is_shrunk() -> None:
 
 
 def test_unreadable_big_image_is_dropped() -> None:
-    assert fit_image("photo.png", "image/png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
+    assert fit_image("photo.png", b"x" * (MOST_IMAGE_BYTES + 1)) is None
 
 
 def flat(format: str, width: int, height: int) -> bytes:
@@ -75,18 +81,18 @@ def flat(format: str, width: int, height: int) -> bytes:
 def test_small_file_of_too_many_pixels_is_not_decoded() -> None:
     data = flat("PNG", 8000, 8000)
     assert len(data) < MOST_IMAGE_BYTES
-    assert fit_image("bomb.png", "image/png", data) is None
+    assert fit_image("bomb.png", data) is None
 
 
 def test_photo_of_as_many_pixels_is_shrunk_as_it_is_decoded() -> None:
-    image = fit_image("photo.jpg", "image/jpeg", flat("JPEG", 8000, 8000))
+    image = fit_image("photo.jpg", flat("JPEG", 8000, 8000))
     assert image is not None
     with Pillow.open(io.BytesIO(image.data)) as shrunk:
         assert max(shrunk.size) <= 1568
 
 
 def test_format_not_offered_is_not_opened_whatever_it_is_called() -> None:
-    assert fit_image("photo.png", "image/png", flat("TIFF", 64, 64)) is None
+    assert fit_image("photo.png", flat("TIFF", 64, 64)) is None
 
 
 def test_text_only_message_stays_a_string() -> None:

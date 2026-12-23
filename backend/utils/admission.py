@@ -104,9 +104,10 @@ minute holding nothing.
 WAITS_ON_A_MODEL: tuple[str, ...] = ()
 """Routes that spend their time waiting on a language model, not the database.
 
-EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED_SUFFIXES`), so none of
-the routes in this repository asks a model while its caller waits. A route
-that does -- an add-on's, say -- belongs in this list, as a pattern such as
+EMPTY HERE: the tutor answers through a stream (see `LONG_LIVED_SUFFIXES`). The
+one wait is `POST /chat`'s for the prefill's decider, a second at most
+(`llms/tutor/prefill.py`), which is short enough to be admitted like any
+request. A route that waits longer -- an add-on's, say -- belongs in this list, as a pattern such as
 `r"/workspaces/[^/]+/judge$"`.
 
 A SLOT IS SIZED AS A CONNECTION, and these hold none while they wait: the

@@ -14,6 +14,7 @@
  */
 import type { Path, Workspace } from "../wsfs";
 import { holderOf, nameOf } from "./paths";
+import { decodeText } from "../kernels/python/contents";
 import { inlineNotebook } from "../editors/notebook/outputs";
 
 const encoder = new TextEncoder();
@@ -337,8 +338,6 @@ export type ChosenFile = {
   mime: string;
 };
 
-const strict = new TextDecoder("utf-8", { fatal: true });
-
 /**
  * Text, if these bytes are text.
  *
@@ -346,17 +345,9 @@ const strict = new TextDecoder("utf-8", { fatal: true });
  * and the difference between a text entry and a binary one is the difference
  * between the editor and the preview pane. The browser's own `file.type` does
  * not answer this -- it is empty for most source files and wrong for some --
- * so the bytes are asked instead: valid UTF-8 with no NUL in it is text, and
- * nothing else is.
+ * so the bytes are asked instead, as they are of a file a program writes.
  */
-const asText = (bytes: Uint8Array): string | undefined => {
-  if (bytes.includes(0)) return undefined;
-  try {
-    return strict.decode(bytes);
-  } catch {
-    return undefined;
-  }
-};
+const asText = decodeText;
 
 const TEXT = "text/plain";
 

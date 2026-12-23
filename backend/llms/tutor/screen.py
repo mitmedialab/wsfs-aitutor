@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -82,6 +83,8 @@ from . import board, document, mounts, prefill
 from . import tutor as tutoring
 from . import workspace as workspace_kit
 from .contract import ScreenFile, UserQuery
+
+logger = logging.getLogger(__name__)
 
 
 MOST_FILES_LISTED = 60
@@ -454,9 +457,13 @@ async def _make_reads(
 ) -> list[Made]:
     """Each read that can be made, as the tutor would be given it. One that
     cannot -- a picture that was not taken, a file the asker may no longer
-    read -- is left out, and its file's line says to read it."""
-    made = await asyncio.gather(*(_make_read(view, contents, one) for one in reads))
-    return [one for one in made if one is not None]
+    read, storage that did not answer -- is left out, and its file's line says
+    to read it."""
+    made = await asyncio.gather(*(_make_read(view, contents, one) for one in reads), return_exceptions=True)
+    for one in made:
+        if isinstance(one, Exception):
+            logger.error("A read made with a question failed: %s", getattr(one, "orig", None) or repr(one))
+    return [one for one in made if isinstance(one, Made)]
 
 
 async def _make_read(view: workspace_kit.TutorView, contents: ScreenContents, read: prefill.Read) -> Made | None:
@@ -763,7 +770,7 @@ async def load_owned_picture(
     if not await backend.blobs.holds(digest):
         return None
     return await asyncio.to_thread(
-        tutoring.fit_image, name or f"{digest[:12]}.png", "image/png", await backend.blobs.read(digest)
+        tutoring.fit_image, name or f"{digest[:12]}.png", await backend.blobs.read(digest)
     )
 
 

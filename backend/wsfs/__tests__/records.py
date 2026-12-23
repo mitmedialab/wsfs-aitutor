@@ -12,6 +12,7 @@ otherwise than the server held them. What reads back is what was named, however
 the workspace has changed since.
 """
 
+import json
 from uuid import UUID
 
 from sqlmodel import col, select
@@ -52,7 +53,9 @@ class _Client:
         transaction = mint()
         body = {"transaction": str(transaction), **request}
         response = await self.client.post(
-            f"{self.at}/transactions", json=body, headers=[self.header]
+            f"{self.at}/transactions",
+            content=json.dumps(body),  # escaped, as a browser writes it
+            headers=[self.header, ("Content-Type", "application/json")],
         )
         return transaction, response.json()
 

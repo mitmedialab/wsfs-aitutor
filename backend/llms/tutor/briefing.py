@@ -321,7 +321,7 @@ async def brief_tutor(
         instructions(backend, here, settings, answers_staff, asker),
         screen.build_up_front_context(view, query, folders, starter_metadata, conversation, prefilling),
     )
-    systems = [*(one.system for one in kits), CHANGES[settings.changes], *taught]
+    systems = [*(one.system for one in kits), CHANGES[settings.changes if may_change else "never"], *taught]
     prompt = _add_to_question(_add_systems(conversation, systems), up_front.text, up_front.images)
     holders = [workspace_id, *dict.fromkeys(one.workspace for one in folders if one.workspace is not None)]
 

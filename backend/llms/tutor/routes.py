@@ -37,6 +37,7 @@ from routes.tutor_settings import (
     thinking_for,
     tutor_settings_of,
 )
+from utils.storable import storable
 from wsfs.backend import Backend, backend_dependency
 from wsfs.main import format_event
 
@@ -188,13 +189,18 @@ async def ask(
     )
 
     async with backend.database.session() as session:
+        query = await tutoring.only_what_is_here(session, workspace_id, query)
         conversation = await tutoring.prompt(session, workspace_id, user, query, until=now())
         starter_metadata = (
             await starter_files.metadata_in_work(session, workspace_id)
             if any(file.editor.kind == "code" for file in query.files_on_screen)
             else None
         )
-        if not await tutoring.has_question(session, query.message_id):
+        try:
+            is_asked = await tutoring.has_question(session, workspace_id, user, query.message_id)
+        except tutoring.NotTheirs:
+            raise HTTPException(409, "that message id is another question's") from None
+        if not is_asked:
             behind = await workspace_kit.entries_by_path(
                 session, backend.schema, workspace_id, query.background_tab_paths
             )
@@ -232,13 +238,14 @@ async def ask(
             workspace_snapshot_id=query.workspace_snapshot_id,
             authorize=authorize_workspace_access,
         )
-        parts = await kept.keep(result.parts, view.find_saved_text) if result.parts else None
+        # What a model writes, and what its tools give, is as free as what a client sends.
+        parts = storable(await kept.keep(result.parts, view.find_saved_text)) if result.parts else None
         async with backend.database.session() as answer_session:
             answer = ChatAnswer(
                 message_id=query.message_id,
                 workspace_id=workspace_id,
                 user_id=user,
-                text=result.text,
+                text=storable(result.text),
                 model=result.model,
                 thinking_level=result.thinking_level,
                 failure=result.failure,

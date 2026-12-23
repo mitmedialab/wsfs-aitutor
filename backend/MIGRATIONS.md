@@ -1,6 +1,6 @@
 # Changing the schema of a deployment that holds a term of student work
 
-`alembic/versions/initial.py` was the last squash, on 2026-12-22, before any deployment held a
+`alembic/versions/initial.py` was the last squash, on 2026-12-23, before any deployment held a
 row: it folded in `0001_heads` to `0006_prefill_screens`, and the redundant indexes they and the
 first `initial` built. From the first deployment on, history is append-only: every change is a new
 revision, applied by the image as it starts (`backend.Dockerfile`, `alembic upgrade head`). Take a

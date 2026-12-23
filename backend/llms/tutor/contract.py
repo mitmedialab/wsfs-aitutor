@@ -10,9 +10,19 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from utils.storable import storable
 from wsfs.contract import ExecutionRecord, Occurrence
+
+
+class Storable(BaseModel):
+    """What a client sends to be kept: its text is made what the database can hold (`storable`)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _made_storable(cls, sent: Any) -> Any:
+        return storable(sent)
 
 
 # -- the tutor ------------------------------------------------------------------------
@@ -80,7 +90,7 @@ class ScreenFile(BaseModel):
     editor: EditorView
 
 
-class ToolAnswer(BaseModel):
+class ToolAnswer(Storable):
     """What the browser says back after doing what the tutor asked of it."""
 
     ok: bool = True
@@ -94,7 +104,7 @@ class ToolAnswer(BaseModel):
     """Anything structured worth keeping beside the call: ids made, and so on."""
 
 
-class UserQuery(BaseModel):
+class UserQuery(Storable):
     """A question, and everything needed to answer it in context."""
 
     message_id: UUID
