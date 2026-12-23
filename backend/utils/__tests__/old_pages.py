@@ -5,14 +5,14 @@ document into the new room, and the file said everything twice."""
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 import pytest
 
 from conftest import TestClient
 from utils import old_pages
 
-HERE = f"/wsfs/workspaces/{uuid4()}"
+# The same in every run: pytest's workers must agree on the tests' names.
+FILE = "00000000-0000-7000-8000-0000000000f1"
+HERE = "/wsfs/workspaces/00000000-0000-7000-8000-0000000000a1"
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +30,8 @@ async def status(client: TestClient, method: str, path: str, generation: str | N
     [
         ("POST", f"{HERE}/initialize"),
         ("POST", f"{HERE}/transactions"),
-        ("POST", f"{HERE}/rooms/{uuid4()}/updates"),
-        ("GET", f"/collaboration/token?room={uuid4()}"),
+        ("POST", f"{HERE}/rooms/{FILE}/updates"),
+        ("GET", f"/collaboration/token?room={FILE}"),
         ("POST", "/collaboration/rooms"),
         ("POST", "/collaboration/rooms/watch"),
     ],

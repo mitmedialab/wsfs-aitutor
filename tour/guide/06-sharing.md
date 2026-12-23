@@ -93,7 +93,41 @@ to: settle, is undone by it, and what a tidy took out never comes back by it.
 
 Somebody else can also rename, move or delete the file you have open. Your editor goes along with a rename or a move, and typing isn't interrupted. A deletion closes the tab, and a notice says that the file was deleted, with a button that brings it back. The workspace knows which deletions were asked for in this browser's own file list, and says nothing about those (`tree-model.ts`, `removal`).
 
-The e2e scripts for this open two tabs and type in both at once:
+### When the service goes away, or is changed for another
+
+The file is what is durable; the service only carries it. A room that was open goes on taking what is typed while its service is out of reach, the file goes on being saved, and with each save the service has not confirmed the browser hands its document to the backend, for whoever opens the file next. A room the service lost is filled again when its file is opened ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
+
+So the code has to know what the service has confirmed. Each provider answers that in its own way. For Liveblocks it is worked out here, because the answer from their own client comes a fifth of a second late, which is too late for a tab that is being closed:
+
+```snippet
+file: frontend/src/lib/workspace/collaboration/liveblocks.ts
+from: * NOT THE PROVIDER'S OWN
+to: */
+```
+
+Moving a deployment from one service to another makes every room anew from its file: a new **generation** of rooms ([the steps](COLLABORATION.md#changing-service)). A tab left open through the move is still in the old rooms. Before it was told so, it said "Synced", and its saves and everybody else's undid each other. Now each request says which generation the page was opened under, and a page of an earlier one is refused. It keeps what was typed on this computer's disk, reloads, and sends it:
+
+```snippet
+file: backend/utils/old_pages.py
+from: async def __call__(
+to: await self.app(scope, receive, send)
+mark: opened_under.decode("latin-1") != serving
+```
+
+```snippet
+file: frontend/src/lib/workspace/old-page.ts
+from: return () => {
+to: reload();
+mark: keepEverythingTyped();
+```
+
+```run
+DEV_ID=tour ./backend/cli/quicktest.sh backend/utils/__tests__/old_pages.py
+cd frontend && npx vitest run src/lib/workspace/old-page.ts
+DEV_ID=tour ONLY=closing,cut node e2e/browser/service-away.mjs   # a tab closed right after a key; the service, then the backend, out of reach
+```
+
+The e2e scripts for typing together open two tabs and type in both at once:
 
 ```run
 DEV_ID=tour node e2e/browser/typed-at-once.mjs          # two tabs typing in one file
