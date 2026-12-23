@@ -27,7 +27,7 @@ from: ## Updating
 to: (`backend/utils/frontend.py`).
 ```
 
-Migrations run when the new backend starts. The deploy waits for `/readyz`, which is 200 only when the database answers **and** its schema is at the migrations' head:
+Migrations run when the new backend starts. The deploy waits for `/readyz`, which is 200 only when the database answers, a small write to it works, **and** its schema is at the migrations' head:
 
 ```snippet
 file: backend/routes/health.py

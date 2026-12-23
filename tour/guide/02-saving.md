@@ -118,8 +118,8 @@ Two characters fit in a browser's string and in no Postgres column: U+0000, whic
 
 ```snippet
 file: backend/utils/storable.py
-from: def storable(value: Any) -> Any:
-to: request that fails on one is a request the client sends again for ever.
+from: def storable(value: Any
+to: the client sends again for ever.
 ```
 
 If you add a field that takes a client's text, give it the same validator (`TextBody.content` in `backend/wsfs/contract.py` shows how).

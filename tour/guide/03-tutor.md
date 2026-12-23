@@ -18,23 +18,32 @@ The chat (`Assistant.svelte`) hands the question to the conversation's `ask`. Be
 ```snippet
 file: frontend/src/lib/tutor/conversation.svelte.ts
 from: const { message_id: messageId, token, sent } = await workspace.tutor.ask({
-to: await this.#hear(workspace, token, messageId, screen);
+to: await this.#follow(workspace, token, messageId, screen);
 mark: workspace_snapshot_id
 mark: files_on_screen
 mark: background_tab_paths
 ```
 
-Asking is **two calls**. `POST /chat` writes the question down, starts the answer, and returns at once with a token, and with what went to the tutor (`sent`). Then the browser follows the answer as a server-sent stream (`#hear`). A student who closes the tab has still asked, and the answer is still written down.
+Asking is **two calls**. `POST /chat` writes the question down, starts the answer, and returns at once with a token, and with what went to the tutor (`sent`). Then the browser follows the answer as a server-sent stream (`#follow`). A student who closes the tab has still asked, and the answer is still written down.
 
 ## The route: check, record, brief, start
 
-`ask` in `backend/llms/tutor/routes.py` is long because it checks a lot, but it does four things in order. It checks that this person may ask this model at this level. It writes the question down, once, however many times the browser sends it:
+`ask` in `backend/llms/tutor/routes.py` is long because it checks a lot, but it does four things in order. A browser that got no answer sends its question again, so the first look is whether it has been asked already, and if it has been answered, that answer is given again:
+
+```snippet
+file: backend/llms/tutor/routes.py
+from: is_asked = await tutoring.has_question(
+to: return place.receipt
+```
+
+It checks that this person may ask this model at this level, and may spend it (`limits.py`). Then it writes the question down, unless it is there already, and marks its answer as begun:
 
 ```snippet
 file: backend/llms/tutor/routes.py
 from: query = await tutoring.only_what_is_here(
 to: await session.commit()
-mark: tutoring.has_question(
+mark: if not is_asked:
+mark: await recorder.begin(
 ```
 
 If the course has the tutor off, or the asker isn't in the course, the answer is a sentence saying so. Otherwise it briefs the tutor and starts the answer, which goes on by itself:
@@ -82,11 +91,11 @@ to: }
 
 ## The loop: ask the model, carry out its calls, ask again
 
-`Generations._converse` is the heart of the tutor. Each round streams the model's words to the student and collects its tool calls. Each call is then carried out: on the server, or sent down the answer stream to the browser, which posts the result back to `POST /chat/tools`. The results go back to the model for the next round. The last round lets the model call nothing, so every answer ends in words.
+`Generations._converse` is the heart of the tutor. Each round streams the model's words to the student and collects its tool calls. Each call is then carried out: on the server, or sent down the answer stream to the browser, which posts the result back to `POST /chat/tools`. The results go back to the model for the next round. After twelve rounds, or when the answer has used the tokens it may, the model is asked to finish in words, and if it calls a tool all the same it is asked again with no call allowed. So every answer ends in words.
 
 ```snippet
 file: backend/llms/tutor/tutor.py
-from: for round_ in range(MOST_TOOL_ROUNDS + 1):
+from: for round_ in itertools.count():
 to: await generation.add_event({"type": "tool_result", "id": call.id, **result})
 mark: is_offered = call.name in offered_names
 mark: generation.expect(call.id), TOOL_WAIT_SECONDS

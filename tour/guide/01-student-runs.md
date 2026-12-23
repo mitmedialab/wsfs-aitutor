@@ -28,7 +28,7 @@ The route behind `activityDefaultGet` checks that this person may open the activ
 ```snippet
 file: backend/routes/workspace/endpoints.py
 from: activity_id = await DefaultWorkspaceForActivity.ExtractActivityIDorThrow(
-to: await _give(db_session, workspace_id, activity_id, user_id)
+to: await _give(db_session, workspace_id, activity, user_id)
 mark: require_may_open
 mark: _give(
 ```
@@ -97,8 +97,8 @@ When the run ends, the workspace writes it down. That's not a file write, but a 
 
 ```snippet
 file: frontend/src/lib/wsfs/snapshots.ts
-from: recordExecution: (entry, snapshot, outputs, ok) => {
-to: return { transaction, settled };
+from: recordExecution: (entry, snapshot, outputs, ok,
+to: return { transaction, settled:
 ```
 
 ## Testing a component: snippet tests inside the component
