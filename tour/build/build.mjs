@@ -321,5 +321,6 @@ const page = fs
   .replace("/*running*/", () => running)
   .replace("<!--body-->", () => body)
   .replace("<!--built-->", escape(execFileSync("git", ["-C", ROOT, "log", "-1", "--format=%h, %cs"]).toString().trim()));
-fs.writeFileSync(path.join(DIST, "index.html"), page);
+// Code that names the replacement character is quoted; hosts take a bare one for a broken file.
+fs.writeFileSync(path.join(DIST, "index.html"), page.replaceAll("\ufffd", "&#xFFFD;"));
 console.log(`built tour/dist/index.html: ${chapters.length} chapters, ${usedVideos.size} recordings`);
