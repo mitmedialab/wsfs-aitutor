@@ -200,6 +200,11 @@ tabs behind (`background_tab_paths`). The question the model gets carries:
     each type are on it ("3 items: 2 ink (handwriting: only the picture shows
     it), 1 steps", `board.brief`);
 - the files open in tabs behind those, by path;
+- what changed in the files on screen since their last question: the lines
+  gone and new, up to 2,000 characters, or how many when there are more; for a
+  whiteboard, only that it changed (`backend/llms/tutor/changes.py`). An
+  earlier turn carries no files, so without this a tutor shown a file the
+  student has just put right told them it was still wrong;
 - small documents, whiteboards among them, whole, exactly as `read_file`
   would answer, and the pictures of whiteboards with handwriting on them (see
   below);

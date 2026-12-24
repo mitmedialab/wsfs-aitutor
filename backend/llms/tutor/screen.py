@@ -48,6 +48,9 @@ text and description come with the question too, as they were on screen, and
 wait here for the tools (`ScreenContents`): the
 person may go on working, or close the tab, while the tutor thinks.
 
+WHAT CHANGED SINCE THEY LAST ASKED GOES TOO (`changes.describe_changes`): the
+tutor sees the files as they are now, and remembers only what it said of them.
+
 ONE PLACE DECIDES WHAT GOES UP FRONT: `build_up_front_context`. The rule
 (`select_up_front` for documents, `prefill.rule_for_text` for the
 text files on screen) always applies; a decider, when the deployment has
@@ -79,7 +82,7 @@ from wsfs.backend import Backend
 from wsfs.main import is_blob_referenced
 from wsfs.models import Execution
 
-from . import board, document, mounts, prefill
+from . import board, changes, document, mounts, prefill
 from .images import IMAGE_MIMES, fit_image
 from .shown import describe_outputs, last_line
 from . import tutor as tutoring
@@ -324,7 +327,8 @@ async def build_up_front_context(
     clock: prefill.Clock = time.monotonic,
 ) -> UpFrontContext:
     """THE ONE PLACE THAT DECIDES what goes with a question: where the
-    person is (`describe_screen`), what the rule sends (`select_up_front`,
+    person is (`describe_screen`), what changed there since they last asked
+    (`changes.describe_changes`), what the rule sends (`select_up_front`,
     `prefill.rule_for_text`) and what a decider adds (`settings`, within its
     deadline), then the tutor's other folders (`mounts.listing`). The rule's
     reads are made while the decider thinks. Everything else waits for a
@@ -420,7 +424,7 @@ async def build_up_front_context(
     )
 
     selection = UpFrontSelection.of([one.read for one in made])
-    parts = [await describe_screen(view, query, starter_metadata, selection)]
+    parts = [await describe_screen(view, query, starter_metadata, selection), await changes.describe_changes(view, query)]
     images: list[tutoring.Image] = []
     for one in made:
         if one.text:
