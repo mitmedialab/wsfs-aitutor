@@ -156,7 +156,8 @@ rather than assuming it** — `drive.mjs` asserts that jsdelivr was actually hit
 and every response was a 200, which is the difference between "pyodide loaded"
 and "pyodide silently fell back".
 
-A healthy first run makes ~50 jsdelivr requests. Zero means the kernel never
+A healthy first run makes about 10 jsdelivr requests, or about 30 when something
+in the workspace plots and matplotlib is loaded too. Zero means the kernel never
 started; a mix of statuses means the proxy refused a host.
 
 ### 2. The file tree is shadow DOM, and the names are shredded
