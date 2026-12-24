@@ -552,6 +552,8 @@ export class TextRecords<T extends Recordlike> {
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   addsAndRemoves,
+  addedAndMovedBetweenRemoved,
+  addedBesideLeftovers,
   bothAdds,
   dragIsTwoTokens,
   everyPair,
@@ -625,6 +627,12 @@ declare namespace TextRecords {
 
   /** two people add shapes in the same place at once: both stay */
   export type BothAdds = Expect<Invoke<typeof bothAdds, []>, "=", { same: true; clean: true; count: [7, 7] }>;
+
+  /** a shape added next to what is left of a removed one stays: only the leftovers go */
+  export type AddedBesideLeftovers = Expect<Invoke<typeof addedBesideLeftovers, []>, "=", "a m2">;
+
+  /** a shape added and moved while both its neighbors are removed stays, where it was moved to */
+  export type AddedAndMoved = Expect<Invoke<typeof addedAndMovedBetweenRemoved, []>, "=", { shapes: "a m2"; x: 517 }>;
 
   /** two people start the same empty board at once: one board */
   export type DoubleStart = Expect<

@@ -16,7 +16,7 @@ import { type Edit } from "../../json/compile";
 import { project, walk, type Span } from "../../json/parse";
 import { isTyping, numberRun, overlaps, settlement, within, worthShowing, type Policy } from "../../json/settle";
 import { conflictsIn, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict } from "../../json/shared";
-import { parsesAs, type Look } from "./board-file";
+import { idsOfRecordsIn, parsesAs, recordsAnywhereIn, type Look } from "./board-file";
 import { isPlain } from "./edits";
 
 const end = (span: Span) => span.offset + span.length;
@@ -184,6 +184,7 @@ export const settle = (look: Look, board: Board): boolean => {
       return numbers;
     },
     shouldDrop: (stray) => shouldDrop(look, stray),
+    spared: (clearing) => recordsTaken(look.text, clearing),
     extra: () => unglue(look, board),
   });
   if (edits.length === 0) return separate(look, board) || rewriteDamaged(look, board);
@@ -371,6 +372,12 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
     return worthShowing(projection, shiftedConflict) !== undefined;
   }
   /**
+   * Different records added at one place, wherever that is: while something
+   * else has the list broken, where it starts and ends is a guess.
+   */
+  const addedIds = conflict.runs.map((run) => idsOfRecordsIn(look.text.slice(run.pieces[0].offset, end(run.pieces.at(-1)!))));
+  if (addedIds.every((ids) => ids.length > 0) && new Set(addedIds.flat()).size === addedIds.flat().length) return false;
+  /**
    * BETWEEN RECORDS, two concurrent insertions are whole records side by
    * side, and never wrong in themselves -- even when the file is broken
    * for some other reason nearby. Settling one there would delete
@@ -393,14 +400,45 @@ const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean 
   return worthShowing(look.projection ?? project(look.text, "json"), conflict) !== undefined;
 };
 
+/** Whether `inner` lies inside `outer` and reaches neither end of it. */
+const strictlyWithin = (inner: Span, outer: Span) => inner.offset > outer.offset && end(inner) < end(outer);
+
+/**
+ * The records that clearing up would take the start or the end of, each with
+ * the comma before it: it must leave them. Nobody removed them -- a removal
+ * takes a record's own characters -- they only stand next to, or were typed
+ * against, something that went. What it takes from INSIDE a record is
+ * another matter: that is how a record is mended.
+ */
+const recordsTaken = (text: string, clearing: Span[]): Span[] =>
+  recordsAnywhereIn(text)
+    .filter((record) => clearing.some((one) => overlaps(one, record) && !strictlyWithin(one, record)))
+    .map((record) => {
+      const before = /[\s,]*$/.exec(text.slice(Math.max(0, record.offset - 64), record.offset))![0].length;
+      return { offset: record.offset - before, length: record.length + before };
+    });
+
+/**
+ * `span` without the commas and space at its ends. A record is added with
+ * the comma that joins it to its neighbor, and once somebody has changed it
+ * the first piece of it is that comma and only part of the record.
+ */
+const withoutSeparators = (text: string, span: Span): Span => {
+  const raw = text.slice(span.offset, end(span));
+  const [before] = /^[\s,]*/.exec(raw)!;
+  const inside = raw.slice(before.length).replace(/[\s,]*$/, "");
+  return { offset: span.offset + before.length, length: inside.length };
+};
+
 /**
  * Whether an insertion stranded by deletions on both sides is the remains
  * of an edit to a removed record: outside every record there still is, and
  * either breaking the file or looking like a property.
  */
 const shouldDrop = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boolean => {
+  const core = withoutSeparators(look.text, stray);
   const inRecord = look.shape?.records?.entries.some((entry) => {
-    if (!within(stray, entry.property)) return false;
+    if (!within(core, entry.property)) return false;
     return parsesAs(entry.key, look.text.slice(entry.value.offset, end(entry.value)));
   });
   if (inRecord) return false;

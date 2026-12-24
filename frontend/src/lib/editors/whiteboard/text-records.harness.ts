@@ -64,6 +64,12 @@ const settle = (replicas: Replica[]) => {
 
 const recordsIn = (text: string) => (JSON.parse(text) as { records: Record<string, Shape> }).records;
 
+const shapesIn = (text: Y.Text) =>
+  Object.keys(recordsIn(text.toString()))
+    .filter((id) => id.startsWith("shape:"))
+    .map((id) => id.slice(6))
+    .join(" ");
+
 /** What one write put into the text: the characters removed and inserted. */
 const delta = (before: string, after: string) => {
   let start = 0;
@@ -211,6 +217,36 @@ export const bothAdds = () => {
   return { same: text === b.text.toString(), clean: scan(text)?.clean ?? false, count: [a.records.size, b.records.size] };
 };
 
+/**
+ * One person removes two shapes while a second moves the later one and a
+ * third adds one between them: what is left of the move lands against the
+ * new shape, and goes without taking it.
+ */
+export const addedBesideLeftovers = () => {
+  const [a, b, c] = boards(3);
+  a.records.write((records) => {
+    records.delete("shape:m");
+    records.delete("shape:z");
+  });
+  b.records.write((records) => records.put({ ...b.records.get("shape:z")!, x: 517, y: 70 }));
+  c.records.write((records) => records.put(geo("m2")));
+  settle([a, b, c]);
+  return shapesIn(a.text);
+};
+
+/** A shape added and then moved, while both its neighbors are removed: it stays, where it was moved to. */
+export const addedAndMovedBetweenRemoved = () => {
+  const [a, b] = boards(2);
+  b.records.write((records) => records.put(geo("m2")));
+  b.records.write((records) => records.put({ ...b.records.get("shape:m2")!, x: 517, y: 70 }));
+  a.records.write((records) => {
+    records.delete("shape:m");
+    records.delete("shape:z");
+  });
+  settle([a, b]);
+  return { shapes: shapesIn(a.text), x: b.records.get("shape:m2")?.x };
+};
+
 /** Two people open a new, empty board at the same moment: one board, not two glued together. */
 export const startTwice = () => {
   const docs = [1, 2].map((client) => {
@@ -241,8 +277,9 @@ const random = (seed: number) => () => {
 /**
  * Many rounds of several people doing anything at once -- move, recolor,
  * add, remove, draw -- then hearing each other. Every replica must end on
- * the same text, the text must be a clean board, and each replica's records
- * must be exactly what the text says.
+ * the same text, the text must be a clean board that holds every shape nobody
+ * removed, a shape only one person ever touched must be as they left it, and
+ * each replica's records must be exactly what the text says.
  */
 export const convergesUnderLoad = (
   people: number,
@@ -255,15 +292,28 @@ export const convergesUnderLoad = (
   const roll = random(seed);
   let madeCount = 0;
   const failures: string[] = [];
+  const removed = new Set<string>();
+  /** Who touched each shape, and as what the last of them left it. */
+  const touched = new Map<string, { by: Set<number>; as: Shape }>();
   for (let round = 0; round < rounds; round++) {
     for (const one of replicas) {
       const ids = one.records.all().filter((record) => record.typeName === "shape").map((record) => record.id);
       const pick = ids[Math.floor(roll() * ids.length)];
       const choice = roll();
       trace?.(round, `client ${one.doc.clientID} choice ${choice.toFixed(2)} on ${pick}`);
-      one.records.write((records) => {
+      one.records.write((writer) => {
+        const records = {
+          delete: writer.delete,
+          put: (shape: Shape) => {
+            touched.set(shape.id, { by: (touched.get(shape.id)?.by ?? new Set()).add(one.doc.clientID), as: shape });
+            writer.put(shape);
+          },
+        };
         if (pick === undefined || choice < 0.15) records.put(geo(`new${madeCount++}`, madeCount, madeCount));
-        else if (choice < 0.3) records.delete(pick);
+        else if (choice < 0.3) {
+          records.delete(pick);
+          removed.add(pick);
+        }
         else if (choice < 0.7) records.put({ ...one.records.get(pick)!, x: Math.round(roll() * 500), y: Math.round(roll() * 500) });
         else if (choice < 0.8)
           records.put({ ...one.records.get(pick)!, props: { ...one.records.get(pick)!.props, color: ["red", "blue", "green"][Math.floor(roll() * 3)] } });
@@ -306,6 +356,13 @@ export const convergesUnderLoad = (
     failures.push(`not clean: ${problem?.message} at ${JSON.stringify(text.slice(Math.max(0, at - 150), at + 60))}`);
   }
   else {
+    const kept = recordsIn(text);
+    const made = [...["b", "d", "h", "q", "t"], ...Array.from({ length: madeCount }, (_, n) => `new${n}`)].map((id) => `shape:${id}`);
+    const lost = made.filter((id) => !removed.has(id) && !(id in kept));
+    if (lost.length > 0) failures.push(`nobody removed ${lost.join(", ")}`);
+    for (const [id, { by, as }] of touched)
+      if (by.size === 1 && !removed.has(id) && id in kept && JSON.stringify(kept[id]) !== JSON.stringify(as))
+        failures.push(`only client ${[...by][0]} touched ${id}, and it is ${JSON.stringify(kept[id])}, not ${JSON.stringify(as)}`);
     const textJson = JSON.stringify(Object.values(recordsIn(text)).sort((x, y) => (x.id < y.id ? -1 : 1)));
     for (const one of replicas) {
       const heldJson = JSON.stringify(one.records.all().sort((x, y) => (x.id < y.id ? -1 : 1)));

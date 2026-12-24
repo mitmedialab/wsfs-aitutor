@@ -68,6 +68,21 @@ these were added for the math shapes and apply to every record):
   item is always added after another, with its comma. Into `{}`, two people's
   first points landed side by side with none.
 
+What clearing up may take (in `settling.ts`):
+
+- **Never a shape nobody removed.** Removing a shape while somebody changes
+  it leaves pieces of their change behind, and settling clears those away.
+  They can land right against another shape, often one just added there, and
+  then that shape's line doesn't read either. Clearing up leaves every
+  record's start and end alone, wherever the leftovers are
+  (`recordsTaken`). Before this rule, `convergesUnderLoad` lost shapes in
+  nine sessions of ten. It didn't show, because the board was valid and
+  everybody had the same one. The session now also checks that every shape
+  nobody removed is there, and that one only one person touched is as they
+  left it.
+- **Different shapes added at one place are never a collision,** even while
+  something else has the list of records broken.
+
 And in `binding.ts`, the tldraw store's changes go to the text **at once**,
 through store side effects. They used to go through `store.listen`, which
 tldraw calls on the next frame. A remote change arriving within that frame

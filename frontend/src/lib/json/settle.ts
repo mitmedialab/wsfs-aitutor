@@ -187,6 +187,12 @@ export type Judge = {
    * what is left when the others go.
    */
   shouldDrop: (stray: Conflict, all: Conflict[]) => boolean;
+  /**
+   * Of what is about to be cleared up -- strays, and what was typed into a
+   * side that lost -- the parts to leave: things that stand on their own,
+   * whatever they were typed against.
+   */
+  spared?: (clearing: Span[]) => Span[];
   /** Any other deletions the format knows to make: the same on every client. */
   extra?: () => Edit[];
 };
@@ -211,6 +217,19 @@ export const disjoint = (deletions: Edit[]): Edit[] => {
   }
   return mergedDeletions;
 };
+
+/** `edits`, deletions all, without the parts that fall in `spans`. */
+const sparing = (edits: Edit[], spans: Span[]): Edit[] =>
+  spans.reduce(
+    (left, span) =>
+      left.flatMap((one) => {
+        if (!overlaps(one, span)) return [one];
+        const before = { offset: one.offset, length: span.offset - one.offset, content: "" };
+        const after = { offset: end(span), length: end(one) - end(span), content: "" };
+        return [before, after].filter((part) => part.length > 0);
+      }),
+    edits,
+  );
 
 /**
  * A number and every number character running straight on from it. The
@@ -237,6 +256,9 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
   const free = (span: Span) => !takenSpans.some((one) => overlaps(one, span));
   /** Every run dropped: what was typed into them goes as well (`deleteBuiltOn`). */
   const losers: Run[] = [];
+  /** Deletions that clear up what is left of something gone: never what is whole. */
+  const clearing = (deletions: Edit[]) =>
+    deletions.length === 0 ? [] : sparing(deletions, judge.spared?.(deletions) ?? []);
 
   for (const conflict of [...conflictsIn(text), ...forksIn(text)]) {
     if (!free(conflict) || !judge.matters(conflict)) continue;
@@ -270,14 +292,15 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
    * that is all this round settles; what is left is judged on the next.
    */
   if (edits.length > 0) {
-    if (losers.length > 0) edits.push(...deleteBuiltOn(text, losers));
+    if (losers.length > 0) edits.push(...clearing(deleteBuiltOn(text, losers)));
     return disjoint(edits);
   }
 
   const strays = straysIn(text);
+  const leftovers: Edit[] = [];
   for (const stray of strays) {
     if (!free(stray) || !judge.shouldDrop(stray, strays)) continue;
-    edits.push(
+    leftovers.push(
       ...stray.runs[0].pieces.map(({ offset, length }) => ({
         offset,
         length,
@@ -287,7 +310,7 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
     takenSpans.push(stray);
   }
 
-  if (losers.length > 0) edits.push(...deleteBuiltOn(text, losers));
+  edits.push(...clearing(leftovers));
   for (const comma of edgeSeparatorsIn(text))
     if (free(comma)) edits.push(comma);
   for (const more of judge.extra?.() ?? []) if (free(more)) edits.push(more);
