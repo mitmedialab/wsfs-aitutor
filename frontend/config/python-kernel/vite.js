@@ -1,8 +1,6 @@
 /// <reference types="node" />
 
-import { viteStaticCopy } from "vite-plugin-static-copy";
-import dirname, { suederoot } from "./dirname";
-import { resolve } from "node:path";
+import { suederoot } from "./dirname";
 
 /** SharedArrayBuffer, and so the kernel, only exists on a cross-origin isolated page. */
 const ISOLATION_HEADERS = {
@@ -34,20 +32,11 @@ const crossOriginIsolation = () => ({
 });
 
 /**
- * @typedef {object} ApplyOptions
- * @property {boolean} [patchCrossOriginIsolation] Whether to ship the service worker that isolates pages served without the headers
- */
-
-/**
  *
  * @param {import('vite').UserConfig} current
- * @param {ApplyOptions} [options]
  * @return {import('vite').UserConfig}
  */
-export const applyConfig = (
-  current,
-  { patchCrossOriginIsolation = true } = {},
-) => {
+export const applyConfig = (current) => {
   current.server ??= {};
   current.server.host ??= "0.0.0.0";
   current.server.fs ??= {};
@@ -62,16 +51,6 @@ export const applyConfig = (
 
   current.plugins ??= [];
   current.plugins.push(crossOriginIsolation());
-
-  if (patchCrossOriginIsolation) {
-    const coi = resolve(dirname, "static/coi-serviceworker.js");
-
-    current.plugins.push(
-      viteStaticCopy({
-        targets: [{ src: coi, dest: "./" }],
-      }),
-    );
-  }
 
   return current;
 };

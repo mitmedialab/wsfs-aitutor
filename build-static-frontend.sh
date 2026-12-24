@@ -13,8 +13,7 @@
 #     login/ admin/       the sign-in and admin pages
 #     _app/               every page's scripts, styles and workers, most of
 #                         them compressed too, beside the file itself
-#     pyright.worker.js   the editor's language server, and
-#     coi-serviceworker.js  the kernel's isolation shim, both at the root
+#     pyright.worker.js   the editor's language server, at the root
 #
 # Options:
 #   --skip-build    lay out `combined/` from a build that is already there
