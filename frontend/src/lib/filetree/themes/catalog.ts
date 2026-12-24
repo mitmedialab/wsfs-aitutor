@@ -11,8 +11,6 @@ export type Loaders = Record<Scheme, Record<string, Load>>;
  * scheme each theme declares. Every specifier is written out because a bundler
  * can only split what it can see — which is what buys a build that carries
  * just the themes it loads.
- *
- * `Theming.test.svelte` fails if either package gains or loses one.
  */
 export const pierre = {
   light: {

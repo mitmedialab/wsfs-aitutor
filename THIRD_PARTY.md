@@ -66,7 +66,7 @@ list everything.
 | What | Package | License |
 |---|---|---|
 | Code editor | `monaco-editor`, `monaco-languageclient`, `@codingame/monaco-vscode-*` | MIT |
-| Python language server | `browser-basedpyright`, `@typefox/pyright-browser` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
+| Python language server | `browser-basedpyright` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
 | App framework | `svelte`, `@sveltejs/kit` | MIT |
 | Panels | `dockview` | MIT |
 | Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |
@@ -74,7 +74,6 @@ list everything.
 | Math | `katex` | MIT |
 | Markdown | `streamdown-svelte`, `@streamdown-svelte/math` | Apache-2.0 |
 | File trees | `@pierre/trees`, `@pierre/theme` | Apache-2.0 |
-| Zip files | `jszip` | MIT or GPL-3.0-or-later (used under MIT) |
 | Interface | `bits-ui`, `shadcn-svelte`, `tailwindcss`, `daisyui` | MIT |
 | Icons | `@lucide/svelte` | ISC |
 | Font | `@fontsource-variable/inter` | OFL-1.1 |
@@ -91,7 +90,6 @@ list everything.
 | Sign-in tokens | `python-jose` | MIT |
 | Files in S3 | `boto3` | Apache-2.0 |
 | Images | `pillow` | HPND |
-| Structured answers | `instructor` | MIT |
 | Slugs | `python-slugify` (and its `text-unidecode`) | MIT (Artistic License) |
 | Text diffs | `fast-diff-match-patch` | Apache-2.0 |
 
