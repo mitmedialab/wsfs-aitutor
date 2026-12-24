@@ -12,6 +12,7 @@
 
 {$COLLAB_ADDRESS} {
 	# WebSockets pass through as they are. While Y-Sweet restarts, this
-	# answers 502, which the app takes for "ask again".
-	reverse_proxy y-sweet:8080
+	# answers 502, which the app takes for "ask again". The dot after the name
+	# keeps it from being looked for in the server's own domain meanwhile.
+	reverse_proxy y-sweet.:8080
 }

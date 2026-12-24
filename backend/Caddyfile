@@ -46,8 +46,12 @@
 	#
 	# Each request gets an id, in this log and in the backend's
 	# (backend/utils/logs.py), and in what the browser gets back.
+	#
+	# `app.`, with the dot: that name and no other. While the backend is away
+	# Docker doesn't know `app`, and in a host's own domain (`search` in its
+	# /etc/resolv.conf) it may be somebody else's server.
 	handle {
-		reverse_proxy app:80 {
+		reverse_proxy app.:80 {
 			header_up X-Request-Id {http.request.uuid}
 		}
 	}
