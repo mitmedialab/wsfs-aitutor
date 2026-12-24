@@ -14,6 +14,7 @@
  * people did at once by where these spans are.
  */
 import { type Json, type Problem, type Projection, type Span } from "../../json/parse";
+import { wholeObjectsIn } from "../../json/whole-objects";
 
 /** What a record must at least be: tldraw's records all have these. */
 export type Recordlike = { id: string; typeName: string };
@@ -370,40 +371,12 @@ const RECORD_START = /"((?:[^"\\]|\\.)*)"\s*:\s*(?=\{\s*"id"\s*:\s*"\1")/g;
 /** The ids of the records that start in `text`, whatever became of the rest of them. */
 export const idsOfRecordsIn = (text: string): string[] => [...text.matchAll(RECORD_START)].map((match) => match[1]);
 
-/** Where the `{…}` starting at `from` ends, brackets matched outside strings; undefined if they do not match. */
-const closeOf = (text: string, from: number): number | undefined => {
-  const inner = /"(?:[^"\\]|\\.)*"|[{}[\]]/g;
-  inner.lastIndex = from;
-  const open: string[] = [];
-  for (let match = inner.exec(text); match !== null; match = inner.exec(text)) {
-    const [token] = match;
-    if (token === "{" || token === "[") open.push(token);
-    else if (token === "}" || token === "]") {
-      if (open.pop() !== (token === "}" ? "{" : "[")) return undefined;
-      if (open.length === 0) return inner.lastIndex;
-    }
-  }
-  return undefined;
-};
-
 /**
  * Every `"id": {…}` in `text` whose brackets match, whatever state the text
  * around it is in: what is left of an edit to a removed record can land
  * against a record, and then neither its line nor the list of records reads.
  */
-export const recordsAnywhereIn = (text: string): Span[] => {
-  const out: Span[] = [];
-  let past = 0;
-  for (const match of text.matchAll(RECORD_START)) {
-    if (match.index < past) continue;
-    const start = match.index + match[0].length;
-    const stop = closeOf(text, start);
-    if (stop === undefined) continue;
-    past = stop;
-    out.push({ offset: match.index, length: stop - match.index });
-  }
-  return out;
-};
+export const recordsAnywhereIn = (text: string): Span[] => wholeObjectsIn(text, RECORD_START);
 
 /** What the text is now, computed once per change to it. */
 export type Look = {

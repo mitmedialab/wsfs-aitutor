@@ -158,6 +158,21 @@ declare namespace DECK {
   export type Together = Table<
     typeof together,
     [
+      /** a card added after one that is moved, typed in and removed at once: the new card stays */
+      [
+        args: [
+          { move: "b"; by: -1 },
+          { type: '"q"'; card: "a"; field: "back"; at: 1 },
+          { add: "a"; id: "n0"; front: "New" },
+          { remove: "a" },
+        ],
+        expected: {
+          same: true;
+          valid: true;
+          cards: { b: "Holds DNA? | The nucleus"; n0: "New | "; c: "Makes proteins? | Ribosomes" };
+          ids: ["b", "n0", "c"];
+        },
+      ],
       /** both typing on one card's back keep both */
       [
         args: [{ type: "xy"; card: "a"; field: "back"; at: 0 }, { type: "!"; card: "a"; field: "back"; at: 12 }],

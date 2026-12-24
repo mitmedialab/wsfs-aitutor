@@ -341,7 +341,7 @@ export class TextRecords<T extends Recordlike> {
     }
 
     if (edits.length > 0) {
-      write(this.text, edits, this.origin);
+      write(this.text, edits, this.origin, { newFirst: true });
       this.options.onWrite?.();
     }
     for (const [id, now] of writtenRecords) {

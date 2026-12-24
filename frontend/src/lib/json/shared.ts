@@ -13,14 +13,25 @@ import type { Edit } from "./compile";
  *
  * Synchronous with the read it was compiled from: nothing can land between
  * computing offsets from `text.toString()` and using them.
+ *
+ * `newFirst`: a value replaced has the new one typed BEFORE the old is
+ * deleted, so against what stands before it, which stays. Two people replacing
+ * one value then typed in the same gap, whoever had already seen a third
+ * person's value there, and settling finds the two (`conflictsIn`). Typed after
+ * the deletion, the second is typed against the value it deletes, and the two
+ * end up side by side, `[[1,0],[0,1]][[2,0],[0,2]]`, in a file that no longer
+ * reads. Every format's document writes so. The plain JSON tree does not: its
+ * values are typed into by hand as well, against the same characters, and more
+ * of those pairs then glue (`settle.harness.ts`'s `everyPair`).
  */
-export const write = (text: Y.Text, edits: Edit[], origin: unknown) => {
+export const write = (text: Y.Text, edits: Edit[], origin: unknown, { newFirst = false } = {}) => {
   const doc = text.doc;
   if (doc === null) throw new Error("this text is not in a document");
   doc.transact(() => {
     for (const edit of [...edits].sort((a, b) => b.offset - a.offset)) {
-      if (edit.length > 0) text.delete(edit.offset, edit.length);
-      if (edit.content) text.insert(edit.offset, edit.content);
+      if (newFirst && edit.content) text.insert(edit.offset, edit.content);
+      if (edit.length > 0) text.delete(edit.offset + (newFirst ? edit.content.length : 0), edit.length);
+      if (!newFirst && edit.content) text.insert(edit.offset, edit.content);
     }
   }, origin);
 };

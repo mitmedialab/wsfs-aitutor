@@ -39,7 +39,7 @@ import { StructuredEditor, type Outcome } from "./structured";
 import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type PinnedPath } from "./paths";
 import { rebase } from "./rebase";
 import { formatJudge } from "./format-judge";
-import { listRewrite, missingSeparators } from "./list-repairs";
+import { listRewrite, missingValue, missingSeparators } from "./list-repairs";
 import { layout } from "./plain";
 
 export { parsePath, pathText, nodeAt, type PathLike } from "./paths";
@@ -133,6 +133,7 @@ export class JsonDocument<T> {
       onWrite: options.onWrite,
       schedule: options.schedule,
       settles: true,
+      newFirst: true,
     });
     this.#value = this.#read();
     this.#tutorUndo = undoerFor(text, this.tutorOrigin);
@@ -336,7 +337,7 @@ export class JsonDocument<T> {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const compilation = compile(this.text.toString(), action, "json");
     if (!compilation.ok) return compilation;
-    write(this.text, compilation.edits, this.#origin);
+    write(this.text, compilation.edits, this.#origin, { newFirst: true });
     this.options.onWrite?.();
     return { ok: true };
   }
@@ -514,7 +515,8 @@ export class JsonDocument<T> {
    * forked, or were stranded), so a person's own unfinished edit is never
    * taken for damage. Clients doing this at once write different lists in
    * the same place: one collision of two whole values, settled like any
-   * other. True if it wrote.
+   * other. A field left with no value gets its last one back the same way
+   * (`missingValue`). True if it wrote.
    */
   repair(): boolean {
     if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return false;
@@ -523,7 +525,7 @@ export class JsonDocument<T> {
     if (projection.problems.length === 0) return false;
     const lastGood = this.structuredEditor.state.lastGood;
     if (!lastGood || lastGood.problems.length > 0) return false;
-    const rewrite = listRewrite(this.text, text, projection, lastGood, this.format.keyedLists);
+    const rewrite = missingValue(this.text, text, lastGood) ?? listRewrite(this.text, text, projection, lastGood, this.format.keyedLists);
     if (rewrite === undefined) return false;
     this.text.doc!.transact(() => {
       this.text.insert(rewrite.offset, rewrite.json);

@@ -11,8 +11,9 @@
 import type { Edit } from "../../json/compile";
 import type { Node, Projection, Span } from "../../json/parse";
 import { disjoint, documentJudge, overlaps, within, type Judge } from "../../json/settle";
+import { spareWhole } from "../../json/whole-objects";
 import { cellIdIn, NOTEBOOK, parsesAsCell } from "./nbformat";
-import { sourceOf } from "./damage";
+import { sourceOf, wholeCellsIn } from "./damage";
 
 const end = (span: Span) => span.offset + span.length;
 
@@ -72,8 +73,21 @@ export const notebookJudge = (
   const whole = (span: Span) =>
     parsesAsCell(text.slice(span.offset, end(span)));
   const clean = projection.problems.length === 0;
+  /** The cells that read whole, wherever they are while the notebook does not read. */
+  const wholes = clean ? units.filter(whole) : wholeCellsIn(text);
+  /** Whether a run is somebody putting cells in: after its commas and spaces it opens one, or is one whole. */
+  const adds = (run: Parameters<Judge["matters"]>[0]["runs"][number]) => {
+    const first = run.pieces.find(({ offset, length }) => !/^[\s,]*$/.test(text.slice(offset, offset + length)));
+    if (first === undefined) return false;
+    const at = first.offset + /^[\s,]*/.exec(text.slice(first.offset, end(first)))![0].length;
+    return wholes.some((cell) => cell.offset === at) || /^\{\s*"(?:cell_type|id)"\s*:/.test(text.slice(at, at + 200));
+  };
+  /** Two people putting a cell each in one place: both stay, side by side. */
+  const bothAdd = (conflict: Parameters<Judge["matters"]>[0]) =>
+    conflict.runs.some(adds) && conflict.runs.every((run) => adds(run) || /^[\s,]*$/.test(run.text));
   return {
     ...plain,
+    spared: (clearing) => spareWhole(text, wholes, clearing),
     /**
      * As in any document, and the same cell twice matters. Not insertions
      * at once inside a cell's list of lines that reads as lines -- typing,
@@ -84,8 +98,9 @@ export const notebookJudge = (
      * deleted the other's.
      */
     matters: (conflict) =>
-      twice.some((cell) => overlaps(cell, conflict)) ||
-      (!units.some((one) => inSource(text, one, conflict)) && plain.matters(conflict)),
+      !bothAdd(conflict) &&
+      (twice.some((cell) => overlaps(cell, conflict)) ||
+        (!units.some((one) => inSource(text, one, conflict)) && plain.matters(conflict))),
     /**
      * As on a board. Inside a cell that is whole, the plain rules. Holding
      * whole cells, or being one -- a cell added or moved next to one that
@@ -106,8 +121,7 @@ export const notebookJudge = (
        * it or start like a property (`, "id": ...`) -- however much it
        * looks like the remains of something.
        */
-      if (units.some((one) => overlaps(stray, one) && whole(one))) return false;
-      if (units.some((one) => within(one, stray) && whole(one))) return false;
+      if (wholes.some((one) => overlaps(stray, one))) return false;
       if (parsesAsCell(stray.runs[0].text.trim().replace(/^,|,$/g, "")))
         return false;
       /**
@@ -135,13 +149,16 @@ export const notebookJudge = (
     },
     extra: () => [
       ...danglingIn(text, cells, spans),
-      ...laterCopies(text, units),
-      ...notCells(cells),
+      ...laterCopies(text, clean ? units : wholes),
+      ...(clean ? notCells(cells) : []),
     ],
   };
 };
 
 /**
+ * Asked only of a notebook that reads: while it does not, a stray quote makes
+ * the parse take the cells after it for strings.
+ *
  * Anything in the list of cells that is not a cell -- a line of a removed
  * cell's source, left one level up where it parses as a string -- goes,
  * with the comma before it (after it, if it is first). The list is written

@@ -71,6 +71,8 @@ export type Options = {
    * a person: what would be shown is gone by the next frame.
    */
   settles?: boolean;
+  /** Type a new value before deleting the one it replaces: see {@link write}. */
+  newFirst?: boolean;
 };
 
 /**
@@ -134,7 +136,7 @@ export class StructuredEditor {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const compilation = compile(this.text.toString(), action, this.options.dialect);
     if (!compilation.ok) return compilation;
-    write(this.text, compilation.edits, this.origin);
+    write(this.text, compilation.edits, this.origin, this.options);
     this.options.onWrite?.();
     return { ok: true };
   }

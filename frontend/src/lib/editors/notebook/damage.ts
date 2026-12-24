@@ -10,6 +10,7 @@
  * these.
  */
 import type { Span } from "../../json/parse";
+import { wholeObjectsIn } from "../../json/whole-objects";
 import { parsesAsCell } from "./nbformat";
 
 /**
@@ -85,18 +86,11 @@ export const cellsSpan = (text: string): Span | undefined => {
   return { offset: from, length: to - from };
 };
 
-/** Where the object opening at `at` closes: braces counted outside strings. */
-const closingBrace = (text: string, at: number): number | undefined => {
-  let depth = 0;
-  for (let n = at; n < text.length; n++) {
-    const char = text[n];
-    if (char === '"') {
-      for (n++; n < text.length && text[n] !== '"'; n++) if (text[n] === "\\") n++;
-    } else if (char === "{") depth++;
-    else if (char === "}" && --depth === 0) return n;
-  }
-  return undefined;
-};
+/** How a cell starts: with one of its own fields, whichever comes first. */
+const CELL_START = /\{(?=\s*"(?:attachments|cell_type|execution_count|id|metadata|outputs|source)"\s*:)/g;
+
+/** Every whole cell in `text`, whatever state the text around it is in. */
+export const wholeCellsIn = (text: string): Span[] => wholeObjectsIn(text, CELL_START, parsesAsCell);
 
 /**
  * The cells to write back over a broken list, as `json/list-repairs.ts`'s `mend`
@@ -111,21 +105,16 @@ export const mendCells = (text: string, stretches: [from: number, to: number][],
     value !== null && typeof value === "object" && typeof (value as { id?: unknown }).id === "string" ? (value as { id: string }).id : undefined;
   const out: unknown[] = [];
   const placedIds = new Set<string>();
-  for (const [from, to] of stretches)
-    for (let at = text.indexOf("{", from); at >= 0 && at < to; ) {
-      const close = closingBrace(text, at);
-      if (close !== undefined && close < to && parsesAsCell(text.slice(at, close + 1))) {
-        const value = JSON.parse(text.slice(at, close + 1)) as unknown;
-        const id = idOf(value)!;
-        if (!placedIds.has(id)) {
-          out.push(value);
-          placedIds.add(id);
-        }
-        at = text.indexOf("{", close + 1);
-        continue;
-      }
-      at = text.indexOf("{", at + 1);
+  for (const [from, to] of stretches) {
+    const stretch = text.slice(from, to);
+    for (const { offset, length } of wholeCellsIn(stretch)) {
+      const value = JSON.parse(stretch.slice(offset, offset + length)) as unknown;
+      const id = idOf(value)!;
+      if (placedIds.has(id)) continue;
+      out.push(value);
+      placedIds.add(id);
     }
+  }
   last.forEach((cell, index) => {
     const id = idOf(cell);
     if (id === undefined || placedIds.has(id) || !text.includes(JSON.stringify(id))) return;
@@ -172,7 +161,7 @@ export const cellSpans = (text: string): Span[] | undefined => {
       else if (/^\},?\s*$/.test(rest) && start !== undefined) {
         spans.push({ offset: start, length: at + lead.length + 1 - start });
         start = undefined;
-      } else if (/^\}\s*,?\s*\{\s*$/.test(rest) && start !== undefined) {
+      } else if (/^\}[\s,]*\{\s*$/.test(rest) && start !== undefined) {
         /*
          * One cell's end and the next one's start on one line, `}{`: the
          * comma between them taken by a removal beside an insertion. Two

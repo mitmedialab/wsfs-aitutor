@@ -99,6 +99,19 @@ export const isBalanced = (piece: string) => {
   return depth === 0;
 };
 
+/** What was deleted from `sharedText`: the visible offset each piece sat at, and who wrote it. */
+const deletionsIn = (sharedText: Y.Text) => {
+  const deletions: { at: number; client: number }[] = [];
+  let visible = 0;
+  type Item = { id: { client: number }; deleted: boolean; countable: boolean; length: number; right: Item | null };
+  for (let item = (sharedText as unknown as { _start: Item | null })._start; item !== null; item = item.right) {
+    if (!item.countable) continue;
+    if (item.deleted) deletions.push({ at: visible, client: item.id.client });
+    else visible += item.length;
+  }
+  return { deletions, visible };
+};
+
 /**
  * Commas left over between a keyed list's items, where items were removed
  * at once -- `{a},\n ,\n {c}` or `{a},\n ]` when one person removed the
@@ -109,18 +122,7 @@ export const isBalanced = (piece: string) => {
  * at either end; the same on every client.
  */
 export const strayCommas = (sharedText: Y.Text, text: string, projection: Projection, lists: readonly Segment[][]): Edit[] => {
-  // Where deletions are, by the visible offset they sit at.
-  const deletionOffsets: number[] = [];
-  let visible = 0;
-  for (
-    let item = (sharedText as unknown as { _start: { deleted: boolean; countable: boolean; length: number; right: unknown } | null })._start;
-    item !== null;
-    item = item.right as typeof item
-  ) {
-    if (!item.countable) continue;
-    if (item.deleted) deletionOffsets.push(visible);
-    else visible += item.length;
-  }
+  const { deletions, visible } = deletionsIn(sharedText);
   if (visible !== text.length) return [];
   /**
    * Or where insertions collided: two people adding an item at one place at
@@ -128,9 +130,9 @@ export const strayCommas = (sharedText: Y.Text, text: string, projection: Projec
    * somebody's typing either -- one person's typing collides with nothing.
    */
   const collisions: Span[] = [...conflictsIn(sharedText), ...forksIn(sharedText)];
-  if (deletionOffsets.length === 0 && collisions.length === 0) return [];
+  if (deletions.length === 0 && collisions.length === 0) return [];
   const hasDeletionWithin = (from: number, to: number) =>
-    deletionOffsets.some((at) => at >= from && at <= to) || collisions.some((span) => overlaps(span, { offset: from, length: to - from }));
+    deletions.some(({ at }) => at >= from && at <= to) || collisions.some((span) => overlaps(span, { offset: from, length: to - from }));
   const edits: Edit[] = [];
   for (const path of lists) {
     const list = nodeAt(projection, path);
@@ -175,7 +177,7 @@ const mend = (list: Node, last: Json[], text: string): Json[] => {
    * and the bonds list was gone (a four-person storm).
    */
   const keys = new Set(last.flatMap((item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.keys(item) : [])));
-  const fits = (child: Node) => last.length === 0 || child.children.every((one) => one.key === undefined || keys.has(one.key.name));
+  const fits = (child: Node) => keys.size === 0 || child.children.every((one) => one.key === undefined || keys.has(one.key.name));
   const out: Json[] = [];
   const placedIds = new Set<string>();
   for (const child of list.children) {
@@ -254,6 +256,35 @@ export const listRewrite = (
       // ...and keeps every keyed list the document had: a span read too long takes the next list with it.
       if (keyedLists.some((other) => nodeAt(lastGood, other) !== undefined && nodeAt(projectionAfter, other) === undefined)) continue;
       return { offset: at.offset, length: at.length, json };
+    }
+  }
+  return undefined;
+};
+
+/**
+ * A field of the document left with no value at all (`"matrix": ,`), and what
+ * to put there: its value as this client last read it. Settling keeps one of
+ * two values set at once, but among three people the choices can go round --
+ * one client drops A for B, another B for C, and the one who set A had just
+ * replaced C -- and every value is dropped by somebody. Only where at least
+ * three people's values were deleted, so a person half-way through retyping a
+ * value by hand is not written over.
+ */
+export const missingValue = (sharedText: Y.Text, text: string, lastGood: Projection): (Span & { json: string }) | undefined => {
+  const { deletions, visible } = deletionsIn(sharedText);
+  if (visible !== text.length) return undefined;
+  for (const node of lastGood.root?.kind === "object" ? lastGood.root.children : []) {
+    if (node.key === undefined) continue;
+    const key = JSON.stringify(node.key.name);
+    for (let from = text.indexOf(key); from !== -1; from = text.indexOf(key, from + 1)) {
+      const gap = /^\s*:(\s*)(?=[,}])/.exec(text.slice(from + key.length));
+      if (gap === null) continue;
+      const stop = from + key.length + gap[0].length;
+      const start = stop - gap[1].length;
+      if (new Set(deletions.flatMap(({ at, client }) => (at >= start && at <= stop ? [client] : []))).size < 3) continue;
+      const json = lastGood.text.slice(node.offset, node.offset + node.length);
+      const after = project(text.slice(0, stop) + json + text.slice(stop), "json");
+      if (after.problems.length === 0 && nodeAt(after, node.path)?.offset === stop) return { offset: stop, length: 0, json };
     }
   }
   return undefined;

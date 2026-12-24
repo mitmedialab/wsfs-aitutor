@@ -16,7 +16,7 @@
   import { onDestroy } from "svelte";
   import { OpenDocument } from "../../documents/open-document.svelte";
   import TextProblem from "../../documents/TextProblem.svelte";
-  import { MATRIX, describe, freshId, type Arrow } from "./format";
+  import { MATRIX, describe, freshLabel, newId, type Arrow } from "./format";
   import {
     apply,
     between,
@@ -102,8 +102,7 @@
   );
 
   const addVector = () => {
-    const id = freshId(value.vectors.map((one) => one.id));
-    const vector = { id, label: id, x: 1, y: 2, by: "" };
+    const vector = { id: newId(), label: freshLabel(value.vectors), x: 1, y: 2, by: "" };
     if (doc.node(["vectors"])) doc.edit([{ op: "insert", path: ["vectors"], value: vector }]);
     else setTop("vectors", [vector]);
   };

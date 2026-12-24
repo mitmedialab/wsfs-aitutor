@@ -12,7 +12,18 @@ import { project, type Span } from "./parse";
 import { documentJudge, overlaps, within, type Judge } from "./settle";
 import { nodeAt } from "./paths";
 import { isBalanced, laterCopies, listDebris, strayCommas } from "./list-repairs";
+import { spareWhole, wholeObjectsIn } from "./whole-objects";
 import type { Format } from "./document";
+
+/** Whether `raw` is an object, whole. */
+const parses = (raw: string) => {
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** The format's judge: the shared rules with its policy, and its own lists kept to one of each id. */
 export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): Judge => {
@@ -30,8 +41,8 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
     stray.runs[0].pieces.map(({ offset, length }) => text.slice(offset, offset + length)).join("");
   if (!format.keyedLists?.length)
     return { ...judge, shouldDrop: (stray, all) => !clean && isBalanced(piecesOf(stray)) && judge.shouldDrop(stray, all) };
-  /** The keyed lists' items that read whole: an object, intact, with an id. */
-  const whole: Span[] = format.keyedLists.flatMap((path) =>
+  /** The keyed lists' items that read whole: an object, intact, with an id. While the file does not read, wherever one is. */
+  const whole: Span[] = !clean ? wholeObjectsIn(text, /\{\s*"id"\s*:\s*"/g, parses) : format.keyedLists.flatMap((path) =>
     (nodeAt(projection, path)?.children ?? []).filter(
       (item) => item.kind === "object" && item.intact && typeof item.children.find((child) => child.key?.name === "id")?.value === "string",
     ),
@@ -72,9 +83,9 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
   const starts = new Set(
     format.keyedLists.flatMap((path) => (nodeAt(projection, path)?.children ?? []).filter((item) => item.kind === "object").map((item) => item.offset)),
   );
-  /** Whether a run is somebody adding an item: its first piece is a separator, then the `{` of one of those items. */
+  /** Whether a run is somebody adding an item: past its separators, which can be a piece of their own, it opens with the `{` of one of those items. */
   const adds = (run: Parameters<Judge["matters"]>[0]["runs"][number]) => {
-    const first = run.pieces[0];
+    const first = run.pieces.find(({ offset, length }) => !/^[\s,]*$/.test(text.slice(offset, offset + length)));
     if (first === undefined) return false;
     const piece = text.slice(first.offset, first.offset + first.length);
     const lead = /^[\s,]*/.exec(piece)![0].length;
@@ -83,6 +94,7 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
   };
   return {
     ...judge,
+    spared: (clearing) => spareWhole(text, whole, clearing),
     /**
      * Two people adding an item each in one place are not a collision: both
      * items stay, side by side -- a card each, hydrogens filled in while

@@ -61,9 +61,12 @@ export const MATRIX: Format<Transformation> = {
   },
 };
 
-/** A fresh id for a vector: v1, v2, ... the first not taken. */
-export const freshId = (taken: Iterable<string>) => {
-  const used = new Set(taken);
+/** A short random id for a new vector: two people adding one at once make two. */
+export const newId = () => Math.random().toString(36).slice(2, 8);
+
+/** What to call a new vector: v1, v2, ... the first not taken. */
+export const freshLabel = (vectors: readonly Pick<Arrow, "id" | "label">[]) => {
+  const used = new Set(vectors.flatMap(({ id, label }) => [id, label]));
   for (let n = 1; ; n++) if (!used.has(`v${n}`)) return `v${n}`;
 };
 
@@ -95,9 +98,19 @@ export const describe = ({ title, notes, matrix, vectors }: Transformation): str
   ];
 };
 
-import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Configure, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { crowd } from "./format.harness";
 
 declare namespace MATRIX {
+  /** several people at once: every copy ends the same, a file that reads, with every vector nobody removed */
+  export type Crowd = Configure<{ timeout: 60_000 }, Table<
+    typeof crowd,
+    [
+      [args: [seeds: 150, rounds: 4, hear: 0.4, people: 5], expected: { wrong: [] }],
+      [args: [seeds: 20, rounds: 30, hear: 0.7, people: 3], expected: { wrong: [] }],
+    ]
+  >>;
+
   /** a file a person mistyped is read as much as can be: the identity's entries for what is missing, duplicate and id-less vectors left out */
   export type ReadsWhatItCan = Table<
     typeof MATRIX.read,

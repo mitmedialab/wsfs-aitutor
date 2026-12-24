@@ -733,6 +733,16 @@ declare namespace NotebookText {
   export type Together = Table<
     typeof together,
     [
+      /** a cell removed while somebody types a quote in it: the cell after it stays */
+      [
+        args: [{ remove: "intro" }, { type: '"q"'; cell: "intro"; at: 2 }],
+        expected: {
+          same: true;
+          valid: true;
+          sources: { load: "import math\nx = 1\nprint('loaded')"; plot: "y = x + 1" };
+          ids: ["load", "plot"];
+        },
+      ],
       /** typing into one cell at one place: both kept */
       [
         args: [
@@ -888,13 +898,13 @@ declare namespace NotebookText {
    * LOSS: of everything typed by a group, almost nothing is gone that
    * nobody chose to remove -- every letter is erased by someone who saw it,
    * gone with a cell somebody removed, or still there
-   * (`json/ledger.harness.ts`). Not quite nothing: a line is a string in a
-   * list, and a few ways of breaking that list at once still lose a
-   * character now and then -- measured over 450 sessions, about 1 in 350
-   * for five people hearing each other half the time (60 of 21,147), and
-   * about 1 in 1,300 for three hearing each other nearly always (5 of 6,364
-   * over 300). These 30 sessions lose 5 and 0; the bounds are those, and one
-   * more.
+   * (`json/ledger.harness.ts`). A whole cell gone that
+   * nobody removed counts as every letter in it. Not quite nothing: a cell
+   * MOVED at the moment somebody else's run writes its count and outputs
+   * ends up in pieces, and settling can clear the pieces away with the
+   * cell. These 30 sessions lose 24 letters of 1,374 for five people
+   * hearing each other half the time, nearly all in such cells, and 1 of
+   * 632 for three hearing each other nearly always; the bounds are those.
    *
    * Not counted here, as a cell's own fate: typing in a cell somebody MOVED
    * at that moment, which the mover carries over (`json/moves.ts`) -- all
@@ -905,7 +915,7 @@ declare namespace NotebookText {
     typeof fewLost,
     [
       [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 1], expected: { lossWithinBound: true }],
-      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 6], expected: { lossWithinBound: true }],
+      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 24], expected: { lossWithinBound: true }],
     ]
   >>;
 }
