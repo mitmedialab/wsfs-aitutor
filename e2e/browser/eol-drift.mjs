@@ -11,7 +11,7 @@
  *
  *   EMAIL_A=... EMAIL_B=... node browser/eol-drift.mjs
  */
-import { launch, newContext, enroll, enter, openFile, files, editorText, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, openFile, editorText, APP } from "./agent.mjs";
 
 const A = process.env.EMAIL_A ?? "dummy-a@example.edu";
 const B = process.env.EMAIL_B ?? "dummy-b@example.edu";

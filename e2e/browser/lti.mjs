@@ -26,7 +26,7 @@
 // where the keyset is served. Nothing is left registered afterwards.
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 
 const { launch, newContext, APP, treeShown } = await import("./agent.mjs").then(async (agent) => ({
   ...agent,
