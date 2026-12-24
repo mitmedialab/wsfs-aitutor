@@ -50,9 +50,13 @@ History and everything else in the database are untouched.
 
 ### The steps
 
-On the production host, from the repository's root, with
-`compose` standing for `./backend/cli/prod-compose.sh` (`docker compose` with
-production's file, project and settings; see [DEPLOY.md](DEPLOY.md)):
+On the production host, from the repository's root. `compose` below is
+`docker compose` with production's file, project and settings (see
+[DEPLOY.md](DEPLOY.md)); say so to the shell first:
+
+```sh
+compose() { ./backend/cli/prod-compose.sh "$@"; }
+```
 
 1. **Get the new service ready, and empty.** Use a Y-Sweet store with nothing in
    it, or a Liveblocks project never used with this database. A room the new

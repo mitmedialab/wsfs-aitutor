@@ -40,7 +40,7 @@ One backend process serves every workspace, and it must stay one: see
   `POSTGRES_EFFECTIVE_CACHE_SIZE` (half of it) in `backend/.env`, as in `2GB`
   and `4GB` for 8 GB, and run `./backend/cli/prod.sh`. That matters once the
   database has outgrown memory; until then it changes little.
-- Disk: about 4 GB for images and the build, more as the database, the files
+- Disk: about 6 GB for images and the build, more as the database, the files
   and the backups grow: 20 GB is comfortable, and `alert.sh` warns under 5 GB
   free ([Being told](#being-told)).
   `docker system df` shows what Docker holds, and `docker image prune` and
@@ -276,6 +276,8 @@ git checkout 'HEAD@{1}'                  # the commit before `git pull`; `git re
 Until that build is done, the new version's pages can miss what the older
 backend doesn't have: a notebook may not open, say. What is typed is saved.
 Before the next update, `git checkout main` again.
+(After two bad updates in a row, the commit before `git pull` is the first of
+them: check out the last good one, from `git log`.)
 
 If the downgrade fails, or the new version damaged what it touched, restore
 the backup made just before the deploy ([Restoring one](#restoring-one); its
@@ -385,7 +387,14 @@ need nothing: each is put back as its file is opened, from the copy in the
 database ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
 A backup from before the database kept such copies (December 2026) has none:
 where `Y_SWEET_STORE` is empty too, `restore.sh` makes the rooms anew by itself,
-or files would open with their text in them twice.
+or files would open with their text in them twice. Then do steps 6 and 7
+again: neither the crontab nor what it runs came with the backup.
+
+**Moving from a host that still runs,** stop its backend first
+(`./backend/cli/prod-compose.sh stop app`), then back up there, so that nothing
+is saved after the backup. Restore on the new host, point the DNS name at it,
+and only then start (Caddy gets no certificate before). Never start the old one
+again: two backends with one collaboration service write into the same rooms.
 
 **On the same host,** the collaboration service still has its rooms, and they
 are newer than the backup. As a file is opened, what was typed in it since
@@ -396,7 +405,15 @@ is then as it is in the backup, and typing that was never stored is lost too.
 Either way, the dump the restore made has everything that was stored.
 
 **Practice it** before the term, on another machine: a backup is only known to
-be good once it has been restored.
+be good once it has been restored. That machine must not have the real
+collaboration service: what somebody types there would go into the students'
+files. In its `backend/.env`, before `restore.sh`, change
+
+- `LIVEBLOCKS_SECRET_KEY` to another project's, or `Y_SWEET_CONNECTION_STRING`
+  to another Y-Sweet server's. The rooms are made there as files are opened;
+- `SITE_ADDRESS` and `URL_BASE` to a name of its own that points at it, for
+  which your sign-in provider needs a redirect URI too;
+- `BACKUP_COPY_COMMAND`, `ALERT_WEBHOOK_URL` and `ALERT_COMMAND` to nothing.
 
 ### Losing less than an hour
 

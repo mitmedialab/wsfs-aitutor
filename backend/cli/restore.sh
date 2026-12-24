@@ -77,6 +77,10 @@ holds_data=0
 if ! migrated="$(query "$DB" -c "select to_regclass('public.alembic_version')" 2>/dev/null)" || [ -n "$migrated" ]; then
     holds_data=1
     echo "The database here now: $(describe "$DB" 2>/dev/null || echo "can't be read")."
+else
+    # The rooms are not in the backup but in the service backend/.env names.
+    echo "This host has no database yet. If it is for practice, give its backend/.env another"
+    echo "collaboration service first: what is typed here goes into the rooms it names (DEPLOY.md, \"Practice it\")."
 fi
 if [ "$YES" -ne 1 ]; then
     [ "$holds_data" -eq 0 ] || echo "It will be replaced with the backup. (A dump of it is made first.)"
