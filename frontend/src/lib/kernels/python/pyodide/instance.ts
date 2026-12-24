@@ -2,6 +2,7 @@ import type { Kernel } from "../worker/kernel-worker";
 import { InterruptedError } from "../worker/channel";
 import { EMFS } from "../worker/emscripten-fs";
 import {
+  needsMatplotlib,
   patchMatplotlib,
   beginMatplotlibRun,
   endMatplotlibRun,
@@ -182,6 +183,7 @@ export class PyodideInstance {
   pyodide?: PyodideAPI;
   root?: string;
   private flushStdout?: () => void;
+  private plots = false;
 
   constructor(options: {
     globalThisId: string;
@@ -209,8 +211,6 @@ export class PyodideInstance {
     this.pyodide.setStdout(stdout);
     this.pyodide.setStderr(stderr);
 
-    await this.tryPatchMatplotlib(manager);
-
     this.pyodide.setInterruptBuffer(this.interruptBuffer);
 
     try {
@@ -221,14 +221,26 @@ export class PyodideInstance {
 
     this.pyodide.FS.mount(new EMFS(this.pyodide, manager.syncFs), {}, root);
     this.pyodide.registerJsModule("js", this.proxiedGlobalThis);
+
+    // Names a program has always found already there; see `patch_matplotlib.py`,
+    // which adds the rest of them.
+    this.pyodide.runPython("import base64, io");
+    await this.whileUninterruptible(() => this.makeReadyToPlot(manager, ""));
   }
 
   /**
+   * Matplotlib, once something in the workspace could want it: as the kernel
+   * starts, so that a run finds it ready, and again before each run, for what
+   * has been written since. See `needs_matplotlib.py`.
+   *
    * Plotting is an extra: a kernel whose page cannot fetch matplotlib still has
    * to finish starting, or every later call would wait on it forever.
    */
-  private async tryPatchMatplotlib(manager: Kernel) {
+  private async makeReadyToPlot(manager: Kernel, code: string) {
+    if (this.plots) return;
     try {
+      if (!needsMatplotlib(this.pyodide!, code, this.root!)) return;
+      this.plots = true;
       await patchMatplotlib(this.pyodide!, (payload) =>
         manager.output(make("display_data", "image", payload)),
       );
@@ -268,11 +280,12 @@ export class PyodideInstance {
     }
   }
 
-  async load(code: string, filename: string): Promise<void> {
+  async load(manager: Kernel, code: string, filename: string): Promise<void> {
     if (!this.pyodide)
       return console.warn("Worker has not yet been initialized");
 
     await this.whileUninterruptible(async () => {
+      await this.makeReadyToPlot(manager, code);
       const { loadedPackages, messageCallback } =
         loadMsgFilterAndCollectPackages();
       await this.pyodide!.loadPackagesFromImports(code, { messageCallback });

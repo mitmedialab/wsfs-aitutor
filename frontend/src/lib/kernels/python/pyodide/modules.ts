@@ -37,6 +37,19 @@ export const asImage = (payload: any) => {
   return image;
 };
 
+/**
+ * Whether `source`, or any program under `root`, could want matplotlib. In a
+ * namespace of its own, so the student's program finds nothing of it.
+ */
+export const needsMatplotlib = (pyodide: PyodideAPI, source: string, root: string): boolean => {
+  const namespace = pyodide.globals.get("dict")();
+  try {
+    return pyodide.runPython(code.needsMatplotlib(source, root), { globals: namespace });
+  } finally {
+    namespace.destroy();
+  }
+};
+
 export const patchMatplotlib = async (
   pyodide: PyodideAPI,
   onImage: (payload: ImagePayload) => void,
@@ -45,7 +58,9 @@ export const patchMatplotlib = async (
     const image = asImage(payload);
     if (image) onImage(image);
   });
-  await pyodide.loadPackage("matplotlib");
+  // Its messages are not the program's: left to print, they would be the
+  // first lines of the run that needed it.
+  await pyodide.loadPackage("matplotlib", { messageCallback: loadMsgFilter() });
   /**
    * IN A NAMESPACE OF ITS OWN, not in `pyodide.globals`, which is where the
    * student's program runs. A Python function looks its globals up in the

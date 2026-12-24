@@ -5,6 +5,19 @@ changes are listed here rather than signaled by a version bump.
 
 ## Unreleased
 
+### Changed
+
+- **Matplotlib is loaded only when something could want it.** It used to be
+  loaded into every kernel as it started: 12 MB of the 18 a first run
+  downloaded, and most of what starting a kernel computes. Now a kernel looks
+  at the `.py` and `.ipynb` files under its root as it starts, and again with
+  the code of each run, and loads matplotlib when any of them names it, one
+  of the names its patch defines (`plt`, `Image`, ...) or numpy, or imports
+  anything that is neither Python's own nor in the workspace
+  (`needs_matplotlib.py`). A program that ran before runs as before. One that
+  only builds the name of a package as it runs, as in
+  `__import__("num" + "py")`, no longer finds numpy there.
+
 ### Fixed
 
 - **A run writes no `__init__.py`.** Putting a folder on `sys.path` wrote an

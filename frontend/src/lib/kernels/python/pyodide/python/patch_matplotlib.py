@@ -377,6 +377,8 @@ def ensure_matplotlib_patch():
     # NAMES THE STUDENT'S NAMESPACE HAS ALWAYS HAD. This file used to run in
     # that namespace, so its imports were simply there, and a program that
     # says `plt.plot(...)` without importing `plt` has been working. They stay.
+    # NEVER OVER THE STUDENT'S OWN: this may run after a notebook's first cells
+    # have (`needs_matplotlib.py`), and one of them may have named an `Image`.
     for name, value in (
         ('base64', base64),
         ('io', io),
@@ -386,7 +388,7 @@ def ensure_matplotlib_patch():
         ('animation', animation),
         ('FuncAnimation', custom_FuncAnimation),
     ):
-        _main[name] = value
+        _main.setdefault(name, value)
 
 
 ensure_matplotlib_patch()

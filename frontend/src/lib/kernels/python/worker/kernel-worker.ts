@@ -110,7 +110,7 @@ const handler = {
     let hasLoaded = false;
     manager.outflow.begin();
     try {
-      await manager.pyodide.load(code, file);
+      await manager.pyodide.load(manager, code, file);
       if (unloadLocalModules) await manager.pyodide.unloadLocalModules();
       hasLoaded = true;
       manager.postMessage({ type: "loadEnd" });
@@ -133,7 +133,7 @@ const handler = {
   onAcknowledgment: (manager) => manager.outflow.release(),
   onLoad: async (manager, { code, file }) => {
     try {
-      await manager.pyodide.load(code, file);
+      await manager.pyodide.load(manager, code, file);
     } catch (e) {
       manager.output(
         make("error", {

@@ -175,6 +175,18 @@ and no `__init__.py` appears in the tree or on the server. It calls no model.
 node e2e/browser/run-imports.mjs
 ```
 
+`browser/run-plots.mjs` checks that a kernel loads matplotlib when something
+in the workspace could want it, and not otherwise. Over files in memory, as
+above: programs of Python's own modules run without it; pyplot imported by
+the run file or by a module beside it, `plt` with no import, and pandas'
+`plot` all draw; numpy is there for a file run by its path; and a kernel
+whose second run is the first to plot, as a notebook's may be, draws and
+leaves the student's own `Image` alone. It calls no model.
+
+```bash
+node e2e/browser/run-plots.mjs
+```
+
 `browser/call.mjs` is a shared workspace's call, in two browsers with
 Chromium's fake camera and microphone. An unshared workspace offers no call,
 and sharing it brings the Call button. The owner is signed as the host and the

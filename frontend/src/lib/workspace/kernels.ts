@@ -41,7 +41,8 @@ export const kernelPoolFor = (
     // Nothing until a Python file is opened or something asks to run one
     // (`Runner.svelte` warms it), then ONE kernel ready, and the next started
     // only when that one is taken: a Run is as quick as before, and a page at
-    // rest holds one Pyodide (with numpy and matplotlib) rather than two.
+    // rest holds one Pyodide (with numpy and matplotlib, if anything in the
+    // workspace could want them) rather than two.
     lazy: true,
     spare: 1,
     /**
