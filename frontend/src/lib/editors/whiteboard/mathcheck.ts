@@ -14,7 +14,9 @@
  *                 test -- one's lhs-rhs a constant multiple of the other's --
  *                 then, failing that, the solutions themselves, found
  *                 numerically along each variable with the others held at
- *                 random values. A step that LOSES a solution (dividing by
+ *                 random values, as far as a million either side of zero. A
+ *                 line is said to lack a solution only once putting it in
+ *                 has shown it does. A step that LOSES a solution (dividing by
  *                 x) is wrong and says which; one that ADDS one (squaring
  *                 both sides) is a warning -- not equivalent, but a step
  *                 people take on purpose, checking their answers after.
@@ -610,18 +612,48 @@ const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
   return { mark: "ok", note: "" };
 };
 
-/** The roots of `f` in [lo, hi]: sign changes and touching zeros, refined. */
-const rootsOf = (f: (x: number) => number, lo = -20, hi = 20, steps = 4000): number[] => {
+/** How far from zero solutions are looked for closely, and at all. */
+const NEAR = 20;
+const FAR = 1e6;
+
+/** Where solutions are looked for: every hundredth near zero, then in steps that grow with the distance. */
+const GRID = (() => {
+  const out: number[] = [];
+  for (let x = NEAR; x < FAR; x *= 1.004) out.push(x);
+  out.push(FAR);
+  const near = Array.from({ length: 200 * NEAR - 1 }, (_, i) => (i + 1) / 100 - NEAR);
+  return [...out.map((x) => -x).reverse(), ...near, ...out];
+})();
+
+/**
+ * Whether `f` really crosses or touches zero at `r`: on each side where it
+ * is defined it keeps one sign and grows. Asked far from zero, where a value
+ * too small to write (`e^{-x}` past 745) reads as zero, and rounding makes
+ * zeros and signs of its own.
+ */
+const isTrueRoot = (f: (x: number) => number, r: number) => {
+  const reach = Math.abs(r) * 1e-4;
+  const sides = [-1, 1].map((side) => Array.from({ length: 8 }, (_, i) => f(r + (side * reach * (i + 1)) / 8)));
+  const defined = sides.filter((values) => values.every(Number.isFinite));
+  return (
+    defined.length > 0 &&
+    defined.every((values) => values.every((v) => v !== 0 && Math.sign(v) === Math.sign(values[0])) && Math.abs(values[7]) > Math.abs(values[0]))
+  );
+};
+
+/** The roots of `f` within `FAR` of zero: sign changes and touching zeros, refined. */
+const rootsOf = (f: (x: number) => number): number[] => {
   const roots: number[] = [];
-  const width = (hi - lo) / steps;
   const add = (r: number) => {
-    if (!roots.some((one) => Math.abs(one - r) < 1e-6 * Math.max(1, Math.abs(r)))) roots.push(r);
+    if (roots.some((one) => Math.abs(one - r) < 1e-6 * Math.max(1, Math.abs(r)))) return;
+    if (Math.abs(r) <= NEAR || isTrueRoot(f, r)) roots.push(r);
   };
-  let px = lo;
+  let ppx = NaN;
+  let px = GRID[0];
   let pv = f(px);
   let ppv = NaN;
-  for (let i = 1; i <= steps; i++) {
-    const x = lo + i * width;
+  for (let i = 1; i < GRID.length; i++) {
+    const x = GRID[i];
     const v = f(x);
     if (v === 0) add(x);
     else if (Number.isFinite(pv) && Number.isFinite(v) && pv !== 0 && Math.sign(pv) !== Math.sign(v)) {
@@ -643,7 +675,7 @@ const rootsOf = (f: (x: number) => number, lo = -20, hi = 20, steps = 4000): num
       if (Math.abs(f(r)) < 1e-6 * scale) add(Math.abs(r - Math.round(r)) < 1e-9 ? Math.round(r) : r);
     } else if (Number.isFinite(ppv) && Number.isFinite(pv) && Number.isFinite(v) && Math.abs(pv) < Math.abs(ppv) && Math.abs(pv) <= Math.abs(v) && Math.sign(ppv) === Math.sign(v)) {
       // |f| dips without crossing: a double root, perhaps. Golden-section to the bottom.
-      let a = px - width;
+      let a = ppx;
       let b = x;
       const g = (t: number) => Math.abs(f(t));
       for (let k = 0; k < 100; k++) {
@@ -656,6 +688,7 @@ const rootsOf = (f: (x: number) => number, lo = -20, hi = 20, steps = 4000): num
       if (g(r) < 1e-9 * Math.max(1, Math.abs(ppv))) add(Math.abs(r - Math.round(r)) < 1e-5 ? Math.round(r) : r);
     }
     ppv = pv;
+    ppx = px;
     px = x;
     pv = v;
   }
@@ -687,6 +720,22 @@ const solutionsAlong = (fs: Expr[], v: string, env: Env) => {
   return all.sort((a, b) => a - b);
 };
 
+/**
+ * Whether `v` = `r` solves any of the equations, by putting it in: what is
+ * near zero there next to what is a little way off. The search for roots can
+ * miss one -- two close together, far out -- so no line is said to lack a
+ * solution on the search's word alone.
+ */
+const solves = (fs: Expr[], v: string, env: Env, r: number) =>
+  fs.some((f) =>
+    (f.vars.has(PM) ? [1, -1] : [1]).some((sign) => {
+      const f1 = (x: number) => Math.abs(valueAt(f, { ...env, [PM]: sign, [v]: x }));
+      const off = 1e-3 * Math.max(1, Math.abs(r));
+      const around = [f1(r - off), f1(r + off)].filter(Number.isFinite);
+      return around.length > 0 && f1(r) <= 1e-2 * Math.max(...around);
+    }),
+  );
+
 const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
   const was = equations(before)!;
   const is = equations(now)!;
@@ -696,7 +745,9 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
     const [a, b] = [truth(was), truth(is)];
     return a === b ? { mark: "ok", note: "" } : { mark: "wrong", note: b ? "this is true, the line before is not" : "the line before is true, this is not" };
   }
-  // The quick test: one equation, each a constant multiple of the other.
+  // The quick test: one equation, each a constant multiple of the other. Every
+  // second sample is far from zero: between -10 and 10, `x - 5000` and
+  // `x - 5001` are nearly multiples of each other.
   if (was.length === 1 && is.length === 1 && !was[0].vars.has(PM) && !is[0].vars.has(PM)) {
     let ratio: number | undefined;
     let proportional = true;
@@ -704,6 +755,7 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
     let zeroBoth = 0;
     for (let n = 0; n < 40 && proportional && samples < 16; n++) {
       const env = sample(vars, next);
+      if (n % 2 === 1) for (const name of vars) env[name] *= 10 ** (next() * 5);
       const x = valueAt(was[0], env);
       const y = valueAt(is[0], env);
       if (Number.isNaN(x) || Number.isNaN(y)) continue;
@@ -718,7 +770,7 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
       const r = y / x;
       samples++;
       if (ratio === undefined) ratio = r;
-      else if (!close(r, ratio, 1e-6)) proportional = false;
+      else if (Math.abs(r - ratio) > 1e-9 * Math.abs(ratio)) proportional = false;
     }
     if (zeroBoth >= 8 && samples === 0) return { mark: "ok", note: "both are true for every value" };
     if (proportional && samples >= 5) return { mark: "ok", note: "" };
@@ -733,8 +785,8 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
     const a = solutionsAlong(was, v, env);
     const b = solutionsAlong(is, v, env);
     if (a.length > 0 || b.length > 0) foundAny = true;
-    const lostRoots = a.filter((r) => !b.some((s) => close(r, s, 1e-5)));
-    const extra = b.filter((s) => !a.some((r) => close(r, s, 1e-5)));
+    const lostRoots = a.filter((r) => !b.some((s) => close(r, s, 1e-5)) && !solves(is, v, env, r));
+    const extra = b.filter((s) => !a.some((r) => close(r, s, 1e-5)) && !solves(was, v, env, s));
     const withNote = vars.length > 1 ? ` (with ${at(env)})` : "";
     if (lostRoots.length > 0 && extra.length === 0)
       return { mark: "wrong", note: `loses a solution: ${v} = ${formatNumber(Number(lostRoots[0].toPrecision(6)))} solves the line before but not this one${withNote}` };
@@ -747,7 +799,7 @@ const sameEquation = (before: Line, now: Line, next: () => number): Verdict => {
       addedSolutionNote = `adds a solution: ${v} = ${formatNumber(Number(extra[0].toPrecision(6)))} solves this but not the line before -- check your answers in the original${withNote}`;
   }
   if (addedSolutionNote) return { mark: "warn", note: addedSolutionNote };
-  if (!foundAny) return { mark: "unknown", note: "no solutions between -20 and 20 to compare" };
+  if (!foundAny) return { mark: "unknown", note: "couldn't find a solution of either line to compare" };
   return { mark: "ok", note: "" };
 };
 
@@ -953,6 +1005,28 @@ declare namespace checkStep {
       [args: ["(x-2)(x-3)=0", "x=2 \\text{ or } x=3"], expected: "ok"],
       [args: ["(x-2)(x-3)=0", "x=2"], expected: "wrong: loses a solution"],
       [args: ["x^2=4", "x=\\pm 2"], expected: "ok"],
+      /** a solution far from zero is a solution like any other */
+      [args: ["x(x-30)=0", "x=0"], expected: "wrong: loses a solution"],
+      [args: ["(x-30)(x-2)=0", "x=2 \\text{ or } x=31"], expected: "wrong: different solutions"],
+      [args: ["(x-30)(x-2)=0", "x=2 \\text{ or } x=30"], expected: "ok"],
+      [args: ["x-50=0", "x=60"], expected: "wrong: different solutions"],
+      [args: ["x^2=900", "x=30"], expected: "wrong: loses a solution"],
+      [args: ["x^2=900", "x=\\pm 30"], expected: "ok"],
+      [args: ["0.05x=600", "x=12000"], expected: "ok"],
+      [args: ["\\log(x)=5", "x=100000"], expected: "ok"],
+      [args: ["x<30", "x<40"], expected: "wrong: at x = 30"],
+      /** two far apart from zero and close together: neither line is said to lack one it has */
+      [args: ["(x-5000)(x-5001)=0", "x=5000 \\text{ or } x=5001"], expected: "ok"],
+      /** nearly multiples of each other close to zero, and still different */
+      [args: ["8x-10968=0", "x=\\frac{10969}{8}"], expected: "wrong: different solutions"],
+      [args: ["(x+10968)(x+8811)=0", "x=-10968"], expected: "wrong: loses a solution"],
+      [args: ["x^2+1=0", "2x^2=-2"], expected: "ok"],
+      /** what only looks like a solution far out: a value too small, or lost in rounding */
+      [args: ["(x-2)e^{-x}=0", "x=2"], expected: "ok"],
+      [args: ["(x-2)(x^6+1-x^6)=0", "x=2"], expected: "ok"],
+      [args: ["\\sin x=0", "\\sin(2x)=0"], expected: "warn: adds a solution"],
+      [args: ["\\sin x=0", "2\\sin x\\cos x=0"], expected: "warn: adds a solution"],
+      [args: ["\\sin(2x)=0", "2\\sin x\\cos x=0"], expected: "ok"],
       /** the quadratic formula, for every a, b, c */
       [args: ["ax^2+bx+c=0", "x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}"], expected: "ok"],
       /** rearranging with several letters */
