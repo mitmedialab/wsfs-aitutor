@@ -326,6 +326,7 @@ alone would not do: Liveblocks' browser client reuses a token it has.
 | Went back, is empty, or is gone | What it lacks is put back from the copy. |
 | Can't be read by Y-Sweet, whose file for it is damaged | It goes on in a new room, filled as one that is gone. |
 | Lacks text the copy had, and somebody took that text out | Nothing: a deletion is an edit like any other. |
+| Lacks text the file has, the copy is older than the file, and the room holds everything the browser that made the last save said its document held | Nothing: the text was in the room, so somebody deleted it after that save. |
 | Went back, and the copy is older than the file | Its text is compared with the file's versions, newest first. Text the file has had is brought to what the file says now. Text the file never had is added to it: when in doubt, both are kept. |
 | Seems to have gone back, and somebody saved in the last five seconds | The opening waits up to about ten seconds for that person's tab to reconnect with all of it, then goes by the text as above. |
 | Is behind a write from outside it | The write is carried in, as always. |

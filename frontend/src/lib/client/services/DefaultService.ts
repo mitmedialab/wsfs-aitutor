@@ -2312,11 +2312,13 @@ export class DefaultService {
      * Ensure Room
      * Make this entry's room exist and say what the file says.
      *
-     * Idempotent, and the only way a room is ever filled. Nearly free when
-     * there is nothing to do, which is the common case by a wide margin: the
-     * common reason to ask is that somebody just saved and every other client
-     * with the file open heard about it. So the file's text is read only when
-     * the version it is at is not where the room is known to stand.
+     * Idempotent. It goes by this host's record of where the room stands;
+     * whoever is about to join asks `/open`, which reads the room itself.
+     * Nearly free when there is nothing to do, which is the common case by a
+     * wide margin: the common reason to ask is that somebody just saved and
+     * every other client with the file open heard about it. So the file's text
+     * is read only when the version it is at is not where the room is known to
+     * stand.
      *
      * A null base is not a failure. It is what a file that is not text a
      * room can hold answers -- bytes written over it, or a deletion -- and
@@ -2413,10 +2415,9 @@ export class DefaultService {
      * Record Stored Version
      * A member of this room wrote the file.
      *
-     * The cheap half of the whole design: this host is told where the file
-     * now stands instead of every client that hears about the write asking
-     * the collaboration server what the room contains. One POST here, and
-     * everybody else's settle finds nothing to do.
+     * For a client that stores by some other way than a write marked `shared`,
+     * which says so itself. The app's own browser does not call this. One POST
+     * here, and everybody else's settle finds nothing to do.
      * @returns void
      * @throws ApiError
      */

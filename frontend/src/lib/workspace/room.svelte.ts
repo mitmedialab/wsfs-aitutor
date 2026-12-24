@@ -689,8 +689,8 @@ declare namespace Room {
   export type StoreWhileHandingOver = Table<
     typeof storeWhileHandingOver,
     [
-      [args: [{ ahead: true }], expected: { stored: [{ text: "typed"; inRoom: true }]; handedOver: ["typed"] }],
-      [args: [{ ahead: false }], expected: { stored: [{ text: "typed"; inRoom: true }]; handedOver: [] }],
+      [args: [{ ahead: true }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: ["typed"] }],
+      [args: [{ ahead: false }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: [] }],
     ]
   >;
 

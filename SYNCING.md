@@ -215,7 +215,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    `test_a_member_s_write_landing_as_a_program_s_is_carried_is_left_alone`
    (`keeper.py`).
 4. **Only a write applied now moves the standing.** One that is recognized, or
-   that came from outside the room, doesn't (`_room_holds` in `main.py`).
+   that came from outside the room, doesn't (`_room_write` in `main.py`).
    *Test:* `test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands`
    (`stored.py`).
 5. **A write from outside is carried in once, and takes out nothing that others
@@ -226,8 +226,11 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    (`keeper.py`).
 6. **What the service lost comes back as the characters it was, and what somebody
    deleted stays deleted.** `Keeper._make_whole`, from the backend's copy, which
-   is made of what was read from the room (`_bring_forward`, `_keep`).
+   is made of what was read from the room (`_bring_forward`, `_keep`). Before
+   there is a copy, by what the browser says its document held as it stored
+   (`Write.room_state`): a room that holds all of that lost nothing.
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
+   `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
    `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`.
 7. **A copy of a document is only read back into the rooms it came from.**
@@ -441,7 +444,7 @@ it puts text of its own into a room, other than to fill it. Each begins
 | `carrying a write from … to …` | A write from outside was merged into the room. Ordinary after the tutor or a program wrote. **If only a person was typing, this is where a doubling comes from.** |
 | `standing put back behind its own write …` | The room had made that write itself. Nothing was sent. |
 | `the service had lost some of what it held; put back` | From the copy, as the same characters. |
-| `went back behind …; brought forward by its text` | There was no copy new enough. These are new characters, which a browser's old ones can stand beside. |
+| `went back behind …; brought forward by its text` | There was no copy new enough, and the room lacked something the last save held. These are new characters, which a browser's old ones can stand beside. |
 | `the service is away …; a client's update is kept for it` | A hand-over went into the copy. |
 | `no copy could be taken` | Usually the service is away. The next save tries again. |
 | `held text this host never put there` | The service still had a room from an earlier time. |

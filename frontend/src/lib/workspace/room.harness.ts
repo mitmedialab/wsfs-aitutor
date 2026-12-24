@@ -211,10 +211,11 @@ export const hearOwnWriteBeforeItsAnswer = async () => {
 
 /**
  * A room typed in and stored, before the service confirms the typing or after:
- * what was stored, whether as the room's own write, and what was handed over.
+ * what was stored, whether as the room's own write that names all this
+ * document holds, and what was handed over.
  */
 export const storeWhileHandingOver = async ({ ahead }: { ahead: boolean }) => {
-  const stored: { text: string; inRoom: boolean }[] = [];
+  const stored: { text: string; inRoom: boolean; saysAllItHolds: boolean }[] = [];
   const handedOver: string[] = [];
   const { rooms } = createRooms();
   Object.assign(rooms, { enter: () => ({ provider: { ...provider(true), ahead: () => ahead }, leave: () => {} }) });
@@ -226,8 +227,9 @@ export const storeWhileHandingOver = async ({ ahead }: { ahead: boolean }) => {
     },
   });
   Object.assign(rooms.workspace, {
-    writeShared: (_: string, text: string, _mime?: string, { inRoom = false }: { inRoom?: boolean } = {}) => {
-      stored.push({ text, inRoom });
+    writeShared: (_: string, text: string, _mime?: string, { inRoom = false, roomState = "" }: { inRoom?: boolean; roomState?: string } = {}) => {
+      const named = Y.decodeStateVector(Uint8Array.from(atob(roomState), (character) => character.charCodeAt(0)));
+      stored.push({ text, inRoom, saysAllItHolds: named.get(room.doc.clientID) === "typed".length });
       return { transaction: "T-1", settled: Promise.resolve({ rejected: false }) };
     },
   });

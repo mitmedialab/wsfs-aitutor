@@ -141,8 +141,12 @@ export type Creation = Submission & { entry: Id };
  * True only from the room itself. The server then moves the room's standing
  * with the write, so nothing settling in between carries the text back in.
  * A panel storing text the room has not got yet leaves it false.
+ *
+ * With it, `roomState` is what the room's document here held: its Yjs state
+ * vector, in base64. A room that turns out to lack some of the text has then
+ * either lost it or had it deleted, and the server can tell which.
  */
-export type SharedWriteOptions = { inRoom?: boolean };
+export type SharedWriteOptions = { inRoom?: boolean; roomState?: string };
 
 /**
  * One workspace, open: its tree, its files, and every way to change them.

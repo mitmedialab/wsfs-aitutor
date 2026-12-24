@@ -28,7 +28,7 @@ from pycrdt import Doc, Text
 from wsfs import keeper as keeper_module
 from wsfs.collaboration import InMemory, Liveblocks, YSweet
 from wsfs.keeper import Keeper
-from wsfs.main import _commit
+from wsfs.main import RoomWrite, _commit
 from wsfs.room_loss import Kept, clients_of
 from wsfs.rooms import CONTENT, Change, StoredFile, build_carry_update
 
@@ -687,7 +687,7 @@ async def test_a_commit_that_failed_and_landed_all_the_same_is_asked_about_again
         await _commit(
             cast(Any, SimpleNamespace(keeper=keeper)),
             cast(Any, SimpleNamespace(session=_Lost())),
-            cast(Any, [(ENTRY, "v2")]),
+            [RoomWrite(entry=cast(Any, ENTRY), version=cast(Any, "v2"), state=None)],
         )
     file.store("p", "b\na\nc\n")  # a program's, before anybody settles
     room.doc[CONTENT].insert(0, "typed since\n")

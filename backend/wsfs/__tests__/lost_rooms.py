@@ -131,7 +131,7 @@ class _Browser:
         self.world.keeper.expect_own(ENTRY, version)
         self.world.file.store(version, self.text())
         self.world.standings.base = version
-        self.world.keeper.stand_at(ENTRY, version)
+        self.world.keeper.stand_at(ENTRY, version, self.doc.get_state())
 
 
 async def _a_session(world: _World) -> tuple[_Browser, bytes]:
@@ -369,6 +369,36 @@ async def test_text_somebody_deleted_stays_deleted(world: _World) -> None:
     del student.doc[CONTENT][0 : len(DONE)]
     student.sync()
     assert (await _Browser(world).open()).text() == ""
+
+
+async def test_text_deleted_before_a_copy_was_taken_stays_deleted(world: _World) -> None:
+    """The deletion reached the service, and the connection went before the
+    save of it reached this host. The room says less than its file, and has no
+    copy that new, as one that went back does. But it holds all the characters
+    that the browser had when it stored the file."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# a slip\n")
+    student.save()
+    del student.doc[CONTENT][len(DONE) : len(DONE) + len("# a slip\n")]
+    student.sync()
+
+    await world.quiet()
+    assert world.text() == DONE
+    # Nor does whoever comes next bring it back, though this host was restarted.
+    world.restart_backend()
+    assert (await _Browser(world).open()).text() == DONE
+
+
+async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(world: _World) -> None:
+    student, _ = await _a_session(world)
+    await world.quiet()
+    on_disk = world.written_to_disk()
+    student.type("# one more\n")
+    student.save()
+    world.go_back(on_disk)
+    await world.quiet()
+    assert world.text() == DONE + "# one more\n"
 
 
 # -- when the backend had no time to take a copy ---------------------------------------

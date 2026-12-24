@@ -76,6 +76,15 @@ def _clocks(state: bytes) -> dict[int, int]:
     return dict(zip(numbers[1::2], numbers[2::2]))
 
 
+def holds_all_of(live: bytes, state: bytes) -> bool:
+    """Whether every character that a document in `state` (a Yjs state vector)
+    had was in the room at some time. One that the room doesn't say was then
+    deleted, not lost: a deleted character leaves its number behind."""
+    named = _clocks(state)
+    held = _clocks(_open(live).get_state())
+    return bool(named) and all(held.get(client, 0) >= clock for client, clock in named.items())
+
+
 @dataclass(frozen=True)
 class Kept:
     """This host's own copy of a room's document, and the stored version whose

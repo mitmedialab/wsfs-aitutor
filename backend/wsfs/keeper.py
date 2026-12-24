@@ -35,6 +35,7 @@ from .room_loss import (
     bring_forward,
     build_first_update,
     clients_of,
+    holds_all_of,
     is_within,
     put_back,
     seeding_client,
@@ -181,6 +182,9 @@ class Keeper:
         self._written_at: dict[str, float] = {}
         """When a member of each room in `_own` last wrote, by this process's
         clock."""
+        self._stored_from: dict[str, tuple[str, bytes]] = {}
+        """What the document that the last write of each room in `_own` was
+        made from held, as a Yjs state vector, beside that write's version."""
         self._started = time.monotonic()
         self._copying: dict[str, asyncio.Task[None]] = {}
         """The copy each room is waiting for (`_copy_later`)."""
@@ -309,9 +313,11 @@ class Keeper:
         THEN, only where the copy is older than `base`, by what it says. A room
         that holds all of that text has lost nothing. One that does not may
         have gone back in time, or somebody may have deleted something a moment
-        ago; `room_loss.bring_forward` tells which by the file's history. None, when
-        `patient`, if a member wrote too recently to ask that: their tab is
-        still there, or coming back, with all of it."""
+        ago. The browser that stored `base` said what its document held, and a
+        room that holds all of it has had the text deleted. Without that, as
+        after a restart, `room_loss.bring_forward` tells by the file's history.
+        None, when `patient`, if a member wrote too recently to ask that: their
+        tab is still there, or coming back, with all of it."""
         text = file.text if base == file.version else await self._files.at(entry, base)
         live = await self._read(entry)
         kept = await self._standings.kept(entry)
@@ -329,6 +335,10 @@ class Keeper:
         if not is_within(text, text_in(live)):
             if kept is not None and kept.version == base:
                 return live  # it has held all of `text`, so somebody took out what is missing
+            stored_version, state = self._stored_from.get(entry, (None, b""))
+            if stored_version == base and holds_all_of(live, state):
+                await self._keep(entry, base, live, kept)
+                return live
             if patient and time.monotonic() - self._written_at.get(entry, self._started) < _QUIET:
                 return None
             live = await self._bring_forward(entry, live, base, text)
@@ -452,6 +462,7 @@ class Keeper:
         while len(self._own) > _ROOMS:
             forgotten, _ = self._own.popitem(last=False)
             _ = self._written_at.pop(forgotten, None)
+            _ = self._stored_from.pop(forgotten, None)
         if version in own:
             return False
         own[version] = None
@@ -459,8 +470,9 @@ class Keeper:
             own.popitem(last=False)
         return True
 
-    def stand_at(self, entry: str, version: str) -> None:
-        """This keeper's memory of a standing the caller has written down.
+    def stand_at(self, entry: str, version: str, state: bytes | None = None) -> None:
+        """This keeper's memory of a standing the caller has written down, and
+        of what the document it was stored from held (`Write.room_state`).
 
         Nothing is awaited: a settle already reading the file must find the
         new standing the moment the write is visible
@@ -469,6 +481,10 @@ class Keeper:
         """
         self._room_states[entry] = (True, version)
         self._written_at[entry] = time.monotonic()
+        if state is None:
+            _ = self._stored_from.pop(entry, None)
+        else:
+            self._stored_from[entry] = (version, state)
         self._copy_later(entry)
 
     def forget_standing(self, entry: str) -> None:

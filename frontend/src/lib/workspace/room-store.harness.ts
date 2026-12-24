@@ -16,6 +16,7 @@ export const unstoredThrough = async (steps: Step[]) => {
   let text = "what the file said first";
   const room = {
     entry: "E-1",
+    doc: new Y.Doc(),
     text: { toString: () => text },
     trouble: undefined as unknown,
     replacement: "a file that is gone, so that a held store is not handed over as well",
@@ -64,6 +65,7 @@ export const storesAfterRefusals = async (refusals: number) => {
   const sentAt: number[] = [];
   const room = {
     entry: "E-1",
+    doc: new Y.Doc(),
     text: { toString: () => "typed" },
     isHandingOver: false,
     storeWhatNobodyStored: async () => void store.send(),

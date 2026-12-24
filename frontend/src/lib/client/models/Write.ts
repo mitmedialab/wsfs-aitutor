@@ -16,6 +16,7 @@ export type Write = {
     content: (TextBody | BinaryBody);
     draft?: boolean;
     shared?: boolean;
+    room_state?: (string | null);
     predecessor?: (string | null);
 };
 

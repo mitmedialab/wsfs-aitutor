@@ -18,6 +18,7 @@ nothing catches the rest. SYNCING.md ("Traps") says what breaks with it.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -156,6 +157,16 @@ def refuse_to_split_the_brain() -> None:
 # -- reconciliation --------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class RoomWrite:
+    """A room's own write that landed as its file's content."""
+
+    entry: UUID
+    version: UUID
+    state: bytes | None
+    """What the document it was made from held (`Write.room_state`)."""
+
+
 @dataclass
 class Reconciliation:
     """Initialize's verdict on a presented outbox, in the order it was given."""
@@ -163,8 +174,8 @@ class Reconciliation:
     applied_transactions: list[UUID] = field(default_factory=list)
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[CommittedEvent] = field(default_factory=list)
-    stored: list[tuple[UUID, UUID]] = field(default_factory=list)
-    """(entry, version) of each room's own write this outbox landed, in order:
+    stored: list[RoomWrite] = field(default_factory=list)
+    """Each room's own write this outbox landed, in order:
     remembered with the commit and told to the keeper after it, as
     `apply_within` does for a single write, so no client has to send `/rooms/{entry}/stored` afterwards."""
 
@@ -263,8 +274,8 @@ async def reconcile(
         )
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
-        if _room_holds(request, outcome):
-            reconciliation.stored.append((request.id, request.transaction))
+        if written := _room_write(request, outcome):
+            reconciliation.stored.append(written)
     return reconciliation
 
 
@@ -432,38 +443,39 @@ async def apply_within(
     ) as submission:
         outcome = await judge(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
-        stored = [(request.id, request.transaction)] if _room_holds(request, outcome) else []
-        await _commit(backend, submission, stored)
+        written = _room_write(request, outcome)
+        await _commit(backend, submission, [written] if written else [])
         return outcome, events
 
 
 async def _commit(
-    backend: Backend, submission: service.Submission, stored: Sequence[tuple[UUID, UUID]]
+    backend: Backend, submission: service.Submission, stored: Sequence[RoomWrite]
 ) -> None:
     """Commit, and with it where the rooms stand that `stored` came from
-    (each an entry and the version its room wrote; see `_room_holds`).
+    (see `_room_write`).
 
     One transaction for both. The standing was once written down after the
     commit: when that failed, the write was stored and its request was not
     answered, the retry was recognized and told nobody, and the room stood
     behind its own write."""
     keeper = backend.keeper
-    for entry, version in stored:
-        _ = keeper.expect_own(str(entry), str(version))
-    for entry, version in dict(stored).items():
-        await remember_base(submission.session, entry, version)
+    for written in stored:
+        _ = keeper.expect_own(str(written.entry), str(written.version))
+    latest = {written.entry: written for written in stored}.values()
+    for written in latest:
+        await remember_base(submission.session, written.entry, written.version)
     try:
         await submission.session.commit()
     except BaseException:
-        for entry, _ in stored:
-            keeper.forget_standing(str(entry))
+        for written in latest:
+            keeper.forget_standing(str(written.entry))
         raise
-    for entry, version in dict(stored).items():
-        keeper.stand_at(str(entry), str(version))
+    for written in latest:
+        keeper.stand_at(str(written.entry), str(written.version), written.state)
 
 
-def _room_holds(request: SubmittedRequest, outcome: service.Outcome) -> bool:
-    """A room's own write landed as content: the room stands at it now.
+def _room_write(request: SubmittedRequest, outcome: service.Outcome) -> RoomWrite | None:
+    """A room's own write that landed as content: the room stands at it now.
 
     Recorded with the write, in its transaction, rather than left to the
     client's later note. Between the two a settle would see the file ahead of the room's
@@ -474,13 +486,19 @@ def _room_holds(request: SubmittedRequest, outcome: service.Outcome) -> bool:
     recorded when it first landed, and recorded again it would move the room's
     standing back past the writes that came after it.
     """
-    return (
-        bool(outcome.events)
+    if not (
+        outcome.events
         and isinstance(request, Write)
         and request.shared
         and isinstance(outcome.response, Acknowledgment)
         and not outcome.response.draft
-    )
+    ):
+        return None
+    try:
+        state = base64.b64decode(request.room_state, validate=True) if request.room_state else None
+    except ValueError:
+        state = None  # a hint that can't be read is no reason to refuse what somebody typed
+    return RoomWrite(entry=request.id, version=request.transaction, state=state)
 
 
 async def clone_within(
@@ -1587,11 +1605,13 @@ async def ensure_room(
 ) -> RoomStanding:
     """Make this entry's room exist and say what the file says.
 
-    Idempotent, and the only way a room is ever filled. Nearly free when
-    there is nothing to do, which is the common case by a wide margin: the
-    common reason to ask is that somebody just saved and every other client
-    with the file open heard about it. So the file's text is read only when
-    the version it is at is not where the room is known to stand.
+    Idempotent. It goes by this host's record of where the room stands;
+    whoever is about to join asks `/open`, which reads the room itself.
+    Nearly free when there is nothing to do, which is the common case by a
+    wide margin: the common reason to ask is that somebody just saved and
+    every other client with the file open heard about it. So the file's text
+    is read only when the version it is at is not where the room is known to
+    stand.
 
     A null base is not a failure. It is what a file that is not text a
     room can hold answers -- bytes written over it, or a deletion -- and
@@ -1671,10 +1691,9 @@ async def record_stored_version(
 ) -> None:
     """A member of this room wrote the file.
 
-    The cheap half of the whole design: this host is told where the file
-    now stands instead of every client that hears about the write asking
-    the collaboration server what the room contains. One POST here, and
-    everybody else's settle finds nothing to do.
+    For a client that stores by some other way than a write marked `shared`,
+    which says so itself. The app's own browser does not call this. One POST
+    here, and everybody else's settle finds nothing to do.
     """
     await require_entry_in_workspace(backend, workspace_id, entry_id)
     await backend.keeper.note_stored(str(entry_id), str(body.version))

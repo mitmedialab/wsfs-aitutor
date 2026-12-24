@@ -8,6 +8,7 @@ client sends it; the standing is read from the keeper's table.
 """
 
 import asyncio
+from base64 import b64encode
 from typing import Any
 from uuid import UUID
 
@@ -71,6 +72,34 @@ async def test_only_a_room_s_own_write_that_landed_moves_its_standing(
     _, answer = await me.write(entry, first_version, "one\nfive\n", shared=True)
     assert answer["rejected"] is True, answer
     assert await _base(test_session, entry) == shared_version
+
+
+async def test_a_room_s_own_write_tells_the_keeper_what_its_document_held(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, first_version = await me.create("main.py", "one\n")
+    told = get_backend().keeper._stored_from  # pyright: ignore[reportPrivateUsage]
+
+    second, answer = await me.write(
+        entry, first_version, "one\ntwo\n", shared=True, room_state=b64encode(b"\x01\x07\x08").decode()
+    )
+    assert answer["rejected"] is False, answer
+    assert told[str(entry)] == (str(second), b"\x01\x07\x08")
+
+    # A hint nobody can read refuses nothing, and leaves no older one standing.
+    _, answer = await me.write(
+        entry, second, "one\ntwo\nthree\n", shared=True, room_state="not base64!"
+    )
+    assert answer["rejected"] is False, answer
+    assert str(entry) not in told
 
 
 async def test_a_settle_with_nothing_to_do_reads_no_text(

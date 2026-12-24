@@ -38,6 +38,9 @@ const SAME_TEXT = 3;
 /** What the server keeps as `\ufffd`, since no column holds it: U+0000, and half of a character (`backend/utils/storable.py`). */
 const UNSTORABLE = /[\0\p{Surrogate}]/gu;
 
+/** What `doc` holds, as a write says it: its Yjs state vector, in base64. */
+const stateOf = (doc: Y.Doc): string => btoa(String.fromCharCode(...Y.encodeStateVector(doc)));
+
 /** Whether `stored`, a file's text, is `text` as the server keeps it. */
 export const isStoredAs = (text: string, stored: string): boolean =>
   stored === text || stored.replace(UNSTORABLE, "\ufffd") === text.replace(UNSTORABLE, "\ufffd");
@@ -187,12 +190,15 @@ export class RoomStore {
      * same transaction that lands the write, so no settle, however soon after,
      * can carry this text back into a document that already has it -- which is
      * how a line came to be said twice.
+     *
+     * With what this document holds, so that a line deleted a moment later is
+     * not taken for one the service lost, and put back (`Write.room_state`).
      */
     const { transaction, settled } = this.room.rooms.workspace.writeShared(
       this.room.entry,
       this.room.text.toString(),
       undefined,
-      { inRoom: true },
+      { inRoom: true, roomState: stateOf(this.room.doc) },
     );
     /**
      * The file has these words now, and the room may not get them for as long
@@ -222,7 +228,7 @@ export class RoomStore {
         if (isAhead && this.#taken < handOver && !this.#serviceHasAll) void this.#carryThroughHost();
         // No `markStored` note: the host moved the room's standing in the
         // request that landed the write, whether `/transactions` or a
-        // reconnect's Initialize did (`wsfs/main.py` `_room_holds`).
+        // reconnect's Initialize did (`wsfs/main.py` `_room_write`).
       },
       // Not answered, or not yet: it may be refused later, with nobody waiting
       // to hear it, or its bytes were lost on this machine. The room still

@@ -91,7 +91,7 @@ export type Mutations = Pick<
   /**
    * A write to an entry's content, sent through `flight`. `draft` records it
    * without making it the content (`keep`); `shared` says the room already
-   * holds it (`writeShared`).
+   * holds it, and `roomState` what else (`writeShared`).
    */
   writeEntry: (
     entry: Metadata,
@@ -99,6 +99,7 @@ export type Mutations = Pick<
     mime: string,
     draft?: boolean,
     shared?: boolean,
+    roomState?: string,
   ) => Submission;
   /**
    * The last text this page wrote to an entry and has not heard back about,
@@ -280,6 +281,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     mime: string,
     draft = false,
     shared = false,
+    roomState?: string,
   ): Submission => {
     const version = entry.content_version;
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
@@ -301,6 +303,7 @@ export const mutations = (wiring: Wiring): Mutations => {
           content: await stage(payload, mime),
           draft,
           shared,
+          room_state: roomState,
         } as Write,
         payload,
         mime,
@@ -357,8 +360,8 @@ export const mutations = (wiring: Wiring): Mutations => {
 
     keep: (entry, payload, mime = TEXT) => writeEntry(heldEntry(entry), payload, mime, true),
 
-    writeShared: (entry, payload, mime = TEXT, { inRoom = false } = {}) =>
-      writeEntry(heldEntry(entry), payload, mime, false, inRoom),
+    writeShared: (entry, payload, mime = TEXT, { inRoom = false, roomState } = {}) =>
+      writeEntry(heldEntry(entry), payload, mime, false, inRoom, roomState),
 
     create: (path, payload, mime = TEXT) => createFile(path, payload, mime),
 

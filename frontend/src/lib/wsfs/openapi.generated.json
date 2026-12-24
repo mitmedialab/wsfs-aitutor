@@ -828,7 +828,7 @@
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}": {
       "post": {
         "summary": "Ensure Room",
-        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent, and the only way a room is ever filled. Nearly free when\nthere is nothing to do, which is the common case by a wide margin: the\ncommon reason to ask is that somebody just saved and every other client\nwith the file open heard about it. So the file's text is read only when\nthe version it is at is not where the room is known to stand.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
+        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent. It goes by this host's record of where the room stands;\nwhoever is about to join asks `/open`, which reads the room itself.\nNearly free when there is nothing to do, which is the common case by a\nwide margin: the common reason to ask is that somebody just saved and\nevery other client with the file open heard about it. So the file's text\nis read only when the version it is at is not where the room is known to\nstand.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
         "operationId": "ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post",
         "parameters": [
           {
@@ -979,7 +979,7 @@
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored": {
       "post": {
         "summary": "Record Stored Version",
-        "description": "A member of this room wrote the file.\n\nThe cheap half of the whole design: this host is told where the file\nnow stands instead of every client that hears about the write asking\nthe collaboration server what the room contains. One POST here, and\neverybody else's settle finds nothing to do.",
+        "description": "A member of this room wrote the file.\n\nFor a client that stores by some other way than a write marked `shared`,\nwhich says so itself. The app's own browser does not call this. One POST\nhere, and everybody else's settle finds nothing to do.",
         "operationId": "record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post",
         "parameters": [
           {
@@ -4054,6 +4054,17 @@
             "type": "boolean",
             "title": "Shared",
             "default": false
+          },
+          "room_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Room State"
           },
           "predecessor": {
             "anyOf": [

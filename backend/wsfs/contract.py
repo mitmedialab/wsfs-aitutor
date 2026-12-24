@@ -321,6 +321,16 @@ class Write(TransactionRequest):
     moved on, so the texts differ -- is how typed text got inserted twice.
     """
 
+    room_state: str | None = None
+    """With `shared`, what the browser's copy of the room held as it made this
+    write: the document's Yjs state vector, in base64.
+
+    A room that lacks some of the file's text has either lost it or had it
+    deleted, and its own text can't say which. A room that holds everything
+    this names has lost nothing (`Keeper._make_whole`). A hint: without it, or
+    with one that can't be read, the host goes by the text.
+    """
+
     predecessor: UUID | None = None
     """This client's previous write to this entry, if it had one and it lost.
 
