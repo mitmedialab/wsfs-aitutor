@@ -413,7 +413,7 @@ const shouldDropOne = (
 };
 
 /** `text` with `strays` blanked out: offsets stay true. */
-const blank = (text: string, strays: Conflict[]) => {
+export const blank = (text: string, strays: readonly Conflict[]) => {
   let out = text;
   for (const other of strays) {
     for (const piece of other.runs[0].pieces)

@@ -900,11 +900,11 @@ declare namespace NotebookText {
    * gone with a cell somebody removed, or still there
    * (`json/ledger.harness.ts`). A whole cell gone that
    * nobody removed counts as every letter in it. Not quite nothing: a cell
-   * MOVED at the moment somebody else's run writes its count and outputs
-   * ends up in pieces, and settling can clear the pieces away with the
-   * cell. These 30 sessions lose 24 letters of 1,374 for five people
-   * hearing each other half the time, nearly all in such cells, and 1 of
-   * 632 for three hearing each other nearly always; the bounds are those.
+   * in pieces -- moved, or typed over, by several people at once -- can still
+   * be cleared away with the pieces. Measured over 240 other sessions, 90 of
+   * 11,294 letters for five people hearing each other half the time and 25 of
+   * 5,169 for three hearing each other nearly always, most of them in such
+   * cells. These 30 sessions lose 6 and 1; the bounds are those.
    *
    * Not counted here, as a cell's own fate: typing in a cell somebody MOVED
    * at that moment, which the mover carries over (`json/moves.ts`) -- all
@@ -915,7 +915,7 @@ declare namespace NotebookText {
     typeof fewLost,
     [
       [args: [seeds: 30, rounds: 30, hear: 0.9, crowd: 3, most: 1], expected: { lossWithinBound: true }],
-      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 24], expected: { lossWithinBound: true }],
+      [args: [seeds: 30, rounds: 40, hear: 0.5, crowd: 5, most: 6], expected: { lossWithinBound: true }],
     ]
   >>;
 }

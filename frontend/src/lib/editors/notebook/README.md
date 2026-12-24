@@ -22,7 +22,8 @@ pool while it is open, so its cells share their variables.
 
 Its own repairs, on top of the shared rules, are for the list of cells,
 which nobody writes by hand: commas between cells put back to one, a cell
-moved twice at once kept once, and -- the last resorts -- a damaged cell or
+moved twice at once kept once, a cell moved while somebody else's run
+writes into it kept without what the run left stranded in it, and -- the last resorts -- a damaged cell or
 the whole list written out again from what the notebook last read.
 
 **Outputs.** A run's outputs are written whole when it finishes, and marked

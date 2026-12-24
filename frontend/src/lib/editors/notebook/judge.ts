@@ -10,7 +10,8 @@
  */
 import type { Edit } from "../../json/compile";
 import type { Node, Projection, Span } from "../../json/parse";
-import { disjoint, documentJudge, overlaps, within, type Judge } from "../../json/settle";
+import { blank, disjoint, documentJudge, overlaps, within, type Judge } from "../../json/settle";
+import type { Conflict } from "../../json/shared";
 import { spareWhole } from "../../json/whole-objects";
 import { cellIdIn, NOTEBOOK, parsesAsCell } from "./nbformat";
 import { sourceOf, wholeCellsIn } from "./damage";
@@ -82,12 +83,39 @@ export const notebookJudge = (
     const at = first.offset + /^[\s,]*/.exec(text.slice(first.offset, end(first)))![0].length;
     return wholes.some((cell) => cell.offset === at) || /^\{\s*"(?:cell_type|id)"\s*:/.test(text.slice(at, at + 200));
   };
+  /**
+   * Cells that would read whole but for somebody else's writing stranded in
+   * them -- a cell moved, typed again in its new place, while a run wrote its
+   * count and outputs against the old -- and that writing, which goes instead
+   * of the cell. As much of it stays as the cell still reads with.
+   */
+  const rescue = (all: readonly Conflict[]) => {
+    const spans: Span[] = [];
+    const intruders = new Set<Conflict>();
+    for (const stray of all) {
+      const at = stray.offset + /^[\s,]*/.exec(stray.runs[0].text)![0].length;
+      if (text[at] !== "{" || wholes.some((one) => one.offset === at)) continue;
+      const cellWithout = (others: readonly Conflict[]) => wholeCellsIn(blank(text, others)).find((one) => one.offset === at);
+      let gone = all.filter((one) => one.offset > at && one.runs[0].client !== stray.runs[0].client);
+      const cell = cellWithout(gone);
+      if (cell === undefined) continue;
+      gone = gone.filter((one) => overlaps(one, cell));
+      for (const one of [...gone]) {
+        const fewer = gone.filter((other) => other !== one);
+        if (cellWithout(fewer)) gone = fewer;
+      }
+      spans.push(cellWithout(gone) ?? cell);
+      for (const one of gone) intruders.add(one);
+    }
+    return { spans, intruders };
+  };
+  let rescued: (ReturnType<typeof rescue> & { of: readonly Conflict[] }) | undefined;
   /** Two people putting a cell each in one place: both stay, side by side. */
   const bothAdd = (conflict: Parameters<Judge["matters"]>[0]) =>
     conflict.runs.some(adds) && conflict.runs.every((run) => adds(run) || /^[\s,]*$/.test(run.text));
   return {
     ...plain,
-    spared: (clearing) => spareWhole(text, wholes, clearing),
+    spared: (clearing) => spareWhole(text, [...wholes, ...(rescued?.spans ?? [])], clearing),
     /**
      * As in any document, and the same cell twice matters. Not insertions
      * at once inside a cell's list of lines that reads as lines -- typing,
@@ -115,6 +143,9 @@ export const notebookJudge = (
        * look like a property.
        */
       if (clean) return false;
+      if (rescued?.of !== all) rescued = { ...rescue(all), of: all };
+      if (rescued.intruders.has(stray)) return true;
+      if (rescued.spans.some((one) => overlaps(stray, one))) return false;
       /**
        * Touching a cell that parses, it is part of that cell -- a piece of
        * one typed again by a move, which can begin with the comma before
