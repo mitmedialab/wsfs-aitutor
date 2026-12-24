@@ -191,9 +191,10 @@ try {
   await nameIn(a, 2).click();
   await a.keyboard.press("End");
   await a.keyboard.type(" one", { delay: 40 });
-  await a.waitForTimeout(600);
+  // Each has to have arrived, however slow the service: what is typed into the track's old place goes with it, by design.
+  await until(b, async () => (await nameIn(b, 2).inputValue()).endsWith(" one"));
   await track(b, 2).locator('[data-region="track-up"]').click();
-  await a.waitForTimeout(600);
+  await until(a, async () => (await track(a, 1).getAttribute("data-id")) === movedId);
   await a.keyboard.type(" two", { delay: 40 });
   const movedName = async () => ((await parsed())?.tracks ?? []).find((one) => one.id === movedId)?.name ?? "";
   check(
