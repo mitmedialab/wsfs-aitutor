@@ -32,7 +32,7 @@ Asking is **two calls**. `POST /chat` writes the question down, starts the answe
 
 ```snippet
 file: backend/llms/tutor/routes.py
-from: is_asked = await tutoring.has_question(
+from: is_asked = await has_question(
 to: return place.receipt
 ```
 
@@ -40,7 +40,7 @@ It checks that this person may ask this model at this level, and may spend it (`
 
 ```snippet
 file: backend/llms/tutor/routes.py
-from: query = await tutoring.only_what_is_here(
+from: query = await only_what_is_here(
 to: await session.commit()
 mark: if not is_asked:
 mark: await recorder.begin(
