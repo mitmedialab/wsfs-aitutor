@@ -275,14 +275,16 @@ export class Room {
    * down, which would leave the room mute for ever over a request that was
    * never going to be answered.
    *
-   * Standing down is what happens when even that cannot be answered, because
-   * then there is genuinely nothing this room knows.
+   * When even that cannot be answered there is genuinely nothing this room
+   * knows, so it says nothing until it does, and goes on asking. Nobody else
+   * would: the file may not change again. See `Room.HeardAfterAnOutage`.
    */
   async #findOut(transaction: contract.Transaction): Promise<void> {
     try {
       await this.#catchUpAfter(transaction);
     } catch {
       this.#behind = true;
+      this.#roomStore.askAgainLater();
     }
   }
 
@@ -632,6 +634,7 @@ import type {
   hearWhileDetached,
   leaveWhileAhead,
   loseTheService,
+  outlastAnOutage,
   storeWhatTheFileLacks,
   storeWhileHandingOver,
 } from "./room.harness";
@@ -725,6 +728,19 @@ declare namespace Room {
       [args: [{ readonly: true }], expected: { stored: []; saidMeanwhile: false; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ isLive: false }], expected: { stored: []; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
       [args: [{ isStubborn: true }], expected: { stored: ["a\nb\n", "a\nb\n", "a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
+    ]
+  >;
+
+  /**
+   * A room that could not be told what its file says goes on asking, though
+   * the file never changes again: until it knows, it shows nobody else's
+   * write and stores nothing.
+   */
+  export type HeardAfterAnOutage = Table<
+    typeof outlastAnOutage,
+    [
+      [args: [{ seconds: 90 }], expected: { duringOutage: false; after: true }],
+      [args: [{ seconds: 10; fromOutside: true }], expected: { duringOutage: false; after: true }],
     ]
   >;
 

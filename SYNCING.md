@@ -146,7 +146,7 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`) and sends the saves after. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty or gone. | The backend's copy and the file. | As with a live room. | `Keeper.check`, before anybody joins and when a copy is due, puts back what is missing. |
-| **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | `Room.catchUp` succeeds, at the next change to the file. |
+| **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | The room asks again, less often each time (`RoomStore.askAgainLater`), and at the next change to the file. |
 | **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
 
 Two of these need more words.
@@ -261,8 +261,11 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     (`room.svelte.ts`).
 12. **A room that is out of touch doesn't write the file.** `Room.#withheld`,
     `isSpeaking` in `wsfs/rooms.ts`, and `RoomStore.send`, which keeps a draft.
-    *Tests:* `Room.WriteWhileDetached` (`room.svelte.ts`), `isSpeaking.Cases`
-    (`wsfs/rooms.ts`), `RoomStore.Unstored` (`room-store.ts`).
+    So it must go on asking until it is in touch (`RoomStore.askAgainLater`):
+    nobody else would.
+    *Tests:* `Room.WriteWhileDetached` and `Room.HeardAfterAnOutage`
+    (`room.svelte.ts`), `isSpeaking.Cases` (`wsfs/rooms.ts`),
+    `RoomStore.Unstored` (`room-store.ts`).
 13. **Text isn't written around an open room.** A write by path is refused while
     the file has a room (`refuseIfShared` in `mutations.ts`), and `Rooms` always
     knows the room an editor is bound to: never one that is being put down.

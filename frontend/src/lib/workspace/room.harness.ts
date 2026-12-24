@@ -7,6 +7,8 @@
 import { expect, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import type { Change, Workspace } from "../wsfs";
+import { connectToFake } from "../wsfs/workspace.harness";
+import { createHost } from "./collaborator";
 import { Room, type Enter, type Host, type Persist, type Provider } from "./room.svelte";
 import { Rooms } from "./rooms";
 import { CONTENT } from "./room-text";
@@ -598,4 +600,65 @@ export const openAfterTypingOffline = async ({ readonly = false, refused = false
   });
   const room = await rooms.open("E-1");
   return { text: room.text.toString(), given };
+};
+
+/**
+ * An open file whose backend is out of reach for a while, though the
+ * collaboration service is not; and nothing happens to the file after. Just
+ * before, this tab stored it, or with `fromOutside` somebody else's write is
+ * heard. Whether the room is caught up at the end of the outage, and two
+ * minutes later.
+ */
+export const outlastAnOutage = async ({ seconds, fromOutside = false }: { seconds: number; fromOutside?: boolean }) => {
+  const { workspace, transport, requests, offline, push } = await connectToFake({
+    files: { "MAIN@V-1": { kind: "text", text: "a\n" } },
+  });
+  let isAway = false;
+  let version = "V-1";
+  const answerForRoom = async () => {
+    if (isAway) throw new Error("offline");
+    return version;
+  };
+  Object.assign(transport, { settleRoom: answerForRoom, openRoom: answerForRoom });
+  const service = new Y.Doc();
+  service.getText(CONTENT).insert(0, "a\n");
+  const enter: Enter = (_, doc) => {
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(service));
+    return { provider: provider(true), leave: () => {} };
+  };
+  const persist: Persist = () => ({ whenLoaded: Promise.resolve(), stop: async () => {} });
+  const rooms = new Rooms(workspace, enter, createHost(workspace), persist);
+  const announce = (transaction: string) => {
+    version = transaction;
+    push({ type: "write", id: "MAIN", transaction, value: { content_version: transaction } as never });
+  };
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const pass = async (duration: number) => {
+    for (let gone = 0; gone < duration; gone += 0.5) {
+      await vi.advanceTimersByTimeAsync(500);
+      await new Promise((resolve) => setImmediate(resolve)); // the disk's own turn
+    }
+  };
+
+  const opening = rooms.open("MAIN");
+  await pass(0.5);
+  const room = await opening;
+  isAway = true;
+  if (fromOutside) announce("V-2");
+  else {
+    offline(true);
+    room.text.insert(2, "typed\n");
+    void room.send();
+  }
+  await pass(seconds);
+  const duringOutage = room.isCaughtUp;
+
+  isAway = false;
+  offline(false);
+  await pass(60);
+  for (const request of requests) if (request.op === "write" && !request.draft) announce(request.transaction);
+  await pass(60);
+  return { duringOutage, after: room.isCaughtUp };
 };

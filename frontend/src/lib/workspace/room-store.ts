@@ -27,6 +27,9 @@ const REFUSALS = 5;
  * toolbar calls late (`saved.ts`).
  */
 const QUIET_MS = 2_000;
+
+/** The most `askAgainLater` waits, before its up to as much again. */
+const LONGEST_ASK_MS = 15_000;
 /** How long after a hand-over the host did not take to try again, in ms, twice as long each time, up to the second. */
 const HAND_OVER_AGAIN_MS = [1_000, 30_000] as const;
 /** Times one text is stored for want of a file that says it: two pages that disagree would otherwise go on for ever. */
@@ -94,6 +97,7 @@ export class RoomStore {
   /** When the document or its file last changed. */
   #changedAt = Date.now();
   #quietTimer: ReturnType<typeof setTimeout> | undefined;
+  #unanswered = 0;
   /** The last text stored because the file did not say it, and how often. */
   #storedAgain: { text: string; times: number } | undefined;
 
@@ -120,19 +124,36 @@ export class RoomStore {
   }
 
   /** `noteChange`, when nothing changed but the way to the others. */
-  checkOnceQuiet(): void {
+  checkOnceQuiet(wait = QUIET_MS): void {
     clearTimeout(this.#quietTimer);
     if (this.room.isClosing) return;
     this.#quietTimer = setTimeout(
       () => void this.#storeWhatTheFileLacks().catch(() => undefined),
-      QUIET_MS * (1 + Math.random()),
+      wait * (1 + Math.random()),
     );
+  }
+
+  /**
+   * The room is behind its file and the host did not answer: ask again, less
+   * often each time, since a host that comes back has a class asking.
+   */
+  askAgainLater(): void {
+    this.#unanswered += 1;
+    this.checkOnceQuiet(Math.min(QUIET_MS * 2 ** this.#unanswered, LONGEST_ASK_MS));
   }
 
   async #storeWhatTheFileLacks(): Promise<void> {
     const { room } = this;
     // Whatever ends one of these is a change too, and asks again.
-    if (!room.ready || !room.isLive || !room.speaks) return;
+    if (!room.ready || !room.isLive) return;
+    if (!room.isCaughtUp) {
+      // Heard afresh, not only caught up with: the file may be bytes by now.
+      const latest = room.rooms.token(room.entry);
+      if (latest) room.hear(latest);
+      return;
+    }
+    this.#unanswered = 0;
+    if (!room.speaks) return;
     // The answer may change the file, and announces nothing.
     if (room.rooms.workspace.unansweredSince(room.entry) !== undefined) return this.checkOnceQuiet();
     /**
