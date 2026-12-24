@@ -1,7 +1,7 @@
 <!--
   @component
   Draws markdown, as it streams in: the problem above a file, the tutor's
-  replies, and each branch of an edited turn. Code is highlighted in the
+  replies, and the pages about the workspace. Code is highlighted in the
   light or dark theme, and math is set by KaTeX: `$$...$$` for display,
   `$...$` inline. Takes Streamdown's props; `content` is the markdown.
 -->
@@ -15,9 +15,8 @@
 	 * MATH, EVERYWHERE MARKDOWN IS DRAWN.
 	 *
 	 * This component is the one that actually draws it -- the problem above a
-	 * file, the tutor's replies, and each branch of an edited turn all arrive
-	 * here -- so turning math on here turns it on for all three at once, which
-	 * is the only setting worth having. A problem statement that poses the
+	 * file and the tutor's replies both arrive here -- so turning math on here
+	 * turns it on for both at once, which is the only setting worth having. A problem statement that poses the
 	 * question and a reply that works through it have to set the same
 	 * expression the same way, or the reply reads as though it is answering
 	 * something else.

@@ -2,10 +2,9 @@
 	import { cn } from "../../../../ui-utils";
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
-	import type { MessageRole } from "../context/message-context.svelte.js";
 
 	interface Props extends HTMLAttributes<HTMLDivElement> {
-		from: MessageRole;
+		from: "user" | "assistant";
 		class?: string;
 		children: Snippet;
 	}
