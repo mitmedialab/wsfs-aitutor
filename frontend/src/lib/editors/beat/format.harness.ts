@@ -2,6 +2,7 @@
 import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
+import { hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 import { JsonDocument, layout } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { BEAT, describe, newTrack, setStep, type Beat, type Sound, type WrittenBeat } from "./format";
@@ -22,50 +23,12 @@ export const BEGIN: WrittenBeat = {
 };
 export const START = `${layout(BEGIN as unknown as Json)}\n`;
 
-type Person = { doc: Y.Doc; text: Y.Text; beat: JsonDocument<Beat> };
+type Person = PersonWith<{ beat: JsonDocument<Beat> }>;
 
-const people = (count: number, initial = START, ledger?: Ledger): Person[] => {
-  const docs: Y.Doc[] = [];
-  for (let n = 1; n <= count; n++) {
-    // A ledger reads what was deleted, which garbage collection would have thrown away.
-    const doc = new Y.Doc({ gc: ledger === undefined });
-    doc.clientID = n;
-    docs.push(doc);
-  }
-  docs[0].getText("content").insert(0, initial);
-  for (const doc of docs.slice(1)) Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
-  docs.forEach((doc, n) => ledger?.watch(doc.getText("content"), n + 1));
-  return docs.map((doc) => ({
-    doc,
-    text: doc.getText("content"),
-    // Nothing scheduled: the tests say when each client reads and settles (`flush`).
-    beat: new JsonDocument(doc.getText("content"), BEAT, { schedule: () => {} }),
-  }));
-};
+const people = (count: number, initial = START, ledger?: Ledger): Person[] =>
+  openTogether(count, initial, (text) => ({ beat: new JsonDocument(text, BEAT, { schedule: () => {} }) }), ledger);
 
-const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
-
-/** Everybody hears everybody and settles, until nothing more happens. */
-const settleAll = (all: Person[], ledger?: Ledger) => {
-  let hasRepaired = false;
-  const as = (cause: Cause) => ledger && (ledger.cause = cause);
-  for (let round = 0; round < 8; round++) {
-    for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-    const before = all.map((one) => one.text.toString()).join("\u0000");
-    as("settle");
-    for (const one of all) one.beat.flush();
-    if (all.map((one) => one.text.toString()).join("\u0000") === before) {
-      // Quiet: what the last resort waits for, once.
-      if (hasRepaired) return;
-      hasRepaired = true;
-      as("repair");
-      for (const one of all) one.beat.repair();
-    }
-  }
-  for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-  as("settle");
-  for (const one of all) one.beat.flush();
-};
+const settleAll = (all: Person[], ledger?: Ledger) => settle(all, (one) => one.beat, ledger);
 
 /** Something a person does to a beat. Tracks are named by id, as the view keeps them. */
 export type Act =
@@ -239,18 +202,12 @@ const ACTS: Act[] = [
   { tutor: "tracks[0].steps[2]", value: 1 },
 ];
 
-export const everyPair = () => {
-  const bad: string[] = [];
-  let tried = 0;
-  for (const a of ACTS)
-    for (const b of ACTS) {
-      tried++;
-      const result = together(a, b);
-      if (!result.same || result.valid !== true)
-        bad.push(`${JSON.stringify(a)} + ${JSON.stringify(b)}: ${result.same ? result.valid : "diverged"}`);
-    }
-  return { tried, bad };
-};
+export const everyPair = () =>
+  tryPairs(ACTS, (a, b) => {
+    const result = together(a, b);
+    if (!result.same) return "diverged";
+    return result.valid === true ? undefined : result.valid;
+  });
 
 /** A random act on whatever the beat says now. */
 const randomAct = (person: Person, next: () => number, nextId: () => string): Act | undefined => {
@@ -286,12 +243,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd?: number
         const act = randomAct(person, next, () => `t${seed}-${nextId++}`);
         if (act !== undefined && !skip.some((kind) => kind in act)) perform(person, act);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          to.beat.flush();
-        }
+      hearSome(all, next, hear, (to) => to.beat.flush());
     }
     settleAll(all);
     const texts = all.map((one) => one.text.toString());
@@ -351,13 +303,10 @@ export const firstLoss = (seed: number, rounds: number, hear: number, crowd: num
       if (act !== undefined) performedActs.push(`${n + 1}: ${JSON.stringify(act)} -> ${perform(person, act)}`);
     }
     const deliveries: string[] = [];
-    for (const from of all)
-      for (const to of all) {
-        if (from === to || next() >= hear) continue;
-        exchange(from.doc, to.doc);
-        to.beat.flush();
-        deliveries.push(`${from.doc.clientID}->${to.doc.clientID}`);
-      }
+    hearSome(all, next, hear, (to, from) => {
+      to.beat.flush();
+      deliveries.push(`${from.doc.clientID}->${to.doc.clientID}`);
+    });
     const ending = settledCopy();
     if (valid(ending) !== undefined) return { round, acts: performedActs, deliveries, before, after: all.map((one) => one.text.toString()), ending, states, afterStates: all.map((one) => Buffer.from(Y.encodeStateAsUpdate(one.doc)).toString("base64")) };
     before = all.map((one) => one.text.toString());
@@ -406,14 +355,11 @@ export const lossesIn = (
       }
       watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performedAct)}`, texts());
     }
-    for (const from of all)
-      for (const to of all) {
-        if (from === to || next() >= hear) continue;
-        exchange(from.doc, to.doc);
-        ledger.cause = "settle";
-        to.beat.flush();
-        watch?.(`${round} c${to.doc.clientID} hears c${from.doc.clientID}`, texts());
-      }
+    hearSome(all, next, hear, (to, from) => {
+      ledger.cause = "settle";
+      to.beat.flush();
+      watch?.(`${round} c${to.doc.clientID} hears c${from.doc.clientID}`, texts());
+    });
   }
   settleAll(all, ledger);
   all[0].beat.flush();

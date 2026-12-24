@@ -2,9 +2,11 @@
 import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
+import { exchange, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
-import { valueOf, type Json } from "../../json/parse";
-import { CIRCUIT, KINDS, fieldNow, placeOf, reading, type Circuit, type Kind, type Point, type WrittenCircuit } from "./format";
+import type { Json } from "../../json/parse";
+import { CIRCUIT, KINDS, reading, type Circuit, type Kind, type Point, type WrittenCircuit } from "./format";
+import { textAt, type Field } from "../../documents/text-fields";
 import { describe } from "./describe";
 import { glow, solve } from "./solve";
 
@@ -137,54 +139,19 @@ export const BEGIN: WrittenCircuit = {
 };
 export const START = `${layout(BEGIN as unknown as Json)}\n`;
 
-type Person = { doc: Y.Doc; text: Y.Text; circuit: JsonDocument<Circuit> };
+type Person = PersonWith<{ circuit: JsonDocument<Circuit> }>;
 
-const people = (count: number, initial = START): Person[] => {
-  const docs: Y.Doc[] = [];
-  for (let n = 1; n <= count; n++) {
-    const doc = new Y.Doc();
-    doc.clientID = n;
-    docs.push(doc);
-  }
-  docs[0].getText("content").insert(0, initial);
-  for (const doc of docs.slice(1)) Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
-  return docs.map((doc) => ({
-    doc,
-    text: doc.getText("content"),
-    // Settled when the test says (`flush`), as a frame would.
-    circuit: new JsonDocument(doc.getText("content"), CIRCUIT, { schedule: () => {} }),
-  }));
-};
+const people = (count: number, initial = START): Person[] =>
+  openTogether(count, initial, (text) => ({ circuit: new JsonDocument(text, CIRCUIT, { schedule: () => {} }) }));
 
-const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
-
-/** Everybody hears everybody and settles, until nothing more happens. */
-const settleAll = (all: Person[]) => {
-  let hasRepaired = false;
-  for (let round = 0; round < 8; round++) {
-    for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-    const before = all.map((one) => one.text.toString()).join("\u0000");
-    for (const one of all) one.circuit.flush();
-    if (all.map((one) => one.text.toString()).join("\u0000") === before) {
-      // Quiet: what the last resort waits for, once.
-      if (hasRepaired) return;
-      hasRepaired = true;
-      for (const one of all) one.circuit.repair();
-    }
-  }
-  for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-  for (const one of all) one.circuit.flush();
-};
+const settleAll = (all: Person[]) => settle(all, (one) => one.circuit);
 
 /**
  * The circuit as the person's view reads it this moment: straight from the
  * text when it reads cleanly, as the view's fields are kept in step; its
  * last good circuit otherwise.
  */
-const now = (person: Person): Circuit => {
-  const projection = person.circuit.projection;
-  return projection.root !== undefined && projection.problems.length === 0 ? CIRCUIT.read(valueOf(projection.root)) : person.circuit.value;
-};
+const now = (person: Person): Circuit => person.circuit.current;
 
 type TextField = "title" | "notes";
 
@@ -245,7 +212,7 @@ export const perform = (person: Person, act: Act, ledger?: Ledger): boolean => {
   const { circuit: doc, text } = person;
   const part = (id: string) => {
     const one = now(person).parts.find((each) => each.id === id);
-    const at = one && placeOf(doc, id);
+    const at = one && doc.placeOf("parts", id);
     return one && at !== undefined ? { ...one, at } : undefined;
   };
   if ("add" in act) {
@@ -285,8 +252,9 @@ export const perform = (person: Person, act: Act, ledger?: Ledger): boolean => {
     for (const char of act.type) {
       const one = "label" in act ? part(act.label) : undefined;
       if ("label" in act && one === undefined) return false;
-      const path = one ? ["parts", one.at, "label"] : [(act as { field: TextField }).field];
-      const was = fieldNow(doc, path, one ? one.label : now(person)[(act as { field: TextField }).field]);
+      const field: Field = one ? ["parts", one.id, "label"] : [(act as { field: TextField }).field];
+      const path = one ? ["parts", one.at, "label"] : [...field];
+      const was = textAt(doc, field) ?? (one ? one.label : now(person)[(act as { field: TextField }).field]);
       const where = Math.min(at, was.length);
       if (!doc.type(path, was.slice(0, where) + char + was.slice(where)).ok) return false;
       track(ledger, person.doc, char, one ? { part: one.id, field: "label" } : { field: (act as { field: TextField }).field });
@@ -296,7 +264,7 @@ export const perform = (person: Person, act: Act, ledger?: Ledger): boolean => {
   }
   if ("erase" in act) {
     const one = part(act.erase);
-    const label = one && fieldNow(doc, ["parts", one.at, "label"], one.label);
+    const label = one && (textAt(doc, ["parts", one.id, "label"]) ?? one.label);
     if (one === undefined || !label) return false;
     const where = Math.min(act.at, label.length - 1);
     ledger?.erased.add(label[where]);
@@ -440,18 +408,12 @@ const ACTS: Act[] = [
 ];
 
 /** Every ordered pair of `ACTS` at once: those that did not end as one valid circuit. */
-export const everyPair = () => {
-  const bad: string[] = [];
-  let tried = 0;
-  for (const a of ACTS)
-    for (const b of ACTS) {
-      tried++;
-      const result = together(a, b);
-      if (!result.same || result.valid !== true)
-        bad.push(`${JSON.stringify(a)} + ${JSON.stringify(b)}: ${result.same ? result.valid : "diverged"}`);
-    }
-  return { tried, bad };
-};
+export const everyPair = () =>
+  tryPairs(ACTS, (a, b) => {
+    const result = together(a, b);
+    if (!result.same) return "diverged";
+    return result.valid === true ? undefined : result.valid;
+  });
 
 /** A random act on whatever the circuit says now. Typed letters are each new, for the ledger. */
 const randomAct = (person: Person, next: () => number, makeId: () => string, letter: () => string, reorder = false): Act => {
@@ -485,8 +447,8 @@ const randomAct = (person: Person, next: () => number, makeId: () => string, let
   if (roll < 0.84) return reorder ? { order: part.id, by: next() < 0.5 ? -1 : 1 } : { flip: part.id };
   if (roll < 0.92) {
     // The tutor reads the file's text, as it is.
-    const at = placeOf(person.circuit, part.id, part.at)!;
-    return { tutor: [{ op: "set", path: `parts[${at}].label`, value: `${fieldNow(person.circuit, ["parts", at, "label"], part.label)} (tutor)` }] };
+    const at = person.circuit.placeOf("parts", part.id)!;
+    return { tutor: [{ op: "set", path: `parts[${at}].label`, value: `${textAt(person.circuit, ["parts", part.id, "label"]) ?? part.label} (tutor)` }] };
   }
   return { raw: String(1 + Math.floor(next() * 9)), at: '"value": ' };
 };
@@ -514,12 +476,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
         if (next() < 0.3) continue;
         perform(person, randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++), reorder), ledger);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          to.circuit.flush();
-        }
+      hearSome(all, next, hear, (to) => to.circuit.flush());
     }
     settleAll(all);
     const texts = all.map((one) => one.text.toString());
@@ -603,13 +560,10 @@ export const traceLoss = (seed: number, rounds: number, hear: number, crowd: num
       log.push(`round ${round}: ${n + 1} ${JSON.stringify(act)}${ok ? "" : " (refused)"}`);
       check(`round ${round}: ${n + 1} ${JSON.stringify(act)}`);
     }
-    for (const from of all)
-      for (const to of all) {
-        if (from === to || next() >= hear) continue;
-        exchange(from.doc, to.doc);
-        to.circuit.flush();
-        check(`round ${round}: ${to.doc.clientID} settles on hearing ${from.doc.clientID}`);
-      }
+    hearSome(all, next, hear, (to, from) => {
+      to.circuit.flush();
+      check(`round ${round}: ${to.doc.clientID} settles on hearing ${from.doc.clientID}`);
+    });
   }
   settleAll(all);
   check("the end: everybody settles, and repairs");

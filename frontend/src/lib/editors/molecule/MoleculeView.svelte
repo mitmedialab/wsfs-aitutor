@@ -18,17 +18,17 @@
 -->
 <script lang="ts">
   import type { EditorProps } from "../../documents/views";
-  import { onDestroy, onMount, untrack } from "svelte";
-  import Undo from "@lucide/svelte/icons/undo-2";
-  import Alert from "@lucide/svelte/icons/triangle-alert";
+  import type Self from "./MoleculeView.svelte";
+  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "../../documents/open-document.harness";
+  import { onDestroy } from "svelte";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import Trash from "@lucide/svelte/icons/trash-2";
   import Check from "@lucide/svelte/icons/check";
   import { Button } from "../../components/ui/button";
-  import { holdFocus } from "../../documents/focus";
-  import { characterEdit } from "../../json/compile";
-  import { JsonDocument } from "../../json/document";
-  import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
+  import { OpenDocument } from "../../documents/open-document.svelte";
+  import TextProblem from "../../documents/TextProblem.svelte";
+  import UndoTutor from "../../documents/UndoTutor.svelte";
   import {
     ELEMENTS,
     bondAngles,
@@ -43,27 +43,17 @@
     recognize,
     formatCharge,
   } from "./chemistry";
-  import { HEIGHT, MOLECULE, WIDTH, current, describe, type Atom, type Molecule } from "./format";
+  import { HEIGHT, MOLECULE, WIDTH, describe, type Atom } from "./format";
   import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
   import { Tidier } from "./tidy";
 
-  /** What every document editor is given: see `EditorProps`. */
-  type Props = EditorProps;
+  const props: EditorProps = $props();
+  const view = new OpenDocument(() => props, MOLECULE, { name: "molecule", describe });
+  const { doc, fields, readonly } = view;
+  const molecule = $derived(view.value);
+  const tidier = new Tidier(doc, { onWrite: () => props.onWrite?.() });
+  onDestroy(() => tidier.destroy());
 
-  let { entry, path, text, readonly = false, onWrite, reveal }: Props = $props();
-
-  // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
-  const doc = new JsonDocument(untrack(() => text), MOLECULE, {
-    readonly: untrack(() => readonly),
-    onWrite: () => onWrite?.(),
-    schedule: (callback) => requestAnimationFrame(callback),
-  });
-  const tidier = new Tidier(doc, { onWrite: () => onWrite?.() });
-
-  let molecule = $state.raw<Molecule>(doc.value);
-  let textProblems = $state.raw(doc.problems);
-  let canUndoTutor = $state(doc.canUndoTutor);
-  let root = $state<HTMLElement>();
   let svg = $state<SVGSVGElement>();
 
   /** The palette's element: what a click on the canvas places. */
@@ -79,73 +69,9 @@
     | { kind: "place"; x: number; y: number };
   let gesture = $state<Gesture | undefined>(undefined);
 
-  // ── text fields, kept in step with the text (as the beat's and the deck's are) ──
-  const fields = new Map<string, { node: HTMLInputElement | HTMLTextAreaElement; value: (now: Molecule) => string }>();
-  const sync = (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-    if (node.value === value) return;
-    const change = characterEdit(0, node.value, value);
-    const moveCaret = (at: number) =>
-      at <= change.offset ? at : at >= change.offset + change.length ? at + change.content.length - change.length : change.offset + change.content.length;
-    const focused = document.activeElement === node;
-    const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
-    node.value = value;
-    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
-  };
-  const syncFields = () => {
-    if (fields.size === 0) return;
-    const now = current(doc);
-    for (const { node, value } of fields.values()) sync(node, value(now));
-  };
-  const observer = () => syncFields();
-  untrack(() => text).observe(observer);
-
-  const unsubscribe = doc.subscribe(() => {
-    molecule = doc.value;
-    textProblems = doc.problems;
-    canUndoTutor = doc.canUndoTutor;
-    if (selectedId && !doc.value.atoms.some((atom) => atom.id === selectedId)) selectedId = undefined;
-    syncFields();
-  });
-
-  /** The name or the notes, typed as their keystrokes. */
-  const textField = (node: HTMLInputElement | HTMLTextAreaElement, key: "name" | "notes") => {
-    node.dataset.focusKey = key;
-    node.value = current(doc)[key];
-    fields.set(key, { node, value: (now) => now[key] });
-    const input = () => {
-      if (!doc.type([key], node.value).ok) sync(node, current(doc)[key]);
-    };
-    node.addEventListener("input", input);
-    return {
-      destroy() {
-        node.removeEventListener("input", input);
-        fields.delete(key);
-      },
-    };
-  };
-
-  let handle: DocumentHandle | undefined;
-  onMount(() => (root ? holdFocus(root) : undefined));
-  onMount(() => {
-    if (!readonly && text.toString().trim() === "") doc.begin();
-    molecule = doc.value;
-    handle = readThenEdit({
-      entry,
-      path,
-      format: "molecule",
-      text: () => text.toString(),
-      describe: () => describe(doc.value),
-      picture: () => pictureOf(root),
-      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
-    });
-    documents.register(handle);
-  });
-  onDestroy(() => {
-    text.unobserve(observer);
-    if (handle) documents.unregister(entry, handle);
-    unsubscribe();
-    tidier.destroy();
-    doc.destroy();
+  // An atom somebody removed is not selected any more.
+  $effect(() => {
+    if (selectedId && !molecule.atoms.some((atom) => atom.id === selectedId)) selectedId = undefined;
   });
 
   // ── chemistry of what is built ──
@@ -164,7 +90,7 @@
   const radius = (element: string) => (element === "H" ? 11 : 16);
 
   /** The canvas, grown to take in any atom placed outside it (the tutor's, say). */
-  const view = $derived.by(() => {
+  const canvas = $derived.by(() => {
     let [x0, y0, x1, y1] = [0, 0, WIDTH, HEIGHT];
     for (const atom of molecule.atoms) {
       x0 = Math.min(x0, atom.x - 30);
@@ -284,23 +210,14 @@
   const PALETTE = ["H", "C", "N", "O", "F", "Cl", "Br", "I", "S", "P", "B", "Si", "Na"];
 </script>
 
-<!-- Only noting which document was touched last, for the tutor: not an interaction of its own. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="molecule" data-region="molecule" bind:this={root} onpointerdown={() => documents.markActive(entry)} onfocusin={() => documents.markActive(entry)}>
-  {#if textProblems.length > 0}
-    <button type="button" class="notice" data-region="molecule-problem" title="Show it in the text" onclick={() => textProblems[0] && reveal?.(textProblems[0].offset)}>
-      <Alert class="size-3.5 shrink-0" />
-      <span>The file's text has a problem on line {textProblems[0].line}: {textProblems[0].message}. The molecule shows how it last read.</span>
-    </button>
-  {/if}
+<!-- The canvas's atoms and bonds are pressed and dragged. -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_element_interactions -->
+<div class="molecule" data-region="molecule" use:view.root>
+  <TextProblem {view} noun="molecule" shows="The molecule shows" reveal={props.reveal} />
 
   <div class="head">
-    <input class="title" placeholder="Name this molecule" disabled={readonly} use:textField={"name"} data-region="molecule-name" aria-label="Name" />
-    {#if canUndoTutor}
-      <Button size="xs" variant="outline" onclick={() => doc.undoTutor()} data-region="undo-tutor" title="Take back the tutor's last change, and only that">
-        <Undo class="size-3" /> Undo the tutor's change
-      </Button>
-    {/if}
+    <input class="title" placeholder="Name this molecule" disabled={readonly} use:fields.edit={["name"]} data-region="molecule-name" aria-label="Name" />
+    <UndoTutor {view} />
   </div>
 
   <div class="body">
@@ -341,7 +258,7 @@
         bind:this={svg}
         class="canvas"
         class:erasing={tool === "erase"}
-        viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+        viewBox={`${canvas.x} ${canvas.y} ${canvas.w} ${canvas.h}`}
         preserveAspectRatio="xMidYMid meet"
         tabindex="0"
         role="application"
@@ -453,9 +370,9 @@
         <div class="muted legend"><Sparkles class="size-3" /> Dashed rings: added by the tutor</div>
       {/if}
 
-      <textarea class="notes" placeholder="Notes -- what is this molecule, what did you notice?" rows="3" disabled={readonly} use:textField={"notes"} data-region="molecule-notes" aria-label="Notes"></textarea>
+      <textarea class="notes" placeholder="Notes -- what is this molecule, what did you notice?" rows="3" disabled={readonly} use:fields.edit={["notes"]} data-region="molecule-notes" aria-label="Notes"></textarea>
       <p class="hint muted">
-        Drag from one atom to another to bond them -- or into empty space for a new atom. Click a bond for double or triple. Shift-drag moves an atom; Delete removes the selectedId one.
+        Drag from one atom to another to bond them -- or into empty space for a new atom. Click a bond for double or triple. Shift-drag moves an atom; Delete removes the selected one.
       </p>
     </aside>
   </div>
@@ -468,18 +385,6 @@
     height: 100%;
     min-height: 0;
     width: 100%;
-  }
-  .notice {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    width: 100%;
-    padding: 0.375rem 0.75rem;
-    border-bottom: 1px solid var(--color-border, #e5e7eb);
-    background: #fffbeb;
-    color: #92400e;
-    font-size: 0.75rem;
-    text-align: left;
   }
   .head {
     display: flex;
@@ -712,3 +617,22 @@
     line-height: 1.4;
   }
 </style>
+
+<!--
+  TESTS. Text that does not read leaves the molecule as it last was, so what it
+  shows does not change: the notice has to be told apart from that.
+-->
+{#snippet saysWhereItsTextIsBroken(MoleculeView: typeof Self, pocket: { root: HTMLElement; shown?: number }, h: typeof harness, test: Test)}
+  {@const text = h.textOf({ title: "One", name: "One" })}
+  <div bind:this={pocket.root}>
+    <MoleculeView entry="entry-1" path="water.molecule" {text} reveal={(offset) => (pocket.shown = offset)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await h.frames();
+    expect(h.region(pocket.root, "molecule-problem")).toBe(null);
+    h.insertBefore(text, '"title"', "oops ");
+    await waitFor(() => expect(h.region(pocket.root, "molecule-problem")?.textContent).toContain("problem on line 2"));
+    h.region(pocket.root, "molecule-problem")!.click();
+    expect(pocket.shown).toBeGreaterThan(0);
+  })}
+{/snippet}

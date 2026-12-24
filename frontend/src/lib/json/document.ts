@@ -277,6 +277,15 @@ export class JsonDocument<T> {
     return this.#value;
   }
 
+  /**
+   * The document as the text says it THIS MOMENT, for a view's gestures:
+   * `value` is as it was last told, up to a frame ago. As it last was while
+   * the text does not read cleanly, as `value` is.
+   */
+  get current(): T {
+    return this.#read();
+  }
+
   /** The text's tree as it is now, problems and all. */
   get projection(): Projection {
     return this.structuredEditor.state.projection;
@@ -304,6 +313,21 @@ export class JsonDocument<T> {
   /** The node at a path in the text as it is now. */
   node(path: readonly Segment[]): Node | undefined {
     return nodeAt(this.projection, path);
+  }
+
+  /**
+   * Where the item `id` of a keyed list is in the text NOW, not where it was
+   * when the document was last read: somebody may have moved, added or removed
+   * items since, and while the text is broken the document reads as it was
+   * before they did. Written to by an old place, a change goes into whichever
+   * item is there now. Undefined when the text does not say.
+   */
+  placeOf(list: string, id: string): number | undefined {
+    const items = this.node([list]);
+    if (items?.kind !== "array") return undefined;
+    const at = items.children.findIndex((_, index) => idAt(items, index) === id);
+    // While the list is broken two things can have one path: only a place that leads back to this item.
+    return at >= 0 && this.node([list, at])?.offset === items.children[at].offset ? at : undefined;
   }
 
   /** Carry out one structured action as the smallest text edit (`compile.ts`), or say why not. */

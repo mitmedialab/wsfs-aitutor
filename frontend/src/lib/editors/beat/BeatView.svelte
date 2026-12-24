@@ -14,8 +14,10 @@
 -->
 <script lang="ts">
   import type { EditorProps } from "../../documents/views";
-  import { onDestroy, onMount, untrack } from "svelte";
-  import { holdFocus } from "../../documents/focus";
+  import type Self from "./BeatView.svelte";
+  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "../../documents/open-document.harness";
+  import { onDestroy } from "svelte";
   import Play from "@lucide/svelte/icons/play";
   import Square from "@lucide/svelte/icons/square";
   import Up from "@lucide/svelte/icons/arrow-up";
@@ -24,13 +26,11 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Volume from "@lucide/svelte/icons/volume-2";
   import Muted from "@lucide/svelte/icons/volume-x";
-  import Undo from "@lucide/svelte/icons/undo-2";
-  import Alert from "@lucide/svelte/icons/triangle-alert";
   import { Button } from "../../components/ui/button";
-  import { characterEdit } from "../../json/compile";
-  import { JsonDocument } from "../../json/document";
-  import { valueOf, type Segment } from "../../json/parse";
-  import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
+  import type { Segment } from "../../json/parse";
+  import { OpenDocument } from "../../documents/open-document.svelte";
+  import TextProblem from "../../documents/TextProblem.svelte";
+  import UndoTutor from "../../documents/UndoTutor.svelte";
   import {
     BEAT,
     DEGREES,
@@ -45,34 +45,22 @@
     newTrack,
     noteName,
     setStep,
-    type Beat,
     type Scale,
     type Sound,
     type Track,
   } from "./format";
   import { Player } from "./audio";
 
-  /** What every document editor is given: see `EditorProps`. */
-  type Props = EditorProps;
+  const props: EditorProps = $props();
+  const view = new OpenDocument(() => props, BEAT, { name: "beat", describe, picture: () => grid });
+  const { doc, fields, readonly } = view;
+  const beat = $derived(view.value);
 
-  let { entry, path, text, readonly = false, onWrite, reveal }: Props = $props();
-
-  // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
-  const doc = new JsonDocument(untrack(() => text), BEAT, {
-    readonly: untrack(() => readonly),
-    onWrite: () => onWrite?.(),
-    schedule: (callback) => requestAnimationFrame(callback),
-  });
-
-  let beat = $state.raw<Beat>(doc.value);
-  let problems = $state.raw(doc.problems);
-  let canUndoTutor = $state(doc.canUndoTutor);
   let playhead = $state<number | undefined>(undefined);
   let playing = $state(false);
   /** The tempo while its slider is held: written when it is let go. */
   let draggedTempo = $state<number | undefined>(undefined);
   let newSound = $state<Sound>("lead");
-  let root = $state<HTMLElement>();
   let grid = $state<HTMLElement>();
 
   const player = new Player(
@@ -80,132 +68,14 @@
     (step) => (playhead = step),
   );
 
-  /**
-   * Text inputs, so what somebody else typed is in them before the next keystroke here.
-   *
-   * A field's `value` is undefined when its track is not in the text: a track
-   * somebody else is moving can be missing for a moment, between its old copy
-   * going and its new one arriving. That field is left as it is, caret and
-   * all, as the deck's boxes are -- emptying it put the caret at the start, and
-   * the next keys typed there went in front of the name.
-   */
-  type Value = (now: Beat) => string | undefined;
-  const fields = new Map<string, { node: HTMLInputElement; value: Value }>();
-
-  /** Put what the text now says into a field at once, keeping the caret where it was relative to the text around it. */
-  /**
-   * What each field showed before its latest keystroke: the keystroke is
-   * made on what the file says now (`JsonDocument.type`'s `base`), so a field
-   * that was behind the file deletes none of what it had not shown yet.
-   */
-  const lastShown = new WeakMap<HTMLInputElement, string>();
-
-  const sync = (node: HTMLInputElement, value: string) => {
-    lastShown.set(node, value);
-    if (node.value === value) return;
-    const change = characterEdit(0, node.value, value);
-    const moveCaret = (at: number) =>
-      at <= change.offset
-        ? at
-        : at >= change.offset + change.length
-          ? at + change.content.length - change.length
-          : change.offset + change.content.length;
-    const focused = document.activeElement === node;
-    const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
-    node.value = value;
-    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
-  };
-
-  /**
-   * The beat as the text says it THIS MOMENT -- not as `doc.value` last
-   * said, which is read once a frame. A field typed into is written as the
-   * difference between it and the file, so a field a frame behind the file
-   * would write somebody else's typing away: fields are kept in step from
-   * this, on every change, as the notebook's cells are.
-   */
-  const current = (): Beat => {
-    const projection = doc.projection;
-    return projection.root !== undefined && projection.problems.length === 0 ? BEAT.read(valueOf(projection.root)) : doc.value;
-  };
-  const syncFields = () => {
-    if (fields.size === 0) return;
-    const now = current();
-    for (const { node, value } of fields.values()) {
-      const textNow = value(now);
-      if (textNow !== undefined) sync(node, textNow);
-    }
-  };
-  const observer = () => syncFields();
-  untrack(() => text).observe(observer);
-
-  const unsubscribe = doc.subscribe(() => {
-    beat = doc.value;
-    problems = doc.problems;
-    canUndoTutor = doc.canUndoTutor;
-    syncFields();
-  });
-
-  let handle: DocumentHandle | undefined;
-  onMount(() => (root ? holdFocus(root) : undefined));
-  onMount(() => {
-    if (!readonly && text.toString().trim() === "") doc.begin();
-    beat = doc.value;
-    handle = readThenEdit({
-      entry,
-      path,
-      format: "beat",
-      text: () => text.toString(),
-      describe: () => describe(doc.value),
-      picture: () => pictureOf(grid),
-      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
-    });
-    documents.register(handle);
-  });
-  onDestroy(() => {
-    text.unobserve(observer);
-    player.destroy();
-    if (handle) documents.unregister(entry, handle);
-    unsubscribe();
-    doc.destroy();
-  });
-
-  /**
-   * A text field in step with a string the format calls text: typed as its
-   * keystrokes. `key` names the field (a track's by its id, so moving the
-   * track keeps its field); `path` is read when it is typed into, since the
-   * track's place in the file can change.
-   */
-  const textField = (node: HTMLInputElement, field: { key: string; path: (now: Beat) => Segment[] | undefined; value: Value }) => {
-    let binding = field;
-    node.dataset.focusKey = binding.key;
-    node.value = binding.value(current()) ?? "";
-    lastShown.set(node, node.value);
-    fields.set(binding.key, { node, value: (now) => binding.value(now) });
-    const input = () => {
-      const now = current();
-      const path = binding.path(now);
-      const outcome = path ? doc.type(path, node.value, lastShown.get(node)) : { ok: false };
-      if (!outcome.ok) sync(node, binding.value(current()) ?? node.value);
-      // What the field shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-      else lastShown.set(node, node.value);
-    };
-    node.addEventListener("input", input);
-    return {
-      update(next: typeof field) {
-        if (next.key !== binding.key) fields.delete(binding.key);
-        binding = next;
-        fields.set(binding.key, { node, value: (now) => binding.value(now) });
-        sync(node, binding.value(current()) ?? node.value);
-      },
-      destroy() {
-        node.removeEventListener("input", input);
-        if (fields.get(binding.key)?.node === node) fields.delete(binding.key);
-      },
-    };
-  };
+  onDestroy(() => player.destroy());
 
   /** A track as the text says it now, found by id: its place may have changed since the grid was drawn. */
-  const live = (id: string) => current().tracks.find((one) => one.id === id);
+  const live = (id: string): Track | undefined => {
+    const track = doc.current.tracks.find((one) => one.id === id);
+    const at = doc.placeOf("tracks", id);
+    return track && at !== undefined ? { ...track, at } : undefined;
+  };
 
   const toggle = (gridTrack: Track, step: number) => {
     const track = live(gridTrack.id);
@@ -266,30 +136,8 @@
   const degrees = Array.from({ length: DEGREES }, (_, n) => DEGREES - 1 - n);
 </script>
 
-<!-- Only noting which document was touched last, for the tutor: not an interaction of its own. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="beat"
-  data-region="beat"
-  bind:this={root}
-  onpointerdown={() => documents.markActive(entry)}
-  onfocusin={() => documents.markActive(entry)}
->
-  {#if problems.length > 0}
-    <button
-      type="button"
-      class="notice flex w-full items-start gap-2 border-b px-3 py-1.5 text-left text-xs"
-      data-region="beat-problem"
-      title="Show it in the text"
-      onclick={() => problems[0] && reveal?.(problems[0].offset)}
-    >
-      <Alert class="mt-0.5 size-3.5 shrink-0" />
-      <span>
-        The file's text has a problem on line {problems[0].line}: {problems[0].message}. The beat shows how it last
-        was until it is fixed.
-      </span>
-    </button>
-  {/if}
+<div class="beat" data-region="beat" use:view.root>
+  <TextProblem {view} noun="beat" shows="The beat shows" reveal={props.reveal} />
 
   <header class="head">
     <input
@@ -298,7 +146,7 @@
       readonly={readonly}
       aria-label="Title"
       data-region="beat-title"
-      use:textField={{ key: "title", path: () => ["title"], value: (now) => now.title }}
+      use:fields.edit={["title"]}
     />
     <div class="controls">
       <Button size="sm" variant={playing ? "secondary" : "default"} onclick={play} data-region="play" data-playing={playing}>
@@ -355,11 +203,7 @@
           {/each}
         </select>
       </label>
-      {#if canUndoTutor && !readonly}
-        <Button size="xs" variant="outline" onclick={() => doc.undoTutor()} data-region="undo-tutor" title="Take back the tutor's last change, and only that">
-          <Undo class="size-3" /> Undo the tutor's change
-        </Button>
-      {/if}
+      <UndoTutor {view} />
     </div>
     <p class="explain">
       Each column is a sixteenth note; four make a beat. Melodic tracks can only play notes of the {SCALE_NAMES[beat.scale].toLowerCase()} scale on {beat.root},
@@ -377,14 +221,7 @@
               readonly={readonly}
               aria-label="Track name"
               data-region="track-name"
-              use:textField={{
-                key: `name:${track.id}`,
-                path: (now) => {
-                  const at = now.tracks.find((one) => one.id === track.id)?.at;
-                  return at === undefined ? undefined : ["tracks", at, "name"];
-                },
-                value: (now) => now.tracks.find((one) => one.id === track.id)?.name,
-              }}
+              use:fields.edit={["tracks", track.id, "name"]}
             />
             <div class="row">
               <select value={track.sound} disabled={readonly} onchange={(event) => changeSound(track, event.currentTarget.value as Sound)} data-region="track-sound" aria-label="Sound">
@@ -667,8 +504,23 @@
     border-radius: 0.25rem;
     color: inherit;
   }
-  .notice {
-    color: var(--color-amber-700, #b45309);
-    background: color-mix(in oklab, var(--color-amber-500, #f59e0b) 10%, transparent);
-  }
 </style>
+
+<!--
+  TESTS. Text that does not read leaves the beat as it last was, so what it
+  shows does not change: the notice has to be told apart from that.
+-->
+{#snippet saysWhereItsTextIsBroken(BeatView: typeof Self, pocket: { root: HTMLElement; shown?: number }, h: typeof harness, test: Test)}
+  {@const text = h.textOf({ title: "One", name: "One" })}
+  <div bind:this={pocket.root}>
+    <BeatView entry="entry-1" path="song.beat" {text} reveal={(offset) => (pocket.shown = offset)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await h.frames();
+    expect(h.region(pocket.root, "beat-problem")).toBe(null);
+    h.insertBefore(text, '"title"', "oops ");
+    await waitFor(() => expect(h.region(pocket.root, "beat-problem")?.textContent).toContain("problem on line 2"));
+    h.region(pocket.root, "beat-problem")!.click();
+    expect(pocket.shown).toBeGreaterThan(0);
+  })}
+{/snippet}

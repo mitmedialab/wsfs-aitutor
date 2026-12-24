@@ -79,8 +79,19 @@ recent one to copy.
 
 1. A `Format<T>` (`lib/json/document.ts`): its policy (what is text), the
    lists it keys by `id`, an empty document, and a tolerant `read`.
-2. An editor that reads `doc.value` and writes only through `doc.edit` /
-   `doc.type`, registering a handle here.
+2. An editor over an `OpenDocument` (`open-document.svelte.ts`), which opens
+   the text, registers the tutor's handle, begins an empty file and lets it
+   all go. The editor draws `view.value` and writes only through
+   `view.doc.edit`. Around it:
+   - `use:view.root` on its outermost element;
+   - `use:view.fields.edit={["title"]}` on each text box, or
+     `{["cards", card.id, "front"]}` for an item's: the box then shows and
+     types that string, and keeps what others type in it
+     (`text-fields.ts`);
+   - `<TextProblem {view} ... />` at its top, which says when the text does
+     not read, and `<UndoTutor {view} />` among its buttons;
+   - `doc.placeOf("cards", id)` for where an item is, each time it is
+     written to: never an index the page was drawn with.
 3. A row in `VIEWS` (`views.ts`) deciding it by name and naming its editor,
    which `FileView.svelte` mounts beside the file's text; and a paragraph in
    `document.py`'s kit saying what its JSON means (what it is, not how to

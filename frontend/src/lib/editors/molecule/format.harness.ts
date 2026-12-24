@@ -2,34 +2,24 @@
 import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
+import { exchange, hearAll, hearSome, openTogether, textsOf, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { formula, recognize } from "./chemistry";
 import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
-import { MOLECULE, current, describe, newAtom, newBond, pairOf, starter, type Molecule, type WrittenMolecule } from "./format";
+import { MOLECULE, describe, newAtom, newBond, pairOf, starter, type Molecule, type WrittenMolecule } from "./format";
+import { textAt } from "../../documents/text-fields";
 import { Tidier, untidyCount } from "./tidy";
 
 export const START = `${layout(starter() as unknown as Json)}\n`;
 
-type Person = { doc: Y.Doc; text: Y.Text; mol: JsonDocument<Molecule>; tidier: Tidier };
+type Person = PersonWith<{ mol: JsonDocument<Molecule>; tidier: Tidier }>;
 
-const people = (count: number, initial = START): Person[] => {
-  const docs: Y.Doc[] = [];
-  for (let n = 1; n <= count; n++) {
-    const doc = new Y.Doc();
-    doc.clientID = n;
-    docs.push(doc);
-  }
-  docs[0].getText("content").insert(0, initial);
-  for (const doc of docs.slice(1)) Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
-  return docs.map((doc) => {
-    // Nothing scheduled: the tests say when each client reads, settles and tidies.
-    const mol = new JsonDocument(doc.getText("content"), MOLECULE, { schedule: () => {} });
-    return { doc, text: doc.getText("content"), mol, tidier: new Tidier(mol, { after: false }) };
+const people = (count: number, initial = START): Person[] =>
+  openTogether(count, initial, (text) => {
+    const mol = new JsonDocument(text, MOLECULE, { schedule: () => {} });
+    return { mol, tidier: new Tidier(mol, { after: false }) };
   });
-};
-
-const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
 
 const look = (person: Person) => {
   person.mol.flush();
@@ -40,10 +30,10 @@ const look = (person: Person) => {
 const settleAll = (all: Person[], lastResorts = true) => {
   let hasRepaired = !lastResorts;
   for (let round = 0; round < 12; round++) {
-    for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-    const before = all.map((one) => one.text.toString()).join("\u0000");
+    hearAll(all);
+    const before = textsOf(all);
     for (const one of all) look(one);
-    if (all.map((one) => one.text.toString()).join("\u0000") === before) {
+    if (textsOf(all) === before) {
       // Quiet: the repair's timer fires once; the tidier's each time it is quiet, until there is nothing to tidy.
       let hasWritten = false;
       if (!hasRepaired) {
@@ -54,7 +44,7 @@ const settleAll = (all: Person[], lastResorts = true) => {
       if (!hasWritten) return;
     }
   }
-  for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
+  hearAll(all);
   for (const one of all) look(one);
 };
 
@@ -104,7 +94,7 @@ export const ledger = (): Ledger => ({
 const isTracked = (char: string) => char.codePointAt(0)! >= 0x4e00;
 
 /** The molecule as the person's view reads it now: from the text when it reads cleanly, as the view's fields are kept. */
-const now = (person: Person): Molecule => current(person.mol);
+const now = (person: Person): Molecule => person.mol.current;
 
 /** Do `act` as the molecule's view would: one edit for what one gesture does, text a keystroke at a time. */
 export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
@@ -145,7 +135,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
     let at = act.at;
     for (const char of "name" in act ? act.name : act.notes) {
       look(person);
-      const was = now(person)[key];
+      const was = textAt(person.mol, [key]) ?? now(person)[key];
       const where = Math.min(at, was.length);
       if (!mol.type([key], was.slice(0, where) + char + was.slice(where)).ok) return false;
       if (isTracked(char)) book?.typed.add(char);
@@ -156,7 +146,7 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   if ("erase" in act) {
     for (let n = 0; n < act.count; n++) {
       look(person);
-      const was = now(person)[act.erase];
+      const was = textAt(person.mol, [act.erase]) ?? now(person)[act.erase];
       if (was.length === 0) return n > 0;
       const where = Math.min(act.at, was.length - 1);
       if (!mol.type([act.erase], was.slice(0, where) + was.slice(where + 1)).ok) return false;
@@ -334,18 +324,13 @@ const ACTS: Act[] = [
   { raw: "Q", at: '"name": "' },
 ];
 
-export const everyPair = () => {
-  const bad: string[] = [];
-  let tried = 0;
-  for (const a of ACTS)
-    for (const b of ACTS) {
-      tried++;
-      const result = together(a, b);
-      if (!result.same || result.valid !== true || !result.clean)
-        bad.push(`${JSON.stringify(a)} + ${JSON.stringify(b)}: ${!result.same ? "diverged" : result.valid !== true ? result.valid : "untidy"}`);
-    }
-  return { tried, bad };
-};
+export const everyPair = () =>
+  tryPairs(ACTS, (a, b) => {
+    const result = together(a, b);
+    if (!result.same) return "diverged";
+    if (result.valid !== true) return String(result.valid);
+    return result.clean ? undefined : "untidy";
+  });
 
 /** A random act on whatever the molecule says now. Typed characters are each new (`fresh`), so a lost one can be told from an erased one. */
 const randomAct = (person: Person, next: () => number, nextId: () => string, fresh: () => string): Act => {
@@ -497,12 +482,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
         if (next() < 0.3) continue;
         perform(person, randomAct(person, next, () => `s${seed}x${nextId++}`, () => String.fromCodePoint(0x4e00 + char++)), book);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          look(to);
-        }
+      hearSome(all, next, hear, (to) => look(to));
       // One client's quiet timer firing while the rest go on.
       if (next() < 0.15) all[Math.floor(next() * all.length)].tidier.tidy();
     }

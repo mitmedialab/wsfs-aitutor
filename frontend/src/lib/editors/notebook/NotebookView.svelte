@@ -22,12 +22,12 @@
   import Plus from "@lucide/svelte/icons/plus";
   import Alert from "@lucide/svelte/icons/triangle-alert";
   import { Button } from "../../components/ui/button";
-  import { characterEdit } from "../../json/compile";
   import { objectUrlFor } from "../whiteboard/assets";
   import { NotebookText, type Cell, type Output } from "./model";
   import { bareBase64, coalesce, fromKernel, holdOutputs, holdingOf, isBinary, type Get, type Put } from "./outputs";
   import { notebookHandle } from "./tutor";
   import { holdFocus } from "../../documents/focus";
+  import { fit, fitOnResize, showText } from "../../documents/text-fields";
   import { documents, pictureOf, readThenEdit } from "../../documents/registry.svelte";
 
   /** What runs a cell: the code, and where its outputs go as they come. Undefined when nothing can. */
@@ -79,53 +79,22 @@
   /** Each cell's text area, so what somebody else typed is in it before the next keystroke here. */
   const areas = new Map<string, HTMLTextAreaElement>();
 
-  const fit = (area: HTMLTextAreaElement) => {
-    // Hidden -- a tab in the background -- it measures nothing: fitted again when it shows (`refit`).
-    if (area.offsetParent === null) return;
-    area.style.height = "auto";
-    area.style.height = `${area.scrollHeight + 2}px`;
-  };
-
-  /**
-   * Every text area fitted again when the view changes size -- which is
-   * when it comes back from being a hidden tab, where what somebody else
-   * typed meanwhile was fitted to nothing and left a sliver.
-   */
-  const refit = () => {
-    if (!root || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => root?.querySelectorAll("textarea").forEach((area) => fit(area)));
-    observer.observe(root);
-    return () => observer.disconnect();
-  };
-
-  /**
-   * Put what the text now says into a cell's area AT ONCE, keeping the
-   * caret where it was relative to the text around it. At once, because
-   * the model reads at once: a keystroke is written as the difference
-   * between the area and the file, and an area behind the file would write
-   * somebody else's typing away.
-   */
   /**
    * What each cell's box showed before its latest keystroke: the keystroke
-   * is made on what the file says now (`setSource`'s `previousSource`), so a box that
-   * was behind the file deletes none of what it had not shown yet.
+   * is made on what the file says now (`setSource`'s `previousSource`), so a
+   * box that was behind the file deletes none of what it had not shown yet.
    */
   const shownSources = new WeakMap<HTMLTextAreaElement, string>();
 
+  /**
+   * Put what the text now says into a cell's area AT ONCE, as every
+   * document's boxes are kept (`documents/text-fields.ts`, which says why).
+   * Not through `TextFields`: a cell's source is many lines' strings.
+   */
   const sync = (area: HTMLTextAreaElement, source: string) => {
     shownSources.set(area, source);
     if (area.value === source) return;
-    const change = characterEdit(0, area.value, source);
-    const mapOffset = (at: number) =>
-      at <= change.offset
-        ? at
-        : at >= change.offset + change.length
-          ? at + change.content.length - change.length
-          : change.offset + change.content.length;
-    const focused = document.activeElement === area;
-    const [start, stop] = [area.selectionStart, area.selectionEnd];
-    area.value = source;
-    if (focused) area.setSelectionRange(mapOffset(start), mapOffset(stop));
+    showText(area, source);
     fit(area);
   };
 
@@ -146,7 +115,7 @@
       : undefined,
   );
 
-  onMount(() => refit());
+  onMount(() => (root ? fitOnResize(root) : undefined));
   onMount(() => (root ? holdFocus(root) : undefined));
   onMount(() => {
     if (!readonly && text.toString().trim() === "") notebook.begin();

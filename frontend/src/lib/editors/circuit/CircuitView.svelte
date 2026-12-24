@@ -19,18 +19,17 @@
 -->
 <script lang="ts">
   import type { EditorProps } from "../../documents/views";
-  import { onDestroy, onMount, untrack } from "svelte";
-  import { holdFocus } from "../../documents/focus";
-  import Trash from "@lucide/svelte/icons/trash-2";
-  import Undo from "@lucide/svelte/icons/undo-2";
+  import type Self from "./CircuitView.svelte";
+  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "../../documents/open-document.harness";
   import Alert from "@lucide/svelte/icons/triangle-alert";
+  import Trash from "@lucide/svelte/icons/trash-2";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import Swap from "@lucide/svelte/icons/arrow-left-right";
   import { Button } from "../../components/ui/button";
-  import { characterEdit } from "../../json/compile";
-  import { JsonDocument } from "../../json/document";
-  import { valueOf, type Segment } from "../../json/parse";
-  import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
+  import { OpenDocument } from "../../documents/open-document.svelte";
+  import TextProblem from "../../documents/TextProblem.svelte";
+  import UndoTutor from "../../documents/UndoTutor.svelte";
   import {
     CIRCUIT,
     COLUMNS,
@@ -38,12 +37,9 @@
     NAMES,
     ROWS,
     UNITS,
-    fieldNow,
     newPart,
-    placeOf,
     reading,
     samePoint,
-    type Circuit,
     type Kind,
     type Part,
     type Point,
@@ -51,21 +47,10 @@
   import { glow, key, solve, type Solution } from "./solve";
   import { describe } from "./describe";
 
-  /** What every document editor is given: see `EditorProps`. */
-  type Props = EditorProps;
-
-  let { entry, path, text, readonly = false, onWrite, reveal }: Props = $props();
-
-  // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
-  const doc = new JsonDocument(untrack(() => text), CIRCUIT, {
-    readonly: untrack(() => readonly),
-    onWrite: () => onWrite?.(),
-    schedule: (callback) => requestAnimationFrame(callback),
-  });
-
-  let circuit = $state.raw<Circuit>(doc.value);
-  let problems = $state.raw(doc.problems);
-  let canUndoTutor = $state(doc.canUndoTutor);
+  const props: EditorProps = $props();
+  const view = new OpenDocument(() => props, CIRCUIT, { name: "circuit", describe, picture: () => board });
+  const { doc, fields, readonly } = view;
+  const circuit = $derived(view.value);
   const solution: Solution = $derived(solve(circuit.parts));
 
   /** What the person has picked to place. */
@@ -77,7 +62,6 @@
   /** A part, or one end of it, being dragged: where it would go. */
   let drag = $state<{ id: string; end: "from" | "to" | "both"; start: Point; at: Point } | undefined>(undefined);
   let hoveredPoint = $state<Point | undefined>(undefined);
-  let root = $state<HTMLElement>();
   let board = $state<HTMLElement>();
   let svg = $state<SVGSVGElement>();
 
@@ -87,113 +71,10 @@
   const HEIGHT = PAD * 2 + (ROWS - 1) * STEP;
   const px = (point: Point) => [PAD + point[0] * STEP, PAD + point[1] * STEP] as const;
 
-  /** Text inputs, kept in step with the file on every change. */
-  const fields = new Map<string, { node: HTMLInputElement | HTMLTextAreaElement; value: () => string }>();
-
-  /** Put what the text now says into a field, keeping the caret where it was relative to the text around it. */
-  const sync = (node: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-    if (node.value === value) return;
-    const change = characterEdit(0, node.value, value);
-    const moveCaret = (at: number) =>
-      at <= change.offset
-        ? at
-        : at >= change.offset + change.length
-          ? at + change.content.length - change.length
-          : change.offset + change.content.length;
-    const focused = document.activeElement === node;
-    const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
-    node.value = value;
-    if (focused) node.setSelectionRange(moveCaret(start), moveCaret(stop));
-  };
-
-  /** The circuit as the text says it THIS MOMENT, as the beat's fields are kept: not a frame behind. */
-  const current = (): Circuit => {
-    const projection = doc.projection;
-    return projection.root !== undefined && projection.problems.length === 0 ? CIRCUIT.read(valueOf(projection.root)) : doc.value;
-  };
-  const syncFields = () => {
-    for (const { node, value } of fields.values()) sync(node, value());
-  };
-  const observer = () => syncFields();
-  untrack(() => text).observe(observer);
-
-  const unsubscribe = doc.subscribe(() => {
-    circuit = doc.value;
-    problems = doc.problems;
-    canUndoTutor = doc.canUndoTutor;
+  // A part somebody removed is not selected any more.
+  $effect(() => {
     if (selectedId && !circuit.parts.some((part) => part.id === selectedId)) selectedId = undefined;
-    syncFields();
   });
-
-  let handle: DocumentHandle | undefined;
-  onMount(() => (root ? holdFocus(root) : undefined));
-  onMount(() => {
-    if (!readonly && text.toString().trim() === "") doc.begin();
-    circuit = doc.value;
-    handle = readThenEdit({
-      entry,
-      path,
-      format: "circuit",
-      text: () => text.toString(),
-      describe: () => describe(doc.value),
-      picture: () => pictureOf(board),
-      edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
-    });
-    documents.register(handle);
-  });
-  onDestroy(() => {
-    text.unobserve(observer);
-    if (handle) documents.unregister(entry, handle);
-    unsubscribe();
-    doc.destroy();
-  });
-
-  /** Where a text field is in the file now: its part found by id in the text, wherever that is. */
-  const labelPath = (id: string): Segment[] | undefined => {
-    const at = placeOf(doc, id);
-    return at === undefined ? undefined : ["parts", at, "label"];
-  };
-  const fieldPath = (field: string): Segment[] | undefined => (field.startsWith("label:") ? labelPath(field.slice(6)) : [field]);
-  const fieldValue = (field: string): string => {
-    const path = fieldPath(field);
-    const otherwise = field.startsWith("label:")
-      ? (current().parts.find((one) => one.id === field.slice(6))?.label ?? "")
-      : String(current()[field as "title" | "notes"] ?? "");
-    return path ? fieldNow(doc, path, otherwise) : otherwise;
-  };
-
-  /**
-   * A text field in step with a string the format calls text, typed as its
-   * keystrokes. `key` names the field -- `title`, `notes`, or `label:<id>` --
-   * and is what keeps the keyboard in it when somebody else changes the
-   * board (`holdFocus`).
-   */
-  const textField = (node: HTMLInputElement | HTMLTextAreaElement, field: string) => {
-    let binding = field;
-    node.dataset.focusKey = binding;
-    node.value = fieldValue(binding);
-    fields.set(binding, { node, value: () => fieldValue(binding) });
-    const input = () => {
-      const path = fieldPath(binding);
-      const outcome = path ? doc.type(path, node.value) : { ok: false };
-      if (!outcome.ok) sync(node, fieldValue(binding));
-    };
-    node.addEventListener("input", input);
-    return {
-      update(next: string) {
-        if (next === binding) return;
-        if (fields.get(binding)?.node === node) fields.delete(binding);
-        binding = next;
-        node.dataset.focusKey = binding;
-        fields.set(binding, { node, value: () => fieldValue(binding) });
-        sync(node, fieldValue(binding));
-      },
-      destroy() {
-        node.removeEventListener("input", input);
-        if (fields.get(binding)?.node === node) fields.delete(binding);
-      },
-    };
-  };
 
   // ── writing ────────────────────────────────────────────────────────────────
 
@@ -207,13 +88,13 @@
 
   /** Set fields of a part, wherever it is in the file now. */
   const setPart = (id: string, values: Partial<Pick<Part, "from" | "to" | "value" | "closed">>) => {
-    const at = placeOf(doc, id);
+    const at = doc.placeOf("parts", id);
     if (readonly || at === undefined) return;
     doc.edit(Object.entries(values).map(([field, value]) => ({ op: "set" as const, path: ["parts", at, field], value: value as never })));
   };
 
   const remove = (id: string) => {
-    const at = placeOf(doc, id);
+    const at = doc.placeOf("parts", id);
     if (readonly || at === undefined) return;
     doc.edit([{ op: "remove", path: ["parts", at] }]);
     if (selectedId === id) selectedId = undefined;
@@ -254,11 +135,11 @@
     svg?.focus({ preventScroll: true });
     const target = event.target as Element;
     const partId = target.closest<SVGGElement>('[data-region="part"]')?.dataset.id;
-    const part = partId === undefined ? undefined : current().parts.find((one) => one.id === partId);
+    const part = partId === undefined ? undefined : doc.current.parts.find((one) => one.id === partId);
     const at = pointAt(event);
     const end = target.closest<SVGElement>('[data-region="part-end"]');
     if (end && selectedId && !readonly) {
-      const selection = current().parts.find((one) => one.id === selectedId);
+      const selection = doc.current.parts.find((one) => one.id === selectedId);
       if (selection) drag = { id: selection.id, end: end.dataset.end as "from" | "to", start: at, at };
     } else {
       const [x, y] = boardAt(event);
@@ -293,7 +174,7 @@
     if (drag) {
       const { id, end, start, at } = drag;
       drag = undefined;
-      const part = current().parts.find((one) => one.id === id);
+      const part = doc.current.parts.find((one) => one.id === id);
       if (!part || samePoint(start, at)) return;
       const by = [at[0] - start[0], at[1] - start[1]];
       const shiftPoint = (point: Point): Point => [
@@ -357,34 +238,13 @@
   const flow = (amps: number) => (Number.isFinite(amps) ? reading(Math.abs(amps), "A") : "short!");
 </script>
 
-<!-- Only noting which document was touched last, for the tutor, and the board's keys: not an interaction of its own. -->
+<!-- The board's keys: Delete and Escape, on the part selected. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="circuit"
-  data-region="circuit"
-  bind:this={root}
-  onpointerdown={() => documents.markActive(entry)}
-  onfocusin={() => documents.markActive(entry)}
-  onkeydown={keydown}
->
-  {#if problems.length > 0}
-    <button
-      type="button"
-      class="notice flex w-full items-start gap-2 border-b px-3 py-1.5 text-left text-xs"
-      data-region="circuit-problem"
-      title="Show it in the text"
-      onclick={() => problems[0] && reveal?.(problems[0].offset)}
-    >
-      <Alert class="mt-0.5 size-3.5 shrink-0" />
-      <span>
-        The file's text has a problem on line {problems[0].line}: {problems[0].message}. The circuit shows how it last
-        was until it is fixed.
-      </span>
-    </button>
-  {/if}
+<div class="circuit" data-region="circuit" use:view.root onkeydown={keydown}>
+  <TextProblem {view} noun="circuit" shows="The circuit shows" reveal={props.reveal} />
 
   <header class="head">
-    <input class="title" placeholder="Untitled circuit" readonly={readonly} aria-label="Title" data-region="circuit-title" use:textField={"title"} />
+    <input class="title" placeholder="Untitled circuit" readonly={readonly} aria-label="Title" data-region="circuit-title" use:fields.edit={["title"]} />
     <div class="controls">
       {#if !readonly}
         <div class="palette" role="radiogroup" aria-label="Part to place">
@@ -413,11 +273,7 @@
         </div>
       {/if}
       <label class="toggle"><input type="checkbox" bind:checked={readings} data-region="show-readings" /> Readings</label>
-      {#if canUndoTutor && !readonly}
-        <Button size="xs" variant="outline" onclick={() => doc.undoTutor()} data-region="undo-tutor" title="Take back the tutor's last change, and only that">
-          <Undo class="size-3" /> Undo the tutor's change
-        </Button>
-      {/if}
+      <UndoTutor {view} />
     </div>
     <p class="explain">
       Drag from one dot to another to place a {NAMES[kindToPlace].toLowerCase()}. Parts that meet at a dot are connected. The moving dots
@@ -540,7 +396,7 @@
               <Button size="icon-xs" variant="ghost" title="Remove this part" onclick={() => remove(selectedPart.id)} data-region="part-delete"><Trash /></Button>
             {/if}
           </div>
-          <input class="field" placeholder="Label" readonly={readonly} aria-label="Label" data-region="part-label" use:textField={`label:${selectedPart.id}`} />
+          <input class="field" placeholder="Label" readonly={readonly} aria-label="Label" data-region="part-label" use:fields.edit={["parts", selectedPart.id, "label"]} />
           {#if UNITS[selectedPart.kind]}
             {@const units = UNITS[selectedPart.kind]!}
             <label class="value">
@@ -599,7 +455,7 @@
 
       <label class="notes">
         <span>Notes</span>
-        <textarea rows="4" placeholder="What do you predict? What happened?" readonly={readonly} data-region="circuit-notes" use:textField={"notes"}></textarea>
+        <textarea rows="4" placeholder="What do you predict? What happened?" readonly={readonly} data-region="circuit-notes" use:fields.edit={["notes"]}></textarea>
       </label>
     </aside>
   </div>
@@ -961,8 +817,23 @@
     font-size: 0.6875rem;
     color: #7c3aed;
   }
-  .notice {
-    color: var(--color-amber-700, #b45309);
-    background: color-mix(in oklab, var(--color-amber-500, #f59e0b) 10%, transparent);
-  }
 </style>
+
+<!--
+  TESTS. Text that does not read leaves the circuit as it last was, so what it
+  shows does not change: the notice has to be told apart from that.
+-->
+{#snippet saysWhereItsTextIsBroken(CircuitView: typeof Self, pocket: { root: HTMLElement; shown?: number }, h: typeof harness, test: Test)}
+  {@const text = h.textOf({ title: "One", name: "One" })}
+  <div bind:this={pocket.root}>
+    <CircuitView entry="entry-1" path="lab.circuit" {text} reveal={(offset) => (pocket.shown = offset)} />
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await h.frames();
+    expect(h.region(pocket.root, "circuit-problem")).toBe(null);
+    h.insertBefore(text, '"title"', "oops ");
+    await waitFor(() => expect(h.region(pocket.root, "circuit-problem")?.textContent).toContain("problem on line 2"));
+    h.region(pocket.root, "circuit-problem")!.click();
+    expect(pocket.shown).toBeGreaterThan(0);
+  })}
+{/snippet}

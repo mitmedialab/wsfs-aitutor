@@ -32,7 +32,7 @@
  * file once it has been left alone.
  */
 import type { Format, JsonDocument } from "../../json/document";
-import { valueOf, type Json, type Segment } from "../../json/parse";
+import type { Json, Segment } from "../../json/parse";
 import {
   ELEMENTS,
   bondCounts,
@@ -174,26 +174,6 @@ export const MOLECULE = {
     return { name: text(object.name), notes: text(object.notes), atoms, bonds };
   },
 } satisfies Format<Molecule>;
-
-/**
- * The molecule as the text says it THIS MOMENT, for a view's fields and
- * gestures: straight from the text when it reads cleanly. When it does not
- * (somebody's edit half-heard, a stray in the text), the last molecule that
- * did -- except the name and the notes, read from their own strings
- * wherever those still read whole. A field is typed as the difference
- * between what it shows and the text: typing into a name shown as it was
- * minutes ago would write everybody's typing since then away.
- */
-export const current = (doc: JsonDocument<Molecule>): Molecule => {
-  const projection = doc.projection;
-  if (projection.root !== undefined && projection.problems.length === 0) return MOLECULE.read(valueOf(projection.root));
-  const last = doc.value;
-  const live = (key: "name" | "notes") => {
-    const node = doc.node([key]);
-    return node?.kind === "string" && node.intact && typeof node.value === "string" ? node.value : last[key];
-  };
-  return { ...last, name: live("name"), notes: live("notes") };
-};
 
 /**
  * Where an atom or a bond is in the file's list NOW, found by its id in the

@@ -13,17 +13,7 @@
 import { useLayoutEffect, useRef, type InputHTMLAttributes } from "react";
 import { stopEventPropagation } from "tldraw";
 
-/** Where a caret at `at` in `before` belongs in `after`, the change between them being one stretch. */
-export const carryCaret = (before: string, after: string, at: number) => {
-  let head = 0;
-  const most = Math.min(before.length, after.length);
-  while (head < most && before[head] === after[head]) head++;
-  let tail = 0;
-  while (tail < most - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  if (at <= head) return at;
-  if (at >= before.length - tail) return at + after.length - before.length;
-  return Math.min(at, after.length - tail);
-};
+import { showText } from "../../../documents/text-fields";
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "defaultValue"> & {
   /** The text as the shape holds it now, others' typing included. */
@@ -38,13 +28,7 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | 
 export function MergedInput({ value, onValue, onKey, ...rest }: Props) {
   const field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
-    const element = field.current;
-    if (!element || element.value === value) return;
-    const before = element.value;
-    const focused = document.activeElement === element;
-    const [start, end] = [element.selectionStart ?? before.length, element.selectionEnd ?? before.length];
-    element.value = value;
-    if (focused) element.setSelectionRange(carryCaret(before, value, start), carryCaret(before, value, end));
+    if (field.current) showText(field.current, value);
   }, [value]);
   return (
     <input

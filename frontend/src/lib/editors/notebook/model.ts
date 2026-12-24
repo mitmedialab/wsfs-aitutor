@@ -865,7 +865,7 @@ declare namespace NotebookText {
   export type EveryPair = Expect<
     Invoke<typeof everyPair, []>,
     "=",
-    { attempts: 441; bad: [] }
+    { tried: 441; bad: [] }
   >;
 
   /** two and three people doing anything for 30 rounds: nobody diverges, and the file almost always stays valid */

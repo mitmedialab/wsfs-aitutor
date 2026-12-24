@@ -10,7 +10,7 @@
 import type { JsonDocument, DocEdit } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { missingHydrogens } from "./chemistry";
-import { current, newAtom, newBond, newId, pairOf, placeOf, type Molecule } from "./format";
+import { newAtom, newBond, newId, pairOf, placeOf, type Molecule } from "./format";
 
 type Outcome = { ok: boolean };
 const length = (doc: JsonDocument<Molecule>, list: "atoms" | "bonds") => doc.node([list])?.children.length ?? 0;
@@ -34,7 +34,7 @@ export const placeAtom = (
 export const removeAtom = (doc: JsonDocument<Molecule>, id: string): Outcome => {
   const at = placeOf(doc, "atoms", id);
   if (at === undefined) return { ok: false };
-  const bonds = current(doc)
+  const bonds = doc.current
     .bonds.filter((bond) => bond.a === id || bond.b === id)
     .map((bond) => placeOf(doc, "bonds", bond.id))
     .filter((place): place is number => place !== undefined)
@@ -61,7 +61,7 @@ export const moveAtom = (doc: JsonDocument<Molecule>, id: string, x: number, y: 
  */
 export const bondAtoms = (doc: JsonDocument<Molecule>, a: string, b: string, id = newId("b")): Outcome & { newBondId?: string } => {
   if (a === b || placeOf(doc, "atoms", a) === undefined || placeOf(doc, "atoms", b) === undefined) return { ok: false };
-  const already = current(doc).bonds.find((bond) => pairOf(bond.a, bond.b) === pairOf(a, b));
+  const already = doc.current.bonds.find((bond) => pairOf(bond.a, bond.b) === pairOf(a, b));
   if (already) return cycleBond(doc, already.id);
   return { ok: doc.edit([{ op: "insert", path: ["bonds"], index: length(doc, "bonds"), value: newBond(a, b, 1, id) as Json }]).ok, newBondId: id };
 };
@@ -75,7 +75,7 @@ export const unbond = (doc: JsonDocument<Molecule>, id: string): Outcome => {
 /** Single, double, triple, and round again. */
 export const cycleBond = (doc: JsonDocument<Molecule>, id: string): Outcome => {
   const at = placeOf(doc, "bonds", id);
-  const bond = current(doc).bonds.find((one) => one.id === id);
+  const bond = doc.current.bonds.find((one) => one.id === id);
   if (at === undefined || !bond) return { ok: false };
   return { ok: doc.edit([{ op: "set", path: ["bonds", at, "order"], value: (bond.order % 3) + 1 }]).ok };
 };
@@ -89,14 +89,14 @@ export const setElement = (doc: JsonDocument<Molecule>, id: string, element: str
 /** A formal charge one up or down, from -3 to +3. */
 export const changeCharge = (doc: JsonDocument<Molecule>, id: string, by: 1 | -1): Outcome => {
   const at = placeOf(doc, "atoms", id);
-  const atom = current(doc).atoms.find((one) => one.id === id);
+  const atom = doc.current.atoms.find((one) => one.id === id);
   if (at === undefined || !atom) return { ok: false };
   return { ok: doc.edit([{ op: "set", path: ["atoms", at, "charge"], value: Math.max(-3, Math.min(3, atom.charge + by)) }]).ok };
 };
 
 /** Hydrogens on every atom that wants more bonds (`missingHydrogens`): what they were, for whoever is counting. */
 export const fillHydrogens = (doc: JsonDocument<Molecule>): Outcome & { atoms: string[]; pairs: string[] } => {
-  const more = missingHydrogens(current(doc));
+  const more = missingHydrogens(doc.current);
   if (more.atoms.length === 0) return { ok: true, atoms: [], pairs: [] };
   const [atoms, bonds] = [length(doc, "atoms"), length(doc, "bonds")];
   const ok = doc.edit([

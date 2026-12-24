@@ -17,218 +17,44 @@
   the file -- but the boxes are: the tutor reads the same file.
 -->
 <script lang="ts">
-  import type * as Y from "yjs";
   import type { EditorProps } from "../../documents/views";
-  import { holdFocus } from "../../documents/focus";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   import Up from "@lucide/svelte/icons/arrow-up";
   import Down from "@lucide/svelte/icons/arrow-down";
   import Trash from "@lucide/svelte/icons/trash-2";
   import Plus from "@lucide/svelte/icons/plus";
-  import Alert from "@lucide/svelte/icons/triangle-alert";
   import Pencil from "@lucide/svelte/icons/pencil";
   import Cap from "@lucide/svelte/icons/graduation-cap";
   import Eye from "@lucide/svelte/icons/eye";
   import Bulb from "@lucide/svelte/icons/lightbulb";
   import Check from "@lucide/svelte/icons/check";
   import Again from "@lucide/svelte/icons/rotate-ccw";
-  import Undo from "@lucide/svelte/icons/undo-2";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import { Button } from "../../components/ui/button";
-  import { characterEdit } from "../../json/compile";
-  import { JsonDocument } from "../../json/document";
-  import { valueOf } from "../../json/parse";
-  import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
-  import { BOXES, DECK, boxes, describe, newCard, nextCard, type Card, type Deck } from "./format";
+  import { OpenDocument } from "../../documents/open-document.svelte";
+  import TextProblem from "../../documents/TextProblem.svelte";
+  import UndoTutor from "../../documents/UndoTutor.svelte";
+  import { BOXES, DECK, boxes, describe, newCard, nextCard, type Card } from "./format";
 
-  /** What every document editor is given: see `EditorProps`. */
-  type Props = EditorProps;
+  const props: EditorProps = $props();
+  const view = new OpenDocument(() => props, DECK, { name: "cards", describe, fits: true });
+  const { doc, fields, readonly } = view;
+  const deck = $derived(view.value);
 
-  let { entry, path, text, readonly = false, onWrite, reveal }: Props = $props();
-
-  // Once: the panel mounts a new view for a new room (`{#key}`), and readonly does not change under one.
-  const doc = new JsonDocument(untrack(() => text), DECK, {
-    readonly: untrack(() => readonly),
-    onWrite: () => onWrite?.(),
-    schedule: (callback) => requestAnimationFrame(callback),
-  });
-
-  let deck = $state.raw<Deck>(doc.value);
-  let problems = $state.raw(doc.problems);
-  let notDeck = $state(false);
-  let canUndoTutor = $state(false);
   let mode = $state<"edit" | "study">("edit");
-  let root = $state<HTMLElement>();
-
-  type Field = "front" | "back" | "hint";
-  /** Each text box, so what somebody else typed is in it before the next keystroke here. */
-  const areas = new Map<string, HTMLTextAreaElement | HTMLInputElement>();
-  const key = (id: string, field: Field) => `${id}:${field}`;
-
-  const fit = (area: HTMLTextAreaElement | HTMLInputElement) => {
-    if (!(area instanceof HTMLTextAreaElement)) return;
-    // Hidden -- a tab in the background -- it measures nothing: fitted again when it shows (`refit`).
-    if (area.offsetParent === null) return;
-    area.style.height = "auto";
-    area.style.height = `${area.scrollHeight + 2}px`;
-  };
-
-  /**
-   * Every text area fitted again when the view changes size -- which is
-   * when it comes back from being a hidden tab, where what somebody else
-   * typed meanwhile was fitted to nothing and left a sliver.
-   */
-  const refit = () => {
-    if (!root || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => root?.querySelectorAll("textarea").forEach((area) => fit(area)));
-    observer.observe(root);
-    return () => observer.disconnect();
-  };
-
-  /**
-   * Put what the text now says into a box AT ONCE, keeping the caret where
-   * it was relative to the text around it -- as the notebook does, and for
-   * the same reason: a keystroke is written as the difference between the
-   * box and the file, and a box behind the file would write somebody else's
-   * typing away.
-   */
-  /**
-   * What each box showed before its latest keystroke: the keystroke is made
-   * on what the file says now (`JsonDocument.type`'s `base`), so a box that
-   * was behind the file deletes none of what it had not shown yet.
-   */
-  const shownValues = new WeakMap<HTMLTextAreaElement | HTMLInputElement, string>();
-
-  const sync = (area: HTMLTextAreaElement | HTMLInputElement, value: string) => {
-    shownValues.set(area, value);
-    if (area.value === value) return;
-    const change = characterEdit(0, area.value, value);
-    const mapOffset = (at: number) =>
-      at <= change.offset
-        ? at
-        : at >= change.offset + change.length
-          ? at + change.content.length - change.length
-          : change.offset + change.content.length;
-    const focused = document.activeElement === area;
-    const [start, stop] = [area.selectionStart ?? 0, area.selectionEnd ?? 0];
-    area.value = value;
-    if (focused) area.setSelectionRange(mapOffset(start), mapOffset(stop));
-    fit(area);
-  };
-
-  const syncAll = (from: Deck = deck) => {
-    for (const card of from.cards)
-      for (const field of ["front", "back", "hint"] as const) {
-        const area = areas.get(key(card.id, field));
-        if (area) sync(area, card[field]);
-      }
-    const title = areas.get(key("", "front"));
-    if (title) sync(title, from.title);
-    const about = areas.get(key("", "back"));
-    if (about) sync(about, from.about);
-  };
-
-  /**
-   * SOMEBODY ELSE'S CHANGE GOES INTO THE BOXES AT ONCE, not on the next
-   * frame: a keystroke is written as the difference between its box and the
-   * file, and a keystroke landing between somebody's change and the frame
-   * that shows it would write their change away -- two people typing on one
-   * card lost a character that way. Read straight from the text; only when
-   * it reads cleanly, since a deck mid-repair says nothing reliable.
-   */
-  const onChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
-    if (transaction.origin === doc.structuredEditor.origin) return;
-    const projection = doc.projection;
-    if (projection.root === undefined || projection.problems.length > 0) return;
-    syncAll(DECK.read(valueOf(projection.root)));
-  };
-  untrack(() => text).observe(onChange);
-
-  const unsubscribe = doc.subscribe(() => {
-    deck = doc.value;
-    canUndoTutor = doc.canUndoTutor;
-    syncAll();
-  });
-  // Problems change with no change in what the deck says (the last good one is still shown): read them on every change.
-  const unwatch = doc.structuredEditor.subscribe((state) => {
-    problems = doc.problems;
-    notDeck = state.projection.root !== undefined && state.projection.root.kind !== "object";
-    canUndoTutor = doc.canUndoTutor;
-  });
-
-  const handle: DocumentHandle = readThenEdit({
-    entry: untrack(() => entry),
-    path: untrack(() => path),
-    format: "cards",
-    text: () => text.toString(),
-    describe: () => describe(doc.value),
-    picture: () => pictureOf(root),
-    edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
-  });
-
-  onMount(() => {
-    if (!readonly && text.toString().trim() === "") doc.begin();
-    documents.register(handle);
-    const releaseFocus = root ? holdFocus(root) : undefined;
-    const stopRefit = refit();
-    return () => {
-      releaseFocus?.();
-      stopRefit?.();
-    };
-  });
-  onDestroy(() => {
-    text.unobserve(onChange);
-    documents.unregister(handle.entry, handle);
-    unsubscribe();
-    unwatch();
-    doc.destroy();
-  });
-
-  /** A box: filled once, then kept in step by `sync` and written from by `writeInput`. */
-  const box = (node: HTMLTextAreaElement | HTMLInputElement, args: { id: string; field: Field; value: string }) => {
-    node.value = args.value;
-    shownValues.set(node, args.value);
-    const name = key(args.id, args.field);
-    node.dataset.focusKey = name;
-    areas.set(name, node);
-    requestAnimationFrame(() => fit(node));
-    return {
-      destroy: () => {
-        if (areas.get(name) === node) areas.delete(name);
-      },
-    };
-  };
-
-  /** Where a card is in the file's text right now -- not as of the last frame. */
-  const indexNow = (id: string) =>
-    doc.node(["cards"])?.children.findIndex((item) => item.children.find((child) => child.key?.name === "id")?.value === id) ?? -1;
-
-  const writeInput = (id: string, field: Field, node: HTMLTextAreaElement | HTMLInputElement) => {
-    const path = id === "" ? [field === "front" ? "title" : "about"] : ["cards", indexNow(id), field];
-    const ok = (id === "" || path[1] !== -1) && doc.type(path, node.value, shownValues.get(node)).ok;
-    // What the box shows is what the next keystroke is made on; the rest of the file comes in as it is read.
-    if (ok) shownValues.set(node, node.value);
-    else {
-      // Held, or gone: what the file says goes back in.
-      const now = doc.value;
-      const card = now.cards.find((one) => one.id === id);
-      sync(node, id === "" ? (field === "front" ? now.title : now.about) : (card?.[field] ?? node.value));
-    }
-    fit(node);
-  };
 
   const add = (after: number) => {
     const card = newCard();
     if (doc.edit([{ op: "insert", path: ["cards"], index: after + 1, value: card }]).ok)
-      requestAnimationFrame(() => areas.get(key(card.id, "front"))?.focus());
+      requestAnimationFrame(() => fields.focus(["cards", card.id, "front"]));
   };
   const remove = (id: string) => {
-    const index = indexNow(id);
-    if (index >= 0) doc.edit([{ op: "remove", path: ["cards", index] }]);
+    const index = doc.placeOf("cards", id);
+    if (index !== undefined) doc.edit([{ op: "remove", path: ["cards", index] }]);
   };
   const move = (id: string, by: -1 | 1) => {
-    const index = indexNow(id);
-    if (index >= 0) doc.edit([{ op: "move", path: ["cards"], from: index, to: index + by }]);
+    const index = doc.placeOf("cards", id);
+    if (index !== undefined) doc.edit([{ op: "move", path: ["cards"], from: index, to: index + by }]);
   };
 
   // ── study ──────────────────────────────────────────────────────────────────
@@ -261,8 +87,8 @@
   const grade = (correct: boolean) => {
     const card = studiedCard;
     if (!card) return;
-    const index = indexNow(card.id);
-    if (index < 0) return showNextCard();
+    const index = doc.placeOf("cards", card.id);
+    if (index === undefined) return showNextCard();
     doc.edit([
       { op: "set", path: ["cards", index, "box"], value: correct ? Math.min(BOXES, card.box + 1) : 1 },
       { op: "set", path: ["cards", index, "seen"], value: card.seen + 1 },
@@ -270,7 +96,7 @@
     ]);
     session = correct ? { ...session, hits: session.hits + 1 } : { ...session, misses: session.misses + 1 };
     doc.flush();
-    deck = doc.value;
+    view.refresh();
     showNextCard(card.id);
   };
 
@@ -291,34 +117,8 @@
   </div>
 {/snippet}
 
-<!-- Touching the deck only tells the tutor which document is in front: not an interaction of its own. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="deck"
-  data-region="deck"
-  bind:this={root}
-  onpointerdown={() => documents.markActive(entry)}
-  onfocusin={() => documents.markActive(entry)}
->
-  {#if notDeck || problems.length > 0}
-    <button
-      type="button"
-      class="notice flex w-full items-start gap-2 border-b px-3 py-1.5 text-left text-xs"
-      data-region="deck-problem"
-      title="Show it in the text"
-      onclick={() => problems[0] && reveal?.(problems[0].offset)}
-    >
-      <Alert class="mt-0.5 size-3.5 shrink-0" />
-      <span>
-        {#if notDeck}
-          This file's text is not a deck right now. The cards show how they last were.
-        {:else}
-          The file's text has a problem on line {problems[0].line}: {problems[0].message}. The cards show how they last
-          were until it is fixed.
-        {/if}
-      </span>
-    </button>
-  {/if}
+<div class="deck" data-region="deck" use:view.root>
+  <TextProblem {view} noun="deck" shows="The cards show" reveal={props.reveal} />
 
   <div class="head">
     <div class="modes" role="tablist">
@@ -340,11 +140,7 @@
       >
     </div>
     <span class="grow"></span>
-    {#if canUndoTutor && !readonly}
-      <Button size="xs" variant="ghost" onclick={() => doc.undoTutor()} data-region="undo-tutor" title="Take back the tutor's last change to this deck">
-        <Undo /> Undo the tutor's change
-      </Button>
-    {/if}
+    <UndoTutor {view} />
   </div>
 
   {#if mode === "edit"}
@@ -353,8 +149,7 @@
         class="title"
         placeholder="Name this deck"
         readonly={readonly}
-        use:box={{ id: "", field: "front", value: deck.title }}
-        oninput={(event) => writeInput("", "front", event.currentTarget)}
+        use:fields.edit={["title"]}
         data-region="deck-title"
       />
       <textarea
@@ -362,8 +157,7 @@
         rows="1"
         placeholder="What is it for? (optional)"
         readonly={readonly}
-        use:box={{ id: "", field: "back", value: deck.about }}
-        oninput={(event) => writeInput("", "back", event.currentTarget)}
+        use:fields.edit={["about"]}
         data-region="deck-about"
       ></textarea>
       {@render strip()}
@@ -397,8 +191,7 @@
               rows="1"
               placeholder="A question, a term, a prompt"
               readonly={readonly}
-              use:box={{ id: card.id, field: "front", value: card.front }}
-              oninput={(event) => writeInput(card.id, "front", event.currentTarget)}
+              use:fields.edit={["cards", card.id, "front"]}
               data-region="card-front"
             ></textarea>
           </label>
@@ -408,8 +201,7 @@
               rows="1"
               placeholder="The answer, in your own words"
               readonly={readonly}
-              use:box={{ id: card.id, field: "back", value: card.back }}
-              oninput={(event) => writeInput(card.id, "back", event.currentTarget)}
+              use:fields.edit={["cards", card.id, "back"]}
               data-region="card-back"
             ></textarea>
           </label>
@@ -419,8 +211,7 @@
               rows="1"
               placeholder="A nudge, not the answer (optional)"
               readonly={readonly}
-              use:box={{ id: card.id, field: "hint", value: card.hint }}
-              oninput={(event) => writeInput(card.id, "hint", event.currentTarget)}
+              use:fields.edit={["cards", card.id, "hint"]}
               data-region="card-hint"
             ></textarea>
           </label>
@@ -709,9 +500,5 @@
   .grades {
     display: flex;
     gap: 0.5rem;
-  }
-  .notice {
-    color: var(--color-amber-700, #b45309);
-    background: color-mix(in oklab, var(--color-amber-500, #f59e0b) 10%, transparent);
   }
 </style>

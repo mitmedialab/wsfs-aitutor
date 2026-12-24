@@ -32,7 +32,7 @@
  * `id`, so two people moving one at once leave one part.
  */
 import type { Format, JsonDocument } from "../../json/document";
-import { valueOf, type Json, type Segment } from "../../json/parse";
+import type { Json, Segment } from "../../json/parse";
 
 /** Every kind of part, in the order the parts tray offers them. */
 export const KINDS = ["wire", "battery", "resistor", "bulb", "switch", "ammeter", "voltmeter"] as const;
@@ -190,39 +190,6 @@ export const reading = (value: number, unit: string) => {
   if (size >= 1000) return `${(value / 1000).toPrecision(3).replace(/\.?0+$/, "")} k${unit}`;
   const roundedValue = Number(value.toPrecision(3));
   return `${Object.is(roundedValue, -0) ? 0 : roundedValue} ${unit}`;
-};
-
-/**
- * Where a part is in the file's list NOW, found by its id in the text --
- * not by the place the circuit last read it at. While something elsewhere
- * in the file is broken the circuit reads as it last was, and the parts may
- * have moved since: a label typed into by an old place would go into
- * whichever part is there now. `otherwise` when the text does not say.
- */
-export const placeOf = (doc: JsonDocument<Circuit>, id: string, otherwise?: number): number | undefined => {
-  const list = doc.node(["parts"]);
-  if (list?.kind !== "array") return otherwise;
-  for (const child of list.children) {
-    if (child.kind !== "object") continue;
-    const idNode = child.children.find((one) => one.key?.name === "id");
-    if (idNode?.kind !== "string" || valueOf(idNode) !== id) continue;
-    const at = child.path.at(-1) as number;
-    // While the list is broken two things can have one path: only a place that leads back to this part.
-    return doc.node(["parts", at])?.offset === child.offset ? at : undefined;
-  }
-  return otherwise;
-};
-
-/**
- * A text field's value as the TEXT says it this moment -- even while
- * something elsewhere in the file is broken, when the circuit as a whole
- * reads as it last was. A field typed into is written as the difference
- * from the file, so a field showing what the file last said would type
- * away whatever somebody else wrote since.
- */
-export const fieldNow = (doc: JsonDocument<Circuit>, path: Segment[], otherwise: string) => {
-  const node = doc.node(path);
-  return node?.kind === "string" ? (valueOf(node) as string) : otherwise;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

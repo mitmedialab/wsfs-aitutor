@@ -1,8 +1,8 @@
 /** What `format.ts`'s tests call. Imported by `format.ts` as a type only. */
-import * as Y from "yjs";
 
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
-import { valueOf, type Json } from "../../json/parse";
+import { openTogether, settleAll as settle, type Person as PersonWith } from "../../json/people.harness";
+import type { Json } from "../../json/parse";
 import { READING, parseChoices, describe, letter, type Block, type Reading } from "./format";
 
 const exercise = (id: string, kind: Block["kind"], prompt: string, options: [string, boolean, string][] = [], expected = ""): Block => ({
@@ -38,40 +38,12 @@ export const SAMPLE: Reading = {
 /** The starter file's text, as `begin` lays a document out. */
 export const START = `${layout(SAMPLE as unknown as Json)}\n`;
 
-type Person = { doc: Y.Doc; text: Y.Text; reading: JsonDocument<Reading> };
+type Person = PersonWith<{ reading: JsonDocument<Reading> }>;
 
-const people = (count: number): Person[] => {
-  const docs = Array.from({ length: count }, (_, n) => {
-    const doc = new Y.Doc();
-    doc.clientID = n + 1;
-    return doc;
-  });
-  docs[0].getText("content").insert(0, START);
-  for (const doc of docs.slice(1)) Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
-  return docs.map((doc) => ({
-    doc,
-    text: doc.getText("content"),
-    // Settled when the test says, as a frame would.
-    reading: new JsonDocument(doc.getText("content"), READING, { schedule: () => {} }),
-  }));
-};
+const people = (count: number): Person[] =>
+  openTogether(count, START, (text) => ({ reading: new JsonDocument(text, READING, { schedule: () => {} }) }));
 
-const exchange = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
-
-/** Everybody hears everybody and settles, until nothing more happens. */
-const settleAll = (all: Person[]) => {
-  let hasRepaired = false;
-  for (let round = 0; round < 8; round++) {
-    for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-    const before = all.map((one) => one.text.toString()).join("\u0000");
-    for (const one of all) one.reading.flush();
-    if (all.map((one) => one.text.toString()).join("\u0000") === before) {
-      if (hasRepaired) return;
-      hasRepaired = true;
-      for (const one of all) one.reading.repair();
-    }
-  }
-};
+const settleAll = (all: Person[]) => settle(all, (one) => one.reading);
 
 /** Something a student (or the tutor) does in a reading. */
 export type Act =
@@ -81,10 +53,7 @@ export type Act =
   | { tutor: DocEdit[] };
 
 /** The reading as the person's editor reads it now, straight from the text. */
-const now = (person: Person): Reading => {
-  const projection = person.reading.projection;
-  return projection.root !== undefined && projection.problems.length === 0 ? READING.read(valueOf(projection.root)) : person.reading.value;
-};
+const now = (person: Person): Reading => person.reading.current;
 const indexOf = (person: Person, id: string) => now(person).blocks.findIndex((block) => block.id === id);
 
 /** Do `act` as `ReadingView` does: a pick sets the answer's letters, typing is a keystroke at a time. */

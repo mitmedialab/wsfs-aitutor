@@ -1,6 +1,7 @@
 /** What `model.ts`'s tests call. Imported by `model.ts` as a type only. */
 import * as Y from "yjs";
 import { Ledger, countLost, total, type Account } from "../../json/ledger.harness";
+import { exchange, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 
 import { random } from "../../json/parse.harness";
 import { NotebookText, type Cell } from "./model";
@@ -48,49 +49,12 @@ export const START = JSON.stringify(
   1,
 );
 
-type Person = { doc: Y.Doc; text: Y.Text; notebook: NotebookText };
+type Person = PersonWith<{ notebook: NotebookText }>;
 
-const people = (count: number, initial = START, ledger?: Ledger): Person[] => {
-  const docs: Y.Doc[] = [];
-  for (let n = 1; n <= count; n++) {
-    // A ledger reads what was deleted, which garbage collection would have thrown away.
-    const doc = new Y.Doc({ gc: ledger === undefined });
-    doc.clientID = n;
-    docs.push(doc);
-  }
-  docs[0].getText("content").insert(0, initial);
-  for (const doc of docs.slice(1))
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(docs[0]));
-  docs.forEach((doc, n) => ledger?.watch(doc.getText("content"), n + 1));
-  return docs.map((doc) => ({
-    doc,
-    text: doc.getText("content"),
-    notebook: new NotebookText(doc.getText("content")),
-  }));
-};
+const people = (count: number, initial = START, ledger?: Ledger): Person[] =>
+  openTogether(count, initial, (text) => ({ notebook: new NotebookText(text) }), ledger);
 
-const exchange = (from: Y.Doc, to: Y.Doc) =>
-  Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)));
-
-/** Everybody hears everybody and settles, until nothing more happens. */
-const settleAll = (all: Person[], ledger?: Ledger) => {
-  let hasRepaired = false;
-  for (let round = 0; round < 8; round++) {
-    for (const a of all)
-      for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-    const before = all.map((one) => one.text.toString()).join("\u0000");
-    if (ledger) ledger.cause = "settle";
-    for (const one of all) one.notebook.flush();
-    if (all.map((one) => one.text.toString()).join("\u0000") === before) {
-      // Quiet: what the last resort waits for, once.
-      if (hasRepaired) return;
-      hasRepaired = true;
-      if (ledger) ledger.cause = "repair";
-      for (const one of all) one.notebook.repair();
-    }
-  }
-  for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-};
+const settleAll = (all: Person[], ledger?: Ledger) => settle(all, (one) => one.notebook, ledger);
 
 /** Something a person does to a notebook. */
 export type Act =
@@ -369,20 +333,12 @@ const ACTS: Act[] = [
 ];
 
 /** Every ordered pair of `ACTS` at once: those that did not end as one valid notebook. */
-export const everyPair = () => {
-  const bad: string[] = [];
-  let attempts = 0;
-  for (const a of ACTS)
-    for (const b of ACTS) {
-      attempts++;
-      const result = together(a, b);
-      if (!result.same || result.valid !== true)
-        bad.push(
-          `${JSON.stringify(a)} + ${JSON.stringify(b)}: ${result.same ? result.valid : "diverged"}`,
-        );
-    }
-  return { attempts, bad };
-};
+export const everyPair = () =>
+  tryPairs(ACTS, (a, b) => {
+    const result = together(a, b);
+    if (!result.same) return "diverged";
+    return result.valid === true ? undefined : String(result.valid);
+  });
 
 /** A random act on whatever the notebook says now. */
 const randomAct = (person: Person, next: () => number): Act | undefined => {
@@ -444,12 +400,7 @@ export const soak = (
         const act = randomAct(person, next);
         if (act !== undefined) perform(person, act);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          to.notebook.flush();
-        }
+      hearSome(all, next, hear, (to) => to.notebook.flush());
     }
     settleAll(all);
     const texts = all.map((one) => one.text.toString());
@@ -496,12 +447,7 @@ export const soakTexts = (
         const act = randomAct(person, next);
         if (act !== undefined) perform(person, act);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          to.notebook.flush();
-        }
+      hearSome(all, next, hear, (to) => to.notebook.flush());
     }
     settleAll(all);
     const text = all[0].text.toString();
@@ -553,12 +499,7 @@ export const wipes = (
         const act = randomAct(person, next);
         if (act !== undefined) perform(person, act);
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          to.notebook.flush();
-        }
+      hearSome(all, next, hear, (to) => to.notebook.flush());
     }
     settleAll(all);
     const cells = all[0].notebook.cells;
@@ -661,12 +602,7 @@ export const firstIdless = (
         acts.push(`${n}: ${JSON.stringify(act)}`);
       }
     }
-    for (const from of all)
-      for (const to of all) {
-        if (from === to || next() >= hear) continue;
-        exchange(from.doc, to.doc);
-        to.notebook.flush();
-      }
+    hearSome(all, next, hear, (to) => to.notebook.flush());
     const match = all.map((one) => (look ?? idless)(one.text.toString())).find(Boolean);
     if (match) return { round, acts, cell: match, before, after: all.map((one) => one.text.toString()) };
   }
@@ -737,14 +673,11 @@ export const losses = (
         }
         watch?.(`${round} c${person.doc.clientID} ${JSON.stringify(performedAct)}`, all.map((one) => one.text.toString()));
       }
-      for (const from of all)
-        for (const to of all) {
-          if (from === to || next() >= hear) continue;
-          exchange(from.doc, to.doc);
-          ledger.cause = "settle";
-          to.notebook.flush();
-          watch?.(`${round} c${to.doc.clientID} hears c${from.doc.clientID}`, all.map((one) => one.text.toString()));
-        }
+      hearSome(all, next, hear, (to, from) => {
+        ledger.cause = "settle";
+        to.notebook.flush();
+        watch?.(`${round} c${to.doc.clientID} hears c${from.doc.clientID}`, all.map((one) => one.text.toString()));
+      });
     }
     settleAll(all, ledger);
     watch?.("all settled", all.map((one) => one.text.toString()));

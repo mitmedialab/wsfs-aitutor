@@ -11,16 +11,12 @@
   the slider that plays A from the identity is this tab's alone.
 -->
 <script lang="ts">
-  import type * as Y from "yjs";
   import type { EditorProps } from "../../documents/views";
-  import type { Json, Segment } from "../../json/parse";
-  import { holdFocus } from "../../documents/focus";
-  import { onDestroy, onMount, untrack } from "svelte";
-  import { characterEdit } from "../../json/compile";
-  import { JsonDocument } from "../../json/document";
-  import { valueOf } from "../../json/parse";
-  import { documents, pictureOf, readThenEdit, type DocumentHandle } from "../../documents/registry.svelte";
-  import { MATRIX, describe, freshId, type Arrow, type Transformation } from "./format";
+  import type { Json } from "../../json/parse";
+  import { onDestroy } from "svelte";
+  import { OpenDocument } from "../../documents/open-document.svelte";
+  import TextProblem from "../../documents/TextProblem.svelte";
+  import { MATRIX, describe, freshId, type Arrow } from "./format";
   import {
     apply,
     between,
@@ -43,126 +39,14 @@
   import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./MatrixView.harness";
 
-  let { entry, path, text, readonly = false, onWrite }: EditorProps = $props();
-
-  const doc = new JsonDocument(untrack(() => text), MATRIX, {
-    readonly: untrack(() => readonly),
-    onWrite: () => onWrite?.(),
-    schedule: (callback) => requestAnimationFrame(callback),
-  });
-
-  let value = $state.raw<Transformation>(doc.value);
-  let problems = $state(doc.problems);
-  let root = $state<HTMLElement>();
-
-  // --- Text: the title, the notes, each vector's label --------------------
-  // Typed as the reading's answers are: a keystroke is written as the
-  // difference between what its box showed and what it shows now, so
-  // somebody else's typing in the same box is kept.
-
-  type Box = HTMLInputElement | HTMLTextAreaElement;
-  /** The text boxes, by what they show: "title", "notes", "label:<id>". */
-  const boxes = new Map<string, { node: Box; read: (from: Transformation) => string | undefined }>();
-  const shownText = new WeakMap<Box, string>();
-
-  const sync = (node: Box, next: string) => {
-    shownText.set(node, next);
-    if (node.value === next) return;
-    const change = characterEdit(0, node.value, next);
-    const mapOffset = (at: number) =>
-      at <= change.offset
-        ? at
-        : at >= change.offset + change.length
-          ? at + change.content.length - change.length
-          : change.offset + change.content.length;
-    const focused = document.activeElement === node;
-    const [start, stop] = [node.selectionStart ?? 0, node.selectionEnd ?? 0];
-    node.value = next;
-    if (focused) node.setSelectionRange(mapOffset(start), mapOffset(stop));
-  };
-  const syncAll = (from: Transformation = value) => {
-    for (const { node, read } of boxes.values()) {
-      const next = read(from);
-      if (next !== undefined) sync(node, next);
-    }
-  };
-
-  /** Somebody else's typing goes into the boxes at once, not on the next frame (see the reading's view). */
-  const onChange = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
-    if (transaction.origin === doc.structuredEditor.origin) return;
-    const projection = doc.projection;
-    if (projection.root === undefined || projection.problems.length > 0) return;
-    syncAll(MATRIX.read(valueOf(projection.root)));
-  };
-  untrack(() => text).observe(onChange);
-
-  const unsubscribe = doc.subscribe(() => {
-    value = doc.value;
-    syncAll();
-  });
-  const unwatch = doc.structuredEditor.subscribe(() => (problems = doc.problems));
-
-  const handle: DocumentHandle = readThenEdit({
-    entry: untrack(() => entry),
-    path: untrack(() => path),
-    format: "matrix",
-    text: () => text.toString(),
-    describe: () => describe(doc.value).join("\n"),
-    picture: () => pictureOf(root),
-    edit: (edits, lastRead) => doc.edit(edits, "tutor", lastRead),
-  });
-
-  onMount(() => {
-    // A new, empty file becomes the identity, to drag from.
-    if (!readonly && text.toString().trim() === "") doc.begin();
-    documents.register(handle);
-    return root ? holdFocus(root) : undefined;
-  });
-  onDestroy(() => {
-    untrack(() => text).unobserve(onChange);
-    documents.unregister(handle.entry, handle);
-    unsubscribe();
-    unwatch();
-    doc.destroy();
-  });
-
-  /** Where a vector is in the file's text right now. */
-  const indexNow = (id: string) =>
-    doc.node(["vectors"])?.children.findIndex((item) => item.children.find((child) => child.key?.name === "id")?.value === id) ?? -1;
+  const props: EditorProps = $props();
+  const view = new OpenDocument(() => props, MATRIX, { name: "matrix", describe: (now) => describe(now).join("\n") });
+  const { doc, fields, readonly } = view;
+  const value = $derived(view.value);
 
   /** Set a key of the file, adding it if a hand-written file left it out. */
   const setTop = (key: string, next: Json) =>
     doc.node([key]) ? doc.edit([{ op: "set", path: [key], value: next }]) : doc.edit([{ op: "add", path: [], key, value: next }]);
-
-  /** A text box: filled once, then kept in step by `sync` and written from by `write`. */
-  const field = (node: Box, spec: { key: string; read: (from: Transformation) => string | undefined; path: () => Segment[] | undefined }) => {
-    const first = spec.read(doc.value) ?? "";
-    node.value = first;
-    shownText.set(node, first);
-    node.dataset.focusKey = spec.key;
-    boxes.set(spec.key, { node, read: spec.read });
-    const write = () => {
-      const at = spec.path();
-      if (at === undefined) return;
-      if (at.length === 1 && doc.node(at) === undefined) {
-        if (setTop(at[0] as string, node.value).ok) shownText.set(node, node.value);
-        return;
-      }
-      if (doc.type(at, node.value, shownText.get(node)).ok) shownText.set(node, node.value);
-      else sync(node, spec.read(doc.value) ?? node.value);
-    };
-    node.addEventListener("input", write);
-    return {
-      destroy: () => {
-        node.removeEventListener("input", write);
-        if (boxes.get(spec.key)?.node === node) boxes.delete(spec.key);
-      },
-    };
-  };
-  const labelPath = (id: string) => () => {
-    const index = indexNow(id);
-    return index < 0 ? undefined : ["vectors", index, "label"];
-  };
 
   // --- The matrix -------------------------------------------------------
 
@@ -224,18 +108,18 @@
     else setTop("vectors", [vector]);
   };
   const removeVector = (id: string) => {
-    const index = indexNow(id);
-    if (index >= 0) doc.edit([{ op: "remove", path: ["vectors", index] }]);
+    const index = doc.placeOf("vectors", id);
+    if (index !== undefined) doc.edit([{ op: "remove", path: ["vectors", index] }]);
   };
   const setCoordinate = (id: string, axis: "x" | "y", raw: string) => {
     const number = Number(raw);
-    const index = indexNow(id);
-    if (index < 0 || raw.trim() === "" || !Number.isFinite(number)) return;
+    const index = doc.placeOf("vectors", id);
+    if (index === undefined || raw.trim() === "" || !Number.isFinite(number)) return;
     doc.edit([{ op: "set", path: ["vectors", index, axis], value: number }]);
   };
   const moveVector = (id: string, [x, y]: Vector) => {
-    const index = indexNow(id);
-    if (index >= 0)
+    const index = doc.placeOf("vectors", id);
+    if (index !== undefined)
       doc.edit([
         { op: "set", path: ["vectors", index, "x"], value: x },
         { op: "set", path: ["vectors", index, "y"], value: y },
@@ -293,7 +177,7 @@
     // Dragging shows A itself, not part of the way there.
     cancelAnimationFrame(playing);
     t = 1;
-    documents.markActive(entry);
+    view.markActive();
   };
   const drag = (event: PointerEvent) => {
     if (!grip) return;
@@ -324,14 +208,10 @@
   const inv = $derived(inverse(matrix));
 </script>
 
+<!-- The plane's arrow tips are dragged; each has its numbers in a box beside it, for the keyboard. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="matrix"
-  data-region="matrix"
-  bind:this={root}
-  onpointerdown={() => documents.markActive(entry)}
-  onfocusin={() => documents.markActive(entry)}
->
+<div class="matrix" data-region="matrix" use:view.root>
+  <TextProblem {view} noun="matrix" shows="The plane shows" reveal={props.reveal} />
   <header>
     <input
       class="title"
@@ -339,13 +219,8 @@
       disabled={readonly}
       aria-label="Title"
       data-region="matrix-title"
-      use:field={{ key: "title", read: (from) => from.title, path: () => ["title"] }}
+      use:fields.edit={["title"]}
     />
-    {#if problems.length > 0}
-      <p class="problem" data-region="matrix-problem">
-        The file's text has a problem on line {problems[0].line}: {problems[0].message}. This is the matrix as it last read cleanly.
-      </p>
-    {/if}
   </header>
 
   <div class="body">
@@ -364,7 +239,7 @@
           <!-- In the plane's units, not the stroke's (the viewBox is only 10 across), and one per color. -->
           {#each [["i", "var(--i)"], ["j", "var(--j)"], ["v", "var(--v)"], ["t", "var(--t)"]] as [name, color] (name)}
             <marker
-              id="head-{entry}-{name}"
+              id="head-{props.entry}-{name}"
               viewBox="0 0 10 10"
               refX="9"
               refY="5"
@@ -407,7 +282,7 @@
           {@const image = apply(shown, [vector.x, vector.y])}
           <g class="vector" data-region="vector" data-id={vector.id} data-tutor={vector.by === "tutor"}>
             <line class="v-before" x1="0" y1="0" x2={sx(vector.x)} y2={sy(vector.y)} />
-            <line class="v-after" x1="0" y1="0" x2={sx(image[0])} y2={sy(image[1])} marker-end="url(#head-{entry}-{vector.by === 'tutor' ? 't' : 'v'})" />
+            <line class="v-after" x1="0" y1="0" x2={sx(image[0])} y2={sy(image[1])} marker-end="url(#head-{props.entry}-{vector.by === 'tutor' ? 't' : 'v'})" />
             <text x={sx(image[0]) + 0.15} y={sy(image[1]) - 0.15}>A{vector.label || vector.id}</text>
             <circle
               class="grip v-grip"
@@ -424,7 +299,7 @@
         <!-- A's columns: where î and ĵ land. Drag them to change A. -->
         {#each [{ name: "î" as const, tip: basis[0] }, { name: "ĵ" as const, tip: basis[1] }] as { name, tip } (name)}
           <g class="basis" data-basis={name}>
-            <line x1="0" y1="0" x2={sx(tip[0])} y2={sy(tip[1])} marker-end="url(#head-{entry}-{name === 'î' ? 'i' : 'j'})" />
+            <line x1="0" y1="0" x2={sx(tip[0])} y2={sy(tip[1])} marker-end="url(#head-{props.entry}-{name === 'î' ? 'i' : 'j'})" />
             <circle
               class="grip"
               cx={sx(tip[0])}
@@ -511,7 +386,7 @@
               class="label"
               disabled={readonly}
               aria-label="Name of vector {vector.id}"
-              use:field={{ key: `label:${vector.id}`, read: (from) => from.vectors.find((one) => one.id === vector.id)?.label, path: labelPath(vector.id) }}
+              use:fields.edit={["vectors", vector.id, "label"]}
             />
             <span>=</span>
             <input type="number" step="0.5" value={format(vector.x)} disabled={readonly} aria-label="x" onchange={(event) => setCoordinate(vector.id, "x", event.currentTarget.value)} />
@@ -540,7 +415,7 @@
           placeholder="What do you notice?"
           disabled={readonly}
           data-region="matrix-notes"
-          use:field={{ key: "notes", read: (from) => from.notes, path: () => ["notes"] }}
+          use:fields.edit={["notes"]}
         ></textarea>
       </section>
     </aside>
@@ -832,13 +707,6 @@
     border-radius: 6px;
     background: var(--background);
     font: inherit;
-  }
-  .problem {
-    margin: 6px 0;
-    padding: 6px 10px;
-    border-radius: 6px;
-    font-size: 13px;
-    background: color-mix(in srgb, #c0392b 10%, transparent);
   }
 </style>
 

@@ -36,6 +36,7 @@ whiteboard) are views of a file of JSON text:
 What isn't an editor stays beside this folder:
 - `json/`: the JSON text engine the structured editors share, which the
   `.tree.json` view also uses.
-- `documents/`: the table of editors, and the registry of open documents the
-  tutor reads.
+- `documents/`: the table of editors, what every structured editor does the
+  same way (`open-document.svelte.ts`, `text-fields.ts`), and the registry of
+  open documents the tutor reads.
 - `workspace/`: the page the editors sit in.

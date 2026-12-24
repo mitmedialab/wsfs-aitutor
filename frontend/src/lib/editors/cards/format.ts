@@ -270,7 +270,7 @@ declare namespace DECK {
    * moving cards, grading, the tutor's edits, typing into the file's text --
    * ends as one deck
    */
-  export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { attempts: 400; bad: [] }>;
+  export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 400; bad: [] }>;
 
   /**
    * two and three people doing anything -- with quotes and Enter in what
