@@ -494,11 +494,22 @@ def _room_write(request: SubmittedRequest, outcome: service.Outcome) -> RoomWrit
         and not outcome.response.draft
     ):
         return None
+    return RoomWrite(entry=request.id, version=request.transaction, state=_read_state(request.room_state))
+
+
+_LONGEST_STATE = 65_536
+"""Characters of `Write.room_state` that are read: thousands of browsers' worth.
+Reading one takes longer than its length, and everybody's saves wait for it."""
+
+
+def _read_state(sent: str | None) -> bytes | None:
+    """A hint that can't be read is none, and no reason to refuse what somebody typed."""
+    if not sent or len(sent) > _LONGEST_STATE:
+        return None
     try:
-        state = base64.b64decode(request.room_state, validate=True) if request.room_state else None
+        return base64.b64decode(sent, validate=True)
     except ValueError:
-        state = None  # a hint that can't be read is no reason to refuse what somebody typed
-    return RoomWrite(entry=request.id, version=request.transaction, state=state)
+        return None
 
 
 async def clone_within(

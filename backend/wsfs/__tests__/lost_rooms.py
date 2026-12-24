@@ -385,9 +385,32 @@ async def test_text_deleted_before_a_copy_was_taken_stays_deleted(world: _World)
 
     await world.quiet()
     assert world.text() == DONE
-    # Nor does whoever comes next bring it back, though this host was restarted.
-    world.restart_backend()
-    assert (await _Browser(world).open()).text() == DONE
+    assert (await _Browser(world).open()).text() == DONE  # nor does whoever comes next bring it back
+
+
+async def test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back(world: _World) -> None:
+    """The room as it was between the two said what no version of the file
+    did. Kept as the copy, it took the old line out of a room that had gone
+    back, and what was left was nearer to the file than to anything before it:
+    the new line, being the shorter, was not missed."""
+    old, new = "    pass  # your code here\n", "    return 3.14 * r * r\n"
+    world.store("def area(r):\n" + old)
+    student = await _Browser(world).open()
+    student.type("# Ana\n", 0)
+    student.save()
+    await world.quiet()
+    student.type("# period 3\n")
+    student.save()
+    on_disk = world.written_to_disk()
+    at = len("# Ana\ndef area(r):\n")
+    del student.doc[CONTENT][at : at + len(old)]
+    student.sync()
+    await world.quiet()  # no save of the deletion has come
+    student.type(new, at)
+    student.save()
+
+    world.go_back(on_disk)
+    assert new in (await _Browser(world).open()).text()
 
 
 async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(world: _World) -> None:

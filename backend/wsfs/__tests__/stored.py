@@ -94,12 +94,16 @@ async def test_a_room_s_own_write_tells_the_keeper_what_its_document_held(
     assert answer["rejected"] is False, answer
     assert told[str(entry)] == (str(second), b"\x01\x07\x08")
 
-    # A hint nobody can read refuses nothing, and leaves no older one standing.
-    _, answer = await me.write(
-        entry, second, "one\ntwo\nthree\n", shared=True, room_state="not base64!"
-    )
-    assert answer["rejected"] is False, answer
-    assert str(entry) not in told
+    # A hint nobody can read, or so long that reading it would hold everybody
+    # up, refuses nothing, and leaves no older one standing.
+    latest = second
+    for n, unread in enumerate(("not base64!", b64encode(b"\xff" * 60_000).decode())):
+        told[str(entry)] = (str(latest), b"\x01\x07\x08")
+        latest, answer = await me.write(
+            entry, latest, f"one\ntwo\n{n}\n", shared=True, room_state=unread
+        )
+        assert answer["rejected"] is False, answer
+        assert str(entry) not in told
 
 
 async def test_a_settle_with_nothing_to_do_reads_no_text(

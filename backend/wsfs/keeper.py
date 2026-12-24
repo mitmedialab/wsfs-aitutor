@@ -337,7 +337,9 @@ class Keeper:
                 return live  # it has held all of `text`, so somebody took out what is missing
             stored_version, state = self._stored_from.get(entry, (None, b""))
             if stored_version == base and holds_all_of(live, state):
-                await self._keep(entry, base, live, kept)
+                # Not kept: a copy holds all its version said (`Kept`). One that
+                # didn't would take the old line out of a room that went back,
+                # and hide that it lacks what was typed in its place.
                 return live
             if patient and time.monotonic() - self._written_at.get(entry, self._started) < _QUIET:
                 return None

@@ -145,13 +145,32 @@ def bring_forward(said: str, now: str, older: Iterable[str]) -> str:
 
 
 def _is_on_the_way(text: str, before: str, after: str) -> bool:
-    """`text` holds everything `before` and `after` share, and nothing neither
-    has: what a document says between the two."""
-    shared = "".join(piece for op, piece in _pieces(before, after) if op == "=")
+    """`text` holds every line that `before` and `after` share, and nothing
+    neither has: what a document says between the two."""
+    shared = _shared_lines(before, after)
     either = _union(before, after, twice=True)
     if not len(shared) <= len(text) <= len(either):
         return False
     return is_within(shared, text) and is_within(text, either)
+
+
+def _shared_lines(before: str, after: str) -> str:
+    """What the difference leaves alone, in whole lines. The letters that a line
+    has in common with the one typed in its place are no text of either: a
+    document between the two, with neither line, lacks them."""
+    lines: list[str] = []
+    pieces = list(_pieces(before, after))
+    ends = {"-": "\n", "+": "\n"}
+    """The last character so far of `before`, and of `after`."""
+    for n, (op, piece) in enumerate(pieces):
+        if op != "=":
+            ends[op] = piece[-1:] or ends[op]
+            continue
+        start = 0 if set(ends.values()) == {"\n"} else piece.find("\n") + 1 or len(piece)
+        end = len(piece) if n == len(pieces) - 1 else piece.rfind("\n") + 1
+        lines.append(piece[start:end])
+        ends = dict.fromkeys(ends, piece[-1:])
+    return "".join(lines)
 
 
 def _union(before: str, after: str, *, twice: bool = False) -> str:

@@ -38,6 +38,16 @@ def test_a_room_is_judged_by_its_file_s_history(said: str, should_say: str) -> N
     assert bring_forward(said, NOW, OLDER) == should_say
 
 
+@pytest.mark.parametrize("new", ["    return r\n", "    return 3.14 * r * r\n", "    return math.pi * r ** 2  # by Ana\n"])
+@pytest.mark.parametrize("left", ["", "    pass  # yo", "here\n"])
+def test_a_line_typed_in_place_of_another_is_missed_whatever_letters_they_share(new: str, left: str) -> None:
+    """The service had written the room down when the old line was going, or gone,
+    and the new one had yet to be typed."""
+    above, old, below = "# Ana\ndef area(r):\n", "    pass  # your code here\n", "# period 3\n"
+    now = above + new + below
+    assert bring_forward(above + left + below, now, [above + old + below, "def area(r):\n" + old]) == now
+
+
 def test_typing_read_back_at_any_moment_is_brought_to_the_file() -> None:
     """A person types at one place after another, and the file is stored every
     few keystrokes. Whichever moment the room comes back at, the file's own
