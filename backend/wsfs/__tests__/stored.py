@@ -14,12 +14,13 @@ from uuid import UUID
 import pytest
 from sqlalchemy import event
 from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from database.root import db
-from wsfs import limits
+from wsfs import limits, main
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
 from wsfs.controller import StreamItem
@@ -218,6 +219,50 @@ async def test_a_room_s_own_write_and_its_standing_land_together_or_not_at_all(
     heard = [queue.get_nowait() for _ in range(queue.qsize())]
     assert [str(one.event.transaction) for one in heard if isinstance(one, CommittedEvent)] == [write["transaction"]]
     await registry.release_stream(workspace, queue)
+
+
+async def test_a_settle_between_a_room_s_write_and_its_answer_carries_nothing(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The write can be read the moment it commits, before the request that
+    made it goes on. A settle just then has to know already whose it is. Told
+    after the commit, it carried the room's own line back into it, though
+    somebody had typed over that line since."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    keeper = get_backend().keeper
+    entry, first_version = await me.create("main.py", "one\n")
+    room = str(entry)
+    _ = await keeper.ensure(room)
+    live = await keeper.collaboration.document(room)
+    await keeper.collaboration.send(
+        room, build_carry_update(live, Change(before="one\n", after="one\n2\n"))
+    )
+    settled: list[str | None] = []
+    remember_base = main.remember_base
+
+    async def settle_as_it_commits(session: AsyncSession, entry: UUID, base: UUID | None) -> None:
+        await remember_base(session, entry, base)
+        commit = session.commit
+
+        async def commit_and_settle() -> None:
+            await commit()
+            settled.append(await keeper.ensure(room))
+
+        monkeypatch.setattr(session, "commit", commit_and_settle)
+
+    monkeypatch.setattr(main, "remember_base", settle_as_it_commits)
+    stored, answer = await me.write(entry, first_version, "one\ntwo\n", shared=True)
+    assert answer["rejected"] is False, answer
+    assert settled == [str(stored)]
+    assert text_in(await keeper.collaboration.document(room)) == "one\n2\n"
 
 
 async def test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands(

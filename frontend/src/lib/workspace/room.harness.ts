@@ -207,9 +207,12 @@ export const hearOwnWriteBeforeItsAnswer = async () => {
   return happened;
 };
 
-/** A room typed in and stored, before the service confirms the typing or after: what was stored, and handed over. */
+/**
+ * A room typed in and stored, before the service confirms the typing or after:
+ * what was stored, whether as the room's own write, and what was handed over.
+ */
 export const storeWhileHandingOver = async ({ ahead }: { ahead: boolean }) => {
-  const stored: string[] = [];
+  const stored: { text: string; inRoom: boolean }[] = [];
   const handedOver: string[] = [];
   const { rooms } = createRooms();
   Object.assign(rooms, { enter: () => ({ provider: { ...provider(true), ahead: () => ahead }, leave: () => {} }) });
@@ -221,8 +224,8 @@ export const storeWhileHandingOver = async ({ ahead }: { ahead: boolean }) => {
     },
   });
   Object.assign(rooms.workspace, {
-    writeShared: (_: string, text: string) => {
-      stored.push(text);
+    writeShared: (_: string, text: string, _mime?: string, { inRoom = false }: { inRoom?: boolean } = {}) => {
+      stored.push({ text, inRoom });
       return { transaction: "T-1", settled: Promise.resolve({ rejected: false }) };
     },
   });

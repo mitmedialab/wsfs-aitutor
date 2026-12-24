@@ -427,9 +427,10 @@ export class Room {
   /**
    * Store what the document says as a version.
    *
-   * The write is claimed BEFORE it is sent, because the answer may never come
-   * -- and the server reads that claim to tell a write the room made from one
-   * it did not, which is what stops its own text being carried back in.
+   * The write itself says that the room made it (`inRoom`), rather than a note
+   * sent after it, because the answer may never come -- and the server reads
+   * that to tell a write the room made from one it did not, which is what
+   * stops the room's own text being carried back in.
    */
   send(): OutgoingWrite {
     return this.#roomStore.send();
@@ -579,6 +580,10 @@ export class Room {
    * Waited on rather than timed. Asking the server to bring the room up to
    * date while this client is still holding text would have it carry in what
    * is already on its way, and the room would say it twice.
+   *
+   * NOTHING IN THE APP CALLS THIS. A provider reconnects by itself, and its
+   * room stays attached all the while: what notices is `look`, in
+   * `#attachProvider`.
    */
   async reattach(): Promise<void> {
     await this.attach();
@@ -675,13 +680,14 @@ declare namespace Room {
   /**
    * A store sent while the service has yet to confirm what it says -- it is
    * away, say -- hands the document to the host as well. Otherwise nothing
-   * more is sent than the store.
+   * more is sent than the store. Either way the store says that the room made
+   * it, or the host would carry its text back into the room.
    */
   export type StoreWhileHandingOver = Table<
     typeof storeWhileHandingOver,
     [
-      [args: [{ ahead: true }], expected: { stored: ["typed"]; handedOver: ["typed"] }],
-      [args: [{ ahead: false }], expected: { stored: ["typed"]; handedOver: [] }],
+      [args: [{ ahead: true }], expected: { stored: [{ text: "typed"; inRoom: true }]; handedOver: ["typed"] }],
+      [args: [{ ahead: false }], expected: { stored: [{ text: "typed"; inRoom: true }]; handedOver: [] }],
     ]
   >;
 
