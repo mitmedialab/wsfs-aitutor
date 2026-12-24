@@ -31,6 +31,7 @@ export {
 } from "./context/attachments.svelte.js";
 
 export type {
+	FileUIPart,
 	PromptInputAttachment as PromptInputAttachmentData,
 	PromptInputUploadStatus,
 	FileWithId,
@@ -38,5 +39,3 @@ export type {
 	Message as PromptInputMessage,
 	ChatStatus,
 } from "./context/types.js";
-
-export type { FileUIPart } from "ai";

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import type { FileUIPart } from "ai";
 	import { cn } from "../../../../ui-utils";
 	import { watch } from "runed";
 	import { onDestroy } from "svelte";
@@ -8,7 +7,7 @@
 		setPromptInputTextRegistration,
 		type PromptInputTextHandle,
 	} from "../context/text-registration.svelte.js";
-	import type { Message, PromptInputAttachment } from "../context/types.js";
+	import type { FileUIPart, Message, PromptInputAttachment } from "../context/types.js";
 
 	interface Props {
 		class?: string;

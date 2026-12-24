@@ -1,4 +1,10 @@
-import type { FileUIPart } from "ai";
+/** A file as a question carries it: its bytes are in `url`, a data URL, unless they are somewhere already. */
+export interface FileUIPart {
+	type: "file";
+	url: string;
+	mediaType: string;
+	filename?: string;
+}
 
 export type PromptInputUploadStatus = "uploading" | "uploaded" | "error";
 
