@@ -67,6 +67,13 @@ export type Host = {
   open: (entry: string) => Promise<string | null>;
 
   /**
+   * Whether the room has all that its file says, by reading it. Asked by a
+   * member about to store a text it did not type: false while the browser that
+   * stored the file last has still to bring the room what it stored.
+   */
+  isWhole: (entry: string) => Promise<boolean>;
+
+  /**
    * A member of this room wrote the file, so the room already holds the text.
    * Nothing calls it: a store says so itself (`inRoom`, in `RoomStore.send`).
    */

@@ -101,6 +101,7 @@ from .contract import (
     Rejection,
     RejectedTransaction,
     RoomStanding,
+    RoomWholeness,
     StoredVersion,
     SeenVersions,
     SnapshotEntry,
@@ -1656,6 +1657,22 @@ async def open_room(
     await require_entry_in_workspace(backend, workspace_id, entry_id)
     standing = await backend.keeper.check(str(entry_id))
     return RoomStanding(base=None if standing is None else UUID(standing))
+
+
+@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/whole")
+async def is_room_whole(
+    workspace_id: Annotated[UUID, APIPath()],
+    entry_id: Annotated[UUID, APIPath()],
+    _: UUID = Depends(authorize_workspace_access),
+    backend: Backend = Depends(backend_dependency),
+) -> RoomWholeness:
+    """Whether this room has all that its file says, by reading the room.
+
+    Asked by a browser that has the file open and sees that the two differ,
+    before it stores what the room says. See `Keeper.is_whole`.
+    """
+    await require_entry_in_workspace(backend, workspace_id, entry_id)
+    return RoomWholeness(whole=await backend.keeper.is_whole(str(entry_id)))
 
 
 @router.post("/workspaces/{workspace_id}/rooms/{entry_id}/warm", status_code=202)

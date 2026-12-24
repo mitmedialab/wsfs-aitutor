@@ -441,6 +441,10 @@ async def test_a_room_the_service_lost_is_whole_again_before_anybody_joins(
             assert keeper._room_states[room] == (True, str(version))
     stub.rooms[room].apply_update(typed.get_update())  # the browser that typed it comes back
     assert text_in(stub.rooms[room].get_update()) == "zero\none\ntwo\n"
+    whole = await test_client.post(
+        f"/wsfs/workspaces/{test_workspace.id}/rooms/{room}/whole", headers=[test_student_header]
+    )
+    assert whole.json() == {"whole": True}, whole.text
 
 
 async def test_a_service_that_is_down_is_answered_503_and_a_damaged_room_goes_on_in_another(

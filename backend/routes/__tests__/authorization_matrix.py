@@ -280,6 +280,7 @@ def every_guarded_route(scene: Scene) -> dict[Route, Asked]:
         ("GET", f"{W}/stream"): get(f"{at}/stream", None, token=str(uuid4())),
         ("POST", f"{W}/rooms/{{entry_id}}"): post(f"{at}/rooms/{scene.entry}", owner),
         ("POST", f"{W}/rooms/{{entry_id}}/open"): post(f"{at}/rooms/{scene.entry}/open", owner),
+        ("POST", f"{W}/rooms/{{entry_id}}/whole"): post(f"{at}/rooms/{scene.entry}/whole", owner),
         ("POST", f"{W}/rooms/{{entry_id}}/warm"): post(f"{at}/rooms/{scene.entry}/warm", owner),
         ("POST", f"{W}/rooms/{{entry_id}}/stored"): post(
             f"{at}/rooms/{scene.entry}/stored", owner, version=scene.seen["content_version"]
@@ -381,6 +382,7 @@ async def test_ones_own_workspace_is_no_way_to_somebody_elses_things(test_client
             ("POST", "reconstruction", {"json": {"entries": [scene.seen]}}),
             ("POST", f"rooms/{entry}", {}),
             ("POST", f"rooms/{entry}/warm", {}),
+            ("POST", f"rooms/{entry}/whole", {}),
             ("POST", f"rooms/{entry}/stored", {"json": {"version": version}}),
             ("POST", f"rooms/{entry}/updates", {"content": b"\0\0"}),
             ("POST", "transactions", {"json": write}),

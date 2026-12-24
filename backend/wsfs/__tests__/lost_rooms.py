@@ -434,6 +434,44 @@ async def test_a_browser_still_to_bring_what_it_stored_finds_it_there_once(world
     assert (await _Browser(world).open()).text() == DONE + "# typed as the connection went\n# and lost\n"
 
 
+async def test_a_member_s_look_leaves_the_file_alone_until_its_author_is_back(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ada's save arrives and the document it was made from does not. Bo, who
+    has the file open and types nothing, sees that the file and the room
+    differ, and stores what the room says. That took Ada's line out of the
+    file, and the room's standing moved past it, so nobody ever put it back."""
+    ada, _ = await _a_session(world)
+    bo = await _Browser(world).open()
+    await world.quiet()
+    ada.type("# Ada's last line\n")
+    ada.save(syncs=False)
+    assert not await world.keeper.is_whole(ENTRY), "Bo stores nothing yet"
+    await world.quiet()
+    assert not await world.keeper.is_whole(ENTRY), "nor later"
+    ada.sync()
+    assert await world.keeper.is_whole(ENTRY)
+    bo.sync()
+    assert bo.text() == DONE + "# Ada's last line\n"
+
+    # Bo's own deletion, not stored yet, is not something the room lacks.
+    del bo.doc[CONTENT][: len("def f():\n")]
+    bo.sync()
+    assert await world.keeper.is_whole(ENTRY)
+    bo.save()
+    await world.quiet()
+
+    # Ada is not waited for for ever.
+    ada.sync()
+    ada.type("# and lost\n")
+    ada.save(syncs=False)
+    monkeypatch.setattr(keeping, "_AWAY", QUIET)
+    await world.quiet()
+    assert await world.keeper.is_whole(ENTRY)
+    bo.sync()
+    assert bo.text() == DONE[len("def f():\n") :] + "# Ada's last line\n# and lost\n"
+
+
 async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(world: _World) -> None:
     student, _ = await _a_session(world)
     await world.quiet()

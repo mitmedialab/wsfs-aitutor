@@ -266,6 +266,7 @@ const CALLS = {
   clearDrafts: (wire) => wire.clearDrafts("WS-1", ["TX-1"]),
   settleRoom: (wire) => wire.settleRoom("WS-1", "E-1"),
   openRoom: (wire) => wire.openRoom("WS-1", "E-1"),
+  isRoomWhole: (wire) => wire.isRoomWhole("WS-1", "E-1"),
   warmRoom: (wire) => wire.warmRoom("WS-1", "E-1"),
   reportRoomStore: (wire) => wire.reportRoomStore("WS-1", "E-1", "V-1"),
   handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),

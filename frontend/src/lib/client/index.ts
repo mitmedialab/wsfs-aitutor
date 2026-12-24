@@ -72,6 +72,7 @@ export type { RoomsChange } from './models/RoomsChange';
 export type { RoomStanding } from './models/RoomStanding';
 export type { RoomUpdateRequest } from './models/RoomUpdateRequest';
 export type { RoomWatchRequest } from './models/RoomWatchRequest';
+export type { RoomWholeness } from './models/RoomWholeness';
 export type { routes__activity__GetAllActivities__Response } from './models/routes__activity__GetAllActivities__Response';
 export type { routes__admin__activity__ActivityBlock__Request } from './models/routes__admin__activity__ActivityBlock__Request';
 export type { routes__admin__activity__AssociateActivity__Request } from './models/routes__admin__activity__AssociateActivity__Request';

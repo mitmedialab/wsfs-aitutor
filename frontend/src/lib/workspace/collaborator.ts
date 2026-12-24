@@ -201,6 +201,7 @@ export const persist: Persist = (entry, doc) => {
 export const createHost = (workspace: Pick<Workspace, "room">): Host => ({
   settle: (entry) => workspace.room.settle(entry),
   open: (entry) => workspace.room.open(entry),
+  isWhole: (entry) => workspace.room.isWhole(entry),
   markStored: (entry, version) => workspace.room.reportStore(entry, version),
   handOver: (entry, update, options) => workspace.room.handOver(entry, update, options),
 });

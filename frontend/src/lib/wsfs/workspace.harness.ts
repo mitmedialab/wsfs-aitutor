@@ -94,6 +94,7 @@ const server = ({
     fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
     settleRoom: logCall("settleRoom", "V-ROOM"),
     openRoom: logCall("openRoom", "V-ROOM"),
+    isRoomWhole: logCall("isRoomWhole", true),
     warmRoom: logCall("warmRoom"),
     reportRoomStore: logCall("reportRoomStore"),
     handOver: logCall("handOver"),
@@ -1046,6 +1047,7 @@ export const roomCalls = async () => {
   const { workspace, calls } = await connectToFake();
   const version = await workspace.room.settle("MAIN");
   await workspace.room.open("MAIN");
+  await workspace.room.isWhole("MAIN");
   await workspace.room.warm("MAIN");
   await workspace.room.reportStore("MAIN", "V-2");
   await workspace.room.handOver("MAIN", new Uint8Array([1, 2, 3]));

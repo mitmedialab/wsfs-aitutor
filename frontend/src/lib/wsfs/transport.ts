@@ -153,6 +153,13 @@ export type Transport = {
 
   /** `settleRoom` for somebody about to join: the server reads the room itself, and puts back what the service lost. */
   openRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
+
+  /**
+   * Whether the room has all that its file says: the server reads it. False
+   * while the browser that stored the file last has still to bring the room
+   * what it stored; the server gives up on that one after a while.
+   */
+  isRoomWhole: (workspace: Id, entry: Id) => Promise<boolean>;
   /**
    * Ask the server to fill this entry's room in the background, so the first
    * open is quick. Resolves once the server has accepted the job, not once
@@ -724,6 +731,13 @@ export const http = (
         )
       ).base,
 
+    isRoomWhole: async (workspace, entry) =>
+      (
+        await json<{ whole: boolean }>(
+          await post(`${workspaces(workspace)}/rooms/${entry}/whole`, {}, REPLAYABLE),
+        )
+      ).whole,
+
     warmRoom: async (workspace, entry) => {
       await post(`${workspaces(workspace)}/rooms/${entry}/warm`, {}, REPLAYABLE);
     },
@@ -1211,8 +1225,9 @@ declare namespace http {
        * always sends one.
        */
       [args: [call: "settleRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1", {}>],
-      /** Opening is the same, at `/open`, and so is warming, at `/warm`. */
+      /** Opening is the same, at `/open`, and so are asking whether it is whole, at `/whole`, and warming, at `/warm`. */
       [args: [call: "openRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/open", {}>],
+      [args: [call: "isRoomWhole"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/whole", {}>],
       [args: [call: "warmRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/warm", {}>],
       /** Telling the host where a room's file now stands is `{ version }`, as `StoredVersion` reads it. */
       [args: [call: "reportRoomStore"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],

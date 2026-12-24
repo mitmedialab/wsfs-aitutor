@@ -45,6 +45,7 @@ import type { RoomsChange } from '../models/RoomsChange';
 import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomUpdateRequest } from '../models/RoomUpdateRequest';
 import type { RoomWatchRequest } from '../models/RoomWatchRequest';
+import type { RoomWholeness } from '../models/RoomWholeness';
 import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
 import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
 import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
@@ -2367,6 +2368,34 @@ export class DefaultService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open',
+            path: {
+                'workspace_id': workspaceId,
+                'entry_id': entryId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Is Room Whole
+     * Whether this room has all that its file says, by reading the room.
+     *
+     * Asked by a browser that has the file open and sees that the two differ,
+     * before it stores what the room says. See `Keeper.is_whole`.
+     * @returns RoomWholeness Successful Response
+     * @throws ApiError
+     */
+    public static isRoomWholeWsfsWorkspacesWorkspaceIdRoomsEntryIdWholePost({
+        workspaceId,
+        entryId,
+    }: {
+        workspaceId: string,
+        entryId: string,
+    }): CancelablePromise<RoomWholeness> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole',
             path: {
                 'workspace_id': workspaceId,
                 'entry_id': entryId,

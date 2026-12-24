@@ -349,11 +349,16 @@ export class Room {
    * may only read: the server would refuse it.
    */
   async storeWhatNobodyStored(): Promise<boolean> {
-    if (!this.speaks || this.rooms.readonly) return false;
-    const text = await this.#fileText();
-    if (text === undefined || isStoredAs(this.text.toString(), text)) return false;
+    if (!(await this.isUnstored())) return false;
     await this.store();
     return true;
+  }
+
+  /** Whether the file says something else than this document, which may write it. */
+  async isUnstored(): Promise<boolean> {
+    if (!this.speaks || this.rooms.readonly) return false;
+    const text = await this.#fileText();
+    return text !== undefined && !isStoredAs(this.text.toString(), text);
   }
 
   /** Once the document and its file are still, see that they say the same. See `RoomStore.noteChange`. */
@@ -639,6 +644,7 @@ import type {
   loseTheService,
   outlastAnOutage,
   storeBehindTheFile,
+  storeOnceTheHostIsBack,
   storeWhatTheFileLacks,
   storeWhileHandingOver,
 } from "./room.harness";
@@ -699,6 +705,12 @@ declare namespace Room {
   >;
 
   /**
+   * While the service is away, a room that couldn't ask the host about a write
+   * goes on asking, and writes the file again once it knows that it has it all.
+   */
+  export type StoreOnceTheHostIsBack = Expect<Invoke<typeof storeOnceTheHostIsBack, []>, "=", ["a draft", "the file"]>;
+
+  /**
    * While the service is away, a room goes on writing the file, until it hears
    * of a write that nobody can bring it. From then on its text lacks that
    * one, and stored it would take it out of the file.
@@ -742,6 +754,7 @@ declare namespace Room {
       [args: [{ isCarriedLate: true; isUnheard: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ readonly: true }], expected: { stored: []; saidMeanwhile: false; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ isLive: false }], expected: { stored: []; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
+      [args: [{ authorBackAfter: 15_000 }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ isStubborn: true }], expected: { stored: ["a\nb\n", "a\nb\n", "a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
     ]
   >;

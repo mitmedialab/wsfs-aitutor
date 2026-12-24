@@ -231,7 +231,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    (`Write.room_state`): a room that holds all of that lost nothing. It isn't
    kept as a copy then: a copy holds everything its version of the file says.
    A room that holds less than that browser did is left for it to complete,
-   until somebody opens the file.
+   until somebody opens the file, or for two minutes (`_AWAY`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
    `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
    `test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back`,
@@ -264,20 +264,33 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 11. **A document that may lack something isn't stored over the file.**
     `Room.joinTheWhole` says whether it is whole, and
     `RoomStore.#storeWhatTheFileLacks` waits until the room stands at the file's
-    version.
+    version. That isn't enough when a save landed and the document it was made
+    from is still in its author's browser: the room stands there and lacks the
+    text. So it asks the backend, which reads the room (`Keeper.is_whole`), and
+    stores nothing until the author is back or has been given up on.
     *Tests:* `Rooms.OpenBesideAProgram` (`rooms.ts`), `Room.StoredOnceStill`
-    (`room.svelte.ts`).
+    (`room.svelte.ts`),
+    `test_a_member_s_look_leaves_the_file_alone_until_its_author_is_back`
+    (`lost_rooms.py`).
+    *Not covered:* somebody who is typing in the file at that moment stores it
+    as ever. The author's text is then in the history and in their browser,
+    and is in the file again once that browser is back.
 12. **A room that is out of touch doesn't write the file.** `Room.#withheld`,
     `isSpeaking` in `wsfs/rooms.ts`, and `RoomStore.send`, which keeps a draft.
-    So it must go on asking until it is in touch (`RoomStore.askAgainLater`):
-    nobody else would. The server refuses it besides: a room's write while the
-    room still lacks one from outside (`_is_known_to_its_room` in
-    `service.py`), since its text would take that one out of the file for good.
-    *Tests:* `Room.WriteWhileDetached`, `Room.HeardAfterAnOutage` and
-    `Room.StoreBehindTheFile` (`room.svelte.ts`), `isSpeaking.Cases`
+    So it must go on asking until it is in touch (`RoomStore.askAgainLater`),
+    with the service away too: nobody else would. The server refuses it
+    besides: a room's write while the room still lacks one from outside
+    (`_is_known_to_its_room` in `service.py`), since its text would take that
+    one out of the file for good. It goes by the table, so the keeper's memory must never be ahead of that
+    (`Keeper._move_base`, `_check_alone`).
+    *Tests:* `Room.WriteWhileDetached`, `Room.HeardAfterAnOutage`,
+    `Room.StoreOnceTheHostIsBack` and `Room.StoreBehindTheFile`
+    (`room.svelte.ts`), `isSpeaking.Cases`
     (`wsfs/rooms.ts`), `RoomStore.Unstored` (`room-store.ts`),
     `test_a_room_that_has_not_been_given_a_write_does_not_write_over_it`
-    (`stored.py`).
+    (`stored.py`),
+    `test_a_standing_the_table_would_not_take_is_written_down_the_next_time`
+    (`keeper.py`).
 13. **Text isn't written around an open room.** A write by path is refused while
     the file has a room (`refuseIfShared` in `mutations.ts`), and `Rooms` always
     knows the room an editor is bound to: never one that is being put down.
@@ -370,7 +383,8 @@ rest.
 3. **[`keeper.py`](backend/wsfs/keeper.py)** does what those two decide. One
    `Keeper` for the process, one lock for each file. `ensure` goes by what it
    remembers and is nearly free. `check` reads the room and is for somebody
-   about to join. It must not be asked to judge writes, which is `service.py`'s
+   about to join; `is_whole` reads it for a member about to store what they
+   didn't type. It must not be asked to judge writes, which is `service.py`'s
    work, nor to wait for the service on the path of a save.
 4. **[`writes.ts`](frontend/src/lib/wsfs/writes.ts)** is the pump: one write per
    file on its way, in the order they were made, tried until answered. It knows

@@ -607,6 +607,14 @@ class RoomStanding(BaseModel):
     room can hold."""
 
 
+class RoomWholeness(BaseModel):
+    """Whether a room has all that its file says (`Keeper.is_whole`)."""
+
+    whole: bool
+    """False while the browser that stored the file last has still to bring
+    the room what it stored. Storing the room's text would take that out."""
+
+
 class StoredVersion(BaseModel):
     """A member of this room wrote the file.
 

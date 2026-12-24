@@ -666,6 +666,35 @@ async def test_a_member_s_write_landing_as_a_program_s_is_carried_is_left_alone(
     assert room.text() == "typed since\ntyped\na\n"
 
 
+async def test_a_standing_the_table_would_not_take_is_written_down_the_next_time() -> None:
+    """The room has a program's write, and the database fails as that is
+    noted. This process went on saying that the room stood there, so nobody
+    noted it again; and the room's own writes, which go by the table, were
+    refused until the next restart."""
+    room, file, standings = _room(), _File(), _Standings()
+    keeper = Keeper(collaboration=room, files=file, standings=standings)
+    file.store("v1", "a\n")
+    await keeper.ensure(ENTRY)
+    file.store("v2", "a\nb\n")
+
+    async def fail(*_: object) -> None:
+        raise ConnectionError("no connection to be had")
+
+    with pytest.MonkeyPatch.context() as broken:
+        broken.setattr(standings, "remember", fail)
+        with pytest.raises(ConnectionError):
+            await keeper.ensure(ENTRY)
+    assert await keeper.ensure(ENTRY) == "v2" == standings.base
+    assert room.text() == "a\nb\n"
+
+    # However the two came apart, opening the file puts them together.
+    file.store("v3", "a\nb\nc\n")
+    await keeper.ensure(ENTRY)
+    standings.base = "v2"
+    assert await keeper.check(ENTRY) == "v3" == standings.base
+    assert room.text() == "a\nb\nc\n"
+
+
 async def test_a_commit_that_failed_and_landed_all_the_same_is_asked_about_again() -> None:
     """A connection lost during a commit leaves nobody here knowing whether it
     landed. The table does; what this process remembered may be behind it."""
@@ -769,7 +798,7 @@ async def _busy_file(seed: int) -> tuple[str, list[str]]:
             await asyncio.sleep(rng.random() * 0.002)
             if rng.random() < 0.5 and file.head == base:  # as `apply_within` lands a room's own write
                 keeper.expect_own(ENTRY, f"v{len(file.versions) + 1}")
-                base = store(room.text())
+                standings.base = base = store(room.text())
                 await asyncio.sleep(rng.random() * 0.001)
                 keeper.stand_at(ENTRY, base)
 

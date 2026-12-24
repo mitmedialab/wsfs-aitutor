@@ -79,6 +79,12 @@ _ROOMS = 2_000
 # same characters.
 _QUIET = 5.0
 
+# And how long, in seconds, the browser that stored a file last is waited for
+# to bring its room the document it stored, while nobody else opens the file
+# (`Keeper.is_whole`). A machine that is gone for longer has its text put back
+# by what it says; back after that, it finds it there twice, which can be seen.
+_AWAY = 120.0
+
 # How often somebody joining looks at such a room again, `_QUIET / 5` apart.
 _LOOKS = 10
 
@@ -283,6 +289,21 @@ class Keeper:
             await asyncio.sleep(_QUIET / 5)
         return await self._standing(entry)
 
+    async def is_whole(self, entry: str) -> bool:
+        """Whether this room has all that its file says, for a member about to
+        store what the room says over it. Asked when the two differ and that
+        member typed nothing, so it is `check` once, without its wait.
+
+        False while the browser that stored the file last has still to bring
+        what it stored (`_AWAY`). Stored over then, the text would be gone from
+        the file and never have been in the room, and the standing would move
+        past it, so that nobody would put it back."""
+        if not self._may_lose_rooms:
+            _ = await self.ensure(entry)
+            return True
+        async with self._alone_with(entry):
+            return await self._check_alone(entry, joining=False)
+
     @property
     def _may_lose_rooms(self) -> bool:
         """Not under `none`: its rooms are in the files' own database, so they
@@ -292,7 +313,13 @@ class Keeper:
     async def _check_alone(self, entry: str, *, patient: bool = True, joining: bool = True) -> bool:
         """`check`, once and holding the entry's lock. False: ask again soon.
 
-        Not `joining`: only to take a copy, so nobody is about to be shown the room."""
+        Not `joining`: nobody is about to be shown the room (`is_whole`, and
+        taking a copy).
+
+        Where it stands is asked of the table: a memory that says other than it
+        leaves every write of the room's refused, since `service` goes by the
+        table (`_is_known_to_its_room`), and nobody here with anything to do."""
+        self.forget_standing(entry)
         file, base = await self._look(entry)
         if file is None:
             return True
@@ -319,10 +346,10 @@ class Keeper:
         room that holds all of it has had the text deleted. Without that, as
         after a restart, `room_loss.bring_forward` tells by the file's history.
         None, when `patient`, if a member wrote too recently to ask that: their
-        tab is still there, or coming back, with all of it. None too when nobody
-        is `joining` and that browser said it held more than the room does: it
-        brings the rest as the characters they are, and beside this host's own
-        the text would be there twice."""
+        tab is still there, or coming back, with all of it. None too, for as long
+        as `_AWAY`, when nobody is `joining` and that browser said it held more
+        than the room does: it brings the rest as the characters they are, and
+        beside this host's own the text would be there twice."""
         text = file.text if base == file.version else await self._files.at(entry, base)
         live = await self._read(entry)
         kept = await self._standings.kept(entry)
@@ -346,9 +373,10 @@ class Keeper:
                 # didn't would take the old line out of a room that went back,
                 # and hide that it lacks what was typed in its place.
                 return live
-            if stored_version == base and not joining:
+            still_for = time.monotonic() - self._written_at.get(entry, self._started)
+            if stored_version == base and not joining and still_for < _AWAY:
                 return None
-            if patient and time.monotonic() - self._written_at.get(entry, self._started) < _QUIET:
+            if patient and still_for < _QUIET:
                 return None
             live = await self._bring_forward(entry, live, base, text)
             if not is_within(text, text_in(live)):
@@ -497,8 +525,8 @@ class Keeper:
         self._copy_later(entry)
 
     def forget_standing(self, entry: str) -> None:
-        """Ask the table again: the caller's commit failed, and may have
-        landed all the same."""
+        """Ask the table again: what this process remembers may not be what it
+        says, as when a commit failed, and may have landed all the same."""
         _ = self._room_states.pop(entry, None)
 
     async def _standing(self, entry: str) -> str | None:
@@ -514,7 +542,11 @@ class Keeper:
     async def _move_base(self, entry: str, base: str | None) -> None:
         room_exists, _ = await self._recall(entry)
         self._room_states[entry] = (room_exists, base)
-        await self._standings.remember(entry, base)
+        try:
+            await self._standings.remember(entry, base)
+        except BaseException:
+            self.forget_standing(entry)
+            raise
 
     async def hand_over(self, entry: str, update: bytes) -> None:
         """Put one client's own update into the room on its behalf.

@@ -137,8 +137,9 @@ export class RoomStore {
   }
 
   /**
-   * The room is behind its file and the host did not answer: ask again, less
-   * often each time, since a host that comes back has a class asking.
+   * The room is behind its file and the host did not answer, or lacks what
+   * somebody's browser has still to bring: ask again, less often each time
+   * nobody answers, since a host that comes back has a class asking.
    */
   askAgainLater(): void {
     this.#unanswered += 1;
@@ -147,8 +148,9 @@ export class RoomStore {
 
   async #storeWhatTheFileLacks(): Promise<void> {
     const { room } = this;
-    // Whatever ends one of these is a change too, and asks again.
-    if (!room.ready || !room.isLive) return;
+    if (!room.ready) return;
+    // With the service away too: a room that is behind writes nothing, and it
+    // may be behind for no more than a request that failed.
     if (!room.isCaughtUp) {
       // Heard afresh, not only caught up with: the file may be bytes by now.
       const latest = room.rooms.token(room.entry);
@@ -156,7 +158,8 @@ export class RoomStore {
       return;
     }
     this.#unanswered = 0;
-    if (!room.speaks) return;
+    // Whatever ends one of these is a change too, and asks again.
+    if (!room.isLive || !room.speaks) return;
     // The answer may change the file, and announces nothing.
     if (room.rooms.workspace.unansweredSince(room.entry) !== undefined) return this.checkOnceQuiet();
     /**
@@ -172,7 +175,11 @@ export class RoomStore {
     }
     const text = room.text.toString();
     const times = this.#storedAgain?.text === text ? this.#storedAgain.times : 0;
-    if (times < SAME_TEXT && (await room.storeWhatNobodyStored())) this.#storedAgain = { text, times: times + 1 };
+    if (times >= SAME_TEXT || !(await room.isUnstored())) return;
+    // It may be the room that is short: somebody's save landed, and the
+    // document it was made from is still in their browser.
+    if (!(await room.rooms.host.isWhole(room.entry).catch(() => false))) return this.askAgainLater();
+    if (await room.storeWhatNobodyStored()) this.#storedAgain = { text, times: times + 1 };
   }
 
   /** What `Room.send` does. */

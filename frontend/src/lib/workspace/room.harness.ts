@@ -73,6 +73,7 @@ const createRooms = ({
       return "V-1";
     },
     open: () => host.settle("E-1"),
+    isWhole: async () => true,
     markStored: async () => {},
     handOver: async () => {},
   };
@@ -268,6 +269,45 @@ export const storeBehindTheFile = async () => {
 };
 
 /**
+ * The service is away, and the host with it for a few seconds, just as a room
+ * hears of a write. Nothing in the file is news to it. What a store does then,
+ * and half a minute after the host is back, the service being still away.
+ */
+export const storeOnceTheHostIsBack = async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  let isHostAway = true;
+  const { rooms } = createRooms({
+    settled: () => {
+      if (isHostAway) throw new Error("502");
+    },
+  });
+  const done: string[] = [];
+  const answer = (what: string) => () => (done.push(what), { transaction: "T-3", settled: Promise.resolve({ rejected: false }) });
+  Object.assign(rooms.workspace, {
+    entries: () => new Map([["E-1", { content_version: "V-1" }]]),
+    writeShared: answer("the file"),
+    keep: answer("a draft"),
+  });
+  let isAway = false;
+  Object.assign(rooms, {
+    enter: () => ({ provider: { ...provider(true), get synced() { return !isAway; }, ahead: () => isAway }, leave: () => {} }),
+  });
+  const room = new Room("E-1", rooms);
+  await room.attach();
+  room.ready = true;
+  isAway = true;
+  room.hear("V-1");
+  await vi.advanceTimersByTimeAsync(20);
+  await room.send().settled;
+  isHostAway = false;
+  await vi.advanceTimersByTimeAsync(30_000);
+  await room.send().settled;
+  await room.dispose();
+  return done;
+};
+
+/**
  * A file opened whose room says `room` (null: the service lost it, and has an
  * empty one). `written` is what a program adds to the file just after the room
  * is joined; the service has it once the host answers, and brings it only to
@@ -327,6 +367,7 @@ export const openARoom = async ({
       if (filled && opens === 2) say(file);
       return version;
     },
+    isWhole: async () => true,
     markStored: async () => {},
     handOver: async () => {},
   };
@@ -351,6 +392,9 @@ export const openARoom = async ({
  * its line reaches this document a moment after the host says so. `isUnheard`:
  * nothing told the room of that store; it finds the file ahead when it looks.
  * `isStubborn`: whatever is stored, the server keeps another text.
+ * `authorBackAfter`: the store had a line that its author's browser has yet to
+ * bring to the room, and does so many ms later. Until then the host answers a
+ * member who asks that the room is not whole.
  */
 export const storeWhatTheFileLacks = async ({
   readonly = false,
@@ -358,12 +402,14 @@ export const storeWhatTheFileLacks = async ({
   isCarriedLate = false,
   isUnheard = false,
   isStubborn = false,
+  authorBackAfter,
 }: {
   readonly?: boolean;
   isLive?: boolean;
   isCarriedLate?: boolean;
   isUnheard?: boolean;
   isStubborn?: boolean;
+  authorBackAfter?: number;
 } = {}) => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
@@ -409,14 +455,20 @@ export const storeWhatTheFileLacks = async ({
       return (standing = version);
     },
     open: async () => standing,
+    isWhole: async () => !isWaitedFor,
     markStored: async () => {},
     handOver: async () => {},
   };
+  let isWaitedFor = false;
   const persist: Persist = () => ({ whenLoaded: Promise.resolve(), stop: async () => {} });
   const room = await new Rooms(workspace, enter, host, persist, readonly).open("E-1");
   await vi.advanceTimersByTimeAsync(10_000);
   const storedBefore = stored.length;
-  write(isCarriedLate ? "c\na\n" : "a\n", !isUnheard);
+  if (authorBackAfter !== undefined) {
+    isWaitedFor = true;
+    setTimeout(() => ((isWaitedFor = false), carry(document)), authorBackAfter);
+  }
+  write(isCarriedLate || isWaitedFor ? "c\na\n" : "a\n", !isUnheard);
   if (isUnheard) room.checkOnceQuiet();
   await vi.advanceTimersByTimeAsync(1_000);
   const saidMeanwhile = room.unstoredSince() !== undefined;

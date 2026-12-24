@@ -416,6 +416,7 @@ export const connect = (options: Options): Workspace => {
         await knownToTheServer(entry);
         return transport.openRoom(workspace, entry);
       },
+      isWhole: (entry) => transport.isRoomWhole(workspace, entry),
       warm: (entry) => transport.warmRoom(workspace, entry),
       reportStore: (entry, version) => transport.reportRoomStore(workspace, entry, version),
       handOver: (...given) => transport.handOver(workspace, ...given),
@@ -795,6 +796,7 @@ declare namespace connect.room {
       calls: [
         ["settleRoom", "WS-1", "MAIN"],
         ["openRoom", "WS-1", "MAIN"],
+        ["isRoomWhole", "WS-1", "MAIN"],
         ["warmRoom", "WS-1", "MAIN"],
         ["reportRoomStore", "WS-1", "MAIN", "V-2"],
         ["handOver", "WS-1", "MAIN", [1, 2, 3]],

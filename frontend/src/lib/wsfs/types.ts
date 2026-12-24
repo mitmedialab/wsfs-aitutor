@@ -280,6 +280,8 @@ export type Workspace = {
     settle: (entry: Id) => Promise<Version | null>;
     /** `settle`, for joining the room: whatever the service lost of it is put back first. See `Transport.openRoom`. */
     open: (entry: Id) => Promise<Version | null>;
+    /** Whether the room has all that its file says. See `Transport.isRoomWhole`. */
+    isWhole: (entry: Id) => Promise<boolean>;
     /** Have the server fill the room in the background. See `Transport.warmRoom`. */
     warm: (entry: Id) => Promise<void>;
     /** This room's member just wrote the file at `version`. See `Transport.reportRoomStore`. */
