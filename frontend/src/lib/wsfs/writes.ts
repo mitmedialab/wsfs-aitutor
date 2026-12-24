@@ -624,6 +624,7 @@ import type {
   adoptedTailIsNotChained,
   answerWith,
   chainOfTwo,
+  diskFullOnTheWayOut,
   heldBackIsKept,
   loseBytesOnTheWayOut,
   noBarrierNoDelay,
@@ -752,6 +753,21 @@ declare namespace pump {
     Invoke<typeof storeRefuses, []>,
     "=",
     { caller: "quota"; queuedTransactions: []; sends: 0 }
+  >;
+
+  /**
+   * A disk that refuses the whole text of a write kept as a difference leaves
+   * the difference as good as it was: the write goes on the next try, with all
+   * of its text. Pointed at the whole text first, it could never be read again.
+   */
+  export type DiskFullOnTheWayOut = Expect<
+    Invoke<typeof diskFullOnTheWayOut, []>,
+    "=",
+    {
+      caller: "quota";
+      sent: ["# long enough that a delta is the smaller\n", "# long enough that a delta is the smaller\nprint(2)\n"];
+      lostTransactions: [];
+    }
   >;
 
   /**

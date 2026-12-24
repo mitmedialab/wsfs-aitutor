@@ -167,6 +167,35 @@ export const storeRefuses = async () => {
   return { caller, queuedTransactions: rig.listQueued(), sends: rig.wire.length };
 };
 
+/**
+ * Two writes, the second kept as its difference from the first, and a disk
+ * that is full for a moment just as the second is to be stored whole: every
+ * text that went, and what was given up.
+ */
+export const diskFullOnTheWayOut = async () => {
+  const bytes = inMemory();
+  let puts = 0;
+  const fullOnce: Store = {
+    ...bytes,
+    put: async (content, at) => {
+      if ((puts += 1) === 3) throw new Error("quota");
+      return bytes.put(content, at);
+    },
+  };
+  const rig = rigPump({ bytes: fullOnce, retry: { minMs: 10, maxMs: 40 } });
+  const first = write(rig, "TX-1", FIRST);
+  const second = write(rig, "TX-2", `${FIRST}print(2)\n`).catch((reason: Error) => reason.message);
+  await first;
+  const caller = await second;
+  await settle(200);
+  rig.flight.stop();
+  return {
+    caller,
+    sent: rig.wire.map((request) => ((request as Write).content as { content: string }).content),
+    lostTransactions: rig.lostTransactions,
+  };
+};
+
 export const loseBytesOnTheWayOut = async () => {
   const bytes = inMemory();
   // the bytes are stored, then gone -- a browser clearing the store, say -- before the send
