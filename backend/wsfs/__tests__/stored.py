@@ -74,6 +74,44 @@ async def test_only_a_room_s_own_write_that_landed_moves_its_standing(
     assert await _base(test_session, entry) == shared_version
 
 
+async def test_a_room_that_has_not_been_given_a_write_does_not_write_over_it(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """The service is away. One person's page closes with no room open, and
+    what they typed goes into the file as text. The other's page, whose room
+    never got it, stores the whole of its own document after it. That took the
+    first one's lines out of the file, and moved the room's standing past
+    them, so that nobody ever carried them in."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    keeper = get_backend().keeper
+    entry, first_version = await me.create("main.py", "one\n")
+
+    async def settle() -> str:
+        answer = await test_client.post(f"{me.at}/rooms/{entry}", headers=[me.header])
+        assert answer.status_code == 200, answer.text
+        return text_in(await keeper.collaboration.document(str(entry)))
+
+    assert await settle() == "one\n"
+    outside, answer = await me.write(entry, first_version, "one\ntheirs\n")
+    assert answer["rejected"] is False, answer
+
+    _, answer = await me.write(entry, outside, "mine\none\n", shared=True)
+    assert (answer["rejected"], answer.get("reason")) == (True, "content was already updated"), answer
+    assert await _base(test_session, entry) == first_version
+
+    # Once the room has it, the room writes the file as ever.
+    assert await settle() == "one\ntheirs\n"
+    _, answer = await me.write(entry, outside, "mine\none\ntheirs\n", shared=True)
+    assert answer["rejected"] is False, answer
+
+
 async def test_a_room_s_own_write_tells_the_keeper_what_its_document_held(
     test_session: TestSession,
     test_client: TestClient,

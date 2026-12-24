@@ -162,6 +162,15 @@ export class Room {
         passing: false,
         sayable: true,
       };
+    // Before what is still being handed over, which holds nothing back: with the
+    // service away that lasts, and would hide that the file has something this
+    // room's text lacks. See `Room.StoreBehindTheFile`.
+    if (!rooms.isSpeaking({ attached: this.attached, behind: this.#behind }))
+      return {
+        message: this.attached ? "catching up" : "not reaching anybody",
+        passing: true,
+        sayable: true,
+      };
     if (this.#ahead)
       return {
         message: "still handing over what you typed",
@@ -175,13 +184,7 @@ export class Room {
          */
         sayable: false,
       };
-    if (rooms.isSpeaking({ attached: this.attached, behind: this.#behind }))
-      return undefined;
-    return {
-      message: this.attached ? "catching up" : "not reaching anybody",
-      passing: true,
-      sayable: true,
-    };
+    return undefined;
   }
 
   /**
@@ -635,6 +638,7 @@ import type {
   leaveWhileAhead,
   loseTheService,
   outlastAnOutage,
+  storeBehindTheFile,
   storeWhatTheFileLacks,
   storeWhileHandingOver,
 } from "./room.harness";
@@ -692,6 +696,17 @@ declare namespace Room {
       [args: [{ ahead: true }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: ["typed"] }],
       [args: [{ ahead: false }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: [] }],
     ]
+  >;
+
+  /**
+   * While the service is away, a room goes on writing the file, until it hears
+   * of a write that nobody can bring it. From then on its text lacks that
+   * one, and stored it would take it out of the file.
+   */
+  export type StoreBehindTheFile = Expect<
+    Invoke<typeof storeBehindTheFile, []>,
+    "=",
+    ["kept as a draft", "handed over"]
   >;
 
   /**

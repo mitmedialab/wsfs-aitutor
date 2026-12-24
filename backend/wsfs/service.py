@@ -73,6 +73,7 @@ from .models import (
     Entry,
     Name,
     Parent,
+    Room,
     TextContent,
     TransactionRow,
     Type,
@@ -589,6 +590,24 @@ async def _refuses_destination(
     return None
 
 
+async def _is_known_to_its_room(submission: Submission, node: Node) -> bool:
+    """Whether an entry's room has been given what its file says now.
+
+    A room writes the whole of its text. While a write from outside it is
+    still to be carried in, that text lacks it, and written over the file it
+    would take the write out for good: the room's standing moves with its own
+    write (`keeper.remember_base`), past the one it was never given. For the
+    length of one carry as a rule, and for as long as the service is away.
+    The browser stores again once its room has caught up.
+
+    A room with no standing has nothing to be behind.
+    """
+    base = (
+        await submission.session.exec(select(Room.base).where(col(Room.entry_id) == node.id))
+    ).first()
+    return base is None or base == node.content_version
+
+
 async def _refuses_write(submission: Submission, request: Write) -> str | None:
     node = await submission.node(request.id)
     if node is None:
@@ -609,6 +628,8 @@ async def _refuses_write(submission: Submission, request: Write) -> str | None:
         )
     ) is not None:
         return conflict
+    if request.shared and not await _is_known_to_its_room(submission, node):
+        return Refusal.ALREADY_WRITTEN
     if await _bytes_are_missing(submission, request.content):
         return Refusal.BYTES_NEVER_STORED
     return None

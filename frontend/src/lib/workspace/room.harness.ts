@@ -240,6 +240,34 @@ export const storeWhileHandingOver = async ({ ahead }: { ahead: boolean }) => {
 };
 
 /**
+ * Typing the service has not confirmed, since it is away, in a room that then
+ * hears of a write from outside, which the host can't carry into it for the
+ * same reason. What the next store does: becomes the file, or is kept.
+ */
+export const storeBehindTheFile = async () => {
+  const { rooms } = createRooms({
+    settled: () => {
+      if (isAway) throw new Error("503");
+    },
+  });
+  let isAway = false;
+  const done: string[] = [];
+  Object.assign(rooms, { enter: () => ({ provider: { ...provider(true), ahead: () => isAway }, leave: () => {} }) });
+  Object.assign(rooms.host, { handOver: async () => void done.push("handed over") });
+  const answer = (what: string) => () => (done.push(what), { transaction: "T-3", settled: Promise.resolve({ rejected: false }) });
+  Object.assign(rooms.workspace, { writeShared: answer("written over the file"), keep: answer("kept as a draft") });
+  isAway = true;
+  const room = new Room("E-1", rooms);
+  await room.attach();
+  room.text.insert(0, "typed");
+  room.hear("T-2");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await room.send().settled;
+  await room.dispose();
+  return done;
+};
+
+/**
  * A file opened whose room says `room` (null: the service lost it, and has an
  * empty one). `written` is what a program adds to the file just after the room
  * is joined; the service has it once the host answers, and brings it only to

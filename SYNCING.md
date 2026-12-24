@@ -141,7 +141,7 @@ who else has it, and how each state ends.
 |---|---|---|---|
 | **Room not open yet.** The editor shows the file's text and is bound to nothing. | The editor. `EarlyTyping` keeps it as a note on this computer and as a draft on the server. | Kept as a draft. | The room opens, and `carryIn` puts the typing in it once. |
 | **Room live.** The ordinary state. | The room. The file is at most about two seconds behind. | Becomes the file. | |
-| **Service away, backend here.** | This browser's document, and the file. Other browsers don't see it as it is typed. | Becomes the file. The document is handed over beside it (`#carryThroughHost`), and the backend merges it into its copy (`Keeper._keep_for_later`). | The provider reconnects by itself and sends what is missing. Whoever opens the file first is given the copy (`Keeper.check`). |
+| **Service away, backend here.** | This browser's document, and the file. Other browsers don't see it as it is typed. | Becomes the file. The document is handed over beside it (`#carryThroughHost`), and the backend merges it into its copy (`Keeper._keep_for_later`). Once the file has a write from outside, which nobody can carry into the room meanwhile, the room is out of touch: see that row. | The provider reconnects by itself and sends what is missing. Whoever opens the file first is given the copy (`Keeper.check`). |
 | **Backend away, service here.** | The room. | Waits in the outbox, tried again after half a second, up to every 30. | The first save to arrive becomes the file. Others may be refused, and their tabs store again if the file lacks anything (`#retryAfterRefusal`). |
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`) and sends the saves after. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
@@ -267,10 +267,14 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 12. **A room that is out of touch doesn't write the file.** `Room.#withheld`,
     `isSpeaking` in `wsfs/rooms.ts`, and `RoomStore.send`, which keeps a draft.
     So it must go on asking until it is in touch (`RoomStore.askAgainLater`):
-    nobody else would.
-    *Tests:* `Room.WriteWhileDetached` and `Room.HeardAfterAnOutage`
-    (`room.svelte.ts`), `isSpeaking.Cases` (`wsfs/rooms.ts`),
-    `RoomStore.Unstored` (`room-store.ts`).
+    nobody else would. The server refuses it besides: a room's write while the
+    room still lacks one from outside (`_is_known_to_its_room` in
+    `service.py`), since its text would take that one out of the file for good.
+    *Tests:* `Room.WriteWhileDetached`, `Room.HeardAfterAnOutage` and
+    `Room.StoreBehindTheFile` (`room.svelte.ts`), `isSpeaking.Cases`
+    (`wsfs/rooms.ts`), `RoomStore.Unstored` (`room-store.ts`),
+    `test_a_room_that_has_not_been_given_a_write_does_not_write_over_it`
+    (`stored.py`).
 13. **Text isn't written around an open room.** A write by path is refused while
     the file has a room (`refuseIfShared` in `mutations.ts`), and `Rooms` always
     knows the room an editor is bound to: never one that is being put down.
