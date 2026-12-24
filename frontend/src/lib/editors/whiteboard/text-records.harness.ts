@@ -3,7 +3,8 @@ import * as Y from "yjs";
 
 import { project } from "../../json/parse";
 import { parsesAs } from "./board-file";
-import { byLines, scan, TextRecords, type Change, type Recordlike } from "./text-records";
+import { byLines, scan, type Recordlike } from "./board-file";
+import { TextRecords, type Change } from "./text-records";
 
 type Shape = Recordlike & {
   x: number;
@@ -285,8 +286,6 @@ export const convergesUnderLoad = (
   people: number,
   rounds: number,
   seed: number,
-  trace?: (round: number, what: string) => void,
-  inspect?: (text: Y.Text) => void,
 ) => {
   const replicas = boards(people, ["b", "d", "h", "q", "t"].map((id, n) => geo(id, n * 10, n * 10)));
   const roll = random(seed);
@@ -300,7 +299,6 @@ export const convergesUnderLoad = (
       const ids = one.records.all().filter((record) => record.typeName === "shape").map((record) => record.id);
       const pick = ids[Math.floor(roll() * ids.length)];
       const choice = roll();
-      trace?.(round, `client ${one.doc.clientID} choice ${choice.toFixed(2)} on ${pick}`);
       one.records.write((writer) => {
         const records = {
           delete: writer.delete,
@@ -333,7 +331,6 @@ export const convergesUnderLoad = (
     // Sometimes everybody hears everybody before the next round, sometimes only some do.
     if (roll() < 0.5) {
       settle(replicas);
-      trace?.(round, `settled: ${replicas[0].text.toString()}`);
     } else {
       const [from, to] = [replicas[Math.floor(roll() * people)], replicas[Math.floor(roll() * people)]];
       if (from !== to) exchange(from.doc, to.doc);
@@ -341,7 +338,6 @@ export const convergesUnderLoad = (
     }
   }
   settle(replicas);
-  inspect?.(replicas[0].text);
   const text = replicas[0].text.toString();
   if (!replicas.every((one) => one.text.toString() === text)) failures.push("diverged");
   let parses = true;
@@ -641,9 +637,6 @@ const mathSession = (
   people: number,
   rounds: number,
   seed: number,
-  /** After each round, for finding where something went: the texts, and what is accounted for so far. */
-  watch?: (round: number, texts: string[], why: { erasedChars: Set<string>; removedSteps: Set<string>; ledger: Map<string, { step: string }> }) => void,
-  log?: (line: string) => void,
 ) => {
   const replicas = boards(people, [stepsShape("w", DERIVATION), lineShape("n")]);
   const roll = random(seed);
@@ -677,7 +670,6 @@ const mathSession = (
           }
         }
         const at = Math.floor(roll() * (step[field].length + 1));
-        log?.(`${round} c${one.doc.clientID} type ${JSON.stringify(typedText)} into ${step.id}.${field} at ${at}`);
         typeStep(one, "shape:w", step.id, field, at, typedText);
         // Only what reached the text: a keystroke into a record held broken is refused, and the editor puts it back.
         const now = one.text.toString();
@@ -690,19 +682,15 @@ const mathSession = (
         if (was.length > 0) {
           const at = Math.floor(roll() * was.length);
           erasedChars.add(was[at]);
-          log?.(`${round} c${one.doc.clientID} erase ${JSON.stringify(was[at])} from ${step.id}.${field}`);
           change(one, "shape:w", (props) => ({ steps: setStepText(props.steps, step.id, field, was.slice(0, at) + was.slice(at + 1)) }));
         }
       } else if (choice < 0.58) {
-        log?.(`${round} c${one.doc.clientID} add after ${step?.id}`);
         change(one, "shape:w", (props) => ({ steps: addStep(props.steps, step?.id, "", "", `n${seed}-${madeCount++}`).steps }));
       } else if (choice < 0.63 && step && steps.length > 1) {
         removedSteps.add(step.id);
-        log?.(`${round} c${one.doc.clientID} remove ${step.id}`);
         change(one, "shape:w", (props) => ({ steps: withoutStep(props.steps, step.id) }));
       } else if (choice < 0.7 && step) {
         const by = roll() < 0.5 ? -1 : 1;
-        log?.(`${round} c${one.doc.clientID} move ${step.id} ${by}`);
         change(one, "shape:w", (props) => ({ steps: moveStep(props.steps, step.id, by) }));
       } else {
         // The number line.
@@ -724,16 +712,13 @@ const mathSession = (
       }
     }
     if (roll() < 0.5) {
-      log?.(`${round} all hear all`);
       settle(replicas);
     } else {
       const [from, to] = [replicas[Math.floor(roll() * people)], replicas[Math.floor(roll() * people)]];
-      log?.(`${round} c${to.doc.clientID} hears c${from.doc.clientID}`);
       if (from !== to) exchange(from.doc, to.doc);
       // Half the time read later, as a page does (on the next frame): its next write is made from what it read before.
       if (roll() < 0.5) to.records.flush();
     }
-    watch?.(round, replicas.map((one) => one.text.toString()), { erasedChars, removedSteps, ledger });
   }
   settle(replicas);
   const text = replicas[0].text.toString();

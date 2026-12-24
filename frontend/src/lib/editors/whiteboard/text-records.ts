@@ -77,10 +77,6 @@ import { boardText, byLines, isRecordFor, parsesAs, scan, shapeOf, type Look, ty
 import { hasEntryChanges, entryEdits, mergeOnto, structuralEdits, tokenEdits } from "./edits";
 import { settle } from "./settling";
 
-export { boardText, byLines, FIRST, order, scan, type Entry, type Reading, type Recordlike, type Shape } from "./board-file";
-export { hasEntryChanges, entryEdits, mergeOnto, tokenEdits } from "./edits";
-export { BOARD } from "./settling";
-
 /** What somebody else's change did to the records: what {@link TextRecords.subscribe} hears. */
 export type Change<T> = {
   /** Records added or changed, as they now stand. */

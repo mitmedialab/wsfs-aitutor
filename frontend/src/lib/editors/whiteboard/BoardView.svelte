@@ -18,7 +18,7 @@
   import type { Awareness } from "./binding";
   import { documents } from "../../documents/registry.svelte";
   import { MOST_DOCUMENT_TEXT } from "../../tutor/screen-files";
-  import type { Reading } from "./text-records";
+  import type { Reading } from "./board-file";
 
   type Props = {
     /** The open file's id, which the board registers its handle for the tutor under. */
