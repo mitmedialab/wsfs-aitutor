@@ -355,7 +355,7 @@ export class RoomStore {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { handsOver, unstoredThrough } from "./room-store.harness";
+import type { handsOver, storesAfterRefusals, unstoredThrough } from "./room-store.harness";
 
 declare namespace isStoredAs {
   /** A character no column holds is kept as the replacement character: the file still says what the room does. */
@@ -384,6 +384,20 @@ declare namespace RoomStore {
     Expect<Invoke<typeof unstoredThrough, [["refused", "written by somebody else"]]>, "=", [true, false]>,
     Expect<Invoke<typeof unstoredThrough, [["sent", "held", "answered"]]>, "=", [true, true, true]>,
   ];
+
+  /**
+   * A store turned away is made again, though nobody types: whoever's landed
+   * first need not have had this edit. Five times in a row at most, a little
+   * later each time.
+   */
+  export type AgainAfterRefusals = Table<
+    typeof storesAfterRefusals,
+    [
+      [args: [refusals: 0], expected: [0]],
+      [args: [refusals: 1], expected: [0, 400]],
+      [args: [refusals: 9], expected: [0, 400, 1200, 2400, 4000, 6000]],
+    ]
+  >;
 
   /**
    * What a store holds that the service has not got follows it to the host,

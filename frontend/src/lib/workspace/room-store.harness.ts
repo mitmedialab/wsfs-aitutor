@@ -54,6 +54,35 @@ export const unstoredThrough = async (steps: Step[]) => {
 };
 
 /**
+ * A store whose first `refusals` tries the server turns away, for a file that
+ * goes on saying less than the room: in ms, when each try was sent.
+ */
+export const storesAfterRefusals = async (refusals: number) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const start = Date.now();
+  const sentAt: number[] = [];
+  const room = {
+    entry: "E-1",
+    text: { toString: () => "typed" },
+    isHandingOver: false,
+    storeWhatNobodyStored: async () => void store.send(),
+    rooms: {
+      workspace: {
+        writeShared: () => {
+          sentAt.push(Date.now() - start);
+          return { transaction: "TX", settled: Promise.resolve({ rejected: sentAt.length <= refusals }) };
+        },
+      },
+    },
+  };
+  const store = new RoomStore(room as unknown as Room);
+  store.send();
+  await vi.advanceTimersByTimeAsync(60_000);
+  return sentAt;
+};
+
+/**
  * A store made while the service is away, for a host that can't be reached
  * either until `hostBackAt`, when the store lands. In ms: when each hand-over
  * was asked of the host, and when it took one. `then`: what happens at 1500.

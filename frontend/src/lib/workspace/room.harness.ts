@@ -316,18 +316,21 @@ export const openARoom = async ({
  * `owedMeanwhile`: whether that is something it was asked to store itself.
  *
  * `isCarriedLate`: the host still has to put that store into the room, and
- * its line reaches this document a moment after the host says so. `isStubborn`:
- * whatever is stored, the server keeps another text.
+ * its line reaches this document a moment after the host says so. `isUnheard`:
+ * nothing told the room of that store; it finds the file ahead when it looks.
+ * `isStubborn`: whatever is stored, the server keeps another text.
  */
 export const storeWhatTheFileLacks = async ({
   readonly = false,
   isLive = true,
   isCarriedLate = false,
+  isUnheard = false,
   isStubborn = false,
 }: {
   readonly?: boolean;
   isLive?: boolean;
   isCarriedLate?: boolean;
+  isUnheard?: boolean;
   isStubborn?: boolean;
 } = {}) => {
   vi.useFakeTimers();
@@ -337,10 +340,10 @@ export const storeWhatTheFileLacks = async ({
   const stored: string[] = [];
   let hear: (changes: Change[]) => void = () => {};
   /** The file at a new version, heard as the stream says it. */
-  const write = (next: string) => {
+  const write = (next: string, isHeard = true) => {
     text = next;
     version = `V-${Number(version.slice(2)) + 1}`;
-    hear([{ kind: "write", entry: "E-1", by: version } as Change]);
+    if (isHeard) hear([{ kind: "write", entry: "E-1", by: version } as Change]);
   };
   const workspace = {
     watch: (listener: typeof hear) => ((hear = listener), () => {}),
@@ -381,7 +384,8 @@ export const storeWhatTheFileLacks = async ({
   const room = await new Rooms(workspace, enter, host, persist, readonly).open("E-1");
   await vi.advanceTimersByTimeAsync(10_000);
   const storedBefore = stored.length;
-  write(isCarriedLate ? "c\na\n" : "a\n");
+  write(isCarriedLate ? "c\na\n" : "a\n", !isUnheard);
+  if (isUnheard) room.checkOnceQuiet();
   await vi.advanceTimersByTimeAsync(1_000);
   const saidMeanwhile = room.unstoredSince() !== undefined;
   const owedMeanwhile = room.unstoredSince({ own: true }) !== undefined;

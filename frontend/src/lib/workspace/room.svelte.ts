@@ -711,15 +711,17 @@ declare namespace Room {
    * by whoever has it open, though nobody there made an edit; until then the
    * page says that it is not saved, though it owes nothing of its own. Never
    * by somebody who may only read, nor by a page the others' typing cannot
-   * reach, nor before what the host is carrying into the room has come. A
-   * server that goes on keeping another text is told three times, and the page
-   * goes on saying so.
+   * reach, nor before what the host is carrying into the room has come,
+   * whether the room was told of that write or finds it by looking. A server
+   * that goes on keeping another text is told three times, and the page goes
+   * on saying so.
    */
   export type StoredOnceStill = Table<
     typeof storeWhatTheFileLacks,
     [
       [args: [], expected: { stored: ["a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ isCarriedLate: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
+      [args: [{ isCarriedLate: true; isUnheard: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ readonly: true }], expected: { stored: []; saidMeanwhile: false; owedMeanwhile: false; saidAtTheEnd: false }],
       [args: [{ isLive: false }], expected: { stored: []; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
       [args: [{ isStubborn: true }], expected: { stored: ["a\nb\n", "a\nb\n", "a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
