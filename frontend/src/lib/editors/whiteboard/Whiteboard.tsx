@@ -393,6 +393,14 @@ function Extras() {
   );
 }
 
+/**
+ * No tools on the number keys. tldraw takes those on the whole page, focused
+ * or not (`OverflowingToolbar`), unless an input has them, and Monaco types
+ * into something that isn't one: with a board open in any tab, no digit could
+ * be typed into code. The tools keep their letters, which go with focus.
+ */
+const options = { enableToolbarKeyboardShortcuts: false };
+
 const components: TLComponents = {
   HelpMenu: null,
   DebugPanel: null,
@@ -448,6 +456,7 @@ function BoardOnText({
       overrides={overrides}
       assetUrls={assetUrls}
       components={components}
+      options={options}
       onMount={(editor) => {
         if (readonly) editor.updateInstanceState({ isReadonly: true });
         /**

@@ -15,10 +15,11 @@
  *   7. text that does not parse is said, and the drawing keeps the shape
  *      as it was; fixing the text lets go
  *   8. both tabs moving one shape at once end on the same place
+ *   9. with the board still open, digits typed into code are the code's
  *
  *   node e2e/browser/board-text.mjs      # from the repo root, with ./dev.sh up
  */
-import { launch, newContext, enroll, enter, APP } from "./agent.mjs";
+import { launch, newContext, enroll, enter, editorText, openFile, APP } from "./agent.mjs";
 
 /** Open a board from the explorer. Not `openFile`: a board has no text editor until asked for one. */
 const openBoard = (page, name) => page.getByRole("treeitem", { name, exact: true }).click({ timeout: 30_000 });
@@ -303,6 +304,15 @@ try {
     parses = false;
   }
   check(parses && shapesIn(JSON.parse(final)).length === 1, "and the stored file is one clean board with one rectangle");
+
+  // ── 9. The keys are the code's when code has them ─────────────────────────
+  console.log("\ntyping into code, the board open in another tab");
+  await openFile(a, "main.py");
+  await a.locator(".monaco-editor:visible").first().click();
+  await a.keyboard.press("Control+Home");
+  // Key by key: `insertText`, as above, presses none for the board to take.
+  await a.keyboard.type("x = 12345 + 67890\n", { delay: 20 });
+  check(await until(a, async () => (await editorText(a)).includes("x = 12345 + 67890"), 5_000), "every digit is typed");
 
   if (process.env.SHOTS) {
     await b.locator('[data-region="board-text-toggle"]').click();

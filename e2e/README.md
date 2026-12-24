@@ -236,8 +236,9 @@ checks that a new, empty board is written and stored as one; that drawing a
 shape stores its record; that the other tab draws it; that the board's text
 can be shown beside it and edited there, changing the drawing in the other
 tab; that moving a shape changes that one line and nothing else; that broken
-text is said and holds the shape as it was; and that both tabs dragging one
-shape at once end on the same place. See `frontend/src/lib/editors/whiteboard/text-records.ts`.
+text is said and holds the shape as it was; that both tabs dragging one
+shape at once end on the same place; and that digits typed into code are not
+taken by a board that is open too. See `frontend/src/lib/editors/whiteboard/text-records.ts`.
 
 ```bash
 node e2e/browser/board-text.mjs
