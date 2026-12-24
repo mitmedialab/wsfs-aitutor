@@ -2,7 +2,8 @@
 
 The room is a Yjs document in the collaboration service; the file is wsfs.
 This decides which of the two is behind (`plan`) and builds the Yjs update
-that closes the gap (`build_seed_update`, `build_carry_update`). Pure: nothing here reaches a
+that takes a room to what the file says (`build_carry_update`). What fills an
+empty one is `room_loss.build_first_update`. Pure: nothing here reaches a
 service or the database. `keeper.py` does that.
 
 The text lives in the document's `Text` named `CONTENT`, which is what the
@@ -169,10 +170,12 @@ def standing_of(update: bytes, base: str | None) -> Standing:
 
 
 def build_seed_update(text: str) -> bytes:
-    """A whole new document saying `text`, as an update: what fills a room.
+    """A whole new document saying `text`, as an update, in characters that are
+    new each time. What the tests make a room's document with.
 
-    Send it only to a room nobody filled. Its characters are new ones, so in a
-    room that already says `text` it would say it twice."""
+    NOT WHAT FILLS A ROOM: the keeper sends `room_loss.build_first_update`,
+    which is the same bytes each time. This one, sent to a room that already
+    says `text`, would say it twice."""
     doc = _open_doc(b"")
     doc[CONTENT] += text
     return doc.get_update()

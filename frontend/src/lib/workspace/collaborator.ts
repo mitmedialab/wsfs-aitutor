@@ -1,17 +1,12 @@
 /**
- * One participant, as a test can drive one.
+ * What a room is given of this machine and of the backend, in the app:
+ * `persist`, this machine's own copy of each room's document, in IndexedDB,
+ * with the last words of a page that is going in `localStorage`; and
+ * `createHost`, the backend's routes about rooms (`Host`). Also which
+ * generation of rooms the copies are of (`keepCopiesOf`), and `warmRoom`.
  *
- * The protocol itself is NOT here any more -- it is in `room.svelte.ts`, which
- * is the same code `Workspace.svelte` runs. That is the point: what these two
- * browsers prove is now a claim about the component a user touches rather than
- * about a second implementation that merely resembled it.
- *
- * What is left here is everything a scenario needs and a widget does not: the
- * identity to connect as, a network that can be taken away and given back, and
- * the snapshot/reconstruction round trip. It is still separate from
- * `Workspace.svelte` on purpose -- the claims are about what happens BETWEEN
- * two clients, and a monaco instance in the middle would only make a failure
- * harder to place.
+ * The room itself is `room.svelte.ts`, which is written against the types of
+ * these (`room-types.ts`), so that its tests can answer in memory.
  */
 import { IndexeddbPersistence, storeState } from "y-indexeddb";
 import * as Y from "yjs";

@@ -163,9 +163,9 @@ export class RoomStore {
 
     /**
      * Marked as the room's own. The host moves the room's standing in the
-     * same request that lands the write, so a settle arriving before the
-     * note below cannot carry this text back into a document that already
-     * has it -- which is how a line came to be said twice.
+     * same transaction that lands the write, so no settle, however soon after,
+     * can carry this text back into a document that already has it -- which is
+     * how a line came to be said twice.
      */
     const { transaction, settled } = this.room.rooms.workspace.writeShared(
       this.room.entry,

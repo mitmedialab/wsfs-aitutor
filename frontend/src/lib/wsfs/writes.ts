@@ -390,7 +390,7 @@ export const pump = (wiring: Wiring): Pump => {
          * cannot fail, and until it runs the delta is still the truth.
          *
          * The cost is an orphaned payload if this dies in between: a leak,
-         * not a loss. See TODO.md.
+         * not a loss, and `reclaim.ts` collects it.
          */
         const whole = await digestOf(text);
         await bytes.put(text, whole);

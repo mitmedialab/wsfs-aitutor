@@ -36,7 +36,7 @@ export type StashedNote = {
    * not another tab, not the rescue write this was taken beside -- has
    * written since, so replaying it adds this person's typing and takes
    * nothing away. An entry that has moved on is a different question, and
-   * `recover` below is where it is asked.
+   * `recover` in `rescue.ts` is where it is asked.
    */
   basis: Version;
   text: string;

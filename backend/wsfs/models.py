@@ -702,7 +702,7 @@ class RoomsGeneration(name_table("rooms_generation"), table=True):
     copy of the old room holds the file's text under identities the new room
     never saw, so merging it puts the whole text in a second time. The
     browser is told this value with the service (`GET /collaboration/token`)
-    and drops copies made under any other before it opens a file.
+    before it opens a file, and never opens a copy made under any other.
     """
 
     id: int = Field(default=1, primary_key=True)

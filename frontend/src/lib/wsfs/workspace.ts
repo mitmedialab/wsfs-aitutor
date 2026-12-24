@@ -60,8 +60,8 @@ export type {
  *   workspace: id,
  *   transport: http(API_BASE + "/wsfs", authorizedHeaders),
  *   bytes: database.bytes,
- *   outboxStore: database.kept,
- *   restoredOutbox: database.restored,
+ *   outboxStore: database.outboxStore,
+ *   restoredOutbox: database.restoredOutbox,
  * });
  * workspace.watch(() => render(workspace.index()));
  */

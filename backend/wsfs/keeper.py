@@ -136,8 +136,9 @@ class Standings(Protocol):
 class Keeper:
     """Keeps each entry's room saying what its file says. One per process.
 
-    `ensure` is how a room is filled and brought up to date; `note_stored` is how
-    it hears that a member of the room wrote the file; `hand_over` puts a
+    `ensure` is how a room is filled and brought up to date. `expect_own` and
+    `stand_at` are how it hears that a member of the room wrote the file, from
+    the transaction that lands the write (`main._commit`). `hand_over` puts a
     client's update in for it. Each entry is settled under its own lock, and
     a room is filled exactly once. `check` reads the room itself, and puts back
     what the service lost.
@@ -162,10 +163,11 @@ class Keeper:
         self._own: OrderedDict[str, OrderedDict[str, None]] = OrderedDict()
         """Versions a member of each room wrote: the room holds their text already.
 
-        NOT the same as the standing. Members tell this host about their
-        writes once the answer comes back, and answers come back in any order
-        -- so the standing can be put back at v2 with the file already at v3,
-        both written by the room. Carrying v3's change then puts the room's
+        NOT the same as the standing. A version is known here before its write
+        commits (`expect_own`), and the standing moves after (`stand_at`), so
+        a settle in between finds the file ahead of the room, by the room's
+        own write. A client's note about a write (`note_stored`) can come
+        later still, in any order. Carrying such a write puts the room's
         own typing in a second time, placed by matching text, which in a file
         of repeated lines lands mid-token. A file whose version is in here is
         never carried; the standing just moves to it.
@@ -424,9 +426,11 @@ class Keeper:
         saving: the alternative is every client that hears about the write
         asking it what the room contains, which this host already knows.
 
-        For a note that arrives by itself, after the write. A write landing
-        here says so before it commits (`expect_own`), moves the standing in
-        its own transaction (`remember_base`), and then calls `stand_at`.
+        For a note that arrives by itself, after the write, on its own route
+        (`main.record_stored_version`), which this app's browser no longer
+        calls. A write landing here says so before it commits (`expect_own`),
+        moves the standing in its own transaction (`remember_base`), and then
+        calls `stand_at`.
         """
         # Heard already, with the write itself: this is the member's own note
         # arriving after it, and other writes may have landed since.

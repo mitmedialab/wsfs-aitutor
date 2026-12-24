@@ -14,8 +14,7 @@
  * WHAT IT COLLECTS. Payloads that no queued row names. They are pure garbage:
  * a payload is stored before the row that names it, and a tab that dies in
  * between leaves one behind -- as does `materialize`, which stores whole text
- * before it re-points a row at it, deliberately (see TODO.md). Nothing has
- * ever collected them.
+ * before it re-points a row at it, deliberately (see `writes.ts`).
  *
  * WHAT IT DOES NOT TOUCH, and why:
  *

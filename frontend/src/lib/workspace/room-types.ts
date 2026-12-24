@@ -19,7 +19,7 @@ export type Provider = {
   /**
    * Whether this client is holding changes the server has not confirmed.
    *
-   * The `ahead` of `SCENARIOS.md`, and the question a store turns on. Being
+   * The question a store turns on. Being
    * BEHIND -- missing somebody else's typing -- is harmless and is not this.
    */
   ahead: () => boolean;
@@ -66,7 +66,10 @@ export type Host = {
    */
   open: (entry: string) => Promise<string | null>;
 
-  /** A member of this room wrote the file, so the room already holds the text. */
+  /**
+   * A member of this room wrote the file, so the room already holds the text.
+   * Nothing calls it: a store says so itself (`inRoom`, in `RoomStore.send`).
+   */
   markStored: (entry: string, version: string) => Promise<void>;
 
   /**
@@ -84,8 +87,7 @@ export type Host = {
  * Keeping this document on THIS MACHINE, so a tab closing does not lose it.
  *
  * The rung below the room. Work reaches here the moment it is typed, before
- * anybody else could possibly have it, and it is what makes a crash survivable
- * -- see `SCENARIOS.md`, E2 and E3.
+ * anybody else could possibly have it, and it is what makes a crash survivable.
  */
 export type Persist = (
   entry: string,
