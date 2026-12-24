@@ -3,7 +3,8 @@
 Every text file open in a workspace is a [Yjs](https://yjs.dev) document,
 shared through a **room** named by the file's id. Several tabs, several people,
 and the server's own edits (the tutor's, a restored version) all go through it.
-Which service holds the rooms is a setting:
+How the text gets from an editor into a room, the database and other screens is
+in [SYNCING.md](SYNCING.md). Which service holds the rooms is a setting:
 
 ```sh
 # backend/.env
@@ -428,7 +429,7 @@ committed there before the save that follows it, so a room can't be behind.
 
 ## In the browser, whatever the service
 
-Four things about typing hold under every service, and are easy to break from
+Five things about typing hold under every service, and are easy to break from
 outside the room code:
 
 - **An editor is watched from the moment it exists.** A text file's editor is

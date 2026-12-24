@@ -11,7 +11,8 @@ raising is how it refuses. The database and the blob store come from
 nothing.
 
 TOPOLOGY INVARIANT: exactly one process serves a workspace's writes and
-streams, and nothing enforces it (ARCHITECTURE.md invariant 11).
+streams. `refuse_to_split_the_brain` catches the likeliest way to break it, and
+nothing catches the rest. SYNCING.md ("Traps") says what breaks with it.
 """
 
 from __future__ import annotations
@@ -141,7 +142,7 @@ def refuse_to_split_the_brain() -> None:
     not where it always lives: `WEB_CONCURRENCY` is only uvicorn's DEFAULT for
     `--workers`, so an explicit `--workers 4` sets nothing here and starts
     four processes anyway. Nothing in this codebase catches that -- running
-    one instance is the host's promise, and ARCHITECTURE.md invariant 11 says
+    one instance is the host's promise, and `controller.py` and SYNCING.md say
     what it costs to break it."""
     workers = int(os.getenv("WEB_CONCURRENCY", "1"))
     if workers > 1 and not os.getenv(SHARDING_ACKNOWLEDGMENT):
@@ -557,7 +558,7 @@ async def warm_entries(backend: Backend, entries: Sequence[UUID]) -> None:
     THE PATH BULK WORK SHOULD USE. A room that nobody filled costs the first
     person to open that file 1.7-2.3 seconds, once, forever -- and a clone
     makes every one of its files somebody's first open. Doing it here means
-    nobody is waiting for it (AUDIT.md, section 2). For a file that was
+    nobody is waiting for it. For a file that was
     WRITTEN rather than created the room may already exist and be holding the
     old text, and this is the same call that tells it otherwise.
 
@@ -581,7 +582,7 @@ WARM_AHEAD_MOST_CHARS = 256_000
 
 Above this a file is still placed, still readable by the kernel (which reads
 content, never rooms), and still gets its room -- just on the first OPEN,
-through `POST /rooms/{entry}`, like any room nobody warmed. What it does not
+through `POST /rooms/{entry}/open`, like any room nobody warmed. What it does not
 get is a room filled for every student whether or not anybody ever opens it.
 
 The case this is for is test data shipped as starter files: a 7 MB JSON
@@ -626,9 +627,9 @@ def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
     wait for an answer: the rooms join the process's one queue (`warming.py`).
 
     SAFE TO DO LATE because opening a file never depends on this having
-    happened: `Rooms.open` settles before it attaches, always, and settling is
-    `keeper.ensure` -- the same call this makes, behind the same per-entry
-    lock. A file opened before its turn here is filled by the open; one opened
+    happened: `Rooms.open` asks for the room before it attaches, always, and
+    that is `keeper.check`, which fills a room nobody filled as `keeper.ensure`
+    does here, behind the same per-entry lock. A file opened before its turn here is filled by the open; one opened
     mid-fill waits on the lock and then finds nothing to do. Either way the
     room is filled exactly once.
 

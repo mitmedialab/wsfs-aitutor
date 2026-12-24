@@ -95,4 +95,4 @@ To try a question of your own, add a scenario and ask it. The script is read aga
 | `e2e/browser/` | real-browser checks against a running stack |
 | `tour/` | this guide: the stand-in, the states, the recordings, the build |
 
-The repository's own docs go deeper on each part, and this guide links into them as it goes. They are [CONCEPTS.md](CONCEPTS.md) (people, courses, workspaces), [FILESYSTEMS.md](FILESYSTEMS.md), [TUTOR.md](TUTOR.md), [COLLABORATION.md](COLLABORATION.md) and [DEPLOY.md](DEPLOY.md).
+The repository's own docs go deeper on each part, and this guide links into them as it goes. They are [CONCEPTS.md](CONCEPTS.md) (people, courses, workspaces), [FILESYSTEMS.md](FILESYSTEMS.md), [TUTOR.md](TUTOR.md), [COLLABORATION.md](COLLABORATION.md), [SYNCING.md](SYNCING.md) and [DEPLOY.md](DEPLOY.md).

@@ -83,7 +83,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is still the record: the browser stores what its person typed through the same outbox as always, and a write that came from elsewhere (a script, a restore, a tutor's applied change) is carried into the room by the server. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists four rules that are easy to break from outside the room code. The first two:
+When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is still the record: the browser stores what its person typed through the same outbox as always, and a write that came from elsewhere (a script, a restore, a tutor's applied change) is carried into the room by the server. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists five rules that are easy to break from outside the room code. The first two:
 
 ```snippet
 file: COLLABORATION.md

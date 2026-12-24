@@ -119,7 +119,7 @@ containers. The database is kept for next time.
 
 | Path                        | What                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `backend/wsfs/`             | the workspace filesystem: files, history, collaboration                                                 |
+| `backend/wsfs/`             | the workspace filesystem: files, history, collaboration ([SYNCING.md](SYNCING.md) for how typed text is kept) |
 | `backend/routes/filesystems.py` | every file system and who may read or write it: work, course, activity, the tutor's ([FILESYSTEMS.md](FILESYSTEMS.md)) |
 | `backend/routes/workspace/guest_links.py` | sharing one workspace with somebody who has no account, where an activity allows it ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)) |
 | `backend/llms/tutor/`       | the tutor: providers, prompts, tools ([TUTOR.md](TUTOR.md))                                             |
@@ -127,8 +127,8 @@ containers. The database is kept for next time.
 | `backend/routes/agent_login.py` | AI agents signing in to a running server, when it allows ([AGENT-LOGIN.md](AGENT-LOGIN.md))       |
 | `backend/lti/`              | launching from a course in an LMS, LTI 1.3 ([LTI.md](LTI.md))                                           |
 | `backend/database/`         | tables and migrations                                                                                   |
-| `frontend/src/lib/wsfs/`    | the browser's side of the filesystem                                                                    |
-| `frontend/src/lib/workspace/` | the workspace page: file tree, editors, run                                                           |
+| `frontend/src/lib/wsfs/`    | the browser's side of the filesystem: the queue of saves, and what a closed page leaves ([SYNCING.md](SYNCING.md)) |
+| `frontend/src/lib/workspace/` | the workspace page: file tree, editors, shared rooms ([SYNCING.md](SYNCING.md)), run                 |
 | `frontend/src/routes/app/platform/` | the two pages about the workspace itself, one for students and one for staff setting up the tutor: change them with what they describe |
 | `frontend/src/lib/editors/` | one folder per editor: code, notebook, whiteboard, and the structured ones ([editors/README.md](frontend/src/lib/editors/README.md)) |
 | `frontend/src/lib/call/`    | a call beside a shared workspace, through Zoom's Video SDK; optional (`backend/routes/call.py`)       |

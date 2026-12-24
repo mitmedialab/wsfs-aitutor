@@ -1,0 +1,546 @@
+# Syncing: how typed text is kept
+
+This is for whoever changes the code that carries typing from an editor to the
+database and to other people's screens. It takes about 25 minutes to read. It
+assumes Python, TypeScript, and that you know what a
+[Yjs](https://docs.yjs.dev) document is. It says how the code fits together,
+what must stay true of it, and how to look into a report of lost or doubled
+text.
+
+It doesn't repeat what these say:
+
+- [COLLABORATION.md](COLLABORATION.md): the services that hold rooms, and what
+  happens [when one loses something](COLLABORATION.md#when-the-service-loses-something)
+  or [is away](COLLABORATION.md#when-the-service-is-away).
+- [tour/guide/02-saving.md](tour/guide/02-saving.md): the outbox, the server's
+  one-write-at-a-time rule, and history, beside recordings of the app.
+
+**The rule all of it serves: nobody loses what they typed.** Where the code
+can't tell, it keeps too much. Text that is there twice can be seen and
+deleted. Text that is gone can't.
+
+## The words
+
+- **File.** What the backend stores: an append-only list of versions in
+  Postgres (`wsfs_text_content`). It is the durable truth.
+- **Version.** One stored write. Its id is the **transaction** id, which the
+  browser makes before it sends anything. So the same write can be sent twice
+  and be stored once.
+- **Room.** The shared Yjs document of one open file, named by the file's id.
+  It is held by the collaboration service (Y-Sweet or Liveblocks, or the
+  backend's own database under `none`).
+- **Standing**, or **base.** The version that a room's text descends from. The
+  backend remembers it (`wsfs_rooms.base`). Null means that nobody has filled
+  the room.
+- **Seed.** What the backend puts in an empty room: the file's text.
+- **Carry.** The backend takes a write that came from outside the room (the
+  tutor's, a program's, a restored version) and merges it into the room.
+- **Copy.** The backend's own copy of a room's document (`wsfs_room_copies`).
+- **Outbox.** The browser's queue of writes the server hasn't answered or the
+  stream hasn't brought back yet, in IndexedDB.
+- **Hand over.** The browser gives its Yjs update to the backend, which puts it
+  in the room, or in the copy if the service is away.
+- **Draft.** A write the server keeps beside the file, in its author's history.
+  It never becomes the file's text.
+
+The idea to hold on to: **a file is text and a room is characters.** Two texts
+that say the same are the same text. Two rooms that say the same may hold
+different characters, since Yjs gives each character an identity (a client id
+and a number) when it is inserted. Merge those two rooms, and everything is
+there twice. Most of the care in this code is about never making a second set
+of characters for text that somebody already has.
+
+## The path of one keystroke
+
+Every text file is on two paths at once. One takes characters through the room
+to other screens. The other takes the whole text to the database.
+
+```mermaid
+flowchart LR
+  E[Editor] <--> D[This browser's Y.Doc]
+  D <-->|characters, at once| S[Collaboration service]
+  S <--> D2[Other browsers]
+  D -->|text, after a pause| O[Outbox] --> B[Backend] --> P[(Postgres)]
+  B -->|a new version landed| D2
+  B <-->|seeds, carries, copies| S
+```
+
+### Into the document
+
+1. Monaco changes its model. `MonacoBinding`, made in
+   [`Editor.svelte`](frontend/src/lib/editors/code/Editor.svelte), puts the
+   change into the room's `Y.Text`.
+2. The document's update goes to this computer's disk: `persist` in
+   [`collaborator.ts`](frontend/src/lib/workspace/collaborator.ts), in
+   IndexedDB.
+
+### To a second person's screen
+
+- The provider made by `Enter`
+  ([`collaboration/ysweet.ts`](frontend/src/lib/workspace/collaboration/ysweet.ts)
+  or its neighbors) sends the same update to the service, at once.
+- The service sends it to everybody in the room. Their provider puts it in
+  their document, and their `MonacoBinding` in their editor.
+
+No request to the backend is needed for this. Under `none` the backend is the
+service, and both go through `/collaboration/rooms`.
+
+### To Postgres
+
+Meanwhile, in the browser that was typed in:
+
+3. `UserEdits` in [`edits.ts`](frontend/src/lib/workspace/edits.ts) watches the
+   same editor. It tells the person's own edits from everybody else's, and
+   reports the first kind only.
+4. `SharedTextFile.#watchEdits` in
+   [`open-file.svelte.ts`](frontend/src/lib/workspace/open-file.svelte.ts) marks
+   the file `dirty` and sets `typingDebouncer`: half a second after the last
+   key, and at least every two seconds.
+5. `SharedTextFile.store` asks `Room.send`, which asks `RoomStore.send` in
+   [`room-store.ts`](frontend/src/lib/workspace/room-store.ts). It sends the
+   whole text with `Workspace.writeShared`, marked `inRoom`: *the room holds
+   this already*.
+6. `writeEntry` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) mints
+   the transaction and gives the write to `Pump.write` in
+   [`writes.ts`](frontend/src/lib/wsfs/writes.ts).
+7. `captureWrite` puts it in the outbox. `drain` sends one write per file at a
+   time, and `materialize` decides which version it says it follows: the write
+   in front of it, or the last version the stream confirmed.
+8. `POST /transactions` reaches `apply_within` in
+   [`main.py`](backend/wsfs/main.py). `open_submission` locks the workspace's
+   row. `adjudicate` in [`service.py`](backend/wsfs/service.py) answers a write
+   it has seen before without applying it again, and refuses one that follows
+   any version but the current one (`_cas`).
+9. `_commit` in `main.py` stores the version and moves the room's standing to
+   it, in one transaction. `Keeper.stand_at` in
+   [`keeper.py`](backend/wsfs/keeper.py) then remembers it, and asks for a copy
+   of the room once its people pause (`_copy_later`).
+
+### Everybody hears
+
+10. The workspace's stream tells every browser that the file has a new version.
+    `applyEvent` in [`workspace.ts`](frontend/src/lib/wsfs/workspace.ts) updates
+    the browser's view, and takes the write out of the outbox if it was its own.
+11. `Rooms.#tell` in [`rooms.ts`](frontend/src/lib/workspace/rooms.ts) passes it
+    to `Room.hear`, which asks the backend to settle the room:
+    `POST /rooms/{entry}`, `ensure_room` in `main.py`. After a write that a
+    member of the room made, this costs one small query and a look at memory.
+    After a write from outside, this is what carries it into the room
+    (`Keeper.ensure`), if nobody asked first.
+
+So the service gets each keystroke, and the database gets the whole text at each
+short pause. One question keeps the two in step: does the room stand at the
+file's version?
+
+## Where the truth is
+
+The newest typing is always in a document in somebody's browser first. This is
+who else has it, and how each state ends.
+
+| State | Who has the newest text | What a save does | How it ends |
+|---|---|---|---|
+| **Room not open yet.** The editor shows the file's text and is bound to nothing. | The editor. `EarlyTyping` keeps it as a note on this computer and as a draft on the server. | Kept as a draft. | The room opens, and `carryIn` puts the typing in it once. |
+| **Room live.** The ordinary state. | The room. The file is at most about two seconds behind. | Becomes the file. | |
+| **Service away, backend here.** | This browser's document, and the file. Other browsers don't see it as it is typed. | Becomes the file. The document is handed over beside it (`#carryThroughHost`), and the backend merges it into its copy (`Keeper._keep_for_later`). | The provider reconnects by itself and sends what is missing. Whoever opens the file first is given the copy (`Keeper.check`). |
+| **Backend away, service here.** | The room. | Waits in the outbox, tried again after half a second, up to every 30. | The first save to arrive becomes the file. Others may be refused, and their tabs store again if the file lacks anything (`#retryAfterRefusal`). |
+| **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`) and sends the saves after. |
+| **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
+| **Room lost** by the service: older, empty or gone. | The backend's copy and the file. | As with a live room. | `Keeper.check`, before anybody joins and when a copy is due, puts back what is missing. |
+| **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | `Room.catchUp` succeeds, at the next change to the file. |
+| **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
+
+Two of these need more words.
+
+**A tab that is closed.** `keepOnLeaving` in
+[`leaving.ts`](frontend/src/lib/workspace/leaving.ts) hears two events. When the
+page is hidden, it makes an ordinary save, because the page may come back. When
+the page goes (`pagehide`), nothing that needs a later turn of the event loop
+can be relied on, IndexedDB included. So `Room.storeAsThePageGoes` does three
+things that don't need one:
+
+1. What the service hasn't confirmed goes into `localStorage`, as a Yjs update.
+2. The same update is handed over, in a request that outlives the page.
+3. The file's text is written, in another such request (`rescue` in
+   [`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)). If a write with that text is
+   already on its way, that same transaction is sent again.
+
+A room that is out of touch does the first only: its text may be older than the
+file.
+
+If the room never opened there is no document, so `EarlyTyping.rescue` leaves a
+note of the text in `localStorage` and then sends the write. On the next visit
+`recover` reads the notes, and asks the server about any it isn't sure of.
+
+**Opening a file** is when the most can go wrong, because an old document can
+meet a new file. `Rooms.open` goes in this order, and each step waits for the
+one before:
+
+1. `recall`: read this computer's copy of the document.
+2. `handOverWhatWasKept`: give it to the backend.
+3. `host.open`, which is `Keeper.check`: the backend reads the room, and puts
+   back or carries in what is missing.
+4. `attach`: join the room, and wait until its document has arrived.
+5. `joinTheWhole`: if the file moved meanwhile, join again.
+6. Only now is the room `ready`, and only now is the editor bound to it.
+7. `storeWhatNobodyStored`: if the room says more than its file, store it.
+
+## What must always hold
+
+Each rule names the code that keeps it and a test that fails without that code.
+Each was tried, on 24 December 2026: the code was broken in the smallest way
+that breaks the rule, and the test failed. A backend test is a function in
+`backend/wsfs/__tests__/`. A frontend test is a type at the end of the file
+named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
+
+### One set of characters
+
+1. **A room is filled once, and a seed sent twice is the same characters.**
+   One lock for each file (`Keeper._alone_with`), and a client id made from the
+   file and version (`build_first_update`).
+   *Tests:* `test_a_settle_that_waited_its_turn_does_not_put_the_room_back`
+   (`keeper.py`), `test_a_lost_room_nobody_typed_in_is_seeded_as_it_was`
+   (`lost_rooms.py`).
+2. **A room that holds text is never seeded.** `plan` in `rooms.py`: what the
+   backend didn't put there is brought to the file by its differences.
+   *Test:* `test_a_room_left_from_before_says_the_file_once` (`keeper.py`).
+3. **A write that the room made is never carried into it.** The browser marks it
+   (`inRoom` in `RoomStore.send`). `_commit` tells the keeper before it commits
+   (`expect_own`), and moves the standing in the same transaction
+   (`remember_base`). `Keeper._bring_to` and `_carry` then leave it alone.
+   *Tests:* `Room.StoreWhileHandingOver` (`room.svelte.ts`),
+   `connect.write.SharedWrite` (`mutations.ts`),
+   `test_a_settle_between_a_room_s_write_and_its_answer_carries_nothing` and
+   `test_a_room_s_own_write_and_its_standing_land_together_or_not_at_all`
+   (`stored.py`),
+   `test_a_member_s_write_landing_as_a_program_s_is_carried_is_left_alone`
+   (`keeper.py`).
+4. **Only a write applied now moves the standing.** One that is recognized, or
+   that came from outside the room, doesn't (`_room_holds` in `main.py`).
+   *Test:* `test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands`
+   (`stored.py`).
+5. **A write from outside is carried in once, and takes out nothing that others
+   typed.** `merge` in `rooms.py`, and `Keeper._make`, which looks again before it
+   sends.
+   *Tests:* `test_nothing_anybody_typed_is_ever_lost` (`rooms.py`),
+   `test_the_same_text_typed_while_a_change_is_worked_out_is_said_once`
+   (`keeper.py`).
+6. **What the service lost comes back as the characters it was, and what somebody
+   deleted stays deleted.** `Keeper._make_whole`, from the backend's copy, which
+   is made of what was read from the room (`_bring_forward`, `_keep`).
+   *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
+   `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
+   `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`.
+7. **A copy of a document is only read back into the rooms it came from.**
+   `copyName` in `collaborator.ts` has the generation in it.
+   *Test:* `keepCopiesOf.AcrossAReset` (`collaborator.ts`).
+
+### Nobody joins, or stores, an older text
+
+8. **The backend reads a room before anybody joins it.** The `/open` route and
+   the token route call `Keeper.check`, not `ensure`, and `Rooms.open` asks
+   before it joins.
+   *Tests* (`backend/routes/__tests__/collaboration.py`):
+   `test_a_service_that_is_down_is_answered_503_and_a_damaged_room_goes_on_in_another`
+   for the route,
+   `test_a_room_the_service_lost_is_whole_again_before_anybody_joins` for the
+   token. For the order, `Rooms.OpenedThroughAnOutage` (`rooms.ts`).
+9. **An error from the service is an error, never an empty room.** Each service's
+   `document` in `backend/wsfs/collaboration/`, and `Room.joinTheWhole`, which
+   doesn't open an empty room over a file with text.
+   *Tests:*
+   `test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`
+   (`collaboration.py`), `Rooms.OpenALostRoom` (`rooms.ts`).
+10. **An editor is bound to a document only once it has arrived.** `Room.attach`
+    waits for it, and `ready` is set after that.
+    *Test:* `Room.AgainAfterGivingUp` (`room.svelte.ts`).
+11. **A document that may lack something isn't stored over the file.**
+    `Room.joinTheWhole` says whether it is whole, and
+    `RoomStore.#storeWhatTheFileLacks` waits until the room stands at the file's
+    version.
+    *Tests:* `Rooms.OpenBesideAProgram` (`rooms.ts`), `Room.StoredOnceStill`
+    (`room.svelte.ts`).
+12. **A room that is out of touch doesn't write the file.** `Room.#withheld`,
+    `isSpeaking` in `wsfs/rooms.ts`, and `RoomStore.send`, which keeps a draft.
+    *Tests:* `Room.WriteWhileDetached` (`room.svelte.ts`), `isSpeaking.Cases`
+    (`wsfs/rooms.ts`), `RoomStore.Unstored` (`room-store.ts`).
+13. **Text isn't written around an open room.** A write by path is refused while
+    the file has a room (`refuseIfShared` in `mutations.ts`), and `Rooms` always
+    knows the room an editor is bound to: never one that is being put down.
+    *Tests:* `connect.SharedRefusesWrite` (`workspace.ts`),
+    `Rooms.ReopenWhileClosing` (`rooms.ts`).
+
+### What was typed gets there
+
+14. **The backend is given a browser's document before the text that was typed in
+    it.** `handOverUnsent` before `connect`, and `Rooms.open` for each file.
+    *Tests:* `Rooms.OpenAfterTypingOffline` (`rooms.ts`),
+    `handOverUnsent.ComingBack` (`unsent-rooms.ts`).
+15. **What the service hasn't confirmed goes to the backend with the save, and is
+    sent until it is taken.** `RoomStore.#carryThroughHost` and
+    `handOverWhatMayBeLost`. The backend keeps it if the service is away
+    (`Keeper._keep_for_later`).
+    *Tests:* `RoomStore.HandsOver` (`room-store.ts`), `Room.LosingTheService`
+    (`room.svelte.ts`),
+    `test_typing_while_the_service_is_away_is_there_next_time_once` and
+    `test_the_rest_of_the_typing_is_kept_though_the_copy_is_older`
+    (`lost_rooms.py`).
+16. **Typing done before the room opened is merged into it, not put over it.**
+    `carryIn` in `room-text.ts`.
+    *Test:* `CarryIn.CarriedTyping` (`room-text.ts`).
+17. **Once nobody types, the file comes to say what the room does.**
+    `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
+    refused.
+    *Tests:* `Room.StoredOnceStill` (`room.svelte.ts`),
+    `RoomStore.AgainAfterRefusals` (`room-store.ts`).
+
+### The queue and the server
+
+18. **The server takes a write only if it follows the file's current version.**
+    `_cas` in `service.py`.
+    *Test:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`).
+19. **A write is applied once, however often it is sent.** `adjudicate` in
+    `service.py` looks for its transaction first.
+    *Test:* `test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands`
+    (`stored.py`).
+20. **A write that is refused is kept,** in its author's history. `decline` in
+    `service.py`.
+    *Test:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
+    (`refused.py`).
+21. **One write per file is on its way at a time, in the order they were made.**
+    `drain` and `materialize` in `writes.ts`. The first waits for its file's
+    creation.
+    *Tests* (`writes.ts`): `pump.ChainOfTwo`, `pump.WaitsForCreate`.
+22. **A write that got no answer is sent again until it gets one.** `retryLater`
+    in `writes.ts`.
+    *Test:* `RetryAlone` (`writes.ts`).
+23. **Whatever is in the queue can be read again.** A write is stored as a
+    difference only behind one that this page queued. One whose bytes couldn't be
+    stored is taken out. One that is about to lose the write in front of it is
+    stored whole first.
+    *Tests* (`writes.ts`): `pump.AdoptedTailIsNotChained`, `pump.StoreRefuses`,
+    `pump.DiskFullOnTheWayOut`.
+
+### The page goes
+
+24. **What was typed is on this computer before a request is made for it.** The
+    note, in `rescue`. The last words of the document, in
+    `Room.storeAsThePageGoes`.
+    *Tests:* `connect.rescue.NoteFirst` (`rescue.ts`), `Room.AsThePageGoes`
+    (`room.svelte.ts`), which sees that they are kept but not that they are first.
+25. **The last save is sent again as itself,** with its own transaction, and
+    marked as the room's.
+    *Test:* `connect.rescue.WhatTheRoomHolds` (`rescue.ts`).
+26. **What a page left is never put over what somebody wrote since.** `actOn` in
+    `rescue.ts` merges it, or offers it to the person.
+    *Test:* `connect.recover.EveryKind` (`rescue.ts`).
+
+## The six files
+
+Read them in this order. The first two are pure, and give the words for the
+rest.
+
+1. **[`rooms.py`](backend/wsfs/rooms.py)** decides what a room owes its file
+   (`plan`) and merges an outside write into a room that has moved on (`merge`).
+   It touches no service and no database, and must stay that way. Don't ask it
+   to be clever about what somebody meant: it never removes what was typed, and
+   everything it is unsure of it keeps. Its tests make up thousands of edits.
+2. **[`room_loss.py`](backend/wsfs/room_loss.py)** decides what a room lost, from
+   the copy (`put_back`) or, when the copy is too old, from the text
+   (`bring_forward`). It also builds the seed (`build_first_update`). Pure too.
+   `bring_forward` is a guess from text, for want of anything better. Don't use
+   it where there is a copy that is new enough.
+3. **[`keeper.py`](backend/wsfs/keeper.py)** does what those two decide. One
+   `Keeper` for the process, one lock for each file. `ensure` goes by what it
+   remembers and is nearly free. `check` reads the room and is for somebody
+   about to join. It must not be asked to judge writes, which is `service.py`'s
+   work, nor to wait for the service on the path of a save.
+4. **[`writes.ts`](frontend/src/lib/wsfs/writes.ts)** is the pump: one write per
+   file on its way, in the order they were made, tried until answered. It knows
+   nothing of rooms or Yjs. Don't have it merge, or drop a write because a newer
+   one has the same text.
+5. **[`room.svelte.ts`](frontend/src/lib/workspace/room.svelte.ts)** is one open
+   file's room in the browser: joining, leaving, and whether it may write the
+   file (`#withheld`). It must not work out what somebody else's write changed
+   and type that into its own document. That is the backend's work, and it is
+   done once for everybody. [`room-store.ts`](frontend/src/lib/workspace/room-store.ts)
+   (how it stores) and [`rooms.ts`](frontend/src/lib/workspace/rooms.ts) (how it
+   is opened) belong with it.
+6. **[`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)** is the last attempt as a
+   page goes, and what the next page does with what was left. Don't use it on a
+   page that is alive: it goes around the queue. Nothing in `rescue` may wait
+   for anything.
+
+Beside them, when you need them:
+[`early-typing.ts`](frontend/src/lib/workspace/early-typing.ts) (typing with no
+room), [`unsent-rooms.ts`](frontend/src/lib/workspace/unsent-rooms.ts) (what an
+earlier visit still owes) and
+[`collaborator.ts`](frontend/src/lib/workspace/collaborator.ts) (this computer's
+copy).
+
+The frontend's tests are at the end of each file, as types: `Expect<Invoke<typeof
+f, [args]>, "=", result>` runs `f` and compares. What they call is in the
+`*.harness.ts` beside it. Run one file's with `npx vitest run
+src/lib/workspace/room.svelte.ts` in `frontend/`, and one backend test with
+`./backend/cli/quicktest.sh backend/wsfs/__tests__/keeper.py::<test>`.
+
+## When somebody reports missing or doubled text
+
+First find the file's id. It names the room, the rows and the browser's copy.
+
+```sql
+SELECT entry_id, name, content_version FROM wsfs_heads WHERE workspace_id = '<id>';
+```
+
+**Ask the person:**
+
+1. Which file, and what time, as exactly as they can say?
+2. Is the text missing on the screen, or was it missing when the file was run,
+   handed in or opened elsewhere? The first is about the room, the second about
+   the file.
+3. What did the toolbar say? "Synced" is said only when the server has answered
+   for everything on screen ([`saved.ts`](frontend/src/lib/workspace/saved.ts)).
+   "Not saved yet" means that it hadn't.
+4. Was a second tab, a second computer or a second person in the file? Did the
+   tutor or a program write it?
+5. Is the tab, or that browser on that computer, still there? **If so, don't let
+   them clear its data.** It may have the only copy. Have them open the file
+   there again, with a network.
+
+**Then look at the file's versions.** Saving never changes or removes one, so
+most questions end here. The file's History shows them, with the reader's own drafts
+and refused writes among them. For everybody's:
+
+```sql
+SELECT id, position, user_id, timestamp, size FROM wsfs_text_content
+ WHERE entry_id = '<file>' ORDER BY position;
+SELECT transaction, user_id, timestamp, reason, cleared FROM wsfs_refused_text_content
+ WHERE entry_id = '<file>' ORDER BY timestamp;
+```
+
+A `reason` of "the client had not shared this" is a draft.
+
+| What you find | What it means | Look at |
+|---|---|---|
+| A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who wrote the later one: a tab that joined an older room, a program, the tutor |
+| No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
+| Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
+| Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
+| It is there twice, from one version to the next | Two sets of characters met in the room | The log lines below, at that time |
+| The version is right and the screen isn't | The room is behind its file, or has more | `wsfs_rooms.base` against the file's `content_version` |
+
+**Then the backend's log** (`backend/backend_logs`, or
+`./backend/cli/prod-compose.sh logs app`). The keeper writes a warning whenever
+it puts text of its own into a room, other than to fill it. Each begins
+`room <file's id>:`.
+
+| The line says | It means |
+|---|---|
+| `carrying a write from … to …` | A write from outside was merged into the room. Ordinary after the tutor or a program wrote. **If only a person was typing, this is where a doubling comes from.** |
+| `standing put back behind its own write …` | The room had made that write itself. Nothing was sent. |
+| `the service had lost some of what it held; put back` | From the copy, as the same characters. |
+| `went back behind …; brought forward by its text` | There was no copy new enough. These are new characters, which a browser's old ones can stand beside. |
+| `the service is away …; a client's update is kept for it` | A hand-over went into the copy. |
+| `no copy could be taken` | Usually the service is away. The next save tries again. |
+| `held text this host never put there` | The service still had a room from an earlier time. |
+
+Caddy's log (`backend/caddy_logs`) has every request, and shares its
+`X-Request-Id` with the backend's.
+
+**Then the browser, if you have it.** Developer tools, Application:
+
+- IndexedDB `wsfs:<file>`, or `wsfs:<generation>:<file>` after a reset of the
+  rooms: this computer's copy of the document.
+- IndexedDB `wsfs`: the outbox, for every workspace. `wsfs:aside`: notes of what
+  was typed with no room.
+- Local storage `wsfs:…:last:…`: a closed page's last words.
+  `wsfs:stash:…`: a note of text, from a page with no room for the file.
+- The console: `room … did not open; trying again`, and `this machine's copy was
+  not handed over`.
+
+**To make it happen again,** use the browser scripts in
+[e2e/README.md](e2e/README.md). `service-away.mjs` cuts the service, the backend
+or both. `stalled-saves.mjs` drops saves. `storm.mjs` has several people type at
+once, and with `RECORD=<file>` it writes down every update, which
+`replay-history.mjs` replays to find the first bad one.
+
+## Traps
+
+Each of these looks like a simplification, or a small improvement. Each would
+lose or double text.
+
+**On the backend**
+
+- **Settling with `ensure` when a file is opened,** since it is cheaper than
+  `check`. `ensure` goes by memory, and a service that lost a room is just when
+  memory is wrong.
+- **Seeding with an ordinary new document.** The seed's client id comes from the
+  file and version (`seeding_client`), so a seed sent twice is the same
+  characters. With Yjs's random id it is the text twice.
+- **Diffing the room to the file's text** instead of merging by the three texts.
+  Whatever was typed since the last save would be the difference, and be removed.
+- **Merging a hand-over by applying it to a document.** Yjs sets aside an update
+  whose earlier characters are missing, and it isn't in what you then encode.
+  `merge_updates` keeps it.
+- **Copying what was sent rather than what the room holds.** Y-Sweet gives the
+  backend's characters another client id. The copy would be a second set.
+- **Reading an error from the service as an empty room.** It would be seeded, and
+  the text would be there twice when the service was back.
+- **Moving a room's standing after the commit, or on the browser's word.** If
+  that step fails, the room stands behind its own write, which is then carried
+  into it.
+- **Running a second process.** The lock for each file's room, and the list of
+  writes a room made itself, are in the keeper's memory, and a stream hears only
+  of its own process's commits. `refuse_to_split_the_brain` stops
+  `WEB_CONCURRENCY` above 1 at startup. It can't see uvicorn's `--workers`.
+
+**In the browser**
+
+- **Binding the editor before the room has synced,** to show it sooner. The
+  binding makes the editor say what the document says, which is nothing yet. The
+  editor is on screen already, on the file's text. What is typed there is
+  carried in.
+- **Merging an outside write into the document here,** since the browser has
+  both versions. Every browser would do it, each with its own characters.
+- **Taking an empty document to mean an empty file.** It may be a room that was
+  just lost. An empty state vector is one nobody ever wrote in, and
+  `joinTheWhole` doesn't open that over a file with text. Text that was deleted
+  leaves its clients behind, and is a real edit.
+- **Dropping a write from the outbox when it is answered.** It stays until the
+  stream brings it, or the page would show the file without it for a moment. The
+  write behind it is also stored as a difference from it. (A draft and a refusal
+  do go at once: no event follows them.)
+- **Making the two orders in `writes.ts` the same.** `captureWrite` writes the
+  row and then the bytes, so that a tab that dies leaves a sign that something is
+  missing. `materialize` writes the bytes and then changes the row, so that a
+  full disk leaves the row as readable as it was.
+- **A new transaction for the write in `rescue`.** The first may have arrived.
+  Sent again under its own id it is recognized. Under a new one it is a second
+  write that follows the wrong version.
+- **Sending the request before the note in `rescue`,** or awaiting anything
+  there. The page may be gone at the next line.
+- **Sending the saves first on the next visit.** The backend would find the file
+  ahead of its room and carry the text in, as new characters. The browser's own
+  copy would then stand beside them.
+- **Not storing while `isHandingOver`.** It looks like a reason to wait. But it
+  is true whenever the service is away, and then the file is what keeps the text.
+- **Storing only what the person here typed.** Whoever made an edit stores it,
+  and that alone can leave the file short of what everybody sees. The comparison
+  once all is still (`RoomStore.noteChange`) is what finds it.
+- **Removing "only if it is still this room"** in `Rooms.close`, or `isClosing`.
+  People close a tab and open the same file again while the first is still being
+  written to disk.
+- **Trusting the service's own word for "synchronized".** Each provider wrapper
+  says what it relies on, and Liveblocks' and Y-Sweet's differ
+  ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something), "What
+  this relies on from the service").
+
+## Before you change any of it
+
+1. Find the rule above that your change touches, and run its test. Then break the
+   code on purpose and see that test fail. If it doesn't, write one that does
+   first.
+2. Run the whole backend suite and the frontend's tests of
+   `src/lib/wsfs` and `src/lib/workspace`.
+3. Run `service-away.mjs` with `COLLABORATION=y-sweet`, and `storm.mjs`. The tests
+   have stand-ins for the service and the browser. These use real ones.
+4. If a rule changed, change this page in the same commit.

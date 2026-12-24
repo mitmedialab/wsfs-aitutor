@@ -67,7 +67,9 @@ offers no Upload and takes no drop: nothing is marked and the pointer says
 "none".
 
 `room.svelte.ts` is one file's room: its shared document, joined and left,
-and the rule about when it may write the file back. Beside it:
+and the rule about when it may write the file back.
+[SYNCING.md](../../../../SYNCING.md) says how all of it keeps what is typed, and
+what must stay true. Beside it:
 
 | file | what it holds |
 |---|---|

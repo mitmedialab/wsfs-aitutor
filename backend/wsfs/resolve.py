@@ -1,16 +1,8 @@
-# pyright: reportUnusedFunction=false
-"""The router a host mounts, and the units of work behind it.
+"""Which stored write a content token names (`resolve_content`).
 
-Every WRITE -- transactional requests and Initialize alike -- flows through the
-workspace's controller: serialized per workspace, fanned out after commit.
-READS (Content, blobs) bypass it; MVCC handles them.
-
-Nothing here decides anything that belongs to the host. It is handed a
-database, a blob store, and a dependency that says which user may reach a
-workspace -- and it makes no other assumption about either.
-
-TOPOLOGY INVARIANT: exactly one process serves a workspace's writes and
-streams, and nothing enforces it (ARCHITECTURE.md invariant 11).
+A token is the id of a write's transaction, and the write may have been taken
+or refused: both are answered here, for the routes that read a file's content
+and for the keeper.
 """
 
 from __future__ import annotations
