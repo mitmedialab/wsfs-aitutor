@@ -192,6 +192,8 @@ tabs behind (`background_tab_paths`). The question the model gets carries:
   would need (the prefill, below);
 - the listing of the tutor's other folders (`/course`, `/activity`, and
   `/tutor` and `/memory` when it keeps notes), as before (`mounts.listing`).
+  When the tutor may write notes, its last line reminds it to
+  (`mounts.NOTES_REMINDER`): without it, some models rarely did.
 
 Everything else is fetched with a tool when the tutor needs it, and every
 one of them answers as the student had it when they asked:
@@ -503,7 +505,10 @@ student's own typing.
 The reads read them by their whole path. The tutor writes only `/tutor` and
 `/memory`. It keeps the student's progress in `/tutor/progress.md` and
 `/memory/progress.md`, edited in place, so `file_history` shows how the
-progress changed. It runs its Python files with every folder at its own path
+progress changed. When it replies first and writes its notes after, it is
+asked to say only `DONE` if it has replied, and that word is not passed on:
+some models otherwise say the whole reply again (`CLOSE_AFTER_NOTES` in
+`tutor.py`). It runs its Python files with every folder at its own path
 (code mode). The student can read all of it. See
 [FILESYSTEMS.md](FILESYSTEMS.md).
 

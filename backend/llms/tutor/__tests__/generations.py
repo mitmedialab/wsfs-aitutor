@@ -21,6 +21,7 @@ from llms.providers.__tests__ import anthropic_tools
 from llms.providers.__tests__.fakes import Vendor, install
 from llms.providers.anthropic import AnthropicProvider
 from llms.providers.base import Tool, ToolCall
+from llms.tutor import mounts
 from llms.tutor import tutor as tutoring
 from llms.tutor.limits import Limits
 from llms.tutor.llm import Tutor
@@ -199,6 +200,7 @@ async def test_a_failed_answer_is_in_the_log_with_its_reason_and_not_the_questio
 # -- an answer that uses tools ---------------------------------------------------------
 
 DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
+NOTE_TAKING = [tool for tool in mounts.TOOLS if tool.name in tutoring.NOTE_TOOLS]
 DRAWING = Tool(name="draw", description="Draw a shape.", input_schema={"type": "object", "properties": {}})
 """The one tool offered: only an offered tool is carried out."""
 
@@ -213,7 +215,7 @@ async def _with_tools(tutor: ITutor, server: dict[str, Any], limits: Limits = Li
         return []
 
     generations, recorder = Generations(tutor, now=_Wall(), limits=limits), _Recorded()
-    generations.start_with_tools(ASKED, recorder, None, None, [DRAWING], server, pictures)
+    generations.start_with_tools(ASKED, recorder, None, None, [DRAWING, *NOTE_TAKING], server, pictures)
     return await recorder.wait()
 
 
@@ -245,6 +247,61 @@ async def test_the_last_round_is_told_to_end_in_words():
     assert last[-1] == {"role": "user", "content": tutoring.FINISH_IN_WORDS}
     assert last[-2]["role"] == "tool", "after what its last calls gave it"
     assert result.text == "In words."
+
+
+NOTE = ToolCall(id="n1", name="write_file", input={"path": "/tutor/progress.md", "content": "Shaky: averages"})
+NOTING = {"write_file": lambda _: {"ok": True, "text": "Wrote /tutor/progress.md."}}
+HINT = "Look at line 3: what is `total` divided by there, and how many numbers are in the list? " \
+    "Try it with one more number in the list, and tell me what you see."
+
+
+def _in_turn(*rounds: Sequence[Any]) -> _Scripted:
+    """A tutor that says these, a round each."""
+    left = list(rounds)
+    return _Scripted(rounds=lambda _: left.pop(0))
+
+
+async def test_a_tutor_that_keeps_notes_after_its_reply_is_asked_not_to_say_it_again():
+    """The notes' results have to go back to the model, and asked to go on
+    from them some models say the whole reply again. So it is told to say one
+    word if it is done, which nobody is shown."""
+    tutor = _in_turn([HINT, NOTE], ["DO", "NE", "."])
+    result = await _with_tools(tutor, NOTING)
+
+    after_notes, _ = tutor.conversations[-1]
+    assert after_notes[-1] == {"role": "user", "content": tutoring.CLOSE_AFTER_NOTES}
+    assert (result.text, result.failure) == (HINT, None)
+    assert [part["type"] for part in result.parts or []] == ["text", "tool"]
+
+
+async def test_more_notes_after_the_word_do_not_bring_the_reply_back():
+    tutor = _in_turn([HINT, NOTE], ["DONE", NOTE], ["DONE"])
+    result = await _with_tools(tutor, NOTING)
+    assert tutor.conversations[-1][0][-1]["content"] == tutoring.CLOSE_AFTER_NOTES
+    assert result.text == HINT
+
+
+@pytest.mark.parametrize("said", [["Do", "n't forget line 4."], ["DONE", ", and now line 4."], ["Line 4 ", "is DONE"], ["\n\n", "Line 4."]])
+async def test_what_a_tutor_goes_on_to_say_after_its_notes_is_said_whole(said: list[str]):
+    result = await _with_tools(_in_turn([HINT, NOTE], said), NOTING)
+    assert result.text == HINT + "".join(said)
+
+
+@pytest.mark.parametrize(
+    "first", [[NOTE], ["Let me note where you are first.", NOTE], [HINT, DRAW], [HINT, NOTE, DRAW]],
+    ids=["nothing said", "a preamble", "another tool", "notes and another tool"],
+)
+async def test_a_tutor_that_may_not_have_replied_yet_is_not_asked_to_close(first: list[Any]):
+    tutor = _in_turn(first, ["DONE"])
+    result = await _with_tools(tutor, {**NOTING, "draw": lambda _: {"ok": True}})
+    assert tutor.conversations[-1][0][-1]["role"] == "tool"
+    assert result.text.endswith("DONE"), "nobody asked for the word, so it is the tutor's own"
+
+
+async def test_notes_that_were_not_kept_are_the_tutors_to_put_right():
+    tutor = _in_turn([HINT, NOTE], ["I could not write that down."])
+    await _with_tools(tutor, {"write_file": lambda _: {"ok": False, "text": "Too long."}})
+    assert tutor.conversations[-1][0][-1]["role"] == "tool"
 
 
 async def test_an_answer_that_has_used_its_tokens_finishes_in_words():

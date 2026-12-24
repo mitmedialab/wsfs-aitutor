@@ -68,6 +68,7 @@ from wsfs import place
 
 from . import workspace as workspace_kit
 from .kit import Kit
+from .tutor import NOTE_TOOLS
 
 AT: dict[WorkspaceKind, str] = {
     "course": "/course",
@@ -359,6 +360,15 @@ tell them.\
 """
 """What a tutor that keeps notes (`TutorSettings.notes`) is told about them."""
 
+NOTES_REMINDER = (
+    "[If this question shows what they can do, or a mistake or a belief of theirs, put it in"
+    " /tutor/progress.md in this same answer.]"
+)
+"""`NOTES_SYSTEM`'s rule again, at the end of the listing that goes with each
+question of the student's own. Far above the question, the rule alone was
+often passed over: of 40 answers that should have been noted, Claude Sonnet 5
+noted 8, and 34 with this."""
+
 RUN_FILE_SYSTEM = """\
 - run_file: write a Python file in /tutor and run it, in a kernel of your own \
 in the student's browser. It runs among a copy of their files, as their own \
@@ -440,9 +450,6 @@ TOOLS: list[Tool] = [
 """The tools for the folders, in the order the model is given them: the
 three that write notes, then `run_file`. A question with no folder to write
 refuses them and says why."""
-
-NOTE_TOOLS = ("write_file", "edit_file", "delete_file")
-"""The tools that write the tutor's notes: offered when it keeps notes."""
 
 
 def kit(notes: bool, runs_code: bool) -> Kit:
@@ -851,6 +858,8 @@ async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
                 mime = file.content.mime if file.content is not None else "unknown"
                 lines.append(f"  {name} ({mime}, {size:,} bytes, not text)")
     lines.extend(_list_other_activities(mounts))
+    if any(mount.at == "/tutor" and mount.writable for mount in mounts):
+        lines.append(NOTES_REMINDER)
     return "\n".join(lines)
 
 

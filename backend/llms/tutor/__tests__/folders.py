@@ -518,6 +518,7 @@ async def test_staff_asking_in_a_students_work_read_the_students_notes_and_write
     listing = await mounts.listing(view, view.folders)  # pyright: ignore[reportArgumentType]
     assert "Working on: averages" in listing
     assert "You are answering COURSE STAFF" in listing
+    assert mounts.NOTES_REMINDER not in listing, "there is nobody's learning to note"
     assert "COURSE STAFF" not in await mounts.listing(student_view, student_view.folders)  # pyright: ignore[reportArgumentType]
 
     # It writes none of it, and says why.
@@ -558,7 +559,8 @@ async def test_the_listing_writes_out_the_readmes_and_notes_and_describes_the_re
     assert "  syllabus.md (" in listing and "-- Week 1: lists" in listing
     assert "    | - (I saw) divides by len" in listing
     assert "/activity -- this activity's own files, from its staff (read only): empty" in listing
-    assert "/memory -- what every tutor" in listing and listing.rstrip().endswith(": empty")
+    assert "/memory -- what every tutor" in listing and listing.splitlines()[-2].endswith(": empty")
+    assert listing.splitlines()[-1] == mounts.NOTES_REMINDER
 
     # Past the budget, a README is described like everything else.
     monkeypatch.setattr(mounts, "FOLDER_TEXT_BUDGET", 10)

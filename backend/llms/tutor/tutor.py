@@ -26,6 +26,7 @@ import inspect
 import io
 import itertools
 import logging
+import re
 import secrets
 import time
 from dataclasses import astuple, dataclass, field
@@ -1461,8 +1462,10 @@ class Generations:
             generation.begin()
             messages: list[Any] = tutor.messages(conversation)
             choice = "auto"
+            has_replied = False
             for round_ in itertools.count():
                 calls: list[Any] = []
+                closing = _Closing() if has_replied else None
                 turn: dict[str, Any] | None = None
                 before, in_this_round = usage, 0
                 text = ""
@@ -1476,14 +1479,18 @@ class Generations:
                             usage = piece if before is None else _add_usage(before, piece)
                             in_this_round = _total_tokens(piece)
                         elif isinstance(piece, str):
-                            if first is None and piece:
-                                first = self._clock()
                             text += piece
-                            await generation.add(piece)
+                            said = piece if closing is None else closing.pass_on(piece)
+                            if first is None and said:
+                                first = self._clock()
+                            if said:
+                                await generation.add(said)
                         elif isinstance(piece, dict):
                             turn = piece
                         else:
                             calls.append(piece)
+                if closing is not None and (unsaid := closing.finish()):
+                    await generation.add(unsaid)
                 if not calls or choice == "none":
                     break
                 if choice == "avoid":
@@ -1495,6 +1502,7 @@ class Generations:
                 # calls, and whatever of its own it needs to go on from them
                 # (see `Tool` in `llms/providers/base.py`).
                 messages.append(turn or {"role": "assistant", "content": text})
+                has_kept_notes = all(call.name in NOTE_TOOLS for call in calls)
                 for call in calls:
                     # ONLY WHAT WAS OFFERED IS CARRIED OUT. A model can name a
                     # tool it was not given -- one the course's settings left
@@ -1550,6 +1558,7 @@ class Generations:
                         "data": result.get("data"),
                     }
                     await generation.add_event({"type": "tool_result", "id": call.id, **result})
+                    has_kept_notes = has_kept_notes and result["ok"]
                     content: list[dict[str, Any]] = [
                         {"type": "text", "text": result["text"] or ("done" if result["ok"] else "failed")}
                     ]
@@ -1578,6 +1587,14 @@ class Generations:
                 if is_spent or round_ + 1 == MOST_TOOL_ROUNDS:
                     messages.append({"role": "user", "content": FINISH_IN_WORDS})
                     choice = "avoid"
+                    has_replied = False
+                    continue
+                # A REPLY, THEN NOTES ON IT, IS A WHOLE ANSWER. The notes'
+                # results still have to go back, and a model asked to go on
+                # from them tends to say its reply again.
+                has_replied = has_kept_notes and (has_replied or len(text.strip()) >= SHORTEST_REPLY)
+                if has_replied:
+                    messages.append({"role": "user", "content": CLOSE_AFTER_NOTES})
         except asyncio.CancelledError:
             cut_short = generation.was_canceled()
             if cut_short == "interrupted":
@@ -1807,6 +1824,56 @@ FINISH_IN_WORDS = (
 )
 """What the model is told, after its last calls' results, when it must finish.
 Sent to the model only: it is no part of the conversation that is kept."""
+
+NOTE_TOOLS = frozenset({"write_file", "edit_file", "delete_file"})
+"""The tools that only keep the tutor's notes (`mounts.kit`): what they
+answer gives a model nothing more to tell the student."""
+
+SHORTEST_REPLY = 120
+"""How many characters said before keeping notes may be a reply. Fewer may be
+only "Let me note where you are first.", with the reply still to come: a
+model told to close after that sometimes did, and a reply said twice is
+better than none."""
+
+CLOSE_AFTER_NOTES = (
+    "[Your notes are saved. If you replied to the student above, say only the word DONE;"
+    " a hint or a question is a reply. If you have not replied yet, reply now.]"
+)
+"""What the model is told once it has replied and then kept notes. Sent to
+the model only, as `FINISH_IN_WORDS` is, and the word is not passed on
+(`_Closing`).
+
+A WORD TO SAY, because told to say nothing, some models write "(no reply
+needed)" to the student. Claude Haiku 4.5 said its reply again after one in
+eight such notes; with this, after none of 93 (Claude Sonnet 5, none of 64).
+The same words at the end of the tool's result did not stop it."""
+
+
+class _Closing:
+    """What a model says after `CLOSE_AFTER_NOTES`, without the word it was
+    asked for. It is held back only while it may still be that word alone, so
+    anything else reaches the student as it is said."""
+
+    _MAY_BE_DONE = re.compile(r"\W*(D(O(N(E\W*)?)?)?)?", re.IGNORECASE)
+
+    def __init__(self) -> None:
+        self._held: str | None = ""
+
+    def pass_on(self, piece: str) -> str:
+        """What of it to say now."""
+        if self._held is None:
+            return piece
+        self._held += piece
+        if self._MAY_BE_DONE.fullmatch(self._held):
+            return ""
+        said, self._held = self._held, None
+        return said
+
+    def finish(self) -> str:
+        """What is left to say once it has ended: nothing, when it was the
+        word."""
+        held, self._held = self._held or "", None
+        return "" if "done" in held.lower() or not held.strip() else held
 
 
 ServerTool = Callable[[dict[str, Any]], "dict[str, Any] | Awaitable[dict[str, Any]]"]
