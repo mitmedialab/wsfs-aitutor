@@ -4,7 +4,6 @@
 	import { watch } from "runed";
 	import { onDestroy } from "svelte";
 	import { AttachmentsContext, setAttachmentsContext } from "../context/attachments.svelte.js";
-	import { getPromptInputProvider } from "../context/provider.svelte.js";
 	import {
 		setPromptInputTextRegistration,
 		type PromptInputTextHandle,
@@ -56,10 +55,7 @@
 	}: Props = $props();
 
 	let formRef = $state<HTMLFormElement | null>(null);
-	let controller = getPromptInputProvider();
-	let usingProvider = Boolean(controller);
-	let localAttachmentsContext = new AttachmentsContext();
-	let attachmentsContext = controller?.attachments ?? localAttachmentsContext;
+	let attachmentsContext = new AttachmentsContext();
 	let promptTextHandle = $state<PromptInputTextHandle | null>(null);
 
 	setPromptInputTextRegistration({
@@ -230,10 +226,8 @@
 		event.preventDefault();
 
 		let form = event.currentTarget as HTMLFormElement;
-		let text = usingProvider
-			? (controller?.textInput.value ?? "")
-			: (promptTextHandle?.getValue() ??
-				((new FormData(form).get("message") as string) || ""));
+		let text =
+			promptTextHandle?.getValue() ?? ((new FormData(form).get("message") as string) || "");
 		let submittedAttachments = attachmentsContext.attachments.map((attachment) => ({
 			...attachment,
 		}));
@@ -257,11 +251,7 @@
 			// Only clear if submission was successful
 			if (clearOnSubmit) {
 				attachmentsContext.clear();
-				if (usingProvider) {
-					controller?.textInput.clear();
-				} else {
-					promptTextHandle?.clear();
-				}
+				promptTextHandle?.clear();
 
 				if (resetFormOnSubmit) {
 					form.reset();
@@ -273,20 +263,7 @@
 		}
 	};
 
-	onDestroy(() => {
-		if (usingProvider) {
-			attachmentsContext.onAttachmentsChange = undefined;
-			attachmentsContext.onFileAdd = undefined;
-			attachmentsContext.onFileRemove = undefined;
-			attachmentsContext.onError = undefined;
-			if (attachmentsContext.fileInputRef) {
-				attachmentsContext.fileInputRef = null;
-			}
-			return;
-		}
-
-		localAttachmentsContext.destroy();
-	});
+	onDestroy(() => attachmentsContext.destroy());
 
 	setAttachmentsContext(attachmentsContext);
 </script>

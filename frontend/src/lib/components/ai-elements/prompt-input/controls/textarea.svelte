@@ -2,7 +2,6 @@
   import { cn } from "../../../../ui-utils";
   import { Textarea } from "../../../ui/textarea/index";
   import { getAttachmentsContext } from "../context/attachments.svelte.js";
-  import { getPromptInputProvider } from "../context/provider.svelte.js";
   import { getPromptInputTextRegistration } from "../context/text-registration.svelte.js";
 
   interface Props {
@@ -25,11 +24,10 @@
   }: Props = $props();
 
   let attachments = getAttachmentsContext();
-  let controller = getPromptInputProvider();
   let promptTextRegistration = getPromptInputTextRegistration();
 
   let promptTextHandle = {
-    getValue: () => (controller ? controller.textInput.value : value),
+    getValue: () => value,
     clear: () => {
       value = "";
     },
@@ -41,12 +39,6 @@
     return () => {
       promptTextRegistration.unregister(promptTextHandle);
     };
-  });
-
-  $effect(() => {
-    if (controller && value !== controller.textInput.value) {
-      value = controller.textInput.value;
-    }
   });
 
   let handleKeyDown = (e: KeyboardEvent) => {
@@ -100,7 +92,6 @@
   let handleInput = (event: Event) => {
     let nextValue = (event.currentTarget as HTMLTextAreaElement).value;
     value = nextValue;
-    controller?.textInput.setInput(nextValue);
     oninput?.(event);
   };
 
@@ -129,42 +120,21 @@
   };
 </script>
 
-{#if controller}
-  <Textarea
-    bind:ref
-    class={cn(
-      "w-full resize-none rounded-none border-none p-3 shadow-none ring-0 outline-none",
-      "field-sizing-content bg-transparent dark:bg-transparent",
-      "max-h-48 min-h-10",
-      "focus-visible:ring-0",
-      className,
-    )}
-    oninput={handleInput}
-    onpaste={handlePaste}
-    name="message"
-    {onchange}
-    onkeydown={handleKeyDown}
-    {placeholder}
-    value={controller.textInput.value}
-    {...props}
-  />
-{:else}
-  <Textarea
-    bind:ref
-    class={cn(
-      "w-full resize-none rounded-none border-none p-3 shadow-none ring-0 outline-none",
-      "field-sizing-content bg-transparent dark:bg-transparent",
-      "max-h-48 min-h-10",
-      "focus-visible:ring-0",
-      className,
-    )}
-    oninput={handleInput}
-    onpaste={handlePaste}
-    name="message"
-    {onchange}
-    onkeydown={handleKeyDown}
-    {placeholder}
-    bind:value
-    {...props}
-  />
-{/if}
+<Textarea
+  bind:ref
+  class={cn(
+    "w-full resize-none rounded-none border-none p-3 shadow-none ring-0 outline-none",
+    "field-sizing-content bg-transparent dark:bg-transparent",
+    "max-h-48 min-h-10",
+    "focus-visible:ring-0",
+    className,
+  )}
+  oninput={handleInput}
+  onpaste={handlePaste}
+  name="message"
+  {onchange}
+  onkeydown={handleKeyDown}
+  {placeholder}
+  bind:value
+  {...props}
+/>
