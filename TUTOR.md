@@ -467,6 +467,12 @@ The reads are in `backend/llms/tutor/workspace.py`. The browser tools are in
 changes are offered on a card too (`ProposedAction.svelte`, `editDocument` in
 `tools.ts`).
 
+**A card is only ever about the student's own files.** `propose_edit` or
+`create_file` with a path in one of the folders, such as `/tutor/check.py`, is
+answered by the server (`FolderWriter.prepare_change`): the tutor is told to
+write its own files itself, and that `/course` and `/activity` are not the
+student's to change.
+
 **The server reads what the student had when they asked.** A question carries
 a snapshot of the workspace. The reads see the files at that snapshot,
 including the asker's own unsaved drafts and never anyone else's. A question

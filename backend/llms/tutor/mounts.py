@@ -540,6 +540,23 @@ class FolderWriter:
             "changes to (propose_edit, create_file)."
         )
 
+    async def prepare_change(self, tool_input: dict[str, Any]) -> dict[str, Any]:
+        """A preparer (`rounds.Preparer`) for the tools that put a change to
+        the student's files on a card: one aimed at a folder is answered here.
+        The browser knows no folders. It would offer `/tutor/check.py` as the
+        student's own `tutor/check.py`, and the tutor would take it as written."""
+        path = str(tool_input.get("path") or "").strip()
+        mount = next((mount for mount in self.mounts if path.startswith(mount.at + "/")), None)
+        if mount is None:
+            return {"input": tool_input}
+        if mount.writable:
+            return {"result": _refuse(
+                f"Not offered: {path} is yours, not the student's. Write it yourself with write_file or edit_file."
+            )}
+        return {"result": _refuse(
+            f"Not offered: {mount.at} is not the student's to change. Offer changes only to the files in their workspace."
+        )}
+
     async def _workspace(self, mount: Mount) -> UUID:
         """The folder's workspace, made first if nobody has yet."""
         if mount.workspace is None:

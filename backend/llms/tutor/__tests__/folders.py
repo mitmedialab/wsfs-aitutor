@@ -276,6 +276,27 @@ async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSess
     assert "nothing to write here" in (await staffs.write_file({"path": "/tutor/x.md", "content": "x"}))["text"]
 
 
+async def test_a_change_offered_in_a_folder_is_answered_before_the_student_sees_it(test_session: TestSession):
+    """The browser would show `/tutor/check.py` as a new file of the
+    student's own, `tutor/check.py`, and the tutor would go on to run a file
+    that was never written."""
+    here = await _Here.create(test_session)
+    _, writer = await here.prepare_question(test_session)
+
+    async def answer(path: str) -> str:
+        prepared = await writer.prepare_change({"path": path, "content": "x"})
+        assert "input" not in prepared and prepared["result"]["ok"] is False, prepared
+        return prepared["result"]["text"]
+
+    assert "Write it yourself with write_file or edit_file" in await answer("/tutor/check.py")
+    assert "Write it yourself" in await answer("/memory/progress.md")
+    assert "/course is not the student's to change" in await answer("/course/README.md")
+
+    # The student's own files, however the model writes the path.
+    for path in ("main.py", "/main.py", "tutor/mine.py", "/tutorial.py"):
+        assert await writer.prepare_change({"path": path}) == {"input": {"path": path}}
+
+
 async def test_deleting_a_folder_takes_everything_in_it(test_session: TestSession):
     here = await _Here.create(test_session)
     view, writer = await here.prepare_question(test_session)

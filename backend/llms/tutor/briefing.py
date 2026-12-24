@@ -316,6 +316,7 @@ async def brief_tutor(
     }
     server = {name: tool for name, tool in candidates.items() if name in tool_names}
     preparers: dict[str, Preparer] = {"run_file": writer.prepare_run} if "run_file" in tool_names else {}
+    preparers |= {name: writer.prepare_change for name in workspace.CHANGE_TOOLS if name in tool_names}
     if only is not None and "propose_edit" in tool_names:
         preparers["propose_edit"] = workspace.only_edits(only)
 

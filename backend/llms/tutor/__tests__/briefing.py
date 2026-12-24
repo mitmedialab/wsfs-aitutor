@@ -194,7 +194,7 @@ async def test_by_default_a_question_has_every_kit_and_is_taught_hint_first(test
         briefing.DEFAULT_INSTRUCTIONS,
     ]
     assert set(tutor_briefing.server) <= set(_names(tutor_briefing))
-    assert set(tutor_briefing.preparers) == {"run_file"}
+    assert set(tutor_briefing.preparers) == {"run_file", "propose_edit", "create_file"}
     assert "/tutor" in tutor_briefing.conversation[-1].text
 
 
@@ -219,6 +219,10 @@ async def test_offer_only_keeps_the_change_tools_and_says_every_change_is_a_card
     tutor_briefing = await _brief(test_session, here)
     assert {"propose_edit", "create_file"} <= set(_names(tutor_briefing))
     assert briefing.CHANGES["offer"] in _systems(tutor_briefing)
+    # Neither puts one of the tutor's own files on a card.
+    for name in ("propose_edit", "create_file"):
+        answer = await tutor_briefing.preparers[name]({"path": "/tutor/check.py"})
+        assert answer["result"]["ok"] is False
 
 
 async def test_the_layout_says_which_files_the_tutor_may_change(test_session: TestSession):
