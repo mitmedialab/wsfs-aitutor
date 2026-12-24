@@ -10,7 +10,8 @@ from typing import Any
 from llms.providers import anthropic, google, openai, openrouter
 from llms.tutor import tutor as tutoring
 from llms.tutor.llm import _messages
-from llms.tutor.tutor import REPLAYED_RESULT, ChatMessage, EarlierTurn, _replay
+from llms.tutor.conversation import REPLAYED_RESULT, EarlierTurn, _replay
+from llms.tutor.tutor import ChatMessage
 
 
 def tool(name: str, input: dict, ok: bool = True, text: str = "done", **result) -> dict:

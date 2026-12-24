@@ -46,7 +46,7 @@ class Limits:
     tokens_per_answer: int | None = 300_000
     """`TUTOR_MOST_TOKENS_PER_ANSWER`: how many tokens one answer may use before
     it must finish in words, every round's prompt and output counted, from the
-    cache or not. The rounds are bounded too (`tutor.MOST_TOOL_ROUNDS`), but
+    cache or not. The rounds are bounded too (`rounds.MOST_TOOL_ROUNDS`), but
     not what a round reads: twelve rounds of eight long files each are over four
     million tokens, and $3.70 on Sonnet. An answer that uses all twelve rounds
     as they are meant to be used, late in a long conversation, comes to about

@@ -126,7 +126,7 @@ CACHE_SETTINGS: Mapping[type, Mapping[str, Any]] = {
 Only Anthropic is told from here: it caches nothing until asked, and a write
 costs more than plain input. What it marks is the system prompt, for an hour,
 and the end of the conversation before the question and of the question itself
--- see `_mark_cacheable` in its provider -- which is why `prompt` in `tutor.py`
+-- see `_mark_cacheable` in its provider -- which is why `build_prompt` in `conversation.py`
 keeps everything that changes per question out of the first two.
 
 Gemini and Moonshot read a repeated prefix from their caches on their own,

@@ -57,7 +57,8 @@ from wsfs.models import (
 from wsfs.service import Workspaces
 
 from . import kept
-from . import tutor as tutoring
+from .images import IMAGE_MIMES
+from .shown import abridge, fence
 from .kit import Kit
 
 SYSTEM = """\
@@ -697,7 +698,7 @@ class TutorView:
             read_version = version.content_version
             as_of = f"version {number} of {len(versions)}, saved {_time_before_question(version.saved_at, self.asked_at)}"
         else:
-            if file.content.kind != "text" and file.content.mime in tutoring.IMAGE_MIMES and file.content.digest:
+            if file.content.kind != "text" and file.content.mime in IMAGE_MIMES and file.content.digest:
                 # A picture is shown as one: the tool loop puts it before the
                 # model once it is sure a workspace here holds it.
                 return {
@@ -934,12 +935,12 @@ class TutorView:
                 if file and version != "unknown" and version != file.content_version
                 else ""
             )
-            output = tutoring._abridge(  # pyright: ignore[reportPrivateUsage]
+            output = abridge(  # pyright: ignore[reportPrivateUsage]
                 _output_text(row.outputs), f"the output of {name}", MOST_OUTPUT_SHOWN
             )
             blocks.append(
                 f"Run {number}: {name}, {when}; it {outcome}.{difference}\n"
-                + (tutoring._fence("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
+                + (fence("", output) if output else "(no output)")  # pyright: ignore[reportPrivateUsage]
             )
         return _ok(
             "Newest first.\n\n" + "\n\n".join(blocks), runs=len(rows), execution_ids=[str(row.id) for row in rows]

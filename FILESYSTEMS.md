@@ -535,7 +535,7 @@ the tutor which happened.
 place.
 
 1. The server fills in the call (`FolderWriter.prepare_run`, through the
-   loop's `preparers` hook in `tutor.py`). Each folder's text files are
+   loop's `preparers` hook in `generations.py`). Each folder's text files are
    sent, up to 1 MB in all, in this order: `/tutor`, the student's files,
    `/memory`, `/activity`, `/course`. The call says which files were left
    out.

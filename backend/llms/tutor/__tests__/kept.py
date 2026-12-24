@@ -21,7 +21,7 @@ from sqlmodel import col, select
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from llms.tutor import kept
 from llms.tutor import models as tutor
-from llms.tutor import tutor as tutoring
+from llms.tutor.conversation import _replay_answer
 from llms.tutor.__tests__.workspace_tools import _make_view, _student  # pyright: ignore[reportPrivateUsage]
 
 LONG = "".join(f"value_{n:03d} = {n * 7}\n" for n in range(60))
@@ -53,7 +53,7 @@ async def test_words_are_kept_by_length_and_long_reads_by_reference():
     assert [one.get("text") for one in back if one["type"] == "text"] == ["Let me look. ", "It divides by zero."]
     assert back[1]["result"]["text"] == "main.py, lines 1-60 of 60:" and back[1]["result"]["by_reference"]
 
-    [*_, replayed] = tutoring._replay_answer("Let me look. It divides by zero.", back[:2], iter(range(9)))  # pyright: ignore[reportPrivateUsage]
+    [*_, replayed] = _replay_answer("Let me look. It divides by zero.", back[:2], iter(range(9)))  # pyright: ignore[reportPrivateUsage]
     assert "not kept" in replayed.text, "the model is told the rest is not kept"
 
 

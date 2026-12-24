@@ -19,7 +19,10 @@ from llms.tutor import recording, routes
 from llms.tutor import tutor as tutoring
 from llms.tutor.models import ChatAnswer, ChatPrefill, ChatSaidSoFar, ChatTiming, ChatUsage
 from llms.tutor.recording import take_up_unfinished
-from llms.tutor.tutor import Generation, Generations, SoFar, Usage, now
+from database.sqlmodel_utils.associations import now
+from llms.tutor.generation import Generation, SoFar
+from llms.tutor.generations import Generations
+from llms.tutor.tutor import Usage
 from wsfs.backend import get_backend
 
 from .generations import ASKED, _Recorded, _Scripted
@@ -97,7 +100,7 @@ async def asked(
     test_workspace: TestWorkspace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> _Asked:
-    monkeypatch.setattr(tutoring, "SAVE_EVERY", SOON)
+    monkeypatch.setattr("llms.tutor.generations.SAVE_EVERY", SOON)
     at = await subscribed(test_session, test_student, test_workspace)
     return _Asked(test_client, test_session, at, test_student_header)
 
@@ -222,7 +225,7 @@ async def test_an_answer_that_ends_while_the_database_restarts_is_written_once_i
 
 
 async def test_what_could_not_be_kept_is_kept_with_what_comes_next(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(tutoring, "SAVE_EVERY", SOON)
+    monkeypatch.setattr("llms.tutor.generations.SAVE_EVERY", SOON)
     kept: list[tuple[int, list[Any]]] = []
     tutor = _Paced()
 

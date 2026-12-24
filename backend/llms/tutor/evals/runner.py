@@ -36,7 +36,7 @@ from database.models.workspace import Workspace
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import kept
 from llms.tutor import models as tutor_models
-from llms.tutor import tutor as tutoring
+from llms.tutor.generations import Generations
 from llms.tutor import workspace as workspace_kit
 from llms.tutor import prefill
 from llms.tutor.limits import Limits
@@ -192,7 +192,7 @@ async def run_scenario(
     # An answer is limited as it is for a student; how much one person may ask
     # is not, since every turn here is the same person's.
     as_much_as_asked = Limits(answers_at_once=None, questions_per_hour=None, dollars_per_person=None)
-    generations = tutoring.Generations(meter, now, limits=as_much_as_asked)
+    generations = Generations(meter, now, limits=as_much_as_asked)
     app.dependency_overrides[generations_dependency] = lambda: generations
     if prefilling is not None:
         settings = prefilling[1]

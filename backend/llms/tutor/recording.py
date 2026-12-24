@@ -45,7 +45,9 @@ from wsfs.backend import Backend
 from . import kept, prefill
 from . import workspace as workspace_kit
 from .models import ChatAnswer, ChatPrefill, ChatPrefillRead, ChatQuestion, ChatSaidSoFar, ChatTiming, ChatUsage
-from .tutor import AnswerRecord, Generation, SoFar, Usage, find_answer, parts_of
+from .generation import AnswerRecord, Generation, SoFar, parts_of
+from .transcript import find_answer
+from .tutor import Usage
 
 logger = logging.getLogger(__name__)
 

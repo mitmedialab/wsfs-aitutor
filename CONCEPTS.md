@@ -381,7 +381,7 @@ back as the picture) or a document (with `picture: true`, the picture too). See
 
 A browser tool's result comes back to the server, and then to the model.
 
-**Preparer, finisher** (`tutor.py`). A server step around a browser tool.
+**Preparer, finisher** (`rounds.py`). A server step around a browser tool.
 `run_file` uses both:
 
 - the **preparer** gathers every folder's files and sends them with the call;

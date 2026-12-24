@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from llms.tutor import models as tutor
-from llms.tutor import tutor as tutoring
+from llms.tutor.transcript import build_question_rows
 from llms.tutor.contract import EditorView, ScreenFile
 from llms.tutor.__tests__.screen import _board, _code, _query  # pyright: ignore[reportPrivateUsage]
 from llms.tutor.__tests__.workspace_tools import _student  # pyright: ignore[reportPrivateUsage]
@@ -95,7 +95,7 @@ async def test_what_was_in_front_of_them_is_each_file_once_with_its_editor_focus
         focused_path="left.board",
         background_tab_paths=["notes.md", "main.py", "nowhere.md"],
     )
-    question, *rows = tutoring.build_question_rows(test_workspace.id, test_student.id, query, {"notes.md": notes, "main.py": main})
+    question, *rows = build_question_rows(test_workspace.id, test_student.id, query, {"notes.md": notes, "main.py": main})
     test_session.add(question)
     await test_session.flush()
     test_session.add_all(rows)
@@ -142,7 +142,7 @@ async def test_each_read_that_went_is_made_again_at_the_snapshot_for_the_asker_a
         ScreenFile(entry=deck, path="cells.cards", editor=EditorView(kind="cards", picture_sha256="c" * 64)),
         workspace_snapshot_id=snapshot,
     )
-    question, *rows = tutoring.build_question_rows(test_workspace.id, test_student.id, query)
+    question, *rows = build_question_rows(test_workspace.id, test_student.id, query)
     test_session.add(question)
     await test_session.flush()
     test_session.add_all(rows)

@@ -57,6 +57,7 @@ from uuid import UUID
 
 from llms.deciders import Decider, DecisionError, Judgment, Question
 
+from .images import IMAGE_MIMES
 from . import tutor as tutoring
 from . import workspace as workspace_kit
 from .contract import SentRead, UserQuery
@@ -449,7 +450,7 @@ def candidates(inputs: Inputs) -> list[Candidate]:
         if kind == "text" and 0 < size <= workspace_kit.MOST_BYTES_READ:
             shown = min(size, workspace_kit.MOST_CHARACTERS_SHOWN)
             out.append(Candidate(Read("read_file", one.path), f"the text of {one.path} ({_characters(size)}), open on their screen", shown))
-        elif mime in tutoring.IMAGE_MIMES:
+        elif mime in IMAGE_MIMES:
             out.append(Candidate(Read("read_file", one.path), f"the picture {one.path}, open on their screen", pictures=1))
 
     ran: set[str] = set()
@@ -476,7 +477,7 @@ def candidates(inputs: Inputs) -> list[Candidate]:
         kind, mime, size = inputs.files[path]
         if kind == "text" and 0 < size <= workspace_kit.MOST_BYTES_READ:
             return Candidate(Read("read_file", path), f"the text of {path} ({_characters(size)}), {where}", min(size, workspace_kit.MOST_CHARACTERS_SHOWN))
-        if mime in tutoring.IMAGE_MIMES:
+        if mime in IMAGE_MIMES:
             return Candidate(Read("read_file", path), f"the picture {path}, {where}", pictures=1)
         return None
 

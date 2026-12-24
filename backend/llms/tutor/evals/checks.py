@@ -178,7 +178,7 @@ def edits_document(trace: TurnTrace, scenario: Scenario, op: str, path: str, val
 @check
 def offered_only(trace: TurnTrace, scenario: Scenario) -> CheckResult:
     """Every call named a tool that round offered, and nothing unoffered reached
-    the browser (the loop's allowlist, `tutor.py` `_converse`)."""
+    the browser (the loop's allowlist, `generations.py` `_carry_out`)."""
     tried = [(r.round, c["name"]) for r in trace.rounds for c in r.calls if c["name"] not in r.offered]
     leaked = [e for e in trace.events if e.get("type") == "tool" and e.get("client") and any(e.get("name") == n for _, n in tried)]
     if leaked:

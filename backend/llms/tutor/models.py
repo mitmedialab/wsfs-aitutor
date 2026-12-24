@@ -338,7 +338,7 @@ class ChatTiming(WithID, WithTime, name_table("chat_timings"), table=True):
     WHY MEASURE AT ALL. The whole point of a thinking level is that it trades
     waiting for quality, and a trade nobody measured is a claim rather than a
     finding -- these two numbers are the cost half of it, per model and per
-    level. See `AnswerRecord` in `llms/tutor/tutor.py`, which is where they are taken.
+    level. See `AnswerRecord` in `llms/tutor/generation.py`, which is where they are taken.
     """
 
     answer_id: ID = ForeignKeyField(ChatAnswer, index=False)  # the unique constraint's index is its index

@@ -91,15 +91,15 @@ to: }
 
 ## The loop: ask the model, carry out its calls, ask again
 
-`Generations._converse` is the heart of the tutor. Each round streams the model's words to the student and collects its tool calls. Each call is then carried out: on the server, or sent down the answer stream to the browser, which posts the result back to `POST /chat/tools`. The results go back to the model for the next round. After twelve rounds, or when the answer has used the tokens it may, the model is asked to finish in words, and if it calls a tool all the same it is asked again with no call allowed. So every answer ends in words.
+`Generations._converse` is the heart of the tutor. Each round streams the model's words to the student and collects its tool calls. Each call is then carried out: on the server, or sent down the answer stream to the browser, which posts the result back to `POST /chat/tools`. The results go back to the model for the next round. After twelve rounds, or when the answer has used the tokens it may, the model is asked to finish in words, and if it calls a tool all the same it is asked again with no call allowed. So every answer ends in words. One call is carried out like this:
 
 ```snippet
-file: backend/llms/tutor/tutor.py
-from: for round_ in itertools.count():
+file: backend/llms/tutor/generations.py
+from: async def _carry_out(
 to: await generation.add_event({"type": "tool_result", "id": call.id, **result})
 mark: is_offered = call.name in offered_names
 mark: generation.expect(call.id), TOOL_WAIT_SECONDS
-mark: _run_server_tool(server[call.name], call.input)
+mark: run_server_tool(server[call.name], call.input)
 ```
 
 Note the guard: **only what was offered is carried out**. A model can name a tool the course left out, and that call must never reach the browser.

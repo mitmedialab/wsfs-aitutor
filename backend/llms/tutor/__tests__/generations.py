@@ -22,10 +22,12 @@ from llms.providers.__tests__.fakes import Vendor, install
 from llms.providers.anthropic import AnthropicProvider
 from llms.providers.base import Tool, ToolCall
 from llms.tutor import mounts
-from llms.tutor import tutor as tutoring
+from llms.tutor.rounds import CLOSE_AFTER_NOTES, FINISH_IN_WORDS, MOST_TOOL_ROUNDS, NOTE_TOOLS
 from llms.tutor.limits import Limits
 from llms.tutor.llm import Tutor
-from llms.tutor.tutor import LIFETIME_AFTER_END, AnswerRecord, ChatMessage, Generations, ITutor, ThinkingEffort, Usage, name_conversation
+from llms.tutor.generation import AnswerRecord
+from llms.tutor.generations import LIFETIME_AFTER_END, Generations, name_conversation
+from llms.tutor.tutor import ChatMessage, ITutor, ThinkingEffort, Usage
 
 ASKED = [ChatMessage(role="user", text="Why does this loop never end?")]
 
@@ -200,7 +202,7 @@ async def test_a_failed_answer_is_in_the_log_with_its_reason_and_not_the_questio
 # -- an answer that uses tools ---------------------------------------------------------
 
 DRAW = ToolCall(id="c1", name="draw", input={"shape": "circle"})
-NOTE_TAKING = [tool for tool in mounts.TOOLS if tool.name in tutoring.NOTE_TOOLS]
+NOTE_TAKING = [tool for tool in mounts.TOOLS if tool.name in NOTE_TOOLS]
 DRAWING = Tool(name="draw", description="Draw a shape.", input_schema={"type": "object", "properties": {}})
 """The one tool offered: only an offered tool is carried out."""
 
@@ -240,11 +242,11 @@ async def test_the_last_round_is_told_to_end_in_words():
     tutor = _Scripted(rounds=_always_a_call)
     result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
-    assert len(tutor.conversations) == tutoring.MOST_TOOL_ROUNDS + 1
+    assert len(tutor.conversations) == MOST_TOOL_ROUNDS + 1
     assert all(tools for _, tools in tutor.conversations)
     assert tutor.choices[-2:] == ["auto", "avoid"]
     last, _ = tutor.conversations[-1]
-    assert last[-1] == {"role": "user", "content": tutoring.FINISH_IN_WORDS}
+    assert last[-1] == {"role": "user", "content": FINISH_IN_WORDS}
     assert last[-2]["role"] == "tool", "after what its last calls gave it"
     assert result.text == "In words."
 
@@ -269,7 +271,7 @@ async def test_a_tutor_that_keeps_notes_after_its_reply_is_asked_not_to_say_it_a
     result = await _with_tools(tutor, NOTING)
 
     after_notes, _ = tutor.conversations[-1]
-    assert after_notes[-1] == {"role": "user", "content": tutoring.CLOSE_AFTER_NOTES}
+    assert after_notes[-1] == {"role": "user", "content": CLOSE_AFTER_NOTES}
     assert (result.text, result.failure) == (HINT, None)
     assert [part["type"] for part in result.parts or []] == ["text", "tool"]
 
@@ -277,7 +279,7 @@ async def test_a_tutor_that_keeps_notes_after_its_reply_is_asked_not_to_say_it_a
 async def test_more_notes_after_the_word_do_not_bring_the_reply_back():
     tutor = _in_turn([HINT, NOTE], ["DONE", NOTE], ["DONE"])
     result = await _with_tools(tutor, NOTING)
-    assert tutor.conversations[-1][0][-1]["content"] == tutoring.CLOSE_AFTER_NOTES
+    assert tutor.conversations[-1][0][-1]["content"] == CLOSE_AFTER_NOTES
     assert result.text == HINT
 
 
@@ -320,7 +322,7 @@ async def test_an_answer_that_has_used_its_tokens_finishes_in_words():
 
     unlimited = _Scripted(rounds=reading)
     await _with_tools(unlimited, {"draw": lambda _: {"ok": True}}, Limits(tokens_per_answer=None))
-    assert len(unlimited.choices) == tutoring.MOST_TOOL_ROUNDS + 1
+    assert len(unlimited.choices) == MOST_TOOL_ROUNDS + 1
 
 
 async def test_a_model_that_calls_a_tool_when_told_to_finish_is_made_to_answer():
@@ -333,7 +335,7 @@ async def test_a_model_that_calls_a_tool_when_told_to_finish_is_made_to_answer()
         ["In words."] if tool_choice == "none" else [DRAW]
     )
     result = await _with_tools(tutor, {"draw": lambda tool_input: drawn.append(tool_input) or {"ok": True}})
-    assert len(drawn) == tutoring.MOST_TOOL_ROUNDS
+    assert len(drawn) == MOST_TOOL_ROUNDS
     assert (result.text, result.failure) == ("In words.", None)
 
 
@@ -345,15 +347,15 @@ async def test_a_call_on_the_last_round_is_not_carried_out():
     tutor.converse = lambda messages, tools, model, level, tool_choice="auto", session=None: tutor._said([DRAW, Usage(10, 1, None, None)])  # type: ignore[method-assign]
     result = await _with_tools(tutor, {"draw": lambda tool_input: drawn.append(tool_input) or {"ok": True}})
 
-    assert len(drawn) == tutoring.MOST_TOOL_ROUNDS
-    assert sum(1 for part in result.parts or [] if part["type"] == "tool") == tutoring.MOST_TOOL_ROUNDS
+    assert len(drawn) == MOST_TOOL_ROUNDS
+    assert sum(1 for part in result.parts or [] if part["type"] == "tool") == MOST_TOOL_ROUNDS
 
 
 async def test_every_round_is_billed():
     tutor = _Scripted(rounds=_always_a_call)
     result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
 
-    rounds = tutoring.MOST_TOOL_ROUNDS + 1
+    rounds = MOST_TOOL_ROUNDS + 1
     assert result.usage == Usage(10 * rounds, rounds, None, None)
 
 
@@ -392,7 +394,7 @@ async def test_the_model_s_turn_goes_back_as_the_provider_gave_it():
 
 async def test_a_browser_that_never_answers_a_call_is_given_up_on(monkeypatch: pytest.MonkeyPatch):
     """The model is told to carry on without it, and the answer goes on."""
-    monkeypatch.setattr(tutoring, "TOOL_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr("llms.tutor.generations.TOOL_WAIT_SECONDS", 0.01)
     tutor = _Scripted(rounds=lambda offered: [DRAW] if len(tutor.conversations) == 1 else ["Without it."])
     result = await _with_tools(tutor, server={})  # `draw` is the browser's
 
@@ -465,5 +467,5 @@ def test_a_conversation_s_name_is_its_own_and_says_nothing_of_whose_it_is(monkey
     assert len({name, name_conversation(work, ben), name_conversation(uuid4(), ada)}) == 3
     assert not any(one.hex in name or name in one.hex for one in (work, ada))
 
-    monkeypatch.setattr(tutoring, "_CONVERSATION_KEY", b"another process")
+    monkeypatch.setattr("llms.tutor.generations._CONVERSATION_KEY", b"another process")
     assert name_conversation(work, ada) != name

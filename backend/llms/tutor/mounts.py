@@ -68,7 +68,7 @@ from wsfs import place
 
 from . import workspace as workspace_kit
 from .kit import Kit
-from .tutor import NOTE_TOOLS
+from .rounds import NOTE_TOOLS
 
 AT: dict[WorkspaceKind, str] = {
     "course": "/course",

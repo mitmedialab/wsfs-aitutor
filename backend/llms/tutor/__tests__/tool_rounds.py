@@ -23,7 +23,9 @@ from llms.providers.google import GoogleProvider
 from llms.providers.openai import OpenAIProvider
 from llms.providers.openrouter import OpenRouterProvider
 from llms.tutor.llm import Tutor
-from llms.tutor.tutor import AnswerRecord, ChatMessage, Generations
+from llms.tutor.generation import AnswerRecord
+from llms.tutor.generations import Generations
+from llms.tutor.tutor import ChatMessage
 
 
 def has_anthropic_result(request: dict[str, Any]) -> bool:

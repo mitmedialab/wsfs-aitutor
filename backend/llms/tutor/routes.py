@@ -43,7 +43,9 @@ from wsfs.main import HEARTBEAT, format_event
 
 from . import briefing, limits, prefill, recording, screen
 from . import workspace as workspace_kit
-from . import tutor as tutoring
+from .conversation import build_prompt
+from .generations import Generations, Place, name_conversation
+from .transcript import NotTheirs, build_question_rows, find_answer, has_question, only_what_is_here, read_transcript, save_choice
 from .contract import (
     AnswerEvent,
     QueryReceipt,
@@ -64,7 +66,7 @@ NOT_CONFIGURED = (
 
 
 @functools.cache
-def get_generations() -> tutoring.Generations:
+def get_generations() -> Generations:
     """The tutor and the generations it has under way: one per process.
 
     BUILT ON FIRST USE, and imported there too. `llm` builds the provider
@@ -73,7 +75,7 @@ def get_generations() -> tutoring.Generations:
     """
     from .deployed import LIMITS, TUTOR
 
-    return tutoring.Generations(TUTOR, now, limits=LIMITS)
+    return Generations(TUTOR, now, limits=LIMITS)
 
 
 async def prefill_dependency() -> prefill.Settings:
@@ -85,7 +87,7 @@ async def prefill_dependency() -> prefill.Settings:
     return PREFILL
 
 
-async def generations_dependency() -> tutoring.Generations:
+async def generations_dependency() -> Generations:
     """`get_generations`, as the routes' dependency: a coroutine, so FastAPI
     calls it on the event loop rather than in a worker thread."""
     return get_generations()
@@ -102,12 +104,12 @@ async def place_dependency(
     workspace_id: Annotated[UUID, APIPath()],
     query: UserQuery,
     user: UUID = Depends(authorize_workspace_access),
-    generations: tutoring.Generations = Depends(generations_dependency),
-) -> AsyncIterator[tutoring.Place]:
+    generations: Generations = Depends(generations_dependency),
+) -> AsyncIterator[Place]:
     """The question's place among those in hand (`Generations.hold`). For one
     that is in hand already -- the same request sent again -- that place, once
     its answer has begun; if the first request came to nothing, a new one."""
-    place = tutoring.Place(query.message_id, workspace_id, user)
+    place = Place(query.message_id, workspace_id, user)
     while (first := generations.hold(place)) is not place:
         if (first.workspace, first.person) != (workspace_id, user):
             raise HTTPException(409, NOT_THEIRS)
@@ -159,9 +161,9 @@ async def ask(
     query: UserQuery,
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-    generations: tutoring.Generations = Depends(generations_dependency),
+    generations: Generations = Depends(generations_dependency),
     prefilling: prefill.Settings = Depends(prefill_dependency),
-    place: tutoring.Place = Depends(place_dependency),
+    place: Place = Depends(place_dependency),
 ) -> QueryReceipt:
     """Put a question to the tutor, and say where to hear the answer.
 
@@ -202,10 +204,10 @@ async def ask(
         return place.receipt
     async with backend.database.session() as session:
         try:
-            is_asked = await tutoring.has_question(session, workspace_id, user, query.message_id)
-        except tutoring.NotTheirs:
+            is_asked = await has_question(session, workspace_id, user, query.message_id)
+        except NotTheirs:
             raise HTTPException(409, NOT_THEIRS) from None
-        if is_asked and (answered := await tutoring.find_answer(session, query.message_id)):
+        if is_asked and (answered := await find_answer(session, query.message_id)):
             answer, place.sent = answered
             generations.give_again(answer, place)
             return place.receipt
@@ -279,8 +281,8 @@ async def ask(
             passed = await limits.find_passed(session, generations.limits, user, now())
             if passed is not None:
                 raise HTTPException(429, passed)
-        query = await tutoring.only_what_is_here(session, workspace_id, query)
-        conversation = await tutoring.prompt(session, workspace_id, user, query, until=now())
+        query = await only_what_is_here(session, workspace_id, query)
+        conversation = await build_prompt(session, workspace_id, user, query, until=now())
         starter_metadata = (
             await starter_files.metadata_in_work(session, workspace_id)
             if any(file.editor.kind == "code" for file in query.files_on_screen)
@@ -290,7 +292,7 @@ async def ask(
             behind = await workspace_kit.entries_by_path(
                 session, backend.schema, workspace_id, query.background_tab_paths
             )
-            question, *screen_files = tutoring.build_question_rows(workspace_id, user, query, behind)
+            question, *screen_files = build_question_rows(workspace_id, user, query, behind)
             # The question first, on its own: its files name it, and with no
             # relationship between them the ORM orders one flush's inserts
             # by class name, not by foreign key.
@@ -331,7 +333,7 @@ async def ask(
         tutor_briefing.server,
         tutor_briefing.pictures,
         tutor_briefing.preparers,
-        tutoring.name_conversation(workspace_id, user),
+        name_conversation(workspace_id, user),
         place,
         recorder.save,
     )
@@ -345,7 +347,7 @@ async def post_tool_answer(
     call: str,
     answer: ToolAnswer,
     _: UUID = Depends(authorize_workspace_access),
-    generations: tutoring.Generations = Depends(generations_dependency),
+    generations: Generations = Depends(generations_dependency),
 ) -> Response:
     """The browser, reporting on a tool the tutor asked it to use."""
     generation = generations.claim(token)
@@ -369,7 +371,7 @@ async def record_choice(
     resend it.
     """
     async with backend.database.session() as session:
-        if not await tutoring.record_choice(session, workspace_id, user, card_choice):
+        if not await save_choice(session, workspace_id, user, card_choice):
             raise HTTPException(404, "no such question")
     return Response(status_code=204)
 
@@ -380,7 +382,7 @@ async def stop(
     message_id: Annotated[UUID, APIPath()],
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-    generations: tutoring.Generations = Depends(generations_dependency),
+    generations: Generations = Depends(generations_dependency),
 ) -> Response:
     """Stop the answer to a question: the tutor says no more, and nothing more
     is asked of its provider.
@@ -397,8 +399,8 @@ async def stop(
         return Response(status_code=204)
     async with backend.database.session() as session:
         try:
-            is_asked = await tutoring.has_question(session, workspace_id, user, message_id)
-        except tutoring.NotTheirs:
+            is_asked = await has_question(session, workspace_id, user, message_id)
+        except NotTheirs:
             is_asked = False
     if not is_asked:
         raise HTTPException(404, "no such question")
@@ -428,7 +430,7 @@ async def hear(
     workspace_id: Annotated[UUID, APIPath()],
     token: str,
     _: UUID = Depends(authorize_workspace_access),
-    generations: tutoring.Generations = Depends(generations_dependency),
+    generations: Generations = Depends(generations_dependency),
 ) -> StreamingResponse:
     """The answer, as it is written.
 
@@ -477,7 +479,7 @@ async def read_conversation(
     limit: int = 10,
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-    generations: tutoring.Generations = Depends(generations_dependency),
+    generations: Generations = Depends(generations_dependency),
 ) -> Transcript:
     """This person's conversation here, newest first.
 
@@ -487,7 +489,7 @@ async def read_conversation(
     An answer still being given says where to hear it (`Turn.token`).
     """
     async with backend.database.session() as session:
-        transcript = await tutoring.transcript(
+        transcript = await read_transcript(
             session,
             workspace_id,
             user,

@@ -56,6 +56,7 @@ from utils.time import now
 from wsfs.backend import Backend
 
 from . import board, document, mounts, prefill, scratch, screen, surroundings, workspace
+from .rounds import Preparer, ServerTool
 from . import tutor as tutoring
 from .contract import UserQuery
 from .kit import Kit
@@ -230,10 +231,10 @@ class Briefing:
     with what goes with it."""
 
     tools: list[Tool]
-    server: dict[str, tutoring.ServerTool]
+    server: dict[str, ServerTool]
     """The offered tools carried out here; the rest go to the browser."""
 
-    preparers: dict[str, tutoring.Preparer]
+    preparers: dict[str, Preparer]
     """The offered browser tools the server adds to first (`run_file`)."""
 
     pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]]
@@ -307,14 +308,14 @@ async def brief_tutor(
     async def read_file(tool_input: dict[str, Any]) -> dict[str, Any]:
         return await screen.read_file(view, contents, tool_input)
 
-    candidates: dict[str, tutoring.ServerTool] = {
+    candidates: dict[str, ServerTool] = {
         **workspace.server_tools(view),
         **mounts.server_tools(writer),
         "read_file": read_file,
         "show_graph": board.show_graph,
     }
     server = {name: tool for name, tool in candidates.items() if name in tool_names}
-    preparers: dict[str, tutoring.Preparer] = {"run_file": writer.prepare_run} if "run_file" in tool_names else {}
+    preparers: dict[str, Preparer] = {"run_file": writer.prepare_run} if "run_file" in tool_names else {}
     if only is not None and "propose_edit" in tool_names:
         preparers["propose_edit"] = workspace.only_edits(only)
 

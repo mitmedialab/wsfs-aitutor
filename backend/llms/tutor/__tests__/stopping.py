@@ -19,7 +19,10 @@ from llms.providers.anthropic import AnthropicProvider
 from llms.tutor.contract import FAILED
 from llms.tutor.llm import Tutor
 from llms.tutor.models import ChatAnswer, ChatUsage
-from llms.tutor.tutor import AnswerRecord, Generation, Generations, Usage, now
+from database.sqlmodel_utils.associations import now
+from llms.tutor.generation import AnswerRecord, Generation
+from llms.tutor.generations import Generations
+from llms.tutor.tutor import Usage
 
 from .generations import ASKED, DRAW, DRAWING, _Recorded, _Scripted
 from .routes import _answer_with, _kept, subscribed

@@ -80,6 +80,8 @@ from wsfs.main import is_blob_referenced
 from wsfs.models import Execution
 
 from . import board, document, mounts, prefill
+from .images import IMAGE_MIMES, fit_image
+from .shown import describe_outputs, last_line
 from . import tutor as tutoring
 from . import workspace as workspace_kit
 from .contract import ScreenFile, UserQuery
@@ -354,7 +356,7 @@ async def build_up_front_context(
         rule=tuple(one.key for one in rule_reads),
         text_budget=settings.most_text,
         entries={path: one.entry for path, one in student.files.items()},
-        images=frozenset(path for path, (_, mime, _) in files.items() if mime in tutoring.IMAGE_MIMES),
+        images=frozenset(path for path, (_, mime, _) in files.items() if mime in IMAGE_MIMES),
     )
     chosen: tuple[prefill.Candidate, ...] = ()
     try:
@@ -624,7 +626,7 @@ async def _describe_text_file(
         count = len(body.splitlines()) if body is not None else 0
         below = "; its text is below, as read_file gives it" if file.path in selection.file_paths else ""
         return f"- {file.path}, {_count(count, 'line')}{view_note}{below}"
-    if content.mime in tutoring.IMAGE_MIMES:
+    if content.mime in IMAGE_MIMES:
         if file.path in selection.file_paths:
             return f"- {file.path}, a picture ({content.mime}): it is with this question{view_note}"
         return f"- {file.path}, a picture ({content.mime}): read_file shows it to you{view_note}"
@@ -641,7 +643,7 @@ def _describe_runs(
         return ""
     latest = max(terminal_runs, key=lambda run: run.timestamp)
     outcome = (
-        f"raised: {tutoring._last_line(tutoring._outputs(latest.outputs))}"  # pyright: ignore[reportPrivateUsage]
+        f"raised: {last_line(describe_outputs(latest.outputs))}"  # pyright: ignore[reportPrivateUsage]
         if not latest.ok
         else "ran without error"
     )
@@ -776,7 +778,7 @@ async def load_owned_picture(
     if not await backend.blobs.holds(digest):
         return None
     return await asyncio.to_thread(
-        tutoring.fit_image, name or f"{digest[:12]}.png", await backend.blobs.read(digest)
+        fit_image, name or f"{digest[:12]}.png", await backend.blobs.read(digest)
     )
 
 

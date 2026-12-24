@@ -837,7 +837,7 @@ class _Files:
         if key not in self.known:
             from sqlmodel.ext.asyncio.session import AsyncSession
 
-            from llms.tutor import tutor as tutoring
+            from llms.tutor.images import IMAGE_MIMES
             from llms.tutor import workspace as workspace_kit
             from wsfs.service import Workspaces
 
@@ -851,7 +851,7 @@ class _Files:
                     path,
                     one.content.size if one.content is not None else 0,
                     one.content is not None and one.content.kind == "text",
-                    one.content is not None and one.content.mime in tutoring.IMAGE_MIMES,
+                    one.content is not None and one.content.mime in IMAGE_MIMES,
                 )
                 for path, one in found.files.items()
             }

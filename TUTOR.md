@@ -5,9 +5,26 @@ question carries the chat so far, and says where the student is: their
 files, and which are on their screen (`backend/llms/tutor/screen.py`). The
 tutor reads what is in them with its tools, but for small documents, which go
 with the question whole. The model answers in up to
-twelve rounds of tool calls (`MOST_TOOL_ROUNDS` in `tutor.py`), then in
+twelve rounds of tool calls (`MOST_TOOL_ROUNDS` in `rounds.py`), then in
 words. What an answer may use before it must finish is limited too ("What it
 may spend").
+
+Where it is, in `backend/llms/tutor/`, in the order a question goes through:
+
+| File | What it does |
+| --- | --- |
+| `routes.py` | What the page calls: ask, listen, stop, a tool's result, the transcript |
+| `transcript.py` | Writes a question down, and reads the transcript back |
+| `conversation.py` | The conversation so far, as the model is given it |
+| `briefing.py` | The prompt and the tools for this question, from the kits below and the course's settings |
+| `screen.py`, `prefill.py` | What goes with the question before the tutor asks for anything |
+| `workspace.py`, `document.py`, `board.py`, `mounts.py`, `scratch.py` | The kits: tools, and what the tutor is told about them |
+| `generations.py` | Every answer being given, and the tool loop (`_converse`) |
+| `rounds.py` | What the loop goes by: its limit, what it tells the model, how a call is carried out |
+| `generation.py`, `recording.py` | One answer as it is given, and keeping it as it goes |
+| `llm.py` | The models offered, and which provider each is asked through |
+| `tutor.py` | The types they share, and what every tutor is told first (`SYSTEM`) |
+| `shown.py`, `images.py` | Writing files, outputs and pictures out for a model |
 
 ## One tutor
 
@@ -66,10 +83,10 @@ Gemini and Kimi cache on their own, when they can. Kimi is served by several
 hosts behind OpenRouter, each with a cache of its own, so every request names
 its conversation (`session_id`) and OpenRouter keeps it with one host. The name
 is a keyed hash that only this server could tie to a person, and only until it
-restarts (`name_conversation` in `tutor.py`).
+restarts (`name_conversation` in `generations.py`).
 
 A tool call the model makes that it was not offered is refused, and never
-reaches the browser (`_converse` in `tutor.py`).
+reaches the browser (`_carry_out` in `generations.py`).
 
 ## How a course sets its tutor up
 
@@ -508,12 +525,12 @@ The reads read them by their whole path. The tutor writes only `/tutor` and
 progress changed. When it replies first and writes its notes after, it is
 asked to say only `DONE` if it has replied, and that word is not passed on:
 some models otherwise say the whole reply again (`CLOSE_AFTER_NOTES` in
-`tutor.py`). It runs its Python files with every folder at its own path
+`rounds.py`). It runs its Python files with every folder at its own path
 (code mode). The student can read all of it. See
 [FILESYSTEMS.md](FILESYSTEMS.md).
 
 **Preparers and finishers.** A browser tool may have a server step on each
-side (`preparers` in `tutor.py`). A preparer fills in the call before it
+side (`Preparer` in `rounds.py`). A preparer fills in the call before it
 goes to the browser, and may return a `finish` that sees the browser's
 result before the model does. `run_file` uses both:
 - `FolderWriter.prepare_run` sends the folders' files;
@@ -523,14 +540,14 @@ A finish that fails still lets the model hear what the browser said, with
 the reason added.
 
 **A tool that fails** on the server is told to the model as a failure, and the
-answer goes on without it (`_carried_out` in `tutor.py`).
+answer goes on without it (`run_server_tool` in `rounds.py`).
 
 ## A question sent again
 
 The browser names a question before it sends it (`message_id`), and sends it
 again when no receipt came back. The same name again gets the answer it has:
 the one being given, or the one written down, never a second (`Place` in
-`tutor.py`, `routes.ask`). A question is put to the tutor again only when its
+`generations.py`, `routes.ask`). A question is put to the tutor again only when its
 answer never began, or was lost before it could be written.
 
 ## How an answer ends
@@ -592,7 +609,7 @@ with what each returned.
 ## What a later question carries
 
 Earlier answers go back to the model as they happened: the words, then each
-call, then its result (`_replayed` in `tutor.py`). Results are cut to 1,500
+call, then its result (`_replay_answer` in `conversation.py`). Results are cut to 1,500
 characters and pictures are left out. The ids are made fresh, because each
 provider's own ids need not be valid for another.
 
@@ -628,7 +645,7 @@ question (a small fraction of a cent each).
 the app asks for; only the provider counts what is billed.
 
 How an answer is made to finish: the model is told so in words after its last
-tool results (`FINISH_IN_WORDS` in `tutor.py`). On every provider but Claude it
+tool results (`FINISH_IN_WORDS` in `rounds.py`). On every provider but Claude it
 is also not allowed another call. On Claude that would cost the cache of the
 whole conversation, so there it is only told, and is made to if it calls a
 tool anyway.

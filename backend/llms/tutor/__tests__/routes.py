@@ -23,7 +23,7 @@ from llms.providers.__tests__.fakes import Vendor, install
 from llms.providers.anthropic import AnthropicProvider
 from llms.providers.openrouter import OpenRouterProvider
 from llms.tutor import models as tutor
-from llms.tutor import tutor as tutoring
+from llms.tutor.generations import Generations
 from llms.tutor.limits import Limits
 from llms.tutor.llm import Tutor
 from wsfs import models as wsfs
@@ -119,7 +119,7 @@ def _answer_with(tutor, limits: Limits = Limits()):
 
     # ONE, for every request in the block: a question's answer is found again
     # by its token, in the Generations that is giving it.
-    generations = tutoring.Generations(tutor, now, limits=limits)
+    generations = Generations(tutor, now, limits=limits)
     app.dependency_overrides[generations_dependency] = lambda: generations
     try:
         yield generations
@@ -127,7 +127,7 @@ def _answer_with(tutor, limits: Limits = Limits()):
         app.dependency_overrides.pop(generations_dependency, None)
 
 
-async def _kept(generations: tutoring.Generations) -> None:
+async def _kept(generations: Generations) -> None:
     """Until every answer under way has ended and is written down, which is a
     moment after whoever listens has heard the end."""
     await asyncio.gather(*list(generations._running_tasks))  # pyright: ignore[reportPrivateUsage]

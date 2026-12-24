@@ -10,7 +10,8 @@ from typing import Any
 from PIL import Image as Pillow
 
 from llms.tutor.llm import _messages
-from llms.tutor.tutor import MOST_IMAGE_BYTES, Image, ChatMessage, fit_image
+from llms.tutor.images import MOST_IMAGE_BYTES, fit_image
+from llms.tutor.tutor import Image, ChatMessage
 
 
 def png(width: int, height: int) -> bytes:
