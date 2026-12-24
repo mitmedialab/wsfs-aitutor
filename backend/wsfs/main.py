@@ -528,6 +528,12 @@ async def place_within(
 WARMING_GATE = asyncio.Semaphore(8)
 """How many rooms are being filled at once, ACROSS THE PROCESS.
 
+Filling one is three sequential calls to the collaboration server and about
+two seconds, so a thousand-file clone done one at a time would take half an
+hour, and done all at once would open a thousand connections to a service that
+has an opinion about that. The number is not tuned: small enough to be polite,
+and large enough that the wall clock is not the sum.
+
 One semaphore rather than one per call, because the alternative bounds the
 wrong thing. `warm_entries` is awaited inside `place` and inside a clone, so a
 per-call gate lets N concurrent placements hold N times this many database
@@ -538,16 +544,6 @@ wide open.
 
 Global, it is a fact the reserve in `utils.admission` can actually be sized
 against.
-"""
-
-WARMING_AT_ONCE = 8
-"""How many of a clone's rooms are filled concurrently.
-
-Filling one is three sequential calls to the collaboration server and about
-two seconds, so a thousand-file clone done one at a time would take half an
-hour -- and done all at once would open a thousand connections to a service
-that has an opinion about that. Neither number is tuned; this one is small
-enough to be polite and large enough that the wall clock is not the sum.
 """
 
 

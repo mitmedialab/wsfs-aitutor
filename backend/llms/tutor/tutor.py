@@ -2,7 +2,7 @@
 
 NOTHING HERE IMPORTS A MODEL LIBRARY. What a tutor is, to this package, is one
 method: given what has been said, produce more text. `ITutor` is that method,
-the host supplies it (`backend/tutoring.py`), and `llm.py` is the one that
+`deployed.py` supplies it, and `llm.py` is the one that
 actually talks to anybody.
 
 That seam is not ceremony. It is what lets the whole feature be driven in a
