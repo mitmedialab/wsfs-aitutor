@@ -9,7 +9,6 @@ import type {
   DockviewTheme,
   IDockviewHeaderActionsProps,
   IDockviewPanelHeaderProps,
-  IDockviewPanelProps,
   IWatermarkPanelProps,
 } from "dockview";
 import type {
@@ -40,7 +39,6 @@ import themes, {
   themeOptions,
 } from "./utils/themes.js";
 import { Orientation } from "dockview";
-import type { Expand } from "./utils/types.js";
 
 export {
   DockView,
@@ -103,18 +101,6 @@ export type ViewProps<
   Additional
 >;
 
-export type WithViewOnReady<
-  ViewType extends ViewKey,
-  Renderables extends Record<
-    string,
-    | ComponentsConstraint<ViewType>[string]
-    | SnippetsConstraint<ViewType>[string]
-  >,
-  Additional extends AdditionalAddPanelOptions<ViewType> = ViewType extends "pane"
-    ? { headers: PanePanelHeaderConstraint }
-    : never
-> = Pick<ViewProps<ViewType, Renderables, Additional>, "onReady">;
-
 export type ViewAPI<
   ViewType extends ViewKey,
   Renderables extends Record<
@@ -132,20 +118,3 @@ export type ViewAPI<
       Required<ViewProps<ViewType, Renderables, Additional>>["onReady"]
     >[0]["api"]
   : never;
-
-export type ViewHelper<
-  Type extends ViewKey,
-  Views extends Renderables<Type>
-> = Expand<{
-  api: ViewAPI<Type, Views>;
-} & WithViewOnReady<Type, Views>>;
-
-export type ViewsHelper<
-  T extends Record<string, { type: ViewKey } | Renderables<ViewKey>>
-> = {
-  [K in keyof T]: T[K]["type"] extends ViewKey
-    ? Omit<T[K], "type"> extends Renderables<T[K]["type"]>
-      ? ViewHelper<T[K]["type"], Omit<T[K], "type">>
-      : never
-    : never;
-};

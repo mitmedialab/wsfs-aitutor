@@ -16,11 +16,6 @@ export type Matrix = [[a: number, b: number], [c: number, d: number]];
 const EPSILON = 1e-9;
 const near = (x: number, y: number) => Math.abs(x - y) < 1e-6;
 
-export const IDENTITY: Matrix = [
-  [1, 0],
-  [0, 1],
-];
-
 /** A v: x·(first column) + y·(second column). */
 export const apply = ([[a, b], [c, d]]: Matrix, [x, y]: Vector): Vector => [a * x + b * y, c * x + d * y];
 

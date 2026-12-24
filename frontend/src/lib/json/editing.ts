@@ -74,7 +74,7 @@ export const freshFor = (list: Node): Json => {
 export const KINDS: Kind[] = ["string", "number", "boolean", "null", "object", "array"];
 
 // ── tests ────────────────────────────────────────────────────────────────────
-import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { convertText, freshIn } from "./editing.harness";
 
 declare namespace parseDraft {

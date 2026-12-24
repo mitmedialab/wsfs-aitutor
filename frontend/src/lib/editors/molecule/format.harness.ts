@@ -3,7 +3,7 @@ import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
-import { valueOf, type Json } from "../../json/parse";
+import type { Json } from "../../json/parse";
 import { formula, recognize } from "./chemistry";
 import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
 import { MOLECULE, current, describe, newAtom, newBond, pairOf, starter, type Molecule, type WrittenMolecule } from "./format";

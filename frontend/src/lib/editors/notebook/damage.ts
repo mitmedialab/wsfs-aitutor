@@ -12,8 +12,6 @@
 import type { Span } from "../../json/parse";
 import { parsesAsCell } from "./nbformat";
 
-const end = (span: Span) => span.offset + span.length;
-
 /**
  * What a damaged cell's `source` still says, line by line -- so that writing
  * the cell back as it last read keeps what was typed into it since.

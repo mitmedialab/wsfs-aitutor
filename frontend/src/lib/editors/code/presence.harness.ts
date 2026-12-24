@@ -7,7 +7,7 @@
  * Imported by `presence.ts` as a type only.
  */
 import * as Y from "yjs";
-import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 
 import { othersIn, showPresence, type PresenceEditor } from "./presence";
 

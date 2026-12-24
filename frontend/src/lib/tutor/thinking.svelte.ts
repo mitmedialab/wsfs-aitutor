@@ -95,7 +95,7 @@ export class ThinkingLevels {
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────
-import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { offerLevels, chooseThenSetLevels, slideTo } from "./thinking.harness";
 
 declare namespace ThinkingLevels {

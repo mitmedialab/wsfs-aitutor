@@ -296,7 +296,7 @@ export const glow = (part: Part, solution: Solution) => {
 export { samePoint };
 
 // ── tests ────────────────────────────────────────────────────────────────────
-import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { CIRCUITS, measureBattery, solveBothWays } from "./format.harness";
 
 declare namespace solve {

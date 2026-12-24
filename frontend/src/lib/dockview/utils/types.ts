@@ -6,19 +6,7 @@ export type RequiredAndPartial<T, RequiredKey extends keyof T> = Pick<
 > &
   Partial<Omit<T, RequiredKey>>;
 
-type OptionalKeys<T> = {
-  [K in keyof T]-?: undefined extends T[K] ? K : never;
-}[keyof T];
-
-type OptionalProperties<T> = Pick<T, OptionalKeys<T>>;
-
 export type Expand<T> = T extends infer O ? { [K in keyof O]: O[K] } : never;
-
-export type ExpandRecursively<T> = T extends object
-  ? T extends infer O
-    ? { [K in keyof O]: ExpandRecursively<O[K]> }
-    : never
-  : T;
 
 export type AnyComponent = Component<any, any, any>;
 
@@ -29,19 +17,10 @@ export type ConstrainedComponent<
 > = Component<Props, Exports, Bindings>;
 
 type v4ComponentExportsInternalKeys = "$on" | "$set";
-type v4ComponentPropsInternalKeys = "$$slots" | "$$events";
 
 export type ComponentExports<TComponent extends AnyComponent> =
   TComponent extends Component<any, infer Exports, any>
     ? Omit<Exports, v4ComponentExportsInternalKeys>
-    : never;
-
-export type ComponentProps<TComponent extends AnyComponent> =
-  TComponent extends Component<infer Props, any, any>
-    ? Omit<
-        Props,
-        keyof ComponentExports<TComponent> | v4ComponentPropsInternalKeys
-      >
     : never;
 
 export type OmitNever<T> = {
@@ -101,17 +80,3 @@ export type MountedComponent<
   Props extends Record<string, any> = any,
   Exports extends Record<string, any> = any
 > = ReturnType<typeof mount<Props, Exports>>;
-
-export type AsNonReadonly<T extends object> = {
-  -readonly [K in keyof T]: T[K];
-};
-
-export type TryGet<Key extends string, T> = Key extends keyof T
-  ? Exclude<T[Key], undefined>
-  : never;
-
-export type Chainable<T, TReturn = never> = {
-  [K in keyof T]-?: (
-    value: T[K]
-  ) => TReturn extends never ? Chainable<T> : Chainable<T, TReturn> & TReturn;
-};

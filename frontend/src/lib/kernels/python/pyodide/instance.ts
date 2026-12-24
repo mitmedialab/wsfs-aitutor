@@ -7,7 +7,6 @@ import {
   beginMatplotlibRun,
   endMatplotlibRun,
   unloadLocalModules,
-  asImage,
   tryResolveProblematicDependencies,
   loadMsgFilterAndCollectPackages,
   tryLoadImportsOfLocallyImportedModules,

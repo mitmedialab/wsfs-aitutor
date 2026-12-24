@@ -51,11 +51,9 @@ type On = {
   output?: (output: Output.Specific) => void;
 };
 
-const CPP = /\.(cpp|cc|cxx|c\+\+|hpp|hh|hxx)$/i;
 const C = /\.c$/i;
 const SOURCE = /\.(cpp|cc|cxx|c\+\+|c)$/i;
 const READABLE = /\.(cpp|cc|cxx|c\+\+|c|h|hpp|hh|hxx|inc|inl|tpp|txt)$/i;
-const MAX_FILES = 200;
 
 /** Whether this kernel will take the file. */
 export const runnable = (path: string) => SOURCE.test(path) || go.GO.test(path) || rust.RUST.test(path);

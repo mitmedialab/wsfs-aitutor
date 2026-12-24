@@ -155,7 +155,7 @@ export const describe = (reading: Reading) => {
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
-import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { changedLines, together, describeAfter } from "./format.harness";
 
 declare namespace READING {

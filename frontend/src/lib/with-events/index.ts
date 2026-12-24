@@ -1,1 +1,1 @@
-export { type IWithEvents, WithEvents } from "./events";
+export { WithEvents } from "./events";

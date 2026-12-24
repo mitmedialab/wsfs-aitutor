@@ -35,7 +35,6 @@ import type {
   ComponentExports,
   ConstrainedComponent,
   OmitNever,
-  AsNonReadonly,
   Expand,
 } from "./types.js";
 import PanelRendererBase from "./PanelRendererBase.js";
@@ -332,9 +331,6 @@ export type RawViewAPIs = {
   pane: PaneviewApi;
   split: SplitviewApi;
 };
-
-export type RawViewAPI<ViewType extends ViewKey = ViewKey> =
-  RawViewAPIs[ViewType];
 
 export type ViewAPI<
   ViewType extends ViewKey,
