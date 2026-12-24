@@ -14,7 +14,7 @@
  * EVERY EDITOR IS LOADED WHEN A FILE OF ITS KIND FIRST OPENS, never with the
  * page: this module imports none of them, so a person who never opens a
  * circuit never downloads one. The matchers are names, not imports, for the
- * same reason (an editor's `index.ts` brings its component with it).
+ * same reason.
  *
  * A DEPLOYMENT CHOOSES WHICH EDITORS IT OFFERS (`EDITORS` on the server, told
  * to the page when a workspace opens: `allowEditors`). A file whose editor is

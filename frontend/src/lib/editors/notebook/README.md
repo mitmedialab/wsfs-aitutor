@@ -11,7 +11,6 @@
 | `damage.ts` | What text that does not parse still says: where the cells are by layout, a damaged cell's lines, the cells a broken list still holds. |
 | `outputs.ts` | What a run leaves in the file: pictures, and text past 16 KB, go to the workspace's blob store and the output keeps a reference (`inline` puts them back, exactly). Read its header. |
 | `NotebookView.svelte` | The cells, each a text area kept in step with the file at once; outputs; Run (Shift+Enter). |
-| `index.ts` | `isNotebook`: decided by name, as a board is. |
 
 The design is a whiteboard's (`lib/editors/whiteboard/text-records.ts`): the text is
 the truth, the notebook is a view of it, and its text can be shown beside it
