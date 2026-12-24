@@ -77,7 +77,8 @@ compose() { ./backend/cli/prod-compose.sh "$@"; }
 
    It reads every room from the old service, ten at once, and prints the ids of
    the files whose room holds typing that was never saved, usually from a tab
-   that crashed. When there are none it lists no ids and exits 0. If the
+   that crashed. (A tab still open that was typed in after step 3 lists its file
+   too. It saves that by itself when the app is back.) When there are none it lists no ids and exits 0. If the
    service is away or says it is asked too much, it waits, for up to two
    minutes. If that isn't enough it says that nothing is known and exits 3:
    run it again. The unsaved

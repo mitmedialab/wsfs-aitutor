@@ -276,6 +276,11 @@ echo "The backend did not answer: it $([ "$(running RestartCount)" -gt "$restart
 docker logs --tail 60 "$AI_TUTOR_BACKEND_CONTAINER" >&2 || true
 if [ "$GO_BACK" -eq 0 ] && [ -n "$(image_id serving)" ]; then
     echo >&2
-    echo "The site is down. To go back to the version before: ./backend/cli/prod.sh --previous" >&2
+    if [ "$(image_id latest)" = "$(image_id serving)" ]; then
+        # Going back would undo a version, and its migrations, that did run.
+        echo "The site is down. This same version ran here before: put right what changed since, in backend/.env say, and run ./backend/cli/prod.sh again." >&2
+    else
+        echo "The site is down. To go back to the version before: ./backend/cli/prod.sh --previous" >&2
+    fi
 fi
 exit 1

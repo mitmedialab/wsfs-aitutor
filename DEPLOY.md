@@ -642,7 +642,8 @@ interrupted run is simply run again.
   changed `backend/Caddyfile` it can't read keeps it restarting.
 - **`prod.sh` says the backend didn't answer.** It shows the backend's log.
   After an update, go back first ([Going back](#going-back)) and look for the
-  cause after. A migration that fails stops the start. Those before it stay
+  cause after. When only `backend/.env` changed, put that right and run
+  `prod.sh` again, not `--previous`. A migration that fails stops the start. Those before it stay
   done, and the next start goes on from there; going back undoes them. A bucket
   it can't reach also stops it: check the `BLOB_S3_*` settings and the IAM
   policy.
