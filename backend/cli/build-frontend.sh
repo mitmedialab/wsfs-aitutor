@@ -59,6 +59,12 @@ else
         bash -c '
             set -euo pipefail
             trap "chown -R \"\$HOST_UID:\$HOST_GID\" frontend/build frontend/.svelte-kit frontend/.go-kernel frontend/src/lib/kernels/go frontend/.rust-kernel frontend/src/lib/kernels/rust/toolchain frontend/static/rust-crates combined 2>/dev/null || true" EXIT
+            # The image has no root certificates but those inside Node, and `go`
+            # needs some to download what the Go kernel is built from.
+            if [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
+                mkdir -p /etc/ssl/certs
+                node -p "tls.rootCertificates.join(\"\\n\")" > /etc/ssl/certs/ca-certificates.crt
+            fi
             (cd frontend && npm ci --no-audit --no-fund --loglevel=error)
             ./build-static-frontend.sh
         '

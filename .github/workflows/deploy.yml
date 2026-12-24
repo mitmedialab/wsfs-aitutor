@@ -23,13 +23,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      # In its container, as on a host. Not --local: the runner has much that the container lacks.
       - name: Build the production frontend
-        run: ./backend/cli/build-frontend.sh --local
+        run: ./backend/cli/build-frontend.sh
       - name: Settings, as DEPLOY.md has them
         run: |
           set_to() { sed -i "s|^$1=.*|$1=$2|" backend/.env; grep -q "^$1=$2\$" backend/.env; }
