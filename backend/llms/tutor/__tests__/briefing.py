@@ -22,7 +22,7 @@ from database.models.course import Course, TutorConfig
 from database.models.course_activity import CourseActivity, StarterFileSetting, WorkspaceConfig
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
-from llms.tutor import board, briefing, document, mounts, scratch
+from llms.tutor import board, briefing, document, mounts, scratch, surroundings
 from llms.tutor import tutor as tutoring
 from llms.tutor import workspace as workspace_kit
 from llms.tutor.__tests__.folders import _Here
@@ -182,10 +182,11 @@ async def test_by_default_a_question_has_every_kit_and_is_taught_hint_first(test
         *(tool.name for tool in mounts.TOOLS),
     ]
     systems = _systems(tutor_briefing)
-    # What every tutor is comes first, then the kits, what it may change, and
+    # What every tutor is comes first, then where the student is, the kits, what it may change, and
     # how to teach -- the narrower later.
     assert systems == [
         tutoring.SYSTEM,
+        surroundings.SYSTEM,
         workspace_kit.kit(True).system,
         scratch.SYSTEM,
         mounts.kit(True, True).system,
@@ -274,7 +275,7 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     summary = {"items": [{"id": "shape:a", "type": "math", "latex": "x^2 = 49"}]}
     on_board = await _brief(test_session, here, files_on_screen=[_board("sketch.tldr", summary, picture="b" * 64)])
     assert _names(on_board)[:4] == ["view_document", "edit_document", "show_graph", "list_files"]
-    assert _systems(on_board)[1:3] == [document.kit(True, {"board"}).system, board.GRAPH_KIT.system]
+    assert _systems(on_board)[2:4] == [document.kit(True, {"board"}).system, board.GRAPH_KIT.system]
     assert {"show_graph", "read_file"} <= set(on_board.server)
     # A small board goes whole (`screen.select_up_front`), its picture only on
     # request.
@@ -289,7 +290,7 @@ async def test_what_is_on_screen_brings_its_kit_first_and_the_settings_still_hol
     assert _names(empty_board)[:3] == ["view_document", "show_graph", "list_files"]
     with_document = await _brief(test_session, here, files_on_screen=[_deck()])
     assert _names(with_document)[:2] == ["view_document", "list_files"]
-    assert _systems(with_document)[1] == document.kit(False, {"cards"}).system
+    assert _systems(with_document)[2] == document.kit(False, {"cards"}).system
     assert "show_graph" not in with_document.server
     question = with_document.conversation[-1]
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question.text
@@ -310,7 +311,7 @@ async def test_a_board_beside_a_deck_is_one_more_document(test_session: TestSess
         focused_path="sketch.board",
     )
     assert _names(both)[:4] == ["view_document", "edit_document", "show_graph", "list_files"]
-    assert _systems(both)[1] == document.kit(True, {"cards", "board"}).system
+    assert _systems(both)[2] == document.kit(True, {"cards", "board"}).system
     question = both.conversation[-1].text
     assert "- sketch.board (focused), a whiteboard, 1 item: 1 math." in question
     assert "- cells.cards, a structured document (cards), 13 characters of JSON -- Deck: Cells." in question

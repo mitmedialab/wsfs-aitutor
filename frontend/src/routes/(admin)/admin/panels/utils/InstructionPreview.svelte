@@ -79,6 +79,7 @@
   <p class="text-xs opacity-70">
     The files the settings list under the tutor's instructions, in order: the tutor follows the later where
     they differ. Without a list, <code>/course/TUTOR.md</code> then <code>/activity/TUTOR.md</code>.
+    <a class="link" href="/app/platform/tutor/" target="_blank" rel="noopener">How to set up the tutor</a>
   </p>
 
   {#if failure}

@@ -5,6 +5,9 @@
   notes beside the work, and what every tutor keeps across the course. See
   `backend/routes/filesystems.py` for who may read and write each.
 
+  AND ONE PAGE OF WRITING, last: how the workspace works (`platform/`), the
+  same for every activity.
+
   LINKS, AND FULL LOADS. Each is an ordinary link the person can open in a
   new tab, and `data-sveltekit-reload` makes following one start the page
   over: the workspace is booted once, in `onMount`, and nothing rebuilds it
@@ -100,6 +103,16 @@
           {/if}
         </a>
       {/each}
+      <!-- A tab of its own: it is read beside the work, not instead of it. -->
+      <a
+        href="/app/platform/"
+        target="_blank"
+        rel="noopener"
+        data-region="platform-link"
+        class="hover:bg-muted focus-visible:bg-muted mt-1 rounded-sm border-t px-2 py-1.5 text-sm outline-none"
+      >
+        How this workspace works
+      </a>
     </nav>
   </Popover.Content>
 </Popover.Root>
@@ -123,7 +136,7 @@
   {test(async ({ expect, note, user }) => {
     await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
     await h.sleep(200);
-    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const links = [...h.surface("files-menu")!.querySelectorAll("a:not([data-region])")];
     const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
     note(lines.join("\n"));
     expect(lines).toEqual([
@@ -155,7 +168,7 @@
   {test(async ({ expect, note, user }) => {
     await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
     await h.sleep(200);
-    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const links = [...h.surface("files-menu")!.querySelectorAll("a:not([data-region])")];
     const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
     note(lines.join("\n"));
     expect(lines).toEqual([
@@ -185,7 +198,7 @@
   {test(async ({ expect, note, user }) => {
     await user.click(h.clickable(pocket.panel, "Files that go with this activity"));
     await h.sleep(200);
-    const links = [...h.surface("files-menu")!.querySelectorAll("a")];
+    const links = [...h.surface("files-menu")!.querySelectorAll("a:not([data-region])")];
     const lines = links.map((link) => `${h.text(link)} → ${link.getAttribute("href")}`);
     note(lines.join("\n"));
     expect(lines).toEqual([

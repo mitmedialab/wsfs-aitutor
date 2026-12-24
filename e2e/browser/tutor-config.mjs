@@ -159,12 +159,12 @@ const stored = (page, seen, name) =>
     { api: `/backend/wsfs/workspaces/${seen.workspace}`, authorization: seen.authorization, name },
   );
 
-/** The Files menu's entries, as their text. */
+/** The Files menu's entries, as their text: the files, not the page about the workspace. */
 const filesMenu = async (page) => {
   await page.getByRole("button", { name: "Files that go with this activity" }).click();
   const menu = page.locator('[data-region="files-menu"]');
   await menu.waitFor({ timeout: 15_000 });
-  const entries = (await menu.locator("a").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+  const entries = (await menu.locator("a:not([data-region])").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
   await page.keyboard.press("Escape");
   return entries;
 };

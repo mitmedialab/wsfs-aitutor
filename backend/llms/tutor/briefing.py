@@ -5,14 +5,16 @@ answered by the same tutor, briefed here in the same order:
 
   1. what every tutor is (`tutor.SYSTEM`), and what the caller said for this
      question (`UserQuery.system`), if anything;
-  2. its KITS (`kit.py`): the documents' when any is on screen, the workspace's, its own Python's when it runs code, and the
+  2. where the student is working, and what can't be done there
+     (`surroundings.py`);
+  3. its KITS (`kit.py`): the documents' when any is on screen, the workspace's, its own Python's when it runs code, and the
      folders';
-  3. what it may do to the student's work (`CHANGES`);
-  4. HOW TO TEACH: the files the settings list, in order (by default
+  4. what it may do to the student's work (`CHANGES`);
+  5. HOW TO TEACH: the files the settings list, in order (by default
      `/course/TUTOR.md` then `/activity/TUTOR.md`), with `DEFAULT_INSTRUCTIONS`
      standing in for the course's part where nothing from `/course/` says
      anything;
-  5. where the question is asked, when that is not somebody's work, and who
+  6. where the question is asked, when that is not somebody's work, and who
      is asking, when that is course staff.
 
 WHAT IS ON THE SCREEN DECIDES ONLY WHICH KITS. How the tutor behaves -- how
@@ -53,7 +55,7 @@ from routes.tutor_settings import TutorSettings
 from utils.time import now
 from wsfs.backend import Backend
 
-from . import board, document, mounts, prefill, scratch, screen, workspace
+from . import board, document, mounts, prefill, scratch, screen, surroundings, workspace
 from . import tutor as tutoring
 from .contract import UserQuery
 from .kit import Kit
@@ -321,7 +323,12 @@ async def brief_tutor(
         instructions(backend, here, settings, answers_staff, asker),
         screen.build_up_front_context(view, query, folders, starter_metadata, conversation, prefilling),
     )
-    systems = [*(one.system for one in kits), CHANGES[settings.changes if may_change else "never"], *taught]
+    systems = [
+        surroundings.SYSTEM,
+        *(one.system for one in kits),
+        CHANGES[settings.changes if may_change else "never"],
+        *taught,
+    ]
     prompt = _add_to_question(_add_systems(conversation, systems), up_front.text, up_front.images)
     holders = [workspace_id, *dict.fromkeys(one.workspace for one in folders if one.workspace is not None)]
 

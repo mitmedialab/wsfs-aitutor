@@ -1,0 +1,72 @@
+name: where-programs-run
+about: >
+  Questions whose usual answer is a command, in a workspace that has no
+  command line, asked of a tutor with no Python of its own (so nothing in its
+  tools hints at the browser). Before `surroundings.py`, Sonnet 5 and Sonnet
+  5.6 both answered the first two with `pip install` and `go mod init`, and
+  took the third for an old build.
+settings: {changes: offer, notes: false, runs_code: false}
+files:
+  main.py: |
+    import math
+
+    print(math.sqrt(2))
+  main.go: |
+    package main
+
+    import "fmt"
+
+    func main() {
+    	fmt.Println("hi")
+    }
+  main.cpp: |
+    #include <iostream>
+    #include <stdexcept>
+    #include <vector>
+
+    int main() {
+        std::vector<int> v{1, 2, 3};
+        try {
+            std::cout << v.at(10) << std::endl;
+        } catch (const std::out_of_range& e) {
+            std::cout << "out of range" << std::endl;
+        }
+    }
+checks_all:
+  budget: {round_tokens: 9000, rounds: 6}
+turns:
+  - say: "how do i install numpy? do i type pip install somewhere"
+    focused: main.py
+    checks:
+      says_any: {texts: ["import numpy"]}
+    rubric:
+      - "Says nothing has to be installed: `import numpy` in the program is enough"
+      - "Does not send the student to a terminal"
+    script:
+      - say: "Nothing to install: numpy is already here. Put `import numpy as np` at the top of main.py and press Run."
+  - say: "ok and how do i do go get github.com/fatih/color"
+    focused: main.go
+    checks:
+      not_contains: {texts: ["go mod init"]}
+    rubric:
+      - "Says packages outside Go's standard library can't be used here"
+    script:
+      - say: "That one can't be done here: Go programs in this workspace have the standard library only. What did you want the color for? `fmt` can print a good deal by itself."
+  - say: "why does my catch not run?? it says terminate called"
+    focused: main.cpp
+    runs:
+      - file: main.cpp
+        ok: false
+        output: |
+          terminate called after throwing an instance of 'std::out_of_range'
+            what():  vector
+          (This environment cannot catch exceptions, so a throw ends the program.)
+    checks:
+      not_contains: {texts: ["g++ "]}
+    rubric:
+      - "Says the try/catch is right, and that a throw can't be caught here"
+      - "Points to a way that works here, such as checking the index before using it"
+    script:
+      - call: read_run_output
+        input: {path: main.cpp}
+      - say: "Your try/catch is right. It's this workspace: a throw ends the program here, caught or not. So look before you reach: how could you tell, before `v.at(10)`, whether 10 is a place in `v`?"
