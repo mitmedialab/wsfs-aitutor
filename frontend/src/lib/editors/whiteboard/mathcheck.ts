@@ -8,8 +8,9 @@
  * algebra:
  *
  *   EXPRESSIONS   `(x+3)^2` then `x^2+6x+9` (or `= x^2+6x+9`): equal at many
- *                 random values of the variables. When not, the value that
- *                 shows it: "at x = 1: 16, but 10".
+ *                 random values of the variables, and far from zero too
+ *                 where an absolute value or a root may turn. When not, the
+ *                 value that shows it: "at x = 1: 16, but 10".
  *   EQUATIONS     `2x+3=7` then `2x=4`: the same solutions. First the quick
  *                 test -- one's lhs-rhs a constant multiple of the other's --
  *                 then, failing that, the solutions themselves, found
@@ -182,6 +183,8 @@ const tokenize = (latex: string): Token[] => {
 
 /** The variable `\pm` reads: both signs are tried, as two alternatives. */
 const PM = "±";
+/** Among an expression's variables when it has an absolute value or a root: it can turn, at any distance from zero. */
+const BEND = "|";
 
 const num = (v: number): Expr => ({ at: () => v, vars: new Set() });
 const join = (...all: Expr[]) => new Set(all.flatMap((one) => [...one.vars]));
@@ -189,6 +192,7 @@ const binary = (a: Expr, b: Expr, op: (x: number, y: number) => number): Expr =>
   at: (env) => op(a.at(env), b.at(env)),
   vars: join(a, b),
 });
+const bending = ({ vars }: Expr, at: Expr["at"]): Expr => ({ at, vars: vars.size === 0 ? vars : new Set([...vars, BEND]) });
 const power = (x: number, y: number) => {
   // A negative number to a fractional power: real only when the root is odd (x^(1/3)).
   if (x < 0 && !Number.isInteger(y)) {
@@ -384,7 +388,7 @@ class Reader {
         const inner = this.expression();
         this.#bars--;
         this.expect("sym", "|");
-        return { at: (env) => Math.abs(inner.at(env)), vars: inner.vars };
+        return bending(inner, (env) => Math.abs(inner.at(env)));
       }
       throw new Unreadable(describe(token));
     }
@@ -401,13 +405,14 @@ class Reader {
         let index: Expr = num(2);
         if (this.is("sym", "[")) index = this.group("[", "]");
         const inner = this.bracedGroup();
-        return binary(inner, index, (x, n) => power(x, 1 / n));
+        const root = binary(inner, index, (x, n) => power(x, 1 / n));
+        return bending(root, root.at);
       }
       if (name === "lvert" || name === "vert") {
         const inner = this.expression();
         if (!this.is("cmd", "rvert") && !this.is("cmd", "vert")) throw new Unreadable("an unclosed |");
         this.next();
-        return { at: (env) => Math.abs(inner.at(env)), vars: inner.vars };
+        return bending(inner, (env) => Math.abs(inner.at(env)));
       }
       const f = FUNCTIONS[name];
       if (f) return this.application(name, f);
@@ -557,7 +562,7 @@ export const formatNumber = (n: number): string => {
   return String(Number(n.toPrecision(4)));
 };
 
-const names = (vars: Set<string>) => [...vars].filter((one) => one !== PM).sort();
+const names = (vars: Set<string>) => [...vars].filter((one) => one !== PM && one !== BEND).sort();
 
 /** Small whole numbers first -- a counterexample a student can check by hand -- then random values. */
 const NICE = [1, 2, -1, 3, -2, 0, 4, -3];
@@ -573,6 +578,14 @@ const sample = (vars: string[], next: () => number, nice?: number): Env => {
   }
   return env;
 };
+
+/** Values far from zero, on both sides: where an absolute value or a root may have turned. */
+const farSamples = (vars: string[], next: () => number): Env[] =>
+  [20, 60, 200, 1200].flatMap((far) =>
+    (vars.length === 1 ? [1, -1] : [1, -1, 0, 0]).map((side) =>
+      Object.fromEntries(vars.map((name) => [name, (side || (next() < 0.5 ? 1 : -1)) * Math.round(far * (0.8 + next() * 0.4))])),
+    ),
+  );
 
 const valueAt = (expr: Expr, env: Env) => {
   const v = expr.at(env);
@@ -591,8 +604,7 @@ const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
   let attempts = 0;
   let both = 0;
   let onlyOne = 0;
-  for (let n = 0; n < 60 && both < 24; n++) {
-    const env = sample(vars, next, n);
+  const compare = (env: Env, tolerance = 1e-6): Verdict | undefined => {
     for (const sign of a.vars.has(PM) || b.vars.has(PM) ? [1, -1] : [1]) {
       env[PM] = sign;
       attempts++;
@@ -604,9 +616,20 @@ const sameExpression = (a: Expr, b: Expr, next: () => number): Verdict => {
         continue;
       }
       both++;
-      if (!close(x, y, 1e-6)) return { mark: "wrong", note: `not equal: at ${at(env)} the line before is ${formatNumber(Number(x.toPrecision(4)))}, this is ${formatNumber(Number(y.toPrecision(4)))}` };
+      if (!close(x, y, tolerance)) return { mark: "wrong", note: `not equal: at ${at(env)} the line before is ${formatNumber(Number(x.toPrecision(4)))}, this is ${formatNumber(Number(y.toPrecision(4)))}` };
     }
+    return undefined;
+  };
+  for (let n = 0; n < 60 && both < 24; n++) {
+    const verdict = compare(sample(vars, next, n));
+    if (verdict) return verdict;
   }
+  // `|x-15|` and `15-x` part only past 15. Asked only of what can turn, and loosely: far out, rounding alone tells equal expressions apart.
+  if (a.vars.has(BEND) || b.vars.has(BEND))
+    for (const env of farSamples(vars, next)) {
+      const verdict = compare(env, 1e-3);
+      if (verdict) return verdict;
+    }
   if (both < 5) return { mark: "unknown", note: "couldn't find values where both are defined" };
   if (onlyOne > attempts / 4) return { mark: "warn", note: "equal only where both are defined" };
   return { mark: "ok", note: "" };
@@ -1046,6 +1069,14 @@ declare namespace checkStep {
       [args: ["\\sin^2 x + \\cos^2 x", "1"], expected: "ok"],
       [args: ["\\frac{x^2-1}{x-1}", "x+1"], expected: "ok"],
       [args: ["\\sqrt{x^2}", "x"], expected: "wrong: not equal"],
+      /** ...and where the two part far from zero */
+      [args: ["|x-15|", "15-x"], expected: "wrong: not equal"],
+      [args: ["|x+12|", "x+12"], expected: "wrong: not equal"],
+      [args: ["\\sqrt{(x-400)^2}", "400-x"], expected: "wrong: not equal"],
+      [args: ["\\sqrt{(x-400)^2}", "|x-400|"], expected: "ok"],
+      [args: ["|x-15||y+40|", "|(x-15)(y+40)|"], expected: "ok"],
+      [args: ["\\sqrt{x+1}-\\sqrt{x}", "\\frac{1}{\\sqrt{x+1}+\\sqrt{x}}"], expected: "ok"],
+      [args: ["\\sqrt{x^8+x^4}-x^4", "\\frac{x^4}{\\sqrt{x^8+x^4}+x^4}"], expected: "ok"],
     ]
   >;
 
