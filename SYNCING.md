@@ -296,9 +296,10 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     `test_typing_while_the_service_is_away_is_there_next_time_once` and
     `test_the_rest_of_the_typing_is_kept_though_the_copy_is_older`
     (`lost_rooms.py`).
-16. **Typing done before the room opened is merged into it, not put over it.**
-    `carryIn` in `room-text.ts`.
-    *Test:* `CarryIn.CarriedTyping` (`room-text.ts`).
+16. **Typing done before the room opened is merged into it, not put over it,**
+    in whole lines, and once though it comes twice: saved as the page went, and
+    from the note that the page left. `carryIn` and `merge` in `room-text.ts`.
+    *Tests:* `CarryIn.CarriedTyping` and `CarryIn.LongFile` (`room-text.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
     refused.

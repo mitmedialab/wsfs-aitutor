@@ -6,7 +6,7 @@
  */
 import * as Y from "yjs";
 
-import { deltaBetween, editsFor } from "../wsfs";
+import { deltaBetween, deltaByLine, editsFor, type Edit } from "../wsfs";
 
 /** The name a room's text has in its document. */
 export const CONTENT = "content";
@@ -19,15 +19,85 @@ export const CONTENT = "content";
  * them away -- so a "replace" between two clients is how one of them silently
  * undoes the other.
  */
-export const become = (text: Y.Text, next: string) => {
-  const edits = editsFor(deltaBetween(text.toString(), next));
+export const become = (text: Y.Text, next: string) => edit(text, editsFor(deltaBetween(text.toString(), next)));
+
+const edit = (text: Y.Text, edits: Edit[]) => {
   if (edits.length === 0) return;
   (text.doc as Y.Doc).transact(() => {
-    for (const edit of edits) {
-      if ("insert" in edit) text.insert(edit.at, edit.insert);
-      else text.delete(edit.at, edit.remove);
+    for (const one of edits) {
+      if (!("insert" in one)) text.delete(one.at, one.remove);
+      else if (one.insert !== "") text.insert(one.at, one.insert);
     }
   });
+};
+
+/** How much of a text has to be the same, to be called the same typing and not two people's. */
+const SAME_TYPING = 8;
+
+/** One change to a text: where in it, what it takes out, and what it puts there. */
+type Replaced = { at: number; removed: string; added: string };
+
+/** What takes `before` to `after`, in whole lines. */
+const findReplaced = (before: string, after: string): Replaced[] => {
+  const all: Replaced[] = [];
+  let at = 0;
+  for (const operation of deltaByLine(before, after)) {
+    if ("retain" in operation) {
+      at += operation.retain;
+      continue;
+    }
+    const [removed, added] = "delete" in operation ? [operation.delete, ""] : ["", operation.insert];
+    const last = all.at(-1);
+    if (last !== undefined && last.at + last.removed.length === at) {
+      last.removed += removed;
+      last.added += added;
+    } else all.push({ at, removed, added });
+    at += removed.length;
+  }
+  return all;
+};
+
+const isOneLine = (text: string) => text !== "" && text.indexOf("\n") === text.length - 1;
+
+const trimBreaks = (text: string) => text.replace(/^\n+|\n+$/g, "");
+
+/** Whether nothing but blank lines is left between two changes to `base`, once `others` are made. */
+const isSamePlace = (base: string, one: Replaced, other: Replaced, others: Replaced[]): boolean => {
+  const [first, second] = one.at < other.at ? [one, other] : [other, one];
+  let from = first.at + first.removed.length;
+  for (const { at, removed } of others) {
+    if (at + removed.length <= from || at >= second.at) continue;
+    if (base.slice(from, at).trim() !== "") return false;
+    from = at + removed.length;
+  }
+  return base.slice(from, second.at).trim() === "";
+};
+
+/**
+ * One person's change to `base`, beside `others`, which another made to it.
+ *
+ * Whole lines, so that none is left in pieces; but the characters, where both
+ * edited the one line, so that both edits are in it.
+ *
+ * WHAT BOTH PUT THERE IS PUT THERE ONCE: by the one who has more, or by
+ * `isFirst`. One person's typing comes by two ways: saved as their page went,
+ * say, and put back by the next page from the note it left. Merged as two
+ * people's, it is there twice.
+ */
+const toEdits = (base: string, mine: Replaced, others: Replaced[], isFirst: boolean): Edit[] => {
+  const { at, removed, added } = mine;
+  const twin = others.find((other) => other.at === at && other.removed === removed);
+  const typed = trimBreaks(added);
+  const isSaid = others.some((other) => {
+    const theirs = trimBreaks(other.added);
+    if (theirs === typed && isFirst) return false;
+    // Shorter, it may be two people's, unless they changed the same into the same.
+    if (typed.trim().length < SAME_TYPING) return other === twin && other.added === added;
+    return `\n${theirs}`.includes(`\n${typed}`) && isSamePlace(base, mine, other, others);
+  });
+  if (!isSaid && twin !== undefined && twin.added !== added && [removed, added, twin.added].every(isOneLine))
+    return editsFor(deltaBetween(removed, added)).map((edit) => ({ ...edit, at: at + edit.at }));
+  return [{ at, remove: removed.length }, { at, insert: isSaid ? "" : added }];
 };
 
 /**
@@ -36,22 +106,26 @@ export const become = (text: Y.Text, next: string) => {
  *
  * Done in two scratch documents that both begin as `base`, because the
  * changes are known only as texts: the difference from `base` to each is
- * what each person did.
+ * what each person did. The last line of each text is given a break
+ * meanwhile, so that it is a line like the others.
  */
 export const merge = (base: string, ours: string, theirs: string): string => {
   const baseDoc = new Y.Doc();
-  baseDoc.getText(CONTENT).insert(0, base);
+  const began = base + "\n";
+  baseDoc.getText(CONTENT).insert(0, began);
   const start = Y.encodeStateAsUpdate(baseDoc);
-  const createDoc = (text: string) => {
+  const [mine, others] = [findReplaced(began, ours + "\n"), findReplaced(began, theirs + "\n")];
+  const createDoc = (changes: Replaced[], beside: Replaced[], isFirst: boolean) => {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, start);
-    become(doc.getText(CONTENT), text);
+    // Last first, so that what is still to change stays where it was.
+    for (const one of [...changes].reverse()) edit(doc.getText(CONTENT), toEdits(began, one, beside, isFirst));
     return doc;
   };
-  const [mine, others] = [createDoc(ours), createDoc(theirs)];
-  Y.applyUpdate(mine, Y.encodeStateAsUpdate(others, Y.encodeStateVector(mine)));
-  const out = mine.getText(CONTENT).toString();
-  for (const doc of [baseDoc, mine, others]) doc.destroy();
+  const [ourDoc, theirDoc] = [createDoc(mine, others, false), createDoc(others, mine, true)];
+  Y.applyUpdate(ourDoc, Y.encodeStateAsUpdate(theirDoc, Y.encodeStateVector(ourDoc)));
+  const out = ourDoc.getText(CONTENT).toString().slice(0, -1);
+  for (const doc of [baseDoc, ourDoc, theirDoc]) doc.destroy();
   return out;
 };
 
@@ -80,8 +154,8 @@ export const carryIn = (text: Y.Text, base: string, ours: string) => {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `room-text.harness.ts`.
-import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carryIntoRoom } from "./room-text.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { carryIntoRoom, mergeALongFile } from "./room-text.harness";
 
 declare namespace CarryIn {
   /**
@@ -102,8 +176,35 @@ declare namespace CarryIn {
       [args: [base: "a = 1\nb = 2\n", ours: "a = 1\nb = 20\n", theirs: "b = 2\n"], expected: "b = 20\n"],
       /** the room already says what was typed: it is not added twice */
       [args: [base: "a = 1\n", ours: "a = 12\n", theirs: "a = 12\n"], expected: "a = 12\n"],
+      /** the room has what was typed, and somebody's line above it besides: still not added twice */
+      [
+        args: [base: "a = 1\n", ours: "a = 1\nprint(a)\n", theirs: "# sums\na = 1\nprint(a)\n"],
+        expected: "# sums\na = 1\nprint(a)\n",
+      ],
+      /** it has the beginning of what was typed, saved a moment earlier: the rest goes in */
+      [
+        args: [base: "a = 1\n", ours: "a = 1\nprint(a)\nprint(b)\n", theirs: "# sums\na = 1\nprint(a)\n"],
+        expected: "# sums\na = 1\nprint(a)\nprint(b)\n",
+      ],
+      /** somebody's page took out the line it stood after, and it is followed by a blank one: still the same */
+      [
+        args: [base: "a = 1\nb = 2", ours: "a = 1\nb = 2\nprint(a)\n", theirs: "# sums\na = 1\n\nprint(a)\n"],
+        expected: "# sums\na = 1\n\nprint(a)\n",
+      ],
+      /** the same line typed in two places is two lines */
+      [
+        args: [base: "a = 1\nb = 2\n", ours: "a = 1\nprint(a)\nb = 2\n", theirs: "a = 1\nb = 2\nprint(a)\n"],
+        expected: "a = 1\nprint(a)\nb = 2\nprint(a)\n",
+      ],
+      /** both edited one line: both edits are in it */
+      [args: [base: "f(1, 2)\n", ours: "f(10, 2)\n", theirs: "f(1, 2, 3)\n"], expected: "f(10, 2, 3)\n"],
+      /** the person edited a line that somebody took out: it stays, whole */
+      [args: [base: "x\nprint(1)\ny\n", ours: "x\nprint(2)\ny\n", theirs: "x\ny\n"], expected: "x\nprint(2)\ny\n"],
       /** nothing was typed: the room is left as it is */
       [args: [base: "a = 1\n", ours: "a = 1\n", theirs: "a = 1\nb = 2\n"], expected: "a = 1\nb = 2\n"],
     ]
   >;
+
+  /** A line stays in one piece, however long the file and however much of it changed. */
+  export type LongFile = Expect<Invoke<typeof mergeALongFile, []>, "=", { missing: 0; twice: 0; nobodys: 0 }>;
 }

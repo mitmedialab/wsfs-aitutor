@@ -92,7 +92,7 @@ export type { Unreadable } from "./outbox";
  * CRDT document needs it, to turn "the file now says this" into the smallest
  * set of edits that makes it say that.
  */
-export { deltaBetween, applyDelta, invertDelta, editsFor } from "./delta";
+export { deltaBetween, deltaByLine, applyDelta, invertDelta, editsFor } from "./delta";
 export type { Delta, Operation, Edit } from "./delta";
 export type { Digest, Store } from "./bytes";
 

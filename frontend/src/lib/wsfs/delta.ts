@@ -189,6 +189,36 @@ export const deltaBetween = (before: string, after: string): Delta => {
   return delta;
 };
 
+/** Past this many lines the shortest script costs too much, as `MAX_DIFF_LENGTH` says of characters. */
+const MAX_DIFF_LINES = 1_000;
+
+/**
+ * The delta taking `before` to `after` in whole lines, none looked inside:
+ * for a text that somebody else changed as well (`merge` in `room-text.ts`).
+ *
+ * `deltaBetween` compares the characters of what was replaced, and says of a
+ * long one that all of it was, from the first character that differs. What
+ * another person typed then lands in the middle of a line.
+ */
+export const deltaByLine = (before: string, after: string): Delta => {
+  const [from, to] = [lines(before), lines(after)];
+  let start = 0;
+  const shortest = Math.min(from.length, to.length);
+  while (start < shortest && from[start] === to[start]) start += 1;
+  let end = 0;
+  while (end < shortest - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
+  const [removed, added] = [from.slice(start, from.length - end), to.slice(start, to.length - end)];
+  const isLong = removed.length + added.length > MAX_DIFF_LINES;
+  const runs: Run<string>[] = [
+    { kind: "=", items: from.slice(0, start) },
+    ...(isLong ? [{ kind: "-" as const, items: removed }, { kind: "+" as const, items: added }] : script(removed, added)),
+    { kind: "=", items: from.slice(from.length - end) },
+  ];
+  return runs
+    .filter(({ items }) => items.length > 0)
+    .reduce<Delta>((delta, { kind, items }) => merge(delta, asOperation(kind, items.join(""))), []);
+};
+
 /** `base` with `delta` applied. Base the delta does not reach is kept. */
 export const applyDelta = (base: string, delta: Delta): string => {
   let at = 0;
@@ -253,7 +283,7 @@ import type {
   Table,
   Throws,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { bigRewrite, roundTrips } from "./delta.harness";
+import type { bigRewrite, roundTrips, roundTripsByLine } from "./delta.harness";
 
 declare namespace deltaBetween {
   export type Cases = Table<
@@ -297,6 +327,22 @@ declare namespace deltaBetween {
     "=",
     [{ delete: 3000 }, { insert: 3000 }]
   >;
+}
+
+declare namespace deltaByLine {
+  export type Cases = Table<
+    typeof deltaByLine,
+    [
+      [args: [before: "a\nb\n", after: "a\nb\nc\n"], expected: [{ retain: 4 }, { insert: "c\n" }]],
+      /** a line edited is the line replaced */
+      [
+        args: [before: "a\nprint(1)\nb\n", after: "a\nprint(2)\nb\n"],
+        expected: [{ retain: 2 }, { delete: "print(1)\n" }, { insert: "print(2)\n" }, { retain: 2 }],
+      ],
+    ]
+  >;
+
+  export type RoundTrips = Expect<Invoke<typeof roundTripsByLine, []>, "=", true>;
 }
 
 declare namespace applyDelta {

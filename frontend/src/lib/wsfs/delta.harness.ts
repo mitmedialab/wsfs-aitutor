@@ -1,5 +1,5 @@
 /** What `delta.ts`'s tests call. Imported by `delta.ts` as a type only. */
-import { applyDelta, deltaBetween, invertDelta } from "./delta";
+import { applyDelta, deltaBetween, deltaByLine, invertDelta } from "./delta";
 
 const PAIRS: [string, string][] = [
   ["", ""],
@@ -18,6 +18,9 @@ export const roundTrips = () => ({
     ([before, after]) => applyDelta(after, invertDelta(deltaBetween(before, after))) === before,
   ),
 });
+
+export const roundTripsByLine = () =>
+  PAIRS.every(([before, after]) => applyDelta(before, deltaByLine(before, after)) === after);
 
 /** Two long texts with nothing in common, as the lengths of what the delta says. */
 export const bigRewrite = () =>
