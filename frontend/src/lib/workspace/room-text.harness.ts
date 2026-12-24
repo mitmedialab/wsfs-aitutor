@@ -18,6 +18,10 @@ export const carryIntoRoom = (base: string, ours: string, theirs: string) => {
   return text.toString();
 };
 
+/** The lines, in order of the alphabet, of a file whose placeholder two people replaced without seeing each other. */
+export const typeOverTheSameWords = () =>
+  merge("f()\n    pass\n", "f()\n    return x + 1\n", "f()\n    print(x)\n").split("\n").sort();
+
 /**
  * A long file one person typed at the end of before their editor was bound,
  * while somebody else, whose lines are alike, added at the top of it and at
