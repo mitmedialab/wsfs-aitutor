@@ -177,13 +177,6 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
 }
 
 /**
- * Show other people's cursors, and send ours.
- *
- * Presence travels in Yjs awareness, keyed by each client's Yjs id -- so the
- * id of a presence record is that number, and a client that leaves takes its
- * record with it.
- */
-/**
  * The part of a Yjs awareness this needs. Liveblocks' own awareness class is
  * not y-protocols', so it is described rather than imported.
  */
@@ -197,7 +190,9 @@ export type Awareness = {
 
 /**
  * Show each person's cursor and selection to everybody else in the room,
- * over its awareness, and theirs here. Returns how to stop.
+ * over its awareness, and theirs here. Returns how to stop. Each client's
+ * Yjs id is the id of its presence record, so one that leaves takes its
+ * record with it.
  */
 export function bindPresence(
   store: TLStore,

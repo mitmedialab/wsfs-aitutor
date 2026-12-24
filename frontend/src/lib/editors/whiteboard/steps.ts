@@ -31,6 +31,8 @@
  * forgivingly, as the formats do: a step that a merge left odd is shown as
  * best it can be, never the whole shape refused and gone from the board.
  */
+import { isPlain } from "./edits";
+
 
 import { checkSteps, MARK, type Verdict } from "./mathcheck";
 
@@ -44,8 +46,6 @@ export type Step = { id: string; index: string; text: string; why: string };
 /** The props' `steps` as written: id -> step. */
 export type StepsJson = Record<string, { index: string; text: string; why: { text: string }; gone?: true }>;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * ORDER KEYS: strings of base-62 digits, compared as strings, never ending
@@ -82,11 +82,11 @@ const after = (a: string): string => {
 
 /** The steps, in order: by index, then id. Whatever is not a step is left out. */
 export const readSteps = (raw: unknown): Step[] => {
-  if (!isObject(raw)) return [];
+  if (!isPlain(raw)) return [];
   const out: Step[] = [];
   for (const [id, one] of Object.entries(raw)) {
-    if (!isObject(one) || one.gone === true) continue;
-    const why = isObject(one.why) ? one.why.text : one.why;
+    if (!isPlain(one) || one.gone === true) continue;
+    const why = isPlain(one.why) ? one.why.text : one.why;
     out.push({
       id,
       index: typeof one.index === "string" ? one.index : "",
@@ -127,15 +127,15 @@ export const stepsJson = (list: { id?: string; text: string; why?: string }[]): 
  * the record's text changes in that one place and nowhere else.
  */
 export const setStepText = (raw: unknown, id: string, field: "text" | "why", value: string): StepsJson => {
-  const all = (isObject(raw) ? raw : {}) as StepsJson;
+  const all = (isPlain(raw) ? raw : {}) as StepsJson;
   const one = all[id];
-  if (!isObject(one)) return all;
-  return { ...all, [id]: field === "text" ? { ...one, text: value } : { ...one, why: { ...(isObject(one.why) ? one.why : {}), text: value } } };
+  if (!isPlain(one)) return all;
+  return { ...all, [id]: field === "text" ? { ...one, text: value } : { ...one, why: { ...(isPlain(one.why) ? one.why : {}), text: value } } };
 };
 
 /** A new empty step after `after` (or first, if undefined). Answers the new id too. */
 export const addStep = (raw: unknown, after: string | undefined, text = "", why = "", id = newStepId()): { steps: StepsJson; id: string } => {
-  const all = (isObject(raw) ? raw : {}) as StepsJson;
+  const all = (isPlain(raw) ? raw : {}) as StepsJson;
   const order = readSteps(all);
   const at = after === undefined ? -1 : order.findIndex((one) => one.id === after);
   const below = at >= 0 ? order[at].index : undefined;
@@ -156,15 +156,15 @@ export const addStep = (raw: unknown, after: string | undefined, text = "", why 
  * still beats changing; it just does it by a flag.
  */
 export const removeStep = (raw: unknown, id: string): StepsJson => {
-  const all = (isObject(raw) ? raw : {}) as StepsJson;
+  const all = (isPlain(raw) ? raw : {}) as StepsJson;
   const one = all[id];
-  if (!isObject(one) || one.gone === true) return all;
+  if (!isPlain(one) || one.gone === true) return all;
   return { ...all, [id]: { ...one, gone: true } };
 };
 
 /** One step up or down: its index changed to between its new neighbors. */
 export const moveStep = (raw: unknown, id: string, by: -1 | 1): StepsJson => {
-  const all = (isObject(raw) ? raw : {}) as StepsJson;
+  const all = (isPlain(raw) ? raw : {}) as StepsJson;
   const order = readSteps(all);
   const at = order.findIndex((one) => one.id === id);
   const to = at + by;

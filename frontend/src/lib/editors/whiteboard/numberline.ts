@@ -18,6 +18,8 @@
  * point's label is under `text`, so two people typing into it keep both.
  * Read forgivingly; the validator takes any JSON here.
  */
+import { isPlain } from "./edits";
+
 /** A point on the line, as {@link readLine} reads it: open (○) is not included, closed (•) is. */
 export type Point = { id: string; x: number; open: boolean; label: string };
 /** An interval, `from` ≤ `to`; a `null` end runs off the line. An open end is not included. */
@@ -30,8 +32,6 @@ export type PointsJson = Record<string, { x: number; open: boolean; text: string
 /** A shape's `intervals` prop: each interval by id. */
 export type IntervalsJson = Record<string, { from: number | null; to: number | null; fromOpen: boolean; toOpen: boolean }>;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 /** A short random id for a new point or interval. */
@@ -56,13 +56,13 @@ export const range = (props: { min?: unknown; max?: unknown; step?: unknown }) =
  */
 export const readLine = (props: Record<string, unknown>): Line => {
   const points: Point[] = [];
-  for (const [id, one] of Object.entries(isObject(props.points) ? props.points : {})) {
-    if (!isObject(one) || one.gone === true || !finite(one.x)) continue;
+  for (const [id, one] of Object.entries(isPlain(props.points) ? props.points : {})) {
+    if (!isPlain(one) || one.gone === true || !finite(one.x)) continue;
     points.push({ id, x: one.x, open: one.open === true, label: typeof one.text === "string" ? one.text : "" });
   }
   const intervals: Interval[] = [];
-  for (const [id, one] of Object.entries(isObject(props.intervals) ? props.intervals : {})) {
-    if (!isObject(one) || one.gone === true) continue;
+  for (const [id, one] of Object.entries(isPlain(props.intervals) ? props.intervals : {})) {
+    if (!isPlain(one) || one.gone === true) continue;
     let from = finite(one.from) ? one.from : null;
     let to = finite(one.to) ? one.to : null;
     let [fromOpen, toOpen] = [one.fromOpen === true, one.toOpen === true];
@@ -130,14 +130,14 @@ export const intervalsJson = (
 
 /** One item of `points` or `intervals` changed -- the same object otherwise, keys in order. */
 export const changeItem = <T extends Record<string, unknown>>(raw: unknown, id: string, change: Partial<T[string]>): T => {
-  const all = (isObject(raw) ? raw : {}) as T;
+  const all = (isPlain(raw) ? raw : {}) as T;
   const one = all[id];
-  if (!isObject(one)) return all;
+  if (!isPlain(one)) return all;
   return { ...all, [id]: { ...one, ...change } };
 };
 /** `raw` with the item `id` set to `value`, added if it is new. */
 export const withItem = <T extends Record<string, unknown>>(raw: unknown, id: string, value: T[string]): T =>
-  ({ ...((isObject(raw) ? raw : {}) as T), [id]: value });
+  ({ ...((isPlain(raw) ? raw : {}) as T), [id]: value });
 /** Taken out by a flag, `"gone": true`, as a removed step is -- see `removeStep` in `steps.ts`. */
 export const withoutItem = <T extends Record<string, unknown>>(raw: unknown, id: string): T => changeItem<T>(raw, id, { gone: true } as never);
 

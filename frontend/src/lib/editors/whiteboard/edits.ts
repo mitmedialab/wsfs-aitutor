@@ -153,6 +153,28 @@ export const hasEntryChanges = (before: unknown, after: unknown): boolean => {
 };
 
 /**
+ * The entries of `object` that `isGone` taken out: each run of them with the
+ * comma before it, or the one after for a run at the start; all of them,
+ * and the object is emptied.
+ */
+const removalEdits = (entries: Span[], isGone: (index: number) => boolean, object: Span): Edit[] => {
+  const edits: Edit[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    if (!isGone(i)) continue;
+    const first = i;
+    while (i + 1 < entries.length && isGone(i + 1)) i++;
+    const [from, to] =
+      first > 0
+        ? [end(entries[first - 1]), end(entries[i])]
+        : i < entries.length - 1
+          ? [entries[0].offset, entries[i + 1].offset]
+          : [object.offset + 1, end(object) - 1];
+    edits.push({ offset: from, length: to - from, content: "" });
+  }
+  return edits;
+};
+
+/**
  * The edits taking the value at `node` (in `text`) to `next` ENTRY BY ENTRY:
  * an object's removed entries taken out with a comma each, its new ones put
  * after its last kept entry, and what both have changed in place -- a
@@ -188,23 +210,7 @@ export const structuralEdits = (text: string, node: Node, next: unknown, underTe
     }
     const additions = order.slice(keptNames.length).map((key) => `${JSON.stringify(key)}:${JSON.stringify(next[key])}`);
     const isGone = (i: number) => !(names[i] in next);
-    // Removals: each run of removed entries with the comma before it (after it, for the first).
-    for (let i = 0; i < children.length; ) {
-      if (!isGone(i)) {
-        i++;
-        continue;
-      }
-      let j = i;
-      while (j + 1 < children.length && isGone(j + 1)) j++;
-      if (i > 0) {
-        const start = end(children[i - 1].property!);
-        edits.push({ offset: start, length: end(children[j].property!) - start, content: "" });
-      } else if (j < children.length - 1) {
-        const start = children[i].property!.offset;
-        edits.push({ offset: start, length: children[j + 1].property!.offset - start, content: "" });
-      } else edits.push({ offset: node.offset + 1, length: node.length - 2, content: "" });
-      i = j + 1;
-    }
+    edits.push(...removalEdits(children.map((child) => child.property!), isGone, node));
     if (additions.length > 0) {
       const last = [...children].reverse().find((child) => child.key!.name in next);
       if (last === undefined) {
@@ -264,26 +270,8 @@ export const entryEdits = (
   layout: { separator: string; colon: string; inside: string },
 ): Edit[] => {
   const { entries, span } = object;
-  const edits: Edit[] = [];
   const isGone = (entry: Entry) => removals.has(entry.key);
-  for (let i = 0; i < entries.length; ) {
-    if (!isGone(entries[i])) {
-      i++;
-      continue;
-    }
-    let j = i;
-    while (j + 1 < entries.length && isGone(entries[j + 1])) j++;
-    if (i > 0) {
-      const start = end(entries[i - 1].property);
-      edits.push({ offset: start, length: end(entries[j].property) - start, content: "" });
-    } else if (j < entries.length - 1) {
-      const start = entries[i].property.offset;
-      edits.push({ offset: start, length: entries[j + 1].property.offset - start, content: "" });
-    } else {
-      edits.push({ offset: span.offset + 1, length: span.length - 2, content: "" });
-    }
-    i = j + 1;
-  }
+  const edits = removalEdits(entries.map((entry) => entry.property), (i) => isGone(entries[i]), span);
   if (additions.length === 0) return edits;
 
   const keptEntries = entries.filter((entry) => !isGone(entry));

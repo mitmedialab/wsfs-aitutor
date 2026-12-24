@@ -77,12 +77,6 @@ const RecoveringIndicator = () => (
 // ---------------------------------------------------------------------------
 
 type CrashRecoveryProps = React.PropsWithChildren<{
-  /**
-   * Optional health check run when the tab becomes visible again.
-   * Throwing a matching TypeError triggers recovery proactively,
-   * before the user interacts with a poisoned canvas.
-   */
-  probe?: () => void;
   /** Called just before each remount (used to clear stale editor refs). */
   onRecover?: () => void;
 }>;
@@ -167,28 +161,14 @@ export class CrashRecovery extends React.Component<CrashRecoveryProps, State> {
     }
   };
 
-  // Proactive check: the crash follows the idle-tab -> websocket-timeout ->
-  // reconnect sequence, so when the tab becomes visible again, poke the
-  // editor and recover before the user sees a broken canvas.
-  private onVisibility = () => {
-    if (document.visibilityState !== "visible") return;
-    try {
-      this.props.probe?.();
-    } catch (err) {
-      if (isTldrawCrash(err)) this.recover();
-    }
-  };
-
   componentDidMount() {
     window.addEventListener("error", this.onWindowError);
     window.addEventListener("unhandledrejection", this.onRejection);
-    document.addEventListener("visibilitychange", this.onVisibility);
   }
 
   componentWillUnmount() {
     window.removeEventListener("error", this.onWindowError);
     window.removeEventListener("unhandledrejection", this.onRejection);
-    document.removeEventListener("visibilitychange", this.onVisibility);
     if (this.pending) clearTimeout(this.pending);
   }
 
@@ -242,63 +222,4 @@ export class CrashRecovery extends React.Component<CrashRecoveryProps, State> {
       </CrashRecoveryContext.Provider>
     );
   }
-}
-
-// ---------------------------------------------------------------------------
-// A wrapper for a component that hands out its editor through `setEditor`.
-// Nothing here uses it: `mountBoard` (`Whiteboard.tsx`) wraps its own.
-// ---------------------------------------------------------------------------
-
-type MaybeEditorProps = {
-  setEditor?: (editor: unknown) => void;
-};
-
-/**
- * `Component` inside a {@link CrashRecovery}, keeping the editor it hands
- * out through `setEditor` so the probe can test it when the tab is shown again.
- */
-export function withCrashRecovery<P extends object>(
-  Component: React.ComponentType<P>,
-) {
-  const WrappedComponent = (props: P & MaybeEditorProps) => {
-    const editorRef = React.useRef<any>(null);
-
-    const childProps = React.useMemo(() => {
-      if (typeof props.setEditor !== "function") return props;
-      return {
-        ...props,
-        setEditor: (editor: unknown) => {
-          editorRef.current = editor;
-          props.setEditor!(editor);
-        },
-      };
-    }, [props]);
-
-    const probe = React.useCallback(() => {
-      const editor = editorRef.current;
-      if (!editor) return;
-      // Both of these throw the matching TypeError when the editor's
-      // instance state has been poisoned by the reconnect.
-      editor.getViewportScreenBounds();
-      editor.getCurrentPageId();
-    }, []);
-
-    const clearEditor = React.useCallback(() => {
-      // The old editor is about to be disposed; don't let the probe
-      // trip on a stale reference before the new one registers.
-      editorRef.current = null;
-    }, []);
-
-    return (
-      <CrashRecovery probe={probe} onRecover={clearEditor}>
-        <Component {...(childProps as P)} />
-      </CrashRecovery>
-    );
-  };
-
-  WrappedComponent.displayName = `withCrashRecovery(${
-    Component.displayName ?? Component.name ?? "Component"
-  })`;
-
-  return WrappedComponent;
 }

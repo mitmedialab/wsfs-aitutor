@@ -112,94 +112,115 @@ abstract class EditOnCreateTool extends BaseBoxShapeTool {
   }
 }
 
-class DesmosTool extends EditOnCreateTool {
-  static override id = "desmos";
-  static override initial = "idle";
-  override shapeType = "desmos";
-}
+/** What a board has that tldraw does not: each its own shape, tool and button. */
+type Extra = {
+  /** Its shape's type, and its tool's id. */
+  kind: "desmos" | "math" | "steps" | "numberline";
+  /** How large one put on the board from the bar is. */
+  size: [width: number, height: number];
+  /** What the toolbar calls it, and its icon there: what goes inside an `svg`. */
+  tool: { label: string; icon: string };
+  /** Its button on the bar above the board. */
+  button: { label: string; title: string; mark: React.ReactNode };
+};
 
-class MathTool extends EditOnCreateTool {
-  static override id = "math";
-  static override initial = "idle";
-  override shapeType = "math";
-}
+const lineArt = (children: React.ReactNode) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+    {children}
+  </svg>
+);
 
-/** Worked steps: lines of math, each checked against the one before (`shapes/steps.tsx`). */
-class StepsTool extends EditOnCreateTool {
-  static override id = "steps";
-  static override initial = "idle";
-  override shapeType = "steps";
-}
+const EXTRAS: Extra[] = [
+  {
+    kind: "desmos",
+    size: [480, 340],
+    tool: { label: "Graph (Desmos)", icon: '<path d="M3 3v18h18"/><path d="M5 17c3-8 6-12 9-6s4 2 6-4"/>' },
+    button: {
+      label: "Graph",
+      title: "Add a Desmos graph (double-click it to edit)",
+      mark: lineArt(<path d="M3 3v18h18M5 17c3-8 6-12 9-6s4 2 6-4" />),
+    },
+  },
+  {
+    kind: "math",
+    size: [160, 60],
+    tool: { label: "Math (LaTeX)", icon: '<path d="M18 5H6l6 7-6 7h12"/>' },
+    button: {
+      label: "Math",
+      title: "Add typeset math (LaTeX)",
+      mark: <span style={{ font: "600 15px/1 serif" }}>∑</span>,
+    },
+  },
+  // Lines of math, each checked against the one before (`shapes/steps.tsx`).
+  {
+    kind: "steps",
+    size: [400, 120],
+    tool: {
+      label: "Worked steps (checked)",
+      icon: '<path d="M4 6h10M4 12h10M4 18h10"/><path d="M17 6l1.5 1.5L21 5M17 12l1.5 1.5L21 11"/>',
+    },
+    button: {
+      label: "Steps",
+      title: "Add worked steps: each line is checked against the one before",
+      mark: <span style={{ font: "700 13px/1 system-ui", color: "#2f9e44" }}>✓</span>,
+    },
+  },
+  // For inequalities and intervals (`shapes/numberline.tsx`).
+  {
+    kind: "numberline",
+    size: [520, 134],
+    tool: {
+      label: "Number line",
+      icon: '<path d="M2 14h20M5 11v6M12 11v6M19 11v6"/><circle cx="8.5" cy="8" r="2"/><path d="M8.5 8h8"/>',
+    },
+    button: {
+      label: "Number line",
+      title: "Add a number line, for inequalities and intervals",
+      mark: lineArt(
+        <>
+          <path d="M2 14h20M5 11v6M12 11v6M19 11v6" />
+          <circle cx="8.5" cy="8" r="2" />
+        </>,
+      ),
+    },
+  },
+];
 
-/** A number line, for inequalities and intervals (`shapes/numberline.tsx`). */
-class NumberLineTool extends EditOnCreateTool {
-  static override id = "numberline";
-  static override initial = "idle";
-  override shapeType = "numberline";
-}
+/** The extras this app can show: a graph needs Desmos, which not every server has. */
+const extras = () => EXTRAS.filter(({ kind }) => kind !== "desmos" || desmosAvailable());
 
-const tools = [DesmosTool, MathTool, StepsTool, NumberLineTool];
+const tools = EXTRAS.map(
+  ({ kind }) =>
+    class extends EditOnCreateTool {
+      static override id = kind;
+      static override initial = "idle";
+      override shapeType = kind;
+    },
+);
 
 const svg = (body: string) =>
   `data:image/svg+xml;utf8,${encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`,
   )}`;
 
-/** tldraw draws a tool's icon from a URL by name; these two are ours. */
+/** tldraw draws a tool's icon from a URL by name; these are ours. */
 const assetUrls = (() => {
   const urls = getAssetUrlsByImport();
-  return {
-    ...urls,
-    icons: {
-      ...urls.icons,
-      "wsfs-graph": svg(
-        '<path d="M3 3v18h18"/><path d="M5 17c3-8 6-12 9-6s4 2 6-4"/>',
-      ),
-      "wsfs-math": svg('<path d="M18 5H6l6 7-6 7h12"/>'),
-      "wsfs-steps": svg('<path d="M4 6h10M4 12h10M4 18h10"/><path d="M17 6l1.5 1.5L21 5M17 12l1.5 1.5L21 11"/>'),
-      "wsfs-numberline": svg('<path d="M2 14h20M5 11v6M12 11v6M19 11v6"/><circle cx="8.5" cy="8" r="2"/><path d="M8.5 8h8"/>'),
-    },
-  } as ReturnType<typeof getAssetUrlsByImport>;
+  const icons = Object.fromEntries(EXTRAS.map(({ kind, tool }) => [`wsfs-${kind}`, svg(tool.icon)]));
+  return { ...urls, icons: { ...urls.icons, ...icons } } as ReturnType<typeof getAssetUrlsByImport>;
 })();
 
 const overrides: TLUiOverrides = {
   tools(editor, all) {
-    return {
-      ...all,
-      desmos: {
-        id: "desmos",
-        label: "tool.desmos" as never,
-        icon: "wsfs-graph" as never,
-        onSelect: () => editor.setCurrentTool("desmos"),
-      },
-      math: {
-        id: "math",
-        label: "tool.math" as never,
-        icon: "wsfs-math" as never,
-        onSelect: () => editor.setCurrentTool("math"),
-      },
-      steps: {
-        id: "steps",
-        label: "tool.steps" as never,
-        icon: "wsfs-steps" as never,
-        onSelect: () => editor.setCurrentTool("steps"),
-      },
-      numberline: {
-        id: "numberline",
-        label: "tool.numberline" as never,
-        icon: "wsfs-numberline" as never,
-        onSelect: () => editor.setCurrentTool("numberline"),
-      },
-    };
+    const ours = EXTRAS.map(({ kind }) => ({
+      id: kind,
+      label: `tool.${kind}` as never,
+      icon: `wsfs-${kind}` as never,
+      onSelect: () => editor.setCurrentTool(kind),
+    }));
+    return { ...all, ...Object.fromEntries(ours.map((tool) => [tool.id, tool])) };
   },
-  translations: {
-    en: {
-      "tool.desmos": "Graph (Desmos)",
-      "tool.math": "Math (LaTeX)",
-      "tool.steps": "Worked steps (checked)",
-      "tool.numberline": "Number line",
-    },
-  },
+  translations: { en: Object.fromEntries(EXTRAS.map(({ kind, tool }) => [`tool.${kind}`, tool.label])) },
 };
 
 /** tldraw's own toolbar, in its own order, with Graph and Math right after
@@ -212,10 +233,9 @@ function Toolbar() {
       <HandToolbarItem />
       <DrawToolbarItem />
       <EraserToolbarItem />
-      {desmosAvailable() && <ToolbarItem tool="desmos" />}
-      <ToolbarItem tool="math" />
-      <ToolbarItem tool="steps" />
-      <ToolbarItem tool="numberline" />
+      {extras().map(({ kind }) => (
+        <ToolbarItem key={kind} tool={kind} />
+      ))}
       <ArrowToolbarItem />
       <TextToolbarItem />
       <NoteToolbarItem />
@@ -265,10 +285,9 @@ export type BoardOptions = {
 };
 
 /** Put a new thing in the middle of what the person is looking at. */
-async function insert(editor: Editor, kind: "desmos" | "math" | "steps" | "numberline") {
+async function insert(editor: Editor, { kind, size: [w, h] }: Extra) {
   const view = editor.getViewportPageBounds();
   const id = createShapeId();
-  const [w, h] = { desmos: [480, 340], math: [160, 60], steps: [400, 120], numberline: [520, 134] }[kind];
   // The middle of the screen -- or, if something is in the way, just below
   // it, and below the next thing, so a new thing never covers an old one. The
   // whole box, not a corner: a wide number line added beside worked steps
@@ -330,65 +349,20 @@ function Extras() {
   };
   return (
     <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
-      {desmosAvailable() && (
+      {extras().map((extra) => (
         <button
+          key={extra.kind}
           type="button"
           style={button}
-          title="Add a Desmos graph (double-click it to edit)"
-          data-testid="board-add-desmos"
+          title={extra.button.title}
+          data-testid={`board-add-${extra.kind}`}
           onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => void insert(editor, "desmos")}
+          onClick={() => void insert(editor, extra)}
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <path d="M3 3v18h18" />
-            <path d="M5 17c3-8 6-12 9-6s4 2 6-4" />
-          </svg>
-          Graph
+          {extra.button.mark}
+          {extra.button.label}
         </button>
-      )}
-      <button
-        type="button"
-        style={button}
-        title="Add typeset math (LaTeX)"
-        data-testid="board-add-math"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => void insert(editor, "math")}
-      >
-        <span style={{ font: "600 15px/1 serif" }}>∑</span>
-        Math
-      </button>
-      <button
-        type="button"
-        style={button}
-        title="Add worked steps: each line is checked against the one before"
-        data-testid="board-add-steps"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => void insert(editor, "steps")}
-      >
-        <span style={{ font: "700 13px/1 system-ui", color: "#2f9e44" }}>✓</span>
-        Steps
-      </button>
-      <button
-        type="button"
-        style={button}
-        title="Add a number line, for inequalities and intervals"
-        data-testid="board-add-numberline"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => void insert(editor, "numberline")}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <path d="M2 14h20M5 11v6M12 11v6M19 11v6" />
-          <circle cx="8.5" cy="8" r="2" />
-        </svg>
-        Number line
-      </button>
+      ))}
     </div>
   );
 }
