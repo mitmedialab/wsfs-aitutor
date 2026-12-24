@@ -6,7 +6,6 @@ Serves model ids beginning `qwen`, `moonshot` or `openrouter/`, when
 against the shapes it streams.
 """
 
-from ..common import Msg
 from .base import (
     Event,
     GetTextStream,

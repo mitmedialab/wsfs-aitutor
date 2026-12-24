@@ -25,7 +25,6 @@ from routes.workspace import starter_files
 from routes.tutor_settings import answers, layout_for, require_model, thinking_for, tutor_settings
 from utils.base58 import encode_uuid, decode_uuid
 from wsfs import place as placing
-from wsfs.backend import get_backend
 from wsfs.stream import Positions
 from typing import Any, Literal
 from uuid import UUID

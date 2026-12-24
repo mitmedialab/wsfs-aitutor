@@ -24,7 +24,6 @@ from fastapi import (
     Depends,
     APIRouter,
     BackgroundTasks,
-    HTTPException,
     status,
     HTTPException,
     Request,
@@ -63,7 +62,6 @@ sign_in_expiration = timedelta(days=1)
 and lands on the home page."""
 access_token_expiration = timedelta(minutes=15)
 state_length_bytes = 16
-state_length_chars = state_length_bytes * 2
 
 prefix = "/login"
 

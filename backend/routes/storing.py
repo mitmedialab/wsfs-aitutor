@@ -25,7 +25,7 @@ from sqlmodel import col, select
 
 from database.models.user import User
 from database.root import db
-from database.sqlmodel_utils.associations import ID, get_id
+from database.sqlmodel_utils.associations import ID
 from routes.dependencies import Reach, authorize_workspace_reach
 from utils.time import now
 

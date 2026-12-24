@@ -1,6 +1,4 @@
-import os
 from dotenv import load_dotenv
-from mode import dev_mode
 
 test_override = False
 """Set by the tests (`conftest.py`): a missing variable is then not an error."""

@@ -3,7 +3,7 @@ tables are made by alembic's migrations."""
 
 from sqlalchemy.orm.session import Session
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import SQLModel, Table, delete
+from sqlmodel import SQLModel, Table
 
 
 def get_table_from_model(model: type[SQLModel]) -> Table:

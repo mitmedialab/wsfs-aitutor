@@ -1,6 +1,6 @@
 """Helpers for the route tests."""
 
-from utils.jwt import create_token, decode_token
+from utils.jwt import create_token
 from conftest import TestSession
 from database.models.user import User
 

@@ -14,7 +14,7 @@ import database.models.metadata
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncEngine, async_sessionmaker
-from sqlmodel import SQLModel, Session, text
+from sqlmodel import text
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sqlalchemy import event
 from sqlalchemy.engine import make_url

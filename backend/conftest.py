@@ -63,7 +63,6 @@ from database.models.user import User
 from database.models.course import Course
 from database.models.course_activity import CourseActivity
 from database.models.course_enrollment import CourseEnrollment
-from database.models.relationships import ActivityAssociation
 from database.models.workspace import Workspace
 from utils.environment_variable import set_test_override
 from utils.base58 import encode_uuid

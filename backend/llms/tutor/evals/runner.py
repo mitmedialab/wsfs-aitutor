@@ -32,7 +32,6 @@ from uuid import UUID, uuid4
 from sqlmodel import col, select
 
 from database.models.course import TutorConfig
-from database.models.workspace import Workspace
 from database.sqlmodel_utils.management import create_tables_for_models
 from llms.tutor import kept
 from llms.tutor import models as tutor_models

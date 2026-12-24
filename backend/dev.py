@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlmodel import SQLModel, select
+from sqlmodel import select
 
 _log = logging.getLogger(__name__)
 
@@ -115,8 +115,6 @@ async def populate_for_development():
             ),
         ],
     )
-
-    models: list[SQLModel] = []
 
     async with db.session(force_no_expire_on_commit=True) as session:
         course = await Course(

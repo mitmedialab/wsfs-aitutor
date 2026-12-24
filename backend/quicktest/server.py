@@ -64,7 +64,7 @@ import traceback
 from collections import deque
 from typing import Any, MutableMapping, NoReturn, cast
 
-from quicktest.paths import BACKEND, LOCK, LOG, RUNTIME, SOCKET, THIRD_PARTY
+from quicktest.paths import BACKEND, LOCK, RUNTIME, SOCKET, THIRD_PARTY
 
 DB_NAME = "quicktest"
 """The only database a run creates, empties and drops. Not configurable: any

@@ -1,9 +1,7 @@
-import asyncio
 from datetime import datetime
 
-from requests import session
 from sqlalchemy import TIMESTAMP
-from sqlmodel import Field, asc, col, delete, desc, select
+from sqlmodel import Field, col, delete, desc, select
 from conftest import TestSession
 from database.sqlmodel_utils.factory import Factory
 from database.sqlmodel_utils.management import create_tables_for_models

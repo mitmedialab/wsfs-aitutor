@@ -58,7 +58,6 @@ async def test_a_student_may_not_send_standing_instructions(test_session: TestSe
 
 async def test_staff_instructions_and_any_context_are_said_and_kept(test_session: TestSession, test_client: TestClient):
     from routes.__tests__.filesystems import someone
-    from database.models.course_enrollment import CourseEnrollment
 
     here = await _Here.create(test_session)
     staff, staff_header = await someone(test_session, (here.course, "assistant"))

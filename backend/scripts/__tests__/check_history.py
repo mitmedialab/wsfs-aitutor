@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import text as sql
 
-from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
+from conftest import TestSession, TestStudent, TestWorkspace
 from database.root import db
 from scripts.check_history import check
 from wsfs.blobs import FilesystemBlobs, digest_of

@@ -11,7 +11,7 @@ from sqlmodel import Field, SQLModel, and_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from abc import ABC as IsAbstractClass
-from typing import ClassVar, Literal, TypedDict, get_args
+from typing import ClassVar, Literal, TypedDict
 
 
 WorkspaceKind = Literal["work", "course", "activity", "tutor", "memory"]
@@ -27,8 +27,6 @@ WorkspaceKind = Literal["work", "course", "activity", "tutor", "memory"]
   (`course_id`, `user_id`).
 
 Who may read or write each is `routes/filesystems.py`, and nowhere else."""
-
-WORKSPACE_KINDS: tuple[WorkspaceKind, ...] = get_args(WorkspaceKind)
 
 SCOPES: dict[WorkspaceKind, frozenset[str]] = {
     "work": frozenset({"activity_id", "user_id"}),

@@ -6,11 +6,9 @@ from database.sqlmodel_utils.factory import Factory
 
 from sqlalchemy import Index
 from sqlalchemy.schema import SchemaItem
-from sqlmodel import Field, SQLModel
+from sqlmodel import Field
 
 from typing import ClassVar
-
-from abc import ABC as IsAbstractClass
 
 
 class WorkspaceSubscription(

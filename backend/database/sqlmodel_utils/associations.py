@@ -2,7 +2,7 @@
 from abc import ABC as IsAbstractClass
 from datetime import datetime, UTC
 from uuid import UUID, uuid4
-from typing import Annotated, Any, TypeAlias, TypeVar, Literal, Protocol
+from typing import Any, TypeAlias, TypeVar, Literal, Protocol
 
 from sqlmodel import Field, SQLModel, TIMESTAMP
 from sqlalchemy.orm import declared_attr
