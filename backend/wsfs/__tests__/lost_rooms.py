@@ -413,6 +413,27 @@ async def test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_ba
     assert new in (await _Browser(world).open()).text()
 
 
+async def test_a_browser_still_to_bring_what_it_stored_finds_it_there_once(world: _World) -> None:
+    """A save arrived and the document it was made from did not, the connection
+    being cut between the two. Taking its copy of the room a few seconds later,
+    this host put the text in itself, as characters of its own; then the
+    browser was back with the ones that were typed."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# typed as the connection went\n")
+    student.save(syncs=False)
+    await world.quiet()
+
+    student.sync()
+    assert (await _Browser(world).open()).text() == DONE + "# typed as the connection went\n"
+
+    # One that never comes back is not waited for by whoever opens the file.
+    student.type("# and lost\n")
+    student.save(syncs=False)
+    await world.quiet()
+    assert (await _Browser(world).open()).text() == DONE + "# typed as the connection went\n# and lost\n"
+
+
 async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(world: _World) -> None:
     student, _ = await _a_session(world)
     await world.quiet()
@@ -421,7 +442,8 @@ async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(
     student.save()
     world.go_back(on_disk)
     await world.quiet()
-    assert world.text() == DONE + "# one more\n"
+    # Not before somebody opens it: the browser that typed it may bring it yet.
+    assert (await _Browser(world).open()).text() == DONE + "# one more\n"
 
 
 # -- when the backend had no time to take a copy ---------------------------------------

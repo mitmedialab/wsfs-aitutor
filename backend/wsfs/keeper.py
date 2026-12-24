@@ -289,20 +289,22 @@ class Keeper:
         are lost together or not at all, and a copy beside them is no use."""
         return not isinstance(self._collaboration, Local)
 
-    async def _check_alone(self, entry: str, *, patient: bool = True) -> bool:
-        """`check`, once and holding the entry's lock. False: ask again soon."""
+    async def _check_alone(self, entry: str, *, patient: bool = True, joining: bool = True) -> bool:
+        """`check`, once and holding the entry's lock. False: ask again soon.
+
+        Not `joining`: only to take a copy, so nobody is about to be shown the room."""
         file, base = await self._look(entry)
         if file is None:
             return True
         await self._create_once(entry)
-        if base is not None and await self._make_whole(entry, base, file, patient=patient) is None:
+        if base is not None and await self._make_whole(entry, base, file, patient=patient, joining=joining) is None:
             return False
         if base != file.version:
             await self._bring_to(entry, file, base)
         return True
 
     async def _make_whole(
-        self, entry: str, base: str, file: StoredFile, *, patient: bool = True
+        self, entry: str, base: str, file: StoredFile, *, patient: bool = True, joining: bool = True
     ) -> bytes | None:
         """The room's document, once it holds what the file said at `base`,
         where this host's record has it standing.
@@ -317,7 +319,10 @@ class Keeper:
         room that holds all of it has had the text deleted. Without that, as
         after a restart, `room_loss.bring_forward` tells by the file's history.
         None, when `patient`, if a member wrote too recently to ask that: their
-        tab is still there, or coming back, with all of it."""
+        tab is still there, or coming back, with all of it. None too when nobody
+        is `joining` and that browser said it held more than the room does: it
+        brings the rest as the characters they are, and beside this host's own
+        the text would be there twice."""
         text = file.text if base == file.version else await self._files.at(entry, base)
         live = await self._read(entry)
         kept = await self._standings.kept(entry)
@@ -341,6 +346,8 @@ class Keeper:
                 # didn't would take the old line out of a room that went back,
                 # and hide that it lacks what was typed in its place.
                 return live
+            if stored_version == base and not joining:
+                return None
             if patient and time.monotonic() - self._written_at.get(entry, self._started) < _QUIET:
                 return None
             live = await self._bring_forward(entry, live, base, text)
@@ -405,7 +412,7 @@ class Keeper:
                     written_at = self._written_at.get(entry, self._started)
                 copied_at, latest = time.monotonic(), time.monotonic() + _COPIED_WITHIN
                 async with self._copy_gate, self._alone_with(entry):
-                    _ = await self._check_alone(entry)
+                    _ = await self._check_alone(entry, joining=False)
         except Exception as problem:
             # The next write asks again, and so does whoever joins next.
             _log.warning("room %s: no copy could be taken: %r", entry, problem)
@@ -420,7 +427,7 @@ class Keeper:
         waits for nobody; what is typed after it is a few lines."""
         if entry not in self._ever_copied and await self._standings.kept(entry) is None:
             async with self._copy_gate, self._alone_with(entry):
-                _ = await self._check_alone(entry)
+                _ = await self._check_alone(entry, joining=False)
         self._ever_copied.add(entry)
 
     def is_known_to_stand_at(self, entry: str, version: str) -> bool:

@@ -230,9 +230,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    there is a copy, by what the browser says its document held as it stored
    (`Write.room_state`): a room that holds all of that lost nothing. It isn't
    kept as a copy then: a copy holds everything its version of the file says.
+   A room that holds less than that browser did is left for it to complete,
+   until somebody opens the file.
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
    `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
    `test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back`,
+   `test_a_browser_still_to_bring_what_it_stored_finds_it_there_once`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
    `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`.
 7. **A copy of a document is only read back into the rooms it came from.**
