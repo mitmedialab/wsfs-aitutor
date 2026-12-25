@@ -61,7 +61,7 @@ for arg in "$@"; do
     case "$arg" in
         --hourly) HOURLY=1 ;;
         --sample) SAMPLE=1 ;;
-        -h|--help) sed -n '3,27p' "$0" | sed 's/^# \?//'; exit 0 ;;
+        -h|--help) sed -n '3,28p' "$0" | sed 's/^# \?//'; exit 0 ;;
         ''|*[!0-9]*) echo "Unknown option: $arg" >&2; exit 1 ;;
         *) HOURS="$arg" ;;
     esac
@@ -231,7 +231,7 @@ else
 fi
 
 section "Students, last ${HOURS}h against the same hours a week before"
-$DOCKER exec -i "$DB" psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 -v h="$HOURS" -v tz="$HEALTH_TZ" -P footer=off <<'SQL'
+$DOCKER exec -i "$DB" psql -U "$(db_user)" -d "$(db_name)" -q -v ON_ERROR_STOP=1 -v h="$HOURS" -v tz="$HEALTH_TZ" -P footer=off <<'SQL'
 set timezone = :'tz';
 with w(window_, lo, hi) as (values
     ('this week',  now() - make_interval(hours => :h),                      now()),

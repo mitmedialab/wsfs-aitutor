@@ -40,12 +40,14 @@ await editor.click();
 await page.keyboard.press("Control+A"); await page.keyboard.press("Delete");
 for (const line of expected) { await page.keyboard.type(line, { delay: DELAY }); await page.keyboard.press("Enter"); }
 await page.waitForTimeout(6000);
-// what the editor holds now, read through the shared model via the workspace content API
+// What the editor shows now.
 const text = await editorText(page);
 const got = text.split("\n").filter((l) => l.length);
 const dup = got.filter((l, i) => got.indexOf(l) !== i);
-console.log(`typed ${expected.length} lines; file has ${got.length} lines; exact match: ${JSON.stringify(got) === JSON.stringify(expected)}`);
+const isExact = JSON.stringify(got) === JSON.stringify(expected);
+console.log(`typed ${expected.length} lines; file has ${got.length} lines; exact match: ${isExact}`);
 if (dup.length) console.log("duplicated lines:", dup.slice(0, 6));
 const bad = got.filter((l) => !expected.includes(l)); if (bad.length) console.log("unexpected lines:", bad.slice(0, 6));
 console.log("--- room traffic (first 24):"); log.slice(0, 24).forEach((l) => console.log("  ", l));
 await browser.close();
+process.exit(isExact ? 0 : 1);

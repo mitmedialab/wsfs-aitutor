@@ -62,7 +62,7 @@ try {
 
   const onServer = () =>
     page.evaluate(
-      async ({ url, authorization }) => {
+      async ({ url, authorization, file }) => {
         const tree = await (
           await fetch(`${url}/initialize`, {
             method: "POST",
@@ -70,11 +70,11 @@ try {
             body: JSON.stringify({ outbox: [] }),
           })
         ).json();
-        const entry = tree.entries.find((one) => one.name === "main.py");
+        const entry = tree.entries.find((one) => one.name === file);
         const held = await (await fetch(`${url}/entries/${entry.id}/content`, { headers: { authorization } })).json();
         return held.content ?? "";
       },
-      { url: `/backend/wsfs/workspaces/${workspace}`, authorization },
+      { url: `/backend/wsfs/workspaces/${workspace}`, authorization, file: FILE },
     );
 
   console.log(`saves fail for ${OUTAGE / 1000}s while typing, then the network is back`);

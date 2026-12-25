@@ -176,7 +176,8 @@ shutdown() {
     # which a script starts with Ctrl-C ignored -- and the TERM it gets instead
     # ends it with its containers still running: "stopped." above a backend
     # that went on serving.
-    docker compose -f backend/docker/dev.compose.yml stop >/dev/null 2>&1
+    # Its Y-Sweet too, as in `stack_down`.
+    docker compose -f backend/docker/dev.compose.yml --profile y-sweet stop >/dev/null 2>&1
 
     # LEFT STOPPED RATHER THAN REMOVED, which is what Ctrl-C on
     # `./backend/cli/dev.sh` on its own does too -- and that script clears them
