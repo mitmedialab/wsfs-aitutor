@@ -273,3 +273,22 @@ async def test_a_page_that_hears_an_answer_is_told_the_server_is_there_while_not
         assert ": hb" in before
         assert "Nothing." in last and '"end"' in end
         await _kept(generations)
+
+
+async def test_what_the_tutor_says_is_followed_at_once_by_a_comment(asked: _Asked):
+    """Safari's engine can hold the last thing a stream brought until the next
+    one comes: a call for the browser to carry out, which the answer waits for."""
+    with _answer_with(tutor := _Paced()) as generations:
+        token = await asked.ask()
+        heard = asyncio.create_task(
+            asked.client.get(f"{asked.at}/chat/stream", params={"token": token}, headers=[asked.header])
+        )
+        await _until(lambda: len(tutor.conversations) == 2)
+        tutor.to_say.put_nowait("One.")
+        await asyncio.sleep(SOON * 10)
+        tutor.to_say.put_nowait("Two.")
+        tutor.to_say.put_nowait(None)
+        messages = (await heard).text.split("\n\n")
+        one = next(at for at, message in enumerate(messages) if "One." in message)
+        assert messages[one + 1] == ": hb" and "Two." in messages[one + 2]
+        await _kept(generations)

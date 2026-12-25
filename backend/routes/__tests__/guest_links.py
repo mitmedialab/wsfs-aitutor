@@ -506,6 +506,28 @@ async def collected(stream) -> list[str]:
     return [chunk async for chunk in stream]
 
 
+async def test_a_change_is_followed_at_once_by_a_comment():
+    """Safari's engine can hold the last thing a stream brought until the next
+    one comes. Left to the heartbeat, a change made by somebody else was up to
+    15 seconds late, and what was typed meanwhile was refused until then."""
+
+    async def allowed() -> bool:
+        return True
+
+    class Unhurried(FakeStreams):
+        heartbeat_seconds = 30.0
+
+    queue: asyncio.Queue = asyncio.Queue()
+    stream = wsfs_main.follow(cast(wsfs_backend.Backend, Unhurried), uuid4(), 0, queue, allowed)
+    for position in (1, 2):
+        await queue.put(SimpleNamespace(position=position, event=SimpleNamespace(payload=lambda: {"position": 0})))
+    heard = [await asyncio.wait_for(anext(stream), timeout=2) for _ in range(3)]
+    assert [chunk.startswith("data: ") for chunk in heard] == [True, True, False]
+    assert heard[2] == wsfs_main.HEARTBEAT
+    with pytest.raises(asyncio.TimeoutError):  # Once, and then nothing until the heartbeat.
+        await asyncio.wait_for(anext(stream), timeout=0.2)
+
+
 async def test_a_guests_stream_ends_when_their_link_is_turned_off(
     browser: TestClient, test_session: TestSession
 ):

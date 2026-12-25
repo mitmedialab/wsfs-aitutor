@@ -791,6 +791,11 @@ def format_notice(notice: Notice) -> str:
 
 HEARTBEAT = ": hb\n\n"
 
+RELEASE_SECONDS = 0.02
+"""How soon a heartbeat follows the last thing a stream said. Safari's engine
+can hold what came last until something more does, and a change to a file, or a
+call the tutor waits on, would be as late as the next ordinary heartbeat."""
+
 
 async def follow(
     backend: Backend,
@@ -814,6 +819,8 @@ async def follow(
     and a stream may stay open for hours; somebody who has since lost the
     workspace (taken out of the course, a guest whose link was turned off)
     has the stream ended at the next heartbeat, whether it was idle or busy.
+
+    The first heartbeat after anything said comes at once (`RELEASE_SECONDS`).
     """
     cursor = after
     async with backend.database.session() as session:
@@ -825,16 +832,19 @@ async def follow(
         yield format_notice(notice)
     loop = asyncio.get_running_loop()
     checked_at = loop.time()
+    pause = RELEASE_SECONDS
     while True:
         if loop.time() - checked_at >= backend.heartbeat_seconds:
             if not await may_stay():
                 return
             checked_at = loop.time()
         try:
-            emission = await asyncio.wait_for(queue.get(), backend.heartbeat_seconds)
+            emission = await asyncio.wait_for(queue.get(), pause)
         except asyncio.TimeoutError:
             yield HEARTBEAT
+            pause = backend.heartbeat_seconds
             continue
+        pause = RELEASE_SECONDS
         if isinstance(emission, Notice):
             yield format_notice(emission)
             continue

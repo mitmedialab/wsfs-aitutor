@@ -39,7 +39,7 @@ from routes.tutor_settings import (
     tutor_settings_of,
 )
 from wsfs.backend import Backend, backend_dependency, get_backend
-from wsfs.main import HEARTBEAT, format_event
+from wsfs.main import HEARTBEAT, RELEASE_SECONDS, format_event
 
 from . import briefing, limits, prefill, recording, screen
 from . import workspace as workspace_kit
@@ -447,8 +447,10 @@ async def hear(
     if generation is None:
         raise HTTPException(404, "nothing is being answered under that token")
 
+    # A comment follows whatever is said, too (`RELEASE_SECONDS`). Said here
+    # rather than above, which the generated client carries.
     async def stream_events() -> AsyncIterator[str]:
-        async for delta in generation.follow_with_pauses(HEARTBEAT_SECONDS):
+        async for delta in generation.follow_with_pauses(RELEASE_SECONDS, HEARTBEAT_SECONDS):
             if delta is None:
                 yield HEARTBEAT
                 continue

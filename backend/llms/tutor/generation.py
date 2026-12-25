@@ -184,20 +184,26 @@ class Generation:
 
     async def follow(self) -> AsyncIterator[str | dict[str, Any]]:
         """Every delta from the first, then every one as it arrives."""
-        async for delta in self.follow_with_pauses(None):
+        async for delta in self.follow_with_pauses(None, None):
             if delta is not None:
                 yield delta
 
-    async def follow_with_pauses(self, seconds: float | None) -> AsyncIterator[str | dict[str, Any] | None]:
-        """`follow`, and None each time this many seconds go by with nothing new."""
+    async def follow_with_pauses(
+        self, first: float | None, seconds: float | None
+    ) -> AsyncIterator[str | dict[str, Any] | None]:
+        """`follow`, and None once `first` seconds after the last delta, then
+        each time `seconds` go by with nothing new."""
         at = 0
+        pause = first
         while True:
             try:
-                async with self.progress, asyncio.timeout(seconds):
+                async with self.progress, asyncio.timeout(pause):
                     await self.progress.wait_for(lambda: len(self.pieces) > at or self.done)
             except TimeoutError:
                 yield None
+                pause = seconds
                 continue
+            pause = first
             async with self.progress:
                 deltas = self.pieces[at:]
                 at = len(self.pieces)
