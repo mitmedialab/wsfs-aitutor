@@ -353,14 +353,14 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     with nobody in the room, so that visit opens it (`storeWhatRoomsHold`). A
     draft lands in no file at all, so the files that have one are opened too:
     on the next visit, or by the page itself when the file was closed on it.
+    The page does that as well for a file closed while its last save was
+    waiting (`Rooms.close`). Opening another file in its place closes a file,
+    so people do this all the time.
     *Tests:* `Room.StoredOnceStill` (`room.svelte.ts`),
     `RoomStore.AgainAfterRefusals` (`room-store.ts`),
     `storeWhatRoomsHold.ComingBackToOthersWork` (`unsent-rooms.ts`),
     `Rooms.ClosedWhileBehind` (`rooms.ts`).
-    *Not covered:* a file closed on a page that stays open, with a save (not a
-    draft) waiting for a connection. It lands so too, and the file is whole
-    again once somebody opens it.
-    And a room opened by that visit has no editor on it, so nothing settles what
+    *Not covered:* a room opened so has no editor on it, so nothing settles what
     two people did to a JSON file at once. A whiteboard can say something no
     program can read until somebody opens it, which puts it right with nothing
     lost.

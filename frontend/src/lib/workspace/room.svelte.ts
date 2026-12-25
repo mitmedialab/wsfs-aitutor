@@ -359,6 +359,11 @@ export class Room {
     return this.#roomStore.heldDraft;
   }
 
+  /** The last save made here, while it is unanswered. See `Rooms.close`. */
+  get waitingSave(): contract.Transaction | undefined {
+    return this.#roomStore.waitingSave;
+  }
+
   /** Whether the file says something else than this document, which may write it. */
   async isUnstored(): Promise<boolean> {
     if (!this.speaks || this.rooms.readonly) return false;

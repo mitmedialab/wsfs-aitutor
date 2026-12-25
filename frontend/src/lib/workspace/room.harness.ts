@@ -45,7 +45,7 @@ const createRooms = ({
   stop?: (entry: string) => Promise<void>;
   synced?: boolean[];
   /** `Workspace.answered`: when the server has answered a transaction. */
-  answered?: (transaction: string) => Promise<void>;
+  answered?: (transaction: string, within?: number) => Promise<void>;
   /** Told each time a room asks the host to settle it. One that throws is a host that cannot. */
   settled?: () => void;
   /** Told each time a room leaves the service. */
@@ -311,27 +311,44 @@ export const storeOnceTheHostIsBack = async () => {
  * A room hears of somebody's write just as the connection goes, so what is
  * typed next is kept as a draft, and its file is then closed. `minutes` later
  * the connection is back, unless `putAway` closed the workspace meanwhile.
- * What the file says before and after, and the rooms the page is still in.
+ * `isSave`: the room had heard nothing, so what is typed is an ordinary save.
+ * It waits for the connection, and lands over what somebody else, whose
+ * connection is well, stored meanwhile. `isAlone`: there is nobody else.
+ *
+ * What the file says before and after, how often the room was joined, and the
+ * rooms the page is still in.
  */
-export const closeWhileBehind = async ({ minutes, putAway = false }: { minutes: number; putAway?: boolean }) => {
+export const closeWhileBehind = async ({
+  minutes,
+  putAway = false,
+  isSave = false,
+  isAlone = !isSave,
+}: {
+  minutes: number;
+  putAway?: boolean;
+  isSave?: boolean;
+  isAlone?: boolean;
+}) => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   onTestFinished(() => void vi.restoreAllMocks());
-  let [isAway, joined, file] = [false, 0, "a\n"];
+  let [isAway, joined, joins, file] = [false, 0, 0, "a\n"];
   const [service, copy] = [new Y.Doc(), new Y.Doc()];
   service.getText(CONTENT).insert(0, file);
-  const answer = async () => {
-    while (isAway) await new Promise((resolve) => setTimeout(resolve, 500));
+  const answer = async (within = Infinity) => {
+    for (const until = Date.now() + within; isAway; await new Promise((resolve) => setTimeout(resolve, 500)))
+      if (Date.now() >= until) throw new Error("not answered");
   };
   const { rooms } = createRooms({
-    answered: async (transaction) => (transaction === "T-draft" ? answer() : undefined),
+    answered: async (transaction, within) => (["T-draft", "V-2"].includes(transaction) ? answer(within) : undefined),
     settled: () => {
       if (isAway) throw new Error("502");
     },
   });
   const enter: Enter = (_, doc) => {
     joined += 1;
+    joins += 1;
     const isReached = !isAway;
     if (isReached) {
       Y.applyUpdate(doc, Y.encodeStateAsUpdate(service));
@@ -351,21 +368,30 @@ export const closeWhileBehind = async ({ minutes, putAway = false }: { minutes: 
     unansweredSince: () => undefined,
     keep: () => ({ transaction: "T-draft", settled: answer().then(() => ({ rejected: false })) }),
     clearDrafts: async () => {},
-    writeShared: (_: string, text: string) => ((file = text), { transaction: "V-1", settled: Promise.resolve({ rejected: false }) }),
+    writeShared: (_: string, text: string) => {
+      const land = () => ((file = text), { rejected: false });
+      return isAway
+        ? { transaction: "V-2", settled: answer().then(land) }
+        : { transaction: "V-1", settled: Promise.resolve(land()) };
+    },
   });
   const room = await rooms.open("E-1");
   isAway = true;
-  room.hear("V-1");
+  if (!isSave) room.hear("V-1");
   await vi.advanceTimersByTimeAsync(20);
   room.text.insert(2, "typed\n");
   const isDraft = room.send().held;
   await rooms.close("E-1");
   if (putAway) await rooms.dispose();
+  if (!isAlone) {
+    service.getText(CONTENT).insert(0, "theirs\n");
+    file = service.getText(CONTENT).toString();
+  }
   await vi.advanceTimersByTimeAsync(minutes * 60_000);
   const before = file;
   isAway = false;
   await vi.advanceTimersByTimeAsync(3 * 60_000);
-  return { isDraft, before, after: file, stillJoined: joined };
+  return { isDraft, before, after: file, joins, stillJoined: joined };
 };
 
 /**

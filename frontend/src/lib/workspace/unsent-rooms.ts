@@ -113,6 +113,7 @@ export const storeWhatRoomsHold = async (
     const opensBy = Date.now() + opensWithinMs;
     try {
       await rooms.workspace.answered(transaction, opensWithinMs);
+      if (rooms.gone) break;
       const room = await rooms.openWhenItCan(entry, () => Date.now() < opensBy);
       const until = Date.now() + staysMs;
       const isStaying = () => !rooms.gone && Date.now() < until;

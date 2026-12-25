@@ -7,7 +7,7 @@ import type { Change, contract, Workspace } from "../wsfs";
 import { jitter } from "../wsfs/loop";
 import { Room } from "./room.svelte";
 import type { Enter, Host, Persist } from "./room-types";
-import { storeWhatRoomsHold } from "./unsent-rooms";
+import { storeWhatRoomsHold, type UnsentStore } from "./unsent-rooms";
 
 /**
  * How long to leave between tries at opening a room, doubling from the first
@@ -19,6 +19,8 @@ const REOPEN = { minMs: 1_000, maxMs: 15_000 };
 
 /** How long a page goes on trying to store what a closed file's room held, in ms: a day away from a network. */
 const SEEN_TO_FOR_MS = 24 * 60 * 60 * 1000;
+/** How long a closed file's last save may go unanswered, in ms, before it is one that waits for a connection. */
+const SAVED_WITHIN_MS = 2_000;
 
 /**
  * Every room one workspace is holding, and the stream that feeds them.
@@ -193,13 +195,15 @@ export class Rooms {
    * marked `isClosing`, and the close leaves that fresh room registered. See
    * `Rooms.ReopenWhileClosing`.
    *
-   * What it held only as a draft is seen to after, once there is a connection:
-   * see `Rooms.ClosedWhileBehind`.
+   * What it held only as a draft is seen to after, once there is a connection,
+   * and so is a save that waits for one, which lands over whatever others
+   * stored meanwhile. Opening another file in its place closes a file too, so
+   * this is all it takes to leave one short. See `Rooms.ClosedWhileBehind`.
    */
   async close(entry: string): Promise<void> {
     const room = this.byEntry.get(entry);
     if (room === undefined) return;
-    const draft = room.heldDraft;
+    const { heldDraft: draft, waitingSave: save } = room;
     await room.dispose();
     /**
      * ONLY IF IT IS STILL THIS ROOM.
@@ -219,17 +223,20 @@ export class Rooms {
      * it.
      */
     if (this.byEntry.get(entry) === room) this.byEntry.delete(entry);
-    if (draft !== undefined && !this.#gone) void this.#seeTo({ entry, transaction: draft });
+    if (draft !== undefined) void this.#seeTo({ entry, transaction: draft });
+    else if (save !== undefined)
+      void this.workspace.answered(save, SAVED_WITHIN_MS).catch(() => this.#seeTo({ entry, transaction: save }));
   }
 
-  /** Registers of their own, each seeing to one file that was closed with typing in a draft. */
+  /** Registers of their own, each seeing to one file that was closed before it had what was typed. */
   readonly #seeingTo = new Set<Rooms>();
 
   /** In a register of its own, because the file may be opened here again meanwhile, and closed. */
-  async #seeTo(draft: { entry: string; transaction: contract.Transaction }): Promise<void> {
+  async #seeTo(store: UnsentStore): Promise<void> {
+    if (this.#gone) return;
     const apart = new Rooms(this.workspace, this.enter, this.host, this.persist, this.readonly);
     this.#seeingTo.add(apart);
-    await storeWhatRoomsHold([draft], apart, { opensWithinMs: SEEN_TO_FOR_MS });
+    await storeWhatRoomsHold([store], apart, { opensWithinMs: SEEN_TO_FOR_MS });
     this.#seeingTo.delete(apart);
   }
 
@@ -316,13 +323,20 @@ declare namespace Rooms {
    * closed, is in the file once the connection is back, however long that
    * takes, though nobody opens it again. Not once the workspace is closed:
    * the next visit sees to it (`handOverUnsent`).
+   *
+   * A save that was waiting lands over what others stored meanwhile, and the
+   * file is made whole in the same way. One that is answered at once is an
+   * ordinary close, and the room isn't joined again for it.
    */
   export type ClosedWhileBehind = Table<
     typeof closeWhileBehind,
     [
-      [args: [{ minutes: 1 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; stillJoined: 0 }],
-      [args: [{ minutes: 90 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; stillJoined: 0 }],
-      [args: [{ minutes: 1; putAway: true }], expected: { isDraft: true; before: "a\n"; after: "a\n"; stillJoined: 0 }],
+      [args: [{ minutes: 1 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; joins: 2; stillJoined: 0 }],
+      [args: [{ minutes: 90 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; joins: 2; stillJoined: 0 }],
+      [args: [{ minutes: 1; putAway: true }], expected: { isDraft: true; before: "a\n"; after: "a\n"; joins: 1; stillJoined: 0 }],
+      [args: [{ isSave: true; minutes: 1 }], expected: { isDraft: false; before: "theirs\na\n"; after: "theirs\na\ntyped\n"; joins: 2; stillJoined: 0 }],
+      [args: [{ isSave: true; minutes: 90 }], expected: { isDraft: false; before: "theirs\na\n"; after: "theirs\na\ntyped\n"; joins: 2; stillJoined: 0 }],
+      [args: [{ isSave: true; isAlone: true; minutes: 0.01 }], expected: { isDraft: false; before: "a\n"; after: "a\ntyped\n"; joins: 1; stillJoined: 0 }],
     ]
   >;
 
