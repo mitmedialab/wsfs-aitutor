@@ -456,6 +456,16 @@ outside the room code:
   `Y.UndoManager` that tracks only the editor's own binding
   (`frontend/src/lib/editors/code/undo.ts`). Nobody else's edit, and no tidy or
   settle, is undone by it, and what a tidy took out never comes back by it.
+- **A caret stays by the letter its person has just typed.** Two people often
+  type at one spot, most of all at the end of a file. y-monaco keeps a caret
+  by the letter on its right, so there each person's typing pushed the other's
+  caret along, and "total = 1" beside "count = 2" was written
+  "tcootuanlt  ==  12". Nothing was lost, and both lines were ruined.
+  `EditorBinding` (`frontend/src/lib/editors/code/binding.ts`) keeps a caret by
+  the letter on its left, and a selection to what was selected, so typing over
+  it takes out nothing that somebody typed at its edges (`places.ts`). The text
+  boxes of the other editors do the same (`showText` in
+  `frontend/src/lib/documents/text-fields.ts`).
 
 - **An open file comes to say what its room does, though nobody types.**
   Whoever makes an edit stores it, and that alone can leave the file short: a

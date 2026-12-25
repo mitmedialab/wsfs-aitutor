@@ -19,12 +19,12 @@
   import { configureDefaultWorkerFactory } from "monaco-editor-wrapper/workers/workerLoaders";
   import { getMonacoEnvironmentEnhanced } from "monaco-languageclient/vscode/services";
   import * as monaco from "monaco-editor";
-  import { MonacoBinding } from "y-monaco";
   import { untrack } from "svelte";
   import type { EditableFile } from "./models.svelte";
   import { analyze, prepare, markServicesStarted, workspace } from "./workspace";
   import { relative } from "./utils";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
+  import { EditorBinding } from "./binding";
   import { SharedUndo } from "./undo";
   import { showPresence } from "./presence";
 
@@ -313,7 +313,7 @@
      * Handed the Y.Text binding each time one is made; what it returns runs
      * when that binding goes.
      */
-    onBinding?: (binding: MonacoBinding) => void | (() => void);
+    onBinding?: (binding: EditorBinding) => void | (() => void);
   };
 </script>
 
@@ -415,7 +415,7 @@
      * it drift until somebody who may write opens it.
      */
     if (!untrack(() => readonlyOverride || file.readonly)) stripCarriageReturns(sourceSync);
-    const binding = new MonacoBinding(sourceSync, model, new Set([editor]));
+    const binding = new EditorBinding(sourceSync, model, new Set([editor]));
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     const history = new SharedUndo(sourceSync, binding);
     const keys = undoThrough(editor, history);
@@ -618,6 +618,52 @@
     await h.until(() => countDrawn(pocket.ben, ".remote-caret") === 0);
     expect(countDrawn(pocket.ben, ".remote-name")).toBe(0);
     expect(countDrawn(pocket.ben, ".remote-selection")).toBe(0);
+  })}
+{/snippet}
+
+<!--
+  Two people typing at one spot, the end of the file, a letter each in turn:
+  each line comes out whole, not one letter of hers and one of his. Then Ada
+  types over a word she selected, while Ben has typed at both its edges: only
+  the word goes.
+-->
+{#snippet twoPeopleTypeAtOneSpot(
+  EditorView: typeof Self,
+  pocket: { ada: HTMLElement; ben: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const both = h.twoPeople("start\n")}
+  <div bind:this={pocket.ada} style="height: 160px; width: 100%">
+    <EditorView file={both.ada.file} />
+  </div>
+  <div bind:this={pocket.ben} style="height: 160px; width: 100%">
+    <EditorView file={both.ben.file} />
+  </div>
+  {test(async ({ expect, note, capture }) => {
+    const [ada, ben] = [await h.editorIn(pocket.ada), await h.editorIn(pocket.ben)];
+    await h.until(() => both.ada.file.syncBinding !== undefined && both.ben.file.syncBinding !== undefined);
+    const type = (editor: typeof ada, text: string) => editor.trigger("keyboard", "type", { text });
+    for (const editor of [ada, ben]) editor.setPosition({ lineNumber: 2, column: 1 });
+    const [hers, his] = ["total = 1\n", "count = 2\n"];
+    for (let at = 0; at < hers.length; at++) {
+      type(ada, hers[at]);
+      type(ben, his[at]);
+    }
+    const written = both.ada.text.toString();
+    note(JSON.stringify(written));
+    await capture?.(pocket.ada);
+    expect(both.ben.text.toString()).toBe(written);
+    expect(written.trimEnd().split("\n").sort()).toEqual(["count = 2", "start", "total = 1"]);
+
+    ada.setSelection({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 6 });
+    ben.setPosition({ lineNumber: 1, column: 6 });
+    type(ben, "!");
+    ben.setPosition({ lineNumber: 1, column: 1 });
+    type(ben, "#");
+    type(ada, "begin");
+    note(JSON.stringify(both.ben.text.toString()));
+    expect(both.ben.text.toString().split("\n")[0]).toBe("#begin!");
   })}
 {/snippet}
 

@@ -168,10 +168,16 @@ export const nothingSentForSomebodyElsesTyping = async () => {
     ada.select(ada.text.toString().indexOf("bye"));
   }
   const afterTheirTyping = sentCount;
+  const hers = ada.text.toString().indexOf("bye");
+  for (const character of "good") {
+    ben.text.insert(hers, character);
+    ada.select(hers);
+  }
+  const afterTypingAtHers = sentCount;
   ada.select(0);
   const afterShesMoved = sentCount;
   sendHome(ada, ben);
-  return { afterTheirTyping, afterShesMoved };
+  return { afterTheirTyping, afterTypingAtHers, afterShesMoved };
 };
 
 /**

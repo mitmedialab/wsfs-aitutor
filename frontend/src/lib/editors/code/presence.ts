@@ -6,7 +6,7 @@
  * Carried by the file room's Yjs awareness (`Room.awareness`), as the
  * whiteboard's cursors are, in the fields y-monaco and y-codemirror use:
  * `selection`, an `anchor` and a `head` that are each a Yjs relative
- * position, so a caret stays by its character whatever is typed before it;
+ * position, so a caret stays by its character whatever is typed around it;
  * and `user`, `{ name, color }`. Nothing of it is stored. Under
  * `COLLABORATION=none` a room has no awareness, and nobody is drawn.
  *
@@ -21,6 +21,7 @@ import * as Y from "yjs";
 import type { editor, IDisposable, IPosition } from "monaco-editor";
 
 import { COLORS, colorIndexOf, colorOf } from "../people";
+import { placesOf } from "./places";
 
 /**
  * The part of a Yjs awareness this needs. Liveblocks' awareness class is not
@@ -183,12 +184,13 @@ export const showPresence = (
     const selection = codeEditor.getSelection();
     const model = codeEditor.getModel();
     if (ended || !selection || !model) return;
-    const at = (lineNumber: number, column: number) =>
-      Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, model.getOffsetAt({ lineNumber, column })));
-    const now = {
-      anchor: at(selection.selectionStartLineNumber, selection.selectionStartColumn),
-      head: at(selection.positionLineNumber, selection.positionColumn),
-    };
+    const at = (lineNumber: number, column: number) => model.getOffsetAt({ lineNumber, column });
+    const anchor = at(selection.selectionStartLineNumber, selection.selectionStartColumn);
+    const head = at(selection.positionLineNumber, selection.positionColumn);
+    // By the binding's own rule, or somebody typing at this caret would send it again with every key.
+    const { start, end } = placesOf(text, Math.min(anchor, head), Math.max(anchor, head));
+    const [first, last] = [start, end].map((place) => Y.relativePositionToJSON(place));
+    const now = head < anchor ? { anchor: last, head: first } : { anchor: first, head: last };
     const selectionJson = JSON.stringify(now);
     if (selectionJson === sentSelection) return;
     sentSelection = selectionJson;
@@ -323,12 +325,13 @@ declare namespace showPresence {
 
   /**
    * Somebody else's typing moves a caret on screen and not in the text, so
-   * nothing is sent for it: only a caret that moves is sent.
+   * nothing is sent for it, not even when it is typed right at the caret:
+   * only a caret that moves is sent.
    */
   export type NothingSentForOthersTyping = Expect<
     Invoke<typeof nothingSentForSomebodyElsesTyping, []>,
     "=",
-    { afterTheirTyping: 0; afterShesMoved: 1 }
+    { afterTheirTyping: 0; afterTypingAtHers: 0; afterShesMoved: 1 }
   >;
 
   /**

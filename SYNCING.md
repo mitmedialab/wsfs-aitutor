@@ -67,7 +67,8 @@ flowchart LR
 
 ### Into the document
 
-1. Monaco changes its model. `MonacoBinding`, made in
+1. Monaco changes its model. `EditorBinding`, y-monaco's `MonacoBinding` with
+   its own rule for carets, made in
    [`Editor.svelte`](frontend/src/lib/editors/code/Editor.svelte), puts the
    change into the room's `Y.Text`.
 2. The document's update goes to this computer's disk: `persist` in
@@ -90,7 +91,7 @@ without anybody asking. Rule 18 says what it must leave.
   ([`collaboration/ysweet.ts`](frontend/src/lib/workspace/collaboration/ysweet.ts)
   or its neighbors) sends the same update to the service, at once.
 - The service sends it to everybody in the room. Their provider puts it in
-  their document, and their `MonacoBinding` in their editor.
+  their document, and their `EditorBinding` in their editor.
 
 No request to the backend is needed for this. Under `none` the backend is the
 service, and both go through `/collaboration/rooms`.
@@ -497,6 +498,7 @@ A `reason` of "the client had not shared this" is a draft.
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
 | Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
+| Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left |
 | It is there twice, from one version to the next | Two sets of characters met in the room | The log lines below, at that time |
 | The version is right and the screen isn't | The room is behind its file, or has more | `wsfs_rooms.base` against the file's `content_version` |
 
