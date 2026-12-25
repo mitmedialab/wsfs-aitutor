@@ -365,8 +365,13 @@ export const parsesAs = (id: string, raw: string) => {
   }
 };
 
-/** How a record starts: `"id": {"id":"id"`. */
-const RECORD_START = /"((?:[^"\\]|\\.)*)"\s*:\s*(?=\{\s*"id"\s*:\s*"\1")/g;
+/**
+ * How a record starts: `"shape:abc": {`, with `"id":"shape:abc"` somewhere
+ * after it. Not straight after it: tldraw writes a shape's `x`, `y` and more
+ * before its `id`. The colon every record's id has keeps the search from the
+ * objects inside a record (`"props": {`).
+ */
+const RECORD_START = /"((?:[^"\\:]|\\.)+:(?:[^"\\]|\\.)*)"\s*:\s*(?=\{[\s\S]*?"id"\s*:\s*"\1")/g;
 
 /** The ids of the records that start in `text`, whatever became of the rest of them. */
 export const idsOfRecordsIn = (text: string): string[] => [...text.matchAll(RECORD_START)].map((match) => match[1]);

@@ -551,6 +551,7 @@ import type {
   addedAndMovedBetweenRemoved,
   addedBesideLeftovers,
   bothAdds,
+  comingBackSoak,
   dragIsTwoTokens,
   everyPair,
   hearsTheText,
@@ -767,6 +768,9 @@ declare namespace TextRecords {
   /** two to six people doing anything at once for forty rounds, hearing each other at random */
   /** Heavy on purpose: many sessions, many rounds. */
   export type Soak = Configure<{ timeout: 30_000 }, Expect<Invoke<typeof soak, [seeds: 8, rounds: 40]>, "=", []>>;
+
+  /** a class drawing on one board, each away now and then and coming back with a lot: no shape goes that nobody removed */
+  export type ComingBack = Configure<{ timeout: 60_000 }, Expect<Invoke<typeof comingBackSoak, [seeds: 4, people: 3]>, "=", { drewEnough: true; failures: [] }>>;
 }
 
 declare namespace JsonTextEdit {

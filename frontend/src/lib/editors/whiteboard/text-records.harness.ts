@@ -16,19 +16,24 @@ type Shape = Recordlike & {
 
 const SCHEMA = { schemaVersion: 2, sequences: { "com.tldraw.shape": 4 } };
 
+/**
+ * A shape with its keys in the order tldraw writes them: `id` is NOT the
+ * first. Settling once knew a whole record by its opening `{"id"`, which
+ * these tests' shapes had and no real board's does.
+ */
 const geo = (id: string, x = 0, y = 0, color = "black"): Shape => ({
-  id: `shape:${id}`,
-  typeName: "shape",
-  type: "geo",
   x,
   y,
-  props: { w: 100, h: 80, color, text: "" },
   meta: {},
+  id: `shape:${id}`,
+  type: "geo",
+  props: { w: 100, h: 80, color, text: "" },
+  typeName: "shape",
 });
 
 const STARTING_RECORDS = [
-  { id: "document:document", typeName: "document", gridSize: 10, name: "", meta: {} },
-  { id: "page:page", typeName: "page", name: "Page 1", index: "a1", meta: {} },
+  { gridSize: 10, name: "", meta: {}, id: "document:document", typeName: "document" },
+  { meta: {}, id: "page:page", name: "Page 1", index: "a1", typeName: "page" },
 ] as unknown as Shape[];
 
 /** A board's text, in `clients` replicas -- the first one wrote it. */
@@ -369,6 +374,84 @@ export const convergesUnderLoad = (
 };
 
 /**
+ * A class drawing on one board, each of them away now and then for up to
+ * forty rounds -- a laptop shut, a train -- and adding shapes, typing their
+ * labels, moving and removing all the while. Answers how many shapes were
+ * made, and which of them nobody removed and the board no longer has.
+ *
+ * What `convergesUnderLoad` is too short to show: what one person did while
+ * away is one long run of shapes, each typed against the one before it. A
+ * settlement that takes a run takes all of them.
+ */
+export const comingBack = (people: number, rounds: number, seed: number) => {
+  const replicas = boards(people, []);
+  const away = replicas.map(() => 0);
+  const roll = random(seed);
+  const upTo = (n: number) => Math.floor(roll() * n);
+  const made = new Set<string>();
+  const removed = new Set<string>();
+  const hear = () => {
+    for (let round = 0; round < 2; round++) {
+      replicas.forEach((a, m) => replicas.forEach((b, n) => m !== n && !away[m] && !away[n] && exchange(a.doc, b.doc)));
+      for (const one of replicas) one.records.flush();
+    }
+  };
+  const change = (one: Replica, id: string, to: (now: Shape) => Shape) => {
+    const now = one.records.get(id);
+    if (now) one.records.write((writer) => writer.put(to(now)));
+  };
+  for (let round = 0; round < rounds; round++) {
+    replicas.forEach((one, n) => {
+      if (away[n] > 0) away[n]--;
+      else if (roll() < 0.04) away[n] = 5 + upTo(40);
+      const shapes = one.records.all().filter((record) => record.typeName === "shape");
+      const choice = roll();
+      if (choice < 0.45 || shapes.length < 3)
+        for (let left = 1 + upTo(4); left > 0; left--) {
+          const shape = labeled(`${"abcdef"[n]}${made.size}`, "");
+          one.records.write((writer) => writer.put(shape));
+          for (const label of ["l", "lab", "label"]) {
+            change(one, shape.id, (now) => withLabel(now, label));
+            if (roll() < 0.1) hear();
+          }
+          made.add(shape.id);
+        }
+      else if (choice < 0.8) {
+        const { id } = shapes[upTo(shapes.length)];
+        for (let step = 0; step < 3; step++) change(one, id, (now) => ({ ...now, x: now.x + upTo(18) - 9, y: now.y + upTo(18) - 9 }));
+      } else {
+        const { id } = shapes[upTo(shapes.length)];
+        one.records.write((writer) => writer.delete(id));
+        removed.add(id);
+      }
+    });
+    if (roll() < 0.8) hear();
+  }
+  away.fill(0);
+  settle(replicas);
+  const text = replicas[0].text.toString();
+  const kept = scan(text)?.clean ? recordsIn(text) : {};
+  return {
+    made: made.size,
+    lost: [...made].filter((id) => !removed.has(id) && !(id in kept)),
+    same: replicas.every((one) => one.text.toString() === text),
+  };
+};
+
+/** Some seeded classes of `comingBack`: whether enough was drawn to say, and whatever went wrong. */
+export const comingBackSoak = (seeds: number, people: number) => {
+  let made = 0;
+  const failures: string[] = [];
+  for (let seed = 1; seed <= seeds; seed++) {
+    const one = comingBack(people, 50, seed);
+    made += one.made;
+    if (!one.same) failures.push(`${seed}: diverged`);
+    if (one.lost.length > 0) failures.push(`${seed}: lost ${one.lost.length} of ${one.made}`);
+  }
+  return { drewEnough: made > 100 * seeds, failures };
+};
+
+/**
  * Every pair of things two people can do to a board at the same moment --
  * remove, move, recolor, annotate, add -- aimed at the same record and at
  * its neighbors. Answers the pairs that did not end on one clean board.
@@ -426,8 +509,8 @@ export const threeOnOneValue = () => {
 export const keepsHandFormatting = () => {
   const [a] = boards(1);
   const text = a.text.toString();
-  const start = text.indexOf('{"id":"shape:m"');
-  const stop = text.indexOf("}}", start) + 2;
+  const start = text.indexOf('{', text.indexOf('"shape:m": ') + 1);
+  const stop = text.indexOf(',\n', start);
   const pretty = JSON.stringify(JSON.parse(text.slice(start, stop)), null, 2).split("\n").join("\n    ");
   a.text.delete(start, stop - start);
   a.text.insert(start, pretty);
