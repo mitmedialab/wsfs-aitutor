@@ -17,7 +17,8 @@ for the editor to show, each at its JSON pointer. A name or link name another
 write takes between the check and this version's write is refused by the
 database, and is the same problem (`UNIQUENESS_PROBLEMS`). A path the settings name that
 isn't there yet (an instruction file, a starter file, what is shown above
-one) is a note: it is skipped until it is there, and the rest takes effect.
+one, the file a layout shows) is a note: it is skipped until it is there, and
+the rest takes effect.
 
 PEOPLE ARE NOT HERE. Enrollments, blocks, LTI and who is a platform admin
 are about people, and stay in the admin page's panels.
@@ -359,7 +360,7 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
         {"/course/": await _paths(session, course_files), "/activity/": own},
     )
 
-    given_paths: list[placing.Segments] = []
+    starter_paths: list[placing.Segments] = []
     for index, entry in enumerate(settings.starter_files):
         where = f"/starter_files/{index}"
         at = in_activity(entry.path)
@@ -367,12 +368,12 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
             problems.append(Problem(where=f"{where}/path", what="A path in /activity/, as /activity/main.py."))
         elif at == (SETTINGS,):
             problems.append(Problem(where=f"{where}/path", what="The settings aren't a starter file."))
-        elif at not in own:
-            problems.append(
-                Problem(where=f"{where}/path", what=f"{entry.path} isn't there yet: skipped until it is.", blocks=False)
-            )
         else:
-            given_paths.append(at)
+            starter_paths.append(at)
+            if at not in own:
+                problems.append(
+                    Problem(where=f"{where}/path", what=f"{entry.path} isn't there yet: skipped until it is.", blocks=False)
+                )
         if entry.metadata is None:
             continue
         shown_above = in_activity(entry.metadata)
@@ -395,9 +396,17 @@ async def apply_activity(session: AsyncSession, workspace_id: UUID, text: str | 
     if settings.layout == "file_and_chat":
         if settings.layout_file is None:
             problems.append(Problem(where="/layout_file", what="Which starter file to show, as /activity/main.py."))
-        elif layout_path is None or not any(layout_path[: len(entry)] == entry for entry in given_paths):
+        elif layout_path is None or not any(layout_path[: len(entry)] == entry for entry in starter_paths):
             problems.append(Problem(where="/layout_file", what="One of the starter files, or a file in a starter folder."))
-        elif layout_path not in own or own[layout_path].is_folder:
+        elif layout_path not in own:
+            problems.append(
+                Problem(
+                    where="/layout_file",
+                    what=f"{settings.layout_file} isn't there yet: nothing is shown beside the chat until it is.",
+                    blocks=False,
+                )
+            )
+        elif own[layout_path].is_folder:
             problems.append(Problem(where="/layout_file", what="A file, not a folder."))
 
     if any(problem.blocks for problem in problems) or released_at is None or zone is None:

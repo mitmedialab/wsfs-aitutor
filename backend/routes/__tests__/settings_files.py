@@ -257,6 +257,32 @@ async def test_a_path_not_there_yet_is_a_note_and_the_rest_takes_effect(
     assert (await _row(test_session, activity_id)).name == "Loops 2"
 
 
+@pytest.mark.parametrize(
+    ("starter", "shown", "noted"),
+    [
+        ("/activity/main.py", "/activity/main.py", {"/starter_files/0/path", "/layout_file"}),
+        ("/activity/later/", "/activity/later/main.py", {"/starter_files/0/path", "/layout_file"}),
+        ("/activity/data/", "/activity/data/main.py", {"/layout_file"}),
+    ],
+)
+async def test_the_file_a_layout_shows_may_not_be_there_yet_either(
+    test_client: TestClient, test_session: TestSession, starter: str, shown: str, noted: set[str]
+):
+    course, _, staff, header = await _course(test_session)
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    workspace = await _files_of(test_session, activity_id)
+    await _write(workspace, staff, {"data/a.csv": "1\n"})
+
+    await _changed(
+        workspace, staff, name="Loops 2", starter_files=[{"path": starter}], layout="file_and_chat", layout_file=shown
+    )
+
+    assert {(problem.where, problem.blocks) for problem in (await _state(workspace)).problems} == {
+        (where, False) for where in noted
+    }
+    assert (await _row(test_session, activity_id)).name == "Loops 2"
+
+
 async def test_paths_outside_the_course_and_the_activity_and_odd_layouts_are_refused(
     test_client: TestClient, test_session: TestSession
 ):
