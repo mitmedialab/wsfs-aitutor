@@ -1,4 +1,4 @@
-import { authorize, loginHref, request } from "$lib/api";
+import { authorizeOnceAnswered, loginHref, request } from "$lib/api";
 import { error, redirect } from "@sveltejs/kit";
 import type { PageLoad } from "./$types";
 
@@ -17,7 +17,7 @@ import type { PageLoad } from "./$types";
  * `PanelViewer` reads that, not this.
  */
 export const load: PageLoad = async ({ url }) => {
-  if (!(await authorize())) redirect(307, loginHref(url.pathname + url.search));
+  if (!(await authorizeOnceAnswered())) redirect(307, loginHref(url.pathname + url.search));
   const { platform_admin } = await request("adminCheck").catch(() => error(403, "Unauthorized"));
   const { email } = await request("userInfo");
   return { platformAdmin: platform_admin, email };

@@ -242,6 +242,9 @@ const reauthorizeBufferTimeMilliseconds = 60_000;
 const soonestRefreshMilliseconds = 5_000;
 const refreshRetryMinMilliseconds = 2_000;
 const refreshRetryMaxMilliseconds = 60_000;
+/** The same for a page that is opening, with somebody watching it. */
+const soonestAskAgainMilliseconds = 1_000;
+const latestAskAgainMilliseconds = 8_000;
 
 let stopAutoRefresh = true;
 /** When the token stops counting as live -- its expiry, less the buffer. */
@@ -252,6 +255,8 @@ let isWatchingForWake = false;
 let isLeaving = false;
 /** When renewing last failed, so demand cannot outrun the backoff. */
 let lastFailureMilliseconds = 0;
+/** Whether that was the server's answer, and not the want of one. */
+let wasRefused = false;
 
 /**
  * Endpoints that ESTABLISH a token rather than present one.
@@ -426,6 +431,7 @@ export const authorize = async (): Promise<boolean> => {
      * this client failing to ask, and asking again is the whole remedy.
      */
     lastFailureMilliseconds = Date.now();
+    wasRefused = refusal instanceof ApiError && refusal.status < 500 && refusal.status !== 429;
     if (refusal instanceof ApiError && refusal.status === 401) endSession();
     else retryLater();
     return false;
@@ -507,6 +513,19 @@ export const loginHref = (returnTo?: string) =>
   returnTo ? `/login?route=${base64Encode(returnTo)}` : "/login";
 
 /**
+ * {@link authorize}, asked until the server answers. Only its answer says that
+ * nobody is signed in: a page opened while the server restarts used to send a
+ * student who was to `/login`.
+ */
+export const authorizeOnceAnswered = async (): Promise<boolean> => {
+  for (let wait = soonestAskAgainMilliseconds; !(await authorize()); wait = Math.min(wait * 2, latestAskAgainMilliseconds)) {
+    if (wasRefused) return false;
+    await new Promise((resolve) => setTimeout(resolve, jitter(wait)));
+  }
+  return true;
+};
+
+/**
  * Whether this tab holds a session, and if it does not, off to `/login`.
  *
  * `route.id` IS THE PATH TO COME BACK TO, which is why the workspace passes
@@ -516,7 +535,7 @@ export const authorizeOrRedirect = async ({
   route: { id },
   url,
 }: Pick<NavigationTarget, "route" | "url">) => {
-  const isAuthorized = await authorize();
+  const isAuthorized = await authorizeOnceAnswered();
   if (!isAuthorized) window.location.href = loginHref(id ? id + url.search : undefined);
   return isAuthorized;
 };
@@ -525,6 +544,23 @@ export const authorizeOrRedirect = async ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Table } from "../../suede.nests/dsl.import.meta.vitest.ts";
+import type { openThePage } from "./api.harness";
+
+declare namespace authorizeOnceAnswered {
+  /**
+   * A page that opens while the server is away, or restarting behind its
+   * proxy, waits for it. Nobody is sent to sign in for want of an answer.
+   */
+  export type Opening = Table<
+    typeof openThePage,
+    [
+      [args: [{ answers: [200] }], expected: { said: true; asked: 1 }],
+      [args: [{ answers: [401] }], expected: { said: false; asked: 1 }],
+      [args: [{ answers: ["no answer", 502, 200] }], expected: { said: true; asked: 3 }],
+      [args: [{ answers: [503, 401] }], expected: { said: false; asked: 2 }],
+    ]
+  >;
+}
 
 declare namespace base64Encode {
   /**
