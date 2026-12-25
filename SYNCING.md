@@ -360,6 +360,10 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     *Not covered:* a file closed on a page that stays open, with a save (not a
     draft) waiting for a connection. It lands so too, and the file is whole
     again once somebody opens it.
+    And a room opened by that visit has no editor on it, so nothing settles what
+    two people did to a JSON file at once. A whiteboard can say something no
+    program can read until somebody opens it, which puts it right with nothing
+    lost.
 
 18. **Settling a JSON file never takes a whole item that nobody removed.** What
     is left of a removed shape or card can lie right against one that somebody
