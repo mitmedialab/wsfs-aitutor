@@ -20,9 +20,9 @@
  *
  *   node e2e/browser/cards.mjs      # from the repo root, with the stack up
  */
-import { check, finish, session, until } from "./collab.mjs";
+import { check, finish, openHistory, session, until } from "./collab.mjs";
 
-const { browser, email, pages, errors, create, stored, open, stamp } = await session("cards");
+const { browser, email, pages, errors, create, stored, open, restore, stamp } = await session("cards");
 const [a, b] = pages;
 const NAME = `cells-${stamp}.cards`;
 
@@ -229,30 +229,18 @@ try {
 
   // ── 8 ───────────────────────────────────────────────────────────────────
   console.log("\nthe file's history");
-  await a.locator('[data-region="history-offer"]:visible').click();
+  await openHistory(a);
   const versions = a.locator('[data-region="version"]');
   check(await until(a, async () => (await versions.count()) >= 3, 15_000), "it lists the file's versions", `${await versions.count()}`);
   const savers = await a.locator('[data-region="version"] [data-region="saved-by"]').allInnerTexts();
   check(savers.length > 0 && savers.every((one) => one === `by ${email}`), "each saved one says who saved it", `${savers.length}, ${JSON.stringify([...new Set(savers)])}`);
   // The newest version holding exactly one card: before the second was added.
-  let restoring;
-  // Ten are listed at first, and more as the last of them is reached.
-  for (let n = 0; restoring === undefined && (await until(a, async () => (await versions.count()) > n, 5_000)); n++) {
-    const version = versions.nth(n);
-    await version.locator('[data-region="preview-toggle"]').click();
-    const preview = version.locator('[data-region="preview"] pre');
-    await until(a, async () => (await preview.count()) === 1 && !(await preview.innerText()).startsWith("Reading"), 10_000);
-    try {
-      const deck = JSON.parse(await preview.innerText());
-      if (deck.cards?.length === 1 && deck.cards[0].back === want) restoring = { n, deck };
-    } catch {
-      // not a deck at that moment
-    }
-    await version.locator('[data-region="preview-toggle"]').click();
-  }
-  check(restoring !== undefined, "one of them is the deck with only its first card");
-  if (restoring) {
-    await versions.nth(restoring.n).locator('[data-region="restore"]').click();
+  const restored = await restore(a, NAME, (text) => {
+    const { cards } = JSON.parse(text);
+    return cards?.length === 1 && cards[0].back === want;
+  });
+  check(restored !== undefined, "one of them is the deck with only its first card");
+  if (restored !== undefined) {
     check(
       await until(a, async () => (await cardsIn(a)) === 1 && (await cardsIn(b)) === 1, 20_000),
       "restored: both tabs show that deck again",

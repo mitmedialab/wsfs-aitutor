@@ -109,10 +109,10 @@ export const session = async (prefix, { tabs = 2, browser, activity = "week-1-py
       { api: api(), authorization, name, content },
     );
 
-  /** What the server has stored for a file, as text. */
-  const stored = (name) =>
+  /** What the server has stored for a file, as text: now, or in the version a transaction wrote. */
+  const stored = (name, version) =>
     pages[0].evaluate(
-      async ({ api, authorization, name }) => {
+      async ({ api, authorization, name, version }) => {
         const tree = await (
           await fetch(`${api}/initialize`, {
             method: "POST",
@@ -122,10 +122,11 @@ export const session = async (prefix, { tabs = 2, browser, activity = "week-1-py
         ).json();
         const entry = tree.entries.find((one) => one.name === name);
         if (!entry) return undefined;
-        const held = await (await fetch(`${api}/entries/${entry.id}/content`, { headers: { authorization } })).json();
+        const query = version ? `?content=${version}` : "";
+        const held = await (await fetch(`${api}/entries/${entry.id}/content${query}`, { headers: { authorization } })).json();
         return held.content ?? "";
       },
-      { api: api(), authorization, name },
+      { api: api(), authorization, name, version },
     );
 
   /** Wait for a file to be in a tab's explorer, and open it. */
@@ -141,5 +142,38 @@ export const session = async (prefix, { tabs = 2, browser, activity = "week-1-py
     await page.getByRole("treeitem", { name, exact: true }).click({ timeout: 30_000 });
   };
 
-  return { browser, context, email, pages, errors, create, stored, open, stamp };
+  /**
+   * With a file's history open, put back the newest version whose text
+   * satisfies `is`: resolves to that text, or `undefined` when none does. One
+   * that `is` throws on (JSON not whole at that moment) is passed over.
+   */
+  const restore = async (page, name, is) => {
+    const isWanted = (text) => {
+      try {
+        return is(text);
+      } catch {
+        return false;
+      }
+    };
+    const rows = page.locator('[data-region="version"]');
+    for (let n = 0; n < (await rows.count()); n++) {
+      const transaction = await rows.nth(n).getAttribute("data-transaction");
+      const text = await stored(name, transaction);
+      if (!isWanted(text)) continue;
+      await rows.nth(n).click();
+      await page.locator(`[data-region="version-pane"][data-transaction="${transaction}"] [data-region="restore"]`).click();
+      await page.locator('[role="dialog"]').waitFor({ state: "detached", timeout: 30_000 });
+      return text;
+    }
+    return undefined;
+  };
+
+  return { browser, context, email, pages, errors, create, stored, open, restore, stamp };
+};
+
+/** Open the history of the file in front, with every burst of saves in it opened up. */
+export const openHistory = async (page) => {
+  await page.locator('[data-region="history-offer"]:visible').first().click();
+  await page.locator('[data-region="version"]').first().waitFor({ timeout: 20_000 });
+  for (const more = page.locator('[data-region="show-saves"]'); (await more.count()) > 0; ) await more.first().click();
 };

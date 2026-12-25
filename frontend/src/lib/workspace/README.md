@@ -31,7 +31,10 @@ the shadcn-svelte components are `../components`.
 | `FileToolbar.svelte` | the row along the top: history, sync state, and the file's switches |
 | `SyncState.svelte` | whether what is on screen is on the server yet, in a word or two |
 | `saved.ts` | which words, and when: "Synced" only once the server has answered for all of it |
-| `History.svelte` | the file's versions, each saved one with who saved it, to look at or restore |
+| `History.svelte` | the file's versions, each saved one with who saved it and how much it changed; a burst of saves is one row until opened |
+| `VersionPane.svelte` | the version picked: seen, compared with the file now or another version, or restored |
+| `VersionContent.svelte` | one version drawn read-only in the editor its file opens in, or as text |
+| `versions.ts` | how a version is named, and how versions are being looked at |
 | `DeletedFiles.svelte` | what was deleted, under the file tree, to bring back; the list and the way back are `deleted.ts` |
 | `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
 | `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |

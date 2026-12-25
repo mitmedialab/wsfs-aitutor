@@ -174,6 +174,12 @@ refusal are always the reader's own and name nobody. Somebody who came by a
 guest link is told nobody's name, as they are not told the owner's email
 (`PEOPLE.tells`).
 
+**Looking at an old version changes nothing.** The dialog draws it in the
+file's own editor, read-only and from a copy: nothing is written, nobody else
+sees it, and the tutor goes on reading the file as it is now. It can be
+compared with the file now, the version before it, or any other. Restoring it
+is a new version, so the ones after it stay in the list.
+
 ## Opening one
 
 `GET /workspace/files?kind=course|activity|tutor|memory&activity=…` opens the

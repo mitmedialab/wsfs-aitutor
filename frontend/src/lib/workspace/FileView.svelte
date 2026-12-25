@@ -377,6 +377,7 @@
         workspace={params.workspace}
         entry={params.openFile.id}
         path={params.openFile.path}
+        text={params.openFile.sharedText.room?.ready ? params.openFile.sharedText.room.text : undefined}
         bind:open={historyShown}
       />
     {/if}

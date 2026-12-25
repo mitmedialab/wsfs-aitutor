@@ -36,7 +36,7 @@
     type Vector,
   } from "./linear";
   import type Self from "./MatrixView.svelte";
-  import type { Test } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type { Test, Widen } from "../../../../suede.sweater-vest/dsl.import.meta.vitest";
   import type * as harness from "./MatrixView.harness";
 
   const props: EditorProps = $props();
@@ -747,5 +747,35 @@
   {test(async ({ expect, waitFor }) => {
     await waitFor(() => expect(h.fileOf(text).matrix).toEqual([[1, 0], [0, 1]]));
     expect(h.fileOf(text).vectors).toEqual([]);
+  })}
+{/snippet}
+
+<!--
+  An old version previewed beside the file it is of (`preview`): the tutor
+  goes on finding the file, touched or not, and still does once the preview
+  has gone.
+-->
+{#snippet aPreviewIsNotTheOpenFile(
+  MatrixView: typeof Self,
+  pocket: { file: HTMLElement; old: HTMLElement; isPreviewed: Widen<false> },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const text = h.textOf(h.SHEAR)}
+  <div bind:this={pocket.file}><MatrixView entry="entry-1" path="previewed.matrix" {text} /></div>
+  {#if pocket.isPreviewed}
+    <div bind:this={pocket.old}>
+      <MatrixView entry="entry-1" path="previewed.matrix" text={h.textOf({ ...h.SHEAR, title: "Before" })} readonly preview />
+    </div>
+  {/if}
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(h.tutorReads("previewed.matrix")).toBe(text.toString()));
+    pocket.isPreviewed = true;
+    await waitFor(() => expect(h.det(pocket.old)).toBe("1"));
+    pocket.old.querySelector("input")?.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(h.tutorReads("previewed.matrix")).toBe(text.toString());
+    pocket.isPreviewed = false;
+    await waitFor(() => expect(document.body.contains(pocket.old)).toBe(false));
+    expect(h.tutorReads("previewed.matrix")).toBe(text.toString());
   })}
 {/snippet}

@@ -186,7 +186,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/room_loss.py
 
 ## History and restore
 
-The history route lists a file's versions, newest first. Drafts (work that never reached anybody) are shown to their author only:
+The history route lists a file's versions, newest first. Drafts (work that never reached anybody) are shown to their author only. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
 
 ```snippet
 file: backend/wsfs/main.py

@@ -44,14 +44,15 @@ export class OpenDocument<T> {
   isSomethingElse = $state(false);
   canUndoTutor = $state(false);
 
-  readonly #entry: string;
+  /** The file the tutor knows this as; `undefined` for a preview, which it is not told of. */
+  readonly #entry: string | undefined;
   readonly #fits: boolean;
   #root: HTMLElement | undefined;
 
   constructor(props: () => EditorProps, format: Format<T>, { name, describe, picture, fits = false }: Options<T>) {
     // Once: the panel mounts a new view for a new room (`{#key}`), and under one only `path` can change (`documents.rename`).
-    const { entry, path, text, readonly = false } = untrack(props);
-    this.#entry = entry;
+    const { entry, path, text, readonly = false, preview = false } = untrack(props);
+    this.#entry = preview ? undefined : entry;
     this.#fits = fits;
     this.readonly = readonly;
     this.doc = new JsonDocument(text, format, {
@@ -74,10 +75,10 @@ export class OpenDocument<T> {
     const stops = [this.doc.subscribe(this.refresh), this.doc.structuredEditor.subscribe(this.refresh)];
     onMount(() => {
       if (!readonly && text.toString().trim() === "") this.doc.begin();
-      documents.register(handle);
+      if (!preview) documents.register(handle);
     });
     onDestroy(() => {
-      documents.unregister(entry, handle);
+      if (!preview) documents.unregister(entry, handle);
       for (const stop of stops) stop();
       this.fields.destroy();
       this.doc.destroy();
@@ -94,7 +95,7 @@ export class OpenDocument<T> {
   };
 
   /** Note this document as the one in front, for the tutor. `root` does it for a touch; call it for one the page never hears of. */
-  readonly markActive = () => documents.markActive(this.#entry);
+  readonly markActive = () => this.#entry !== undefined && documents.markActive(this.#entry);
 
   /**
    * The Svelte action for the view's outermost element: focus kept when

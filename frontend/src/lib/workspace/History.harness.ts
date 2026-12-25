@@ -3,6 +3,9 @@
  *
  * Imported by the component as a type only, so it never reaches a build.
  */
+import * as Y from "yjs";
+import { documents } from "../documents/registry.svelte";
+import { layout } from "../json/document";
 import type { Workspace } from "../wsfs";
 import type { HistoryVersion } from "../wsfs/history";
 
@@ -42,6 +45,7 @@ export const VERSIONS: HistoryVersion[] = [
 export const workspace = (versions: HistoryVersion[] = VERSIONS) =>
   ({
     history: async () => ({ versions, more: false, hasServerAnswered: true }),
+    read: async () => ({ kind: "text", text: "now" }),
   }) as unknown as Workspace;
 
 /**
@@ -70,6 +74,7 @@ export const workspaceWithSavesSentTwice = () => {
       const left = rows.filter((one) => before === undefined || one.at.accepted_at! < before);
       return { versions: left.slice(0, 2), more: left.length > 2, hasServerAnswered: true };
     },
+    read: async () => ({ kind: "text", text: "now" }),
   } as unknown as Workspace;
 };
 
@@ -79,3 +84,66 @@ export const listVersions = (): [string | undefined, string | null][] =>
     row.dataset.transaction,
     row.querySelector('[data-region="saved-by"]')?.textContent?.replace(/\s+/g, " ").trim() ?? null,
   ]);
+
+const deckText = (title: string) => `${layout({ title, about: "", cards: [] })}\n`;
+
+/** The title a deck's text gives it. */
+export const titleOf = (text: Y.Text) => (JSON.parse(text.toString()) as { title: string }).title;
+
+/**
+ * A deck two people saved, titled "First" and then "Second", and "Now" in the
+ * editor; `pageSize` versions to a page.
+ */
+export const deckOverTime = (pageSize = 10) => {
+  const held: Record<string, string> = { "V-2": deckText("Second"), "V-1": deckText("First") };
+  const rows = VERSIONS.filter(({ transaction }) => transaction in held).map((one) => ({
+    ...one,
+    size: one.transaction === "V-1" ? 100 : 115,
+  }));
+  const text = new Y.Doc().getText("content");
+  const write = (title: string) =>
+    text.doc!.transact(() => {
+      text.delete(0, text.length);
+      text.insert(0, deckText(title));
+    });
+  write("Now");
+  const restored: string[] = [];
+  const workspace = {
+    history: async (_: string, { before }: { before?: string } = {}) => {
+      const left = rows.filter((one) => before === undefined || one.at.accepted_at! < before);
+      return { versions: left.slice(0, pageSize), more: left.length > pageSize, hasServerAnswered: true };
+    },
+    at: async (_: string, transaction: string) => ({ kind: "text", text: held[transaction] }),
+    restore: async (_: string, transaction: string) => {
+      restored.push(transaction);
+      return { settled: Promise.resolve({ rejected: false }) };
+    },
+  } as unknown as Workspace;
+  return { workspace, text, write, restored, firstSize: 100 };
+};
+
+const region = (name: string) => document.querySelector<HTMLElement>(`[data-region="${name}"]`);
+
+/** What each version says of its size. */
+export const sizes = () => [...document.querySelectorAll('[data-region="size"]')].map((one) => one.textContent?.trim());
+
+export const pick = (transaction: string) => document.querySelector<HTMLElement>(`[data-region="version"][data-transaction="${transaction}"]`)?.click();
+export const press = (name: string) => region(name)?.click();
+
+export const compareWith = (value: string) => {
+  const select = region("compare-with") as HTMLSelectElement;
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+};
+
+/** The version the pane is on, or null when there is none. */
+export const pane = () => region("version-pane")?.dataset.transaction ?? null;
+
+/** The titles of the decks drawn in a region, left to right. */
+export const titlesIn = (name: string) =>
+  [...(region(name)?.querySelectorAll<HTMLInputElement>('[data-region="deck-title"]') ?? [])].map((input) => input.value);
+
+/** What the two sides of a comparison are called, left then right. */
+export const sides = () => ["older", "newer"].map((side) => region(side)?.textContent?.trim());
+
+export const findsForTutor = (path: string) => documents.find(path) !== undefined;

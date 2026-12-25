@@ -5,6 +5,7 @@
 import * as Y from "yjs";
 import { layout } from "../../json/document";
 import type { Json } from "../../json/parse";
+import { documents } from "../../documents/registry.svelte";
 import type { Transformation } from "./format";
 
 export const SHEAR: Transformation = {
@@ -45,3 +46,6 @@ export const typeEntry = (root: HTMLElement, n: number, value: string) => {
   input.value = value;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 };
+
+/** The text of the document the tutor finds at `path`, or `undefined` when it finds none. */
+export const tutorReads = (path: string) => documents.find(path)?.text();

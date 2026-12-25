@@ -21,9 +21,9 @@
  *
  *   node e2e/browser/molecule.mjs      # from the repo root, with the stack up
  */
-import { check, finish, session, until } from "./collab.mjs";
+import { check, finish, openHistory, session, until } from "./collab.mjs";
 
-const { browser, pages, errors, create, stored, open, stamp } = await session("molecule");
+const { browser, pages, errors, create, stored, open, restore, stamp } = await session("molecule");
 const [a, b] = pages;
 const NAME = `ethanol-${stamp}.molecule`;
 
@@ -331,29 +331,14 @@ try {
   await tool(a, "build");
   check(await until(a, async () => (await parsed())?.name === "Second take" && !(await parsed())?.atoms?.some((one) => one.id === chlorine)), "a later take is stored");
   await a.waitForTimeout(1500);
-  await a.locator('[data-region="history-offer"]:visible').first().click();
+  await openHistory(a);
   const versions = a.locator('[data-region="version"]');
   check(await until(a, async () => (await versions.count()) >= 2, 20_000), "the history lists the file's versions", `${await versions.count()}`);
-  let restored = false;
-  const total = await versions.count();
-  for (let n = 0; n < total && !restored; n++) {
-    const version = versions.nth(n);
-    await version.locator('[data-region="preview-toggle"]').click();
-    const preview = version.locator('[data-region="preview"] pre');
-    await until(a, async () => !(await preview.innerText().catch(() => "")).startsWith("Reading"), 10_000);
-    let value;
-    try {
-      value = JSON.parse(await preview.innerText().catch(() => ""));
-    } catch {
-      value = undefined;
-    }
-    if (value?.name?.startsWith("Ethanol") && same(value.atoms.map((one) => one.id), firstTake)) {
-      console.log("  restoring:", JSON.stringify(value.atoms.map((one) => one.id)), JSON.stringify(value.bonds.map((one) => `${one.a}-${one.b}`)));
-      await version.locator('[data-region="restore"]').click();
-      restored = true;
-    } else await version.locator('[data-region="preview-toggle"]').click();
-  }
-  check(restored, "the version before the later take is there to restore");
+  const restored = await restore(a, NAME, (text) => {
+    const value = JSON.parse(text);
+    return value.name?.startsWith("Ethanol") && same(value.atoms.map((one) => one.id), firstTake);
+  });
+  check(restored !== undefined, "the version before the later take is there to restore");
   check(
     await until(
       a,

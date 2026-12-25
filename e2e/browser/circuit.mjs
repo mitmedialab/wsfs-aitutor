@@ -24,9 +24,9 @@
  *
  *   node e2e/browser/circuit.mjs      # from the repo root, with the stack up
  */
-import { check, finish, session, until } from "./collab.mjs";
+import { check, finish, openHistory, session, until } from "./collab.mjs";
 
-const { browser, pages, errors, create, stored, open, stamp } = await session("circuit");
+const { browser, pages, errors, create, stored, open, restore, stamp } = await session("circuit");
 const [a, b] = pages;
 const NAME = `bulbs-${stamp}.circuit`;
 
@@ -288,28 +288,14 @@ try {
     `${(await parsed())?.title} with ${(await parsed())?.parts?.length} parts, ${before} before`,
   );
   await a.waitForTimeout(1500);
-  await a.locator('[data-region="history-offer"]:visible').first().click();
+  await openHistory(a);
   const versions = a.locator('[data-region="version"]');
   check(await until(a, async () => (await versions.count()) >= 2, 20_000), "the history lists the file's versions", `${await versions.count()}`);
-  let restored = false;
-  const total = await versions.count();
-  for (let n = 0; n < total && !restored; n++) {
-    const version = versions.nth(n);
-    await version.locator('[data-region="preview-toggle"]').click();
-    const preview = version.locator('[data-region="preview"] pre');
-    await until(a, async () => !(await preview.innerText().catch(() => "")).startsWith("Reading"), 10_000);
-    let value;
-    try {
-      value = JSON.parse(await preview.innerText().catch(() => ""));
-    } catch {
-      value = undefined;
-    }
-    if (value?.title === "Two bulbs" && value.parts?.length === before) {
-      await version.locator('[data-region="restore"]').click();
-      restored = true;
-    } else await version.locator('[data-region="preview-toggle"]').click();
-  }
-  check(restored, "the version before it is there to restore");
+  const restored = await restore(a, NAME, (text) => {
+    const value = JSON.parse(text);
+    return value.title === "Two bulbs" && value.parts?.length === before;
+  });
+  check(restored !== undefined, "the version before it is there to restore");
   check(
     await until(
       a,

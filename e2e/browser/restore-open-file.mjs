@@ -16,10 +16,10 @@
  *
  *   node e2e/browser/restore-open-file.mjs
  */
-import { check, finish, session, until } from "./collab.mjs";
+import { check, finish, openHistory, session, until } from "./collab.mjs";
 
 const ORIGINAL = "def average(numbers):\n    return sum(numbers) / len(numbers)\n";
-const { browser, pages, create, open, stored, errors } = await session("restore", { tabs: 1 });
+const { browser, pages, create, open, stored, restore, errors } = await session("restore", { tabs: 1 });
 const [page] = pages;
 const shown = (tab) => tab.locator(".monaco-editor .view-lines").first().innerText();
 const normal = (text) => text.replace(/\u00a0/g, " ").trim();
@@ -37,11 +37,8 @@ try {
   const saved = await until(page, async () => (await stored("stats.py"))?.trim() === "# oops", 30_000);
   check(saved, "the mistake is saved", JSON.stringify(await stored("stats.py")));
 
-  await page.locator('[data-region="history-offer"]').first().click();
-  const restore = page.locator('[data-region="restore"]');
-  await restore.nth(1).waitFor({ timeout: 30_000 });
-  await restore.last().click();
-  await page.locator('[data-region="restore"]').first().waitFor({ state: "detached", timeout: 30_000 });
+  await openHistory(page);
+  check((await restore(page, "stats.py", (text) => text === ORIGINAL)) !== undefined, "the history has the version before it, and it is put back");
 
   const here = await until(page, async () => normal(await shown(page)).startsWith("def average"), 10_000);
   check(here, "the tab that restored shows the restored text, without a reload", JSON.stringify(await shown(page)));

@@ -18,9 +18,9 @@
  *
  *   node e2e/browser/beat.mjs      # from the repo root, with the stack up
  */
-import { check, finish, session, until } from "./collab.mjs";
+import { check, finish, openHistory, session, until } from "./collab.mjs";
 
-const { browser, pages, errors, create, stored, open, stamp } = await session("beat");
+const { browser, pages, errors, create, stored, open, restore, stamp } = await session("beat");
 const [a, b] = pages;
 const NAME = `groove-${stamp}.beat`;
 
@@ -248,29 +248,14 @@ try {
   await step(a, 0, 3).click();
   check(await until(a, async () => (await parsed())?.title === "Second take" && (await parsed())?.tracks?.[0]?.steps?.[3] === 1), "a later take is stored");
   await a.waitForTimeout(1500);
-  await a.locator('[data-region="history-offer"]:visible').first().click();
+  await openHistory(a);
   const versions = a.locator('[data-region="version"]');
   check(await until(a, async () => (await versions.count()) >= 2, 20_000), "the history lists the file's versions", `${await versions.count()}`);
-  let restored = false;
-  const total = await versions.count();
-  for (let n = 0; n < total && !restored; n++) {
-    const version = versions.nth(n);
-    await version.locator('[data-region="preview-toggle"]').click();
-    const preview = version.locator('[data-region="preview"] pre');
-    await until(a, async () => !(await preview.innerText().catch(() => "")).startsWith("Reading"), 10_000);
-    const said = await preview.innerText().catch(() => "");
-    let value;
-    try {
-      value = JSON.parse(said);
-    } catch {
-      value = undefined;
-    }
-    if (value?.title === "First take" && same(gridIn(value), firstTake)) {
-      await version.locator('[data-region="restore"]').click();
-      restored = true;
-    } else await version.locator('[data-region="preview-toggle"]').click();
-  }
-  check(restored, "the version before the later take is there to restore");
+  const restored = await restore(a, NAME, (text) => {
+    const value = JSON.parse(text);
+    return value.title === "First take" && same(gridIn(value), firstTake);
+  });
+  check(restored !== undefined, "the version before the later take is there to restore");
   check(
     await until(
       a,

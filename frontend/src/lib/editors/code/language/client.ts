@@ -141,7 +141,9 @@ export const createLanguageClient = async ({
             messageTransports,
           },
           clientOptions: {
-            documentSelector: [LANGUAGE_ID],
+            // The workspace's files alone: an old version being looked at
+            // (`TextView.svelte`) is Python too, and is nobody's to analyze.
+            documentSelector: [{ language: LANGUAGE_ID, scheme: "file" }],
             middleware: {
               handleDiagnostics: filterPushedDiagnostics({ filters: diagnostics, toPath }),
               provideDiagnostics: filterPulledDiagnostics({ filters: diagnostics, toPath }),

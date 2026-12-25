@@ -93,7 +93,8 @@ recent one to copy.
    - `doc.placeOf("cards", id)` for where an item is, each time it is
      written to: never an index the page was drawn with.
 3. A row in `VIEWS` (`views.ts`) deciding it by name and naming its editor,
-   which `FileView.svelte` mounts beside the file's text; and a paragraph in
+   which `FileView.svelte` mounts beside the file's text, and the History
+   dialog mounts `readonly` with `preview` to show an old version; a paragraph in
    `document.py`'s kit saying what its JSON means (what it is, not how to
    teach with it: that is the course's `TUTOR.md`). Add the new
    extension to the names pinned under `chooseView` there.

@@ -12,18 +12,14 @@
   ```
 -->
 <script lang="ts" module>
-  import "@codingame/monaco-vscode-python-default-extension";
-  import "@codingame/monaco-vscode-cpp-default-extension";
-  import "@codingame/monaco-vscode-go-default-extension";
-  import "@codingame/monaco-vscode-rust-default-extension";
   import { MonacoEditorLanguageClientWrapper } from "monaco-editor-wrapper";
   import { configureDefaultWorkerFactory } from "monaco-editor-wrapper/workers/workerLoaders";
-  import { getMonacoEnvironmentEnhanced } from "monaco-languageclient/vscode/services";
   import * as monaco from "monaco-editor";
   import { untrack } from "svelte";
   import type { EditableFile } from "./models.svelte";
   import { analyze, prepare, markServicesStarted, workspace } from "./workspace";
   import { relative } from "./utils";
+  import { afterTheFirst, servicesAreUp } from "./services";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { EditorBinding } from "./binding";
   import { SharedUndo } from "./undo";
@@ -94,26 +90,6 @@
       if (event.reason === monaco.editor.CursorChangeReason.Explicit) history.stopCapturing();
     });
     return { dispose: () => (keys.dispose(), moves.dispose()) };
-  };
-
-  /**
-   * The first attach brings the workspace's services up, and a second begun
-   * before it finishes brings them up again — which throws, leaving that
-   * editor unattached. Only the first has to be alone; making every attach
-   * wait its turn would leave a long notebook opening one cell at a time.
-   */
-  let first: Promise<unknown> | undefined;
-
-  /** Read from the page rather than remembered, so that a second copy of this
-   *  module — a dev server's reload, say — cannot answer differently. */
-  const servicesAreUp = () =>
-    getMonacoEnvironmentEnhanced()?.vscodeApiInitialised === true;
-
-  const afterTheFirst = <T,>(attach: () => Promise<T>): Promise<T> => {
-    if (first !== undefined) return first.then(attach);
-    const attachment = attach();
-    first = attachment.catch(() => {});
-    return attachment;
   };
 
   /**

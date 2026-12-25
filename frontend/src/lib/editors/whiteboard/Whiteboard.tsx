@@ -46,6 +46,7 @@ import {
   defaultBindingUtils,
   defaultShapeUtils,
   useEditor,
+  useValue,
   type Editor,
   type TLComponents,
 } from "tldraw";
@@ -333,6 +334,8 @@ async function insert(editor: Editor, { kind, size: [w, h] }: Extra) {
  *  toolbar's overflow. */
 function Extras() {
   const editor = useEditor();
+  const isReadonly = useValue("isReadonly", () => editor.getIsReadonly(), [editor]);
+  if (isReadonly) return null;
   const button: React.CSSProperties = {
     pointerEvents: "all",
     display: "flex",

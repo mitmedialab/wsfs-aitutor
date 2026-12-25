@@ -40,6 +40,12 @@ export type EditorProps = {
   text: Y.Text;
   /** Show the document without letting it change: edits through it, the person's or the tutor's, are refused. */
   readonly?: boolean;
+  /**
+   * This is an old version of the file, shown beside it (`VersionContent.svelte`):
+   * the tutor is not told of it. It finds a document by its path, and would
+   * otherwise read, and take for the file, what the file no longer says.
+   */
+  preview?: boolean;
   /** Called after each change the person makes, so the file is saved. */
   onWrite?: () => void;
   /** Show the file's text beside the editor, at this offset. */

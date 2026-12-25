@@ -33,6 +33,8 @@
     onWrite?: () => void;
     /** Show the board without letting anybody change it. */
     readonly?: boolean;
+    /** An old version, shown beside the file: the tutor is not told of it. See `EditorProps.preview`. */
+    preview?: boolean;
     /** Where pictures go and come from: the workspace's store. */
     assets: AssetHost;
     /** Who this is, for the cursor others see. Unnamed, by the room's client id, when not given. */
@@ -41,7 +43,7 @@
     reveal?: (offset: number) => void;
   };
 
-  let { entry, path, text, awareness, onWrite, readonly = false, assets, user, reveal }: Props = $props();
+  let { entry, path, text, awareness, onWrite, readonly = false, preview = false, assets, user, reveal }: Props = $props();
 
   let host: HTMLDivElement;
   let failure = $state<string>();
@@ -72,6 +74,7 @@
           assets,
           user: user ?? { id: String(text.doc?.clientID ?? ""), name: "" },
           onEditor: (editor) => {
+            if (preview) return;
             if (!editor) return documents.unregister(entry);
             documents.register({
               entry,
@@ -96,7 +99,7 @@
     })();
     return () => {
       gone = true;
-      documents.unregister(entry);
+      if (!preview) documents.unregister(entry);
       stop?.();
     };
   });
@@ -140,7 +143,7 @@
     class="board"
     data-region="board"
     bind:this={host}
-    onpointerdowncapture={() => documents.markActive(entry)}
+    onpointerdowncapture={() => !preview && documents.markActive(entry)}
   ></div>
 </div>
 {#if failure}
@@ -161,6 +164,8 @@
     flex: 1 1 auto;
     min-height: 0;
     width: 100%;
+    /* tldraw stacks its panels up to the hundreds: a stack of their own, or they are drawn over a dialog. */
+    isolation: isolate;
   }
   .notice {
     color: var(--color-amber-700, #b45309);

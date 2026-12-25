@@ -32,12 +32,14 @@ try {
 
   await me.caption("Every save was a version. The file's bar offers its history", 1400);
   await me.click(page.locator('[data-region="history-offer"]').first(), { after: 1200 });
-  const rows = page.locator('[data-region="preview-toggle"]');
-  await rows.nth(1).waitFor({ timeout: 30_000 });
-  await me.caption("Newest first, each with who saved it and how big it was", 2400);
+  const rows = page.locator('[data-region="version"]');
+  await rows.first().waitFor({ timeout: 30_000 });
+  await me.caption("Newest first, each with who saved it and how much it added or took away", 2400);
   await me.click(rows.last(), { after: 1200 });
-  await me.caption("<b>View</b> shows a version without changing anything: here, the lab as it started", 2800);
-  await me.click(page.locator('[data-region="restore"]').last(), { after: 1500 });
+  await me.caption("Picking a version shows it without changing anything: here, the lab as it started", 2800);
+  await me.click(page.locator('[data-region="mode-compare"]'), { after: 1500 });
+  await me.caption("<b>Compare</b> puts it beside the file now, or beside any other version", 2800);
+  await me.click(page.locator('[data-region="restore"]'), { after: 1500 });
   await me.caption("<b>Restore</b> writes it back as a new version, so even the restore can be undone", 3000);
   await me.caption(null, 400);
 } finally {

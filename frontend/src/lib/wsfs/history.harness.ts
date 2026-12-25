@@ -4,7 +4,7 @@
  */
 import type { Version_ } from "./contract";
 import { enqueue, write } from "./fixtures.harness";
-import { mergeHistory } from "./history";
+import { gatherBursts, mergeHistory, versionBefore, type HistoryVersion } from "./history";
 
 const A = "01a01976-a100-7000-8000-000000000001";
 const B = "01a01976-a101-7000-8000-000000000002";
@@ -34,3 +34,38 @@ export const mergeOneFile = (alsoAnswered = false) =>
     minted_at: one.at.minted_at ?? null,
     accepted_at: one.at.accepted_at ?? null,
   }));
+
+/** What each of five versions, newest first, was written over. */
+export const whatCameBefore = () => {
+  const listed = (
+    [
+      ["queued", "queued"],
+      ["V-3", "applied"],
+      ["refused", "refused"],
+      ["draft", "draft"],
+      ["V-1", "applied"],
+    ] as const
+  ).map(([transaction, standing]) => ({ transaction, standing }) as HistoryVersion);
+  return Object.fromEntries(
+    listed.map((one) => [one.transaction, versionBefore(listed, one)?.transaction ?? null]),
+  ) as { queued: string | null; "V-3": string | null; refused: string | null; draft: string | null; "V-1": string | null };
+};
+
+type Save = [name: string, seconds: number, size: number, by?: string, standing?: "refused"];
+
+/** The rows `saves`, oldest first, are listed as: the names in each. */
+export const gatherSaves = (saves: Save[]) => {
+  const start = Date.parse("2026-12-18T10:00:00Z");
+  const versions = saves.map(
+    ([transaction, seconds, size, by = "ada", standing = "applied"]) =>
+      ({
+        transaction,
+        standing,
+        kind: "text",
+        size,
+        saved_by: by,
+        at: { minted_at: null, offset: null, accepted_at: new Date(start + seconds * 1000).toISOString() },
+      }) as HistoryVersion,
+  );
+  return gatherBursts(versions.reverse()).map((burst) => burst.map((one) => one.transaction).join(" "));
+};

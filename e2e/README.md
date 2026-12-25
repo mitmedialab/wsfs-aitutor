@@ -102,12 +102,19 @@ SETTLE_DELAY=250 STORED_DELAY=1500 node e2e/browser/typing-race.mjs
 `browser/restore-open-file.mjs` restores an earlier version of a file that is
 open: the restored text is in the editor at once and on the server, and typing
 goes on from it. Run it with a collaboration service, as production has one.
+`browser/versions.mjs` looks at old versions of a Python file, a deck, a
+whiteboard and a notebook: each is drawn in its own editor, read-only, and
+compared with the file now and with the version before it; the comparison
+follows what another tab types; the tutor goes on finding the file itself; and
+looking changes nothing on the server. `ONLY=code,deck` runs some of them, and
+`SHOTS=<folder>` keeps pictures.
 `browser/switching.mjs` moves between files: a notebook keeps its kernel while
 another file is in front, and keys typed into another file after drawing never
 reach the whiteboard's shortcuts.
 
 ```bash
 node e2e/browser/restore-open-file.mjs
+node e2e/browser/versions.mjs
 node e2e/browser/switching.mjs
 ```
 

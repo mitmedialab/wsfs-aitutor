@@ -94,12 +94,58 @@ export const listOnce = (versions: HistoryVersion[]): HistoryVersion[] => {
   });
 };
 
+/**
+ * What the file said before `version` was written: the newest one below it
+ * that the server took. A draft or a refusal in between was never the file.
+ * `undefined` when none is listed.
+ */
+export const versionBefore = (versions: HistoryVersion[], version: HistoryVersion): HistoryVersion | undefined =>
+  versions.slice(versions.indexOf(version) + 1).find((one) => one.standing === "applied");
+
+/** How long one row of a history may stand for, from its first save to its last. */
+const BURST = 2 * 60_000;
+
+/** Whether a save took enough of the file away that somebody may come looking for what it said before. */
+const isLoss = (before: number | null, after: number | null) =>
+  before !== null && after !== null && before - after >= Math.max(20, before / 5);
+
+/**
+ * The versions gathered as a person would tell them apart, newest first, each
+ * gathering newest first too. Somebody typing saves every second or so, and a
+ * list of those is no list: one person's saves within {@link BURST} are one.
+ *
+ * WHAT WAS THERE JUST BEFORE A LOT WENT begins one of its own, however soon it
+ * went: it is the version a history is most often opened for. So does
+ * everything that is not a save: unsent work, a draft and a refusal are each
+ * somebody's only copy.
+ */
+export const gatherBursts = (versions: HistoryVersion[]): HistoryVersion[][] => {
+  const bursts: HistoryVersion[][] = [];
+  const time = (one: HistoryVersion) => new Date(one.at.accepted_at ?? Number.NaN).getTime();
+  for (const version of versions) {
+    const burst = bursts.at(-1);
+    const [newest, after] = [burst?.[0], burst?.at(-1)];
+    const isMore =
+      newest !== undefined &&
+      after !== undefined &&
+      after.standing === "applied" &&
+      version.standing === "applied" &&
+      after.kind === version.kind &&
+      after.saved_by === version.saved_by &&
+      time(newest) - time(version) <= BURST &&
+      !isLoss(version.size, after.size);
+    if (isMore) burst!.push(version);
+    else bursts.push([version]);
+  }
+  return bursts;
+};
+
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { mergeOneFile } from "./history.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { gatherSaves, mergeOneFile, whatCameBefore } from "./history.harness";
 
 declare namespace mergeHistory {
   /**
@@ -127,5 +173,33 @@ declare namespace mergeHistory {
     Invoke<typeof mergeOneFile, [alsoAnswered: true]>,
     "matches",
     [{ standing: "queued" }, { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "applied" }, { transaction: "S-2" }, { transaction: "S-1" }]
+  >;
+}
+
+declare namespace versionBefore {
+  /** The next one down that the server took: not a draft or a refusal, which never were the file; none before the first. */
+  export type SkipsWhatWasNeverTheFile = Expect<
+    Invoke<typeof whatCameBefore, []>,
+    "=",
+    { queued: "V-3"; "V-3": "V-1"; refused: "V-1"; draft: "V-1"; "V-1": null }
+  >;
+}
+
+declare namespace gatherBursts {
+  /** Saves as they were made, oldest first, and the rows they are listed as, newest first. */
+  export type Rows = Table<
+    typeof gatherSaves,
+    [
+      /** one person typing for a while is one row to every two minutes */
+      [args: [saves: [["a", 0, 10], ["b", 1, 20], ["c", 90, 30], ["d", 130, 40]]], expected: ["d c", "b a"]],
+      /** two people are never one row */
+      [args: [saves: [["a", 0, 10], ["b", 1, 20, "ben"], ["c", 2, 30]]], expected: ["c", "b", "a"]],
+      /** everything deleted by mistake, a second after it was typed: what it said is listed */
+      [args: [saves: [["a", 0, 100], ["b", 1, 200], ["gone", 2, 0], ["d", 3, 5]]], expected: ["d gone", "b a"]],
+      /** a word taken back is not a loss */
+      [args: [saves: [["a", 0, 200], ["b", 1, 190]]], expected: ["b a"]],
+      /** what the server refused stands alone */
+      [args: [saves: [["a", 0, 10], ["no", 1, 12, "ada", "refused"], ["c", 2, 14]]], expected: ["c", "no", "a"]],
+    ]
   >;
 }

@@ -50,6 +50,20 @@ has one model per path, and the next file to be given that path would share it.
 
 ---
 
+## Text to look at
+
+`TextView.svelte` shows one text, or what differs between two, colored by the
+file's name and never typed in. Its models are its own (their scheme is
+`version:`), so the language server, which serves `file:` alone, does not
+analyze an old version beside the real file.
+
+```svelte
+<TextView path="main.py" text={now} older={then} />
+```
+
+`services.ts` has what it and the editor both need up first: the languages
+they color and Monaco's services, which start once a page.
+
 ## Bringing your own filesystem
 
 `Editor.registerFile` copies content into the editor. If you already keep the
