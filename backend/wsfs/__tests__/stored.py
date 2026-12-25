@@ -124,7 +124,7 @@ async def test_a_room_s_own_write_tells_the_keeper_what_its_document_held(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
     entry, first_version = await me.create("main.py", "one\n")
-    told = get_backend().keeper._stored_from  # pyright: ignore[reportPrivateUsage]
+    told = get_backend().keeper._held_at  # pyright: ignore[reportPrivateUsage]
 
     second, answer = await me.write(
         entry, first_version, "one\ntwo\n", shared=True, room_state=b64encode(b"\x01\x07\x08").decode()

@@ -40,6 +40,8 @@ from .room_loss import (
     is_within,
     put_back,
     seeding_client,
+    state_of,
+    state_of_both,
     text_in,
 )
 from .contract import Kind
@@ -189,9 +191,11 @@ class Keeper:
         self._written_at: dict[str, float] = {}
         """When a member of each room in `_own` last wrote, by this process's
         clock."""
-        self._stored_from: dict[str, tuple[str, bytes]] = {}
-        """What the document that the last write of each room in `_own` was
-        made from held, as a Yjs state vector, beside that write's version."""
+        self._held_at: dict[str, tuple[str, bytes]] = {}
+        """What a document held that had all a room's file said at a version,
+        as a Yjs state vector, beside that version. It is the one a member's
+        write was made from (`stand_at`), or the room itself as a write from
+        outside was carried into it (`_note_carried`)."""
         self._started = time.monotonic()
         self._copying: dict[str, asyncio.Task[None]] = {}
         """The copy each room is waiting for (`_copy_later`)."""
@@ -209,9 +213,8 @@ class Keeper:
         """Make this room say what the file says, and answer where it stands.
 
         Answers the version the room now stands at, or None when the file is
-        not text a room can hold (bytes, a deletion, an entry not yet
-        stored). Creates the room, fills it, or carries a write into it, as
-        `rooms.plan` says.
+        not text a room can hold (bytes, or an entry not yet stored). Creates
+        the room, fills it, or carries a write into it, as `rooms.plan` says.
 
         Free when there is nothing to do: the common case by a wide margin,
         because the common reason to ask is that somebody just saved and every
@@ -314,8 +317,8 @@ class Keeper:
     async def _check_alone(self, entry: str, *, patient: bool = True, joining: bool = True) -> bool:
         """`check`, once and holding the entry's lock. False: ask again soon.
 
-        Not `joining`: nobody is about to be shown the room (`is_whole`, and
-        taking a copy).
+        Not `joining`: nobody is about to be shown the room (`is_whole`, taking
+        a copy, and carrying a write in).
 
         Where it stands is asked of the table: a memory that says other than it
         leaves every write of the room's refused, since `service` goes by the
@@ -343,14 +346,15 @@ class Keeper:
         THEN, only where the copy is older than `base`, by what it says. A room
         that holds all of that text has lost nothing. One that does not may
         have gone back in time, or somebody may have deleted something a moment
-        ago. The browser that stored `base` said what its document held, and a
-        room that holds all of it has had the text deleted. Without that, as
-        after a restart, `room_loss.bring_forward` tells by the file's history.
-        None, when `patient`, if a member wrote too recently to ask that: their
-        tab is still there, or coming back, with all of it. None too, for as long
-        as `_AWAY`, when nobody is `joining` and that browser said it held more
-        than the room does: it brings the rest as the characters they are, and
-        beside this host's own the text would be there twice."""
+        ago. This host knows what a document with all of that text held
+        (`_held_at`), and a room that holds as much has had the text deleted.
+        Without that, as after a restart, `room_loss.bring_forward` tells by
+        the file's history. None, when `patient`, if a member wrote too recently
+        to ask that: their tab is still there, or coming back, with all of it.
+        None too, for as long as `_AWAY`, when nobody is `joining` and that
+        document held more than the room does: the browser that has it brings
+        the rest as the characters they are, and beside this host's own the
+        text would be there twice."""
         text = file.text if base == file.version else await self._files.at(entry, base)
         live = await self._read(entry)
         kept = await self._standings.kept(entry)
@@ -367,8 +371,10 @@ class Keeper:
             return live  # a base nobody can read says nothing about the room
         if not is_within(text, text_in(live)):
             if kept is not None and kept.version == base:
-                return live  # it has held all of `text`, so somebody took out what is missing
-            stored_version, state = self._stored_from.get(entry, (None, b""))
+                # It has held all of `text`, so somebody took out what is missing.
+                self._note_whole(entry, base, live)
+                return live
+            stored_version, state = self._held_at.get(entry, (None, b""))
             if stored_version == base and holds_all_of(live, state):
                 # Not kept: a copy holds all its version said (`Kept`). One that
                 # didn't would take the old line out of a room that went back,
@@ -382,8 +388,40 @@ class Keeper:
             live = await self._bring_forward(entry, live, base, text)
             if not is_within(text, text_in(live)):
                 return live
+            _ = self._held_at.pop(entry, None)  # its text is there now, in other characters
+        self._note_whole(entry, base, live)
         await self._keep(entry, base, live, kept)
         return live
+
+    def _note_whole(self, entry: str, base: str, live: bytes) -> None:
+        """The room, read as `live`, has had all its file said at `base`. What
+        the browser that stored `base` said it held is the better word: the
+        room may say the same and still lack characters of that browser's."""
+        if self._held_at.get(entry, (None, b""))[0] != base:
+            self._held_at[entry] = (base, state_of(live))
+
+    async def _note_carried(self, entry: str, since: str, version: str) -> None:
+        """The write that made `version` was just carried into this room, which
+        stood at `since`.
+
+        What a room had to hold to have all of `since` is what it has to hold
+        now, and what it was sent besides. Without this, a line deleted around
+        the time a program wrote the file is missing at a version nobody's
+        browser stored, and is put back as if the service had lost it
+        (`test_a_line_deleted_as_a_program_writes_stays_deleted`).
+
+        The room is read, since Y-Sweet gives what this host sends another
+        client id. The write is in the room whether or not that works."""
+        held = self._held_at.get(entry)
+        if held is None or held[0] != since:
+            return  # nobody knows that the room had all of `since`
+        try:
+            state = state_of_both(held[1], state_of(await self._collaboration.document(entry)))
+        except Exception as problem:
+            _log.warning("room %s: not read after a write was carried into it: %r", entry, problem)
+            return
+        if self._held_at.get(entry) == held and await self._standing(entry) == version:
+            self._held_at[entry] = (version, state)
 
     async def _read(self, entry: str) -> bytes:
         """The room's document. One the service can't read any more is as good
@@ -500,7 +538,7 @@ class Keeper:
         while len(self._own) > _ROOMS:
             forgotten, _ = self._own.popitem(last=False)
             _ = self._written_at.pop(forgotten, None)
-            _ = self._stored_from.pop(forgotten, None)
+            _ = self._held_at.pop(forgotten, None)
         if version in own:
             return False
         own[version] = None
@@ -520,9 +558,9 @@ class Keeper:
         self._room_states[entry] = (True, version)
         self._written_at[entry] = time.monotonic()
         if state is None:
-            _ = self._stored_from.pop(entry, None)
+            _ = self._held_at.pop(entry, None)
         else:
-            self._stored_from[entry] = (version, state)
+            self._held_at[entry] = (version, state)
         self._copy_later(entry)
 
     def forget_standing(self, entry: str) -> None:
@@ -640,7 +678,7 @@ class Keeper:
         since = await self._standing(entry)
         live = None
         if since is not None and self._may_lose_rooms:
-            live = await self._make_whole(entry, since, file)
+            live = await self._make_whole(entry, since, file, joining=False)
         if live is None:
             live = await self._read(entry)
         action = plan(standing_of(live, since), file)
@@ -649,6 +687,13 @@ class Keeper:
         # later of the two.
         if await self._standing(entry) == since:
             await self._move_base(entry, brought_to)
+            if (
+                isinstance(action, Carry)
+                and since is not None
+                and self._may_lose_rooms
+                and not self._is_written_by_room(entry, brought_to)
+            ):
+                await self._note_carried(entry, since, brought_to)
         if not isinstance(action, Seed):
             self._copy_later(entry)
 
@@ -759,7 +804,8 @@ class RememberedRooms:
     """The room table, as the keeper wants it.
 
     Read through the keeper's own cache, so this is touched when a room is
-    first asked about and when it moves -- not on the path that repeats.
+    first asked about, when it moves, and whenever one is checked for somebody
+    joining -- not on the path that repeats.
     """
 
     def __init__(self, database: Database) -> None:
@@ -873,8 +919,8 @@ class WsfsFiles:
         return isinstance(content, TextContent)
 
     async def _text_of(self, session: AsyncSession, entry: UUID, position: int) -> str:
-        """`read_committed` and not `at`, which is sound because BOTH callers open
-        their own session above and neither is inside a write.
+        """`read_committed` and not `at`, which is sound because its callers, all
+        above, open their own session and none is inside a write.
 
         Worth doing because of how often this runs: `ensure` asks what the
         file holds BEFORE it checks whether the room already agrees, so the

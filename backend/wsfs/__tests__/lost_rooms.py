@@ -391,6 +391,71 @@ async def test_text_deleted_before_a_copy_was_taken_stays_deleted(world: _World)
     assert (await _Browser(world).open()).text() == DONE  # nor does whoever comes next bring it back
 
 
+@pytest.mark.parametrize("deleted", ["before the program's write", "after it"])
+async def test_a_line_deleted_as_a_program_writes_stays_deleted(world: _World, deleted: str) -> None:
+    """A classmate's program writes the file between a student's save and their
+    deletion of what they saved. The file then says the deleted line at a
+    version no browser stored, and the room doesn't. Taken for a room that went
+    back, the line was put in again, in the middle of the next one typed."""
+    slip = "# why is this one always zero here\n"
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type(slip)
+    student.save()
+
+    def delete() -> None:
+        at = student.text().index(slip)
+        del student.doc[CONTENT][at : at + len(slip)]
+        student.sync()
+
+    if deleted == "before the program's write":
+        delete()
+    world.store("# by a program\n" + DONE + slip)
+    _ = await world.keeper.ensure(ENTRY)
+    if deleted == "after it":
+        student.sync()
+        delete()
+    student.type("# count the")
+    student.sync()
+
+    await world.quiet()
+    student.type(" names\n")
+    assert (await _Browser(world).open()).text() == "# by a program\n" + DONE + "# count the"
+    student.sync()
+    assert world.text() == "# by a program\n" + DONE + "# count the names\n"
+
+
+@pytest.mark.parametrize("written", ["at once", "a while later"])
+async def test_a_line_still_to_come_as_a_program_writes_is_there_once(world: _World, written: str) -> None:
+    """A save arrived and the document it was made from did not, and then a
+    program wrote the file. The browser is still the one to bring its line."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# typed as the connection went\n")
+    student.save(syncs=False)
+    if written == "a while later":
+        await world.quiet()
+    world.store("# by a program\n" + DONE + "# typed as the connection went\n")
+    _ = await world.keeper.ensure(ENTRY)
+    await world.quiet()
+
+    student.sync()
+    whole = "# by a program\n" + DONE + "# typed as the connection went\n"
+    assert (await _Browser(world).open()).text() == whole == world.text()
+
+
+async def test_a_program_s_write_that_the_service_lost_is_put_back(world: _World) -> None:
+    student, _ = await _a_session(world)
+    await world.quiet()
+    student.type("# one more\n")
+    student.save()
+    on_disk = world.written_to_disk()
+    world.store("# by a program\n" + DONE + "# one more\n")
+    _ = await world.keeper.ensure(ENTRY)
+    world.go_back(on_disk)
+    assert (await _Browser(world).open()).text() == "# by a program\n" + DONE + "# one more\n"
+
+
 async def test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back(world: _World) -> None:
     """The room as it was between the two said what no version of the file
     did. Kept as the copy, it took the old line out of a room that had gone
@@ -588,6 +653,59 @@ async def test_whatever_the_service_loses_each_line_is_there_once(world: _World)
     for seed in range(8):
         world.rooms.clear()
         await _lose_at_random(_World(world.service, world.rooms), seed)
+
+
+async def test_whatever_is_deleted_as_programs_write_stays_deleted(world: _World) -> None:
+    """Nothing is lost here: people type and delete lines, some of it stored and
+    some of it synced late, while programs write the file and copies are taken.
+    Each line is there once at the end, and no deleted one is."""
+    for seed in range(8):
+        world.rooms.clear()
+        await _delete_at_random(_World(world.service, world.rooms), seed)
+
+
+async def _delete_at_random(here: _World, seed: int) -> None:
+    rng = random.Random(seed)
+    alive, made = set[str](), 0
+
+    def new_line() -> str:
+        nonlocal made
+        made += 1
+        line = f"{made:03d} {rng.choice('abcdefgh') * rng.randint(1, 30)}\n"
+        alive.add(line)
+        return line
+
+    here.store(new_line() + new_line())
+    people = [await _Browser(here).open() for _ in range(3)]
+    for _ in range(40):
+        person = rng.choice(people)
+        match rng.randrange(6):
+            case 0 | 1:
+                said = person.text().splitlines(True)
+                person.type(new_line(), at=len("".join(said[: rng.randint(0, len(said))])))
+            case 2:
+                if said := person.text().splitlines(True):
+                    n = rng.randrange(len(said))
+                    at = len("".join(said[:n]))
+                    del person.doc[CONTENT][at : at + len(said[n])]
+                    alive.discard(said[n])
+            case 3:  # a save, whose document comes later than it does
+                _ = await here.keeper.ensure(ENTRY)
+                person.sync()
+                person.type(new_line())
+                person.save(syncs=False)
+            case 4:
+                assert here.file.head is not None
+                here.store(here.file.versions[here.file.head] + new_line())
+                _ = await here.keeper.ensure(ENTRY)
+            case _:
+                person.sync()
+                await here.quiet()
+    for _ in range(2):
+        for person in people:
+            person.sync()
+    await here.quiet()
+    assert sorted(here.text().splitlines(True)) == sorted(alive), seed
 
 
 async def _lose_at_random(here: _World, seed: int) -> None:

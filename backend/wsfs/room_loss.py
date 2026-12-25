@@ -88,6 +88,29 @@ def holds_all_of(live: bytes, state: bytes) -> bool:
     return bool(named) and all(held.get(client, 0) >= clock for client, clock in named.items())
 
 
+def state_of(update: bytes) -> bytes:
+    """What the document in `update` holds, as a Yjs state vector."""
+    return _open(update).get_state()
+
+
+def state_of_both(one: bytes, other: bytes) -> bytes:
+    """What a document holds that has all of two others, by their state
+    vectors."""
+    clocks = _clocks(one)
+    for client, clock in _clocks(other).items():
+        clocks[client] = max(clock, clocks.get(client, 0))
+    numbers = [len(clocks), *(number for pair in clocks.items() for number in pair)]
+    return b"".join(map(_as_varint, numbers))
+
+
+def _as_varint(number: int) -> bytes:
+    written = bytearray()
+    while number > 0x7F:
+        written.append(number & 0x7F | 0x80)
+        number >>= 7
+    return bytes([*written, number])
+
+
 @dataclass(frozen=True)
 class Kept:
     """This host's own copy of a room's document, and the stored version whose

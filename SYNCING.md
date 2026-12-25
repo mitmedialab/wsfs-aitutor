@@ -241,12 +241,17 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    there is a copy, by what the browser says its document held as it stored
    (`Write.room_state`): a room that holds all of that lost nothing. It isn't
    kept as a copy then: a copy holds everything its version of the file says.
+   When a program's write is carried in, the backend adds what the room holds
+   after it to what was known before (`_note_carried`). So a line deleted around
+   the time of that write stays deleted too.
    A room that holds less than that browser did is left for it to complete,
    until somebody opens the file, or for two minutes (`_AWAY`). With neither, as
    after a restart, the file's history says. There, a save that waited in an
    outbox and landed over newer ones took nothing out (`as_in_order`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
    `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
+   `test_a_line_deleted_as_a_program_writes_stays_deleted`,
+   `test_a_line_still_to_come_as_a_program_writes_is_there_once`,
    `test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back`,
    `test_a_browser_still_to_bring_what_it_stored_finds_it_there_once`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
