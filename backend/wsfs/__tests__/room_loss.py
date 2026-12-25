@@ -6,12 +6,14 @@ a copy of it holds (`rooms.put_back`). Pure: see `lost_rooms.py` for the keeper.
 from __future__ import annotations
 
 import random
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pycrdt import Doc, Text
 
-from wsfs.room_loss import bring_forward, build_first_update, clients_of, put_back, text_in
-from wsfs.rooms import CONTENT
+from wsfs.minted import mint
+from wsfs.room_loss import as_in_order, bring_forward, build_first_update, clients_of, put_back, text_in
+from wsfs.rooms import CONTENT, StoredFile
 
 HISTORY = ["", "def f():\n    pass\n", "def f():\n    x = 1\n", "def f():\n    x = 1\n    return x\n"]
 """The file's versions, oldest first."""
@@ -66,6 +68,40 @@ def test_typing_read_back_at_any_moment_is_brought_to_the_file() -> None:
         stored.append(text)
         for said, reached in moments:
             assert bring_forward(said, text, stored[-2::-1]) == text, (seed, reached, said)
+
+
+def _minted(*saves: tuple[int, str]) -> list[StoredFile]:
+    """Saves in the order they landed, each with the minute it was made in; newest first."""
+    at = datetime(2026, 1, 5, 10, tzinfo=UTC)
+    return [StoredFile(text=text, version=str(mint(at + timedelta(minutes=m)))) for m, text in saves][::-1]
+
+
+@pytest.mark.parametrize(
+    ("saves", "whole"),
+    [
+        pytest.param([(1, "a\nb\n"), (2, "a\n")], "a\n", id="a deletion, in order"),
+        pytest.param([(1, "a\n"), (3, "a\nb\n"), (2, "a\nc\n")], "a\nb\nc\n", id="a late save took nothing out"),
+        pytest.param([(1, "a\nx\n"), (4, "a\nx\nb\n"), (2, "a\n")], "a\nb\n", id="but what its author deleted"),
+        pytest.param(
+            [(1, "a\n"), (4, "a\nb\n"), (2, "a\nc\n"), (3, "a\nc\nd\n")], "a\nb\nc\nd\n", id="several from one queue"
+        ),
+        pytest.param(
+            [(1, "a\n"), (3, "a\nb\n"), (2, "a\nc\n"), (4, "a\nc\ntutor\n")],
+            "a\nb\nc\ntutor\n",
+            id="written on what a late save left",
+        ),
+        pytest.param(
+            [(1, "a\n"), (3, "a\nb\n"), (2, "a\nc\n"), (4, "a\nb\nc\nd\n")], "a\nb\nc\nd\n", id="then stored whole"
+        ),
+    ],
+)
+def test_a_late_save_is_read_as_what_its_author_did(saves: list[tuple[int, str]], whole: str) -> None:
+    assert sorted(as_in_order(_minted(*saves))[0].splitlines()) == sorted(whole.splitlines())
+
+
+def test_versions_that_say_no_time_are_read_as_they_landed() -> None:
+    versions = [StoredFile(text=text, version=f"v{n}") for n, text in enumerate(OLDER)]
+    assert as_in_order(versions) == OLDER
 
 
 def test_a_seed_is_the_same_document_each_time_and_another_s_is_not() -> None:

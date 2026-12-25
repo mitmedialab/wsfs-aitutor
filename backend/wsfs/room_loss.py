@@ -10,16 +10,19 @@ as `rooms.py` is: `keeper.py` reads the service and the database, and asks.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from itertools import pairwise
 from typing import Any, Iterator
+from uuid import UUID
 
 from fast_diff_match_patch import diff
 from pycrdt import Doc, Text
 
-from .rooms import CONTENT, Change, build_carry_update
+from .minted import minted_at
+from .rooms import CONTENT, Change, StoredFile, build_carry_update
 
 
 def _open(update: bytes) -> Doc[Any]:
@@ -116,9 +119,56 @@ def is_within(text: str, whole: str) -> bool:
     return all(character in rest for character in text)
 
 
+def as_in_order(versions: Sequence[StoredFile]) -> list[str]:
+    """What a file's `versions`, newest first, would have said had each been
+    made from the one before it.
+
+    A save can wait for minutes, with its author offline, and land over what
+    others stored meanwhile. Its room lacks nothing, and it says without their
+    lines: read as the next version, it deleted them. Such a save was minted
+    before one that the file already had (`minted.py`). What it did is taken
+    from the version nearest to it, which its author most likely started from,
+    and done to what the file said by then. So is what is made from it in turn,
+    until a version is nearer to the whole again.
+    """
+    stored = versions[::-1]
+    whole: list[str] = []
+    newest: datetime | None = None
+    for n, one in enumerate(stored):
+        minted = _minted_at(one.version)
+        if n and minted and newest and minted < newest:
+            start = min(range(n), key=lambda at: _distance(stored[at].text, one.text))
+            whole.append(_with_change(whole[-1], Change(before=stored[start].text, after=one.text)))
+        elif (
+            n
+            and whole[-1] != (before := stored[n - 1].text)
+            and _distance(before, one.text) <= _distance(whole[-1], one.text)
+        ):
+            whole.append(_with_change(whole[-1], Change(before=before, after=one.text)))
+        else:
+            whole.append(one.text)
+        newest = max(filter(None, (minted, newest)), default=None)
+    return whole[::-1]
+
+
+def _minted_at(version: str) -> datetime | None:
+    try:
+        return minted_at(UUID(version))
+    except ValueError:
+        return None
+
+
+def _with_change(text: str, change: Change) -> str:
+    """`text` with what somebody else did to it, or to an earlier one."""
+    doc = _open(b"")
+    doc[CONTENT] += text
+    live = doc.get_update()
+    return text_in(put_back(live, build_carry_update(live, change))[0])
+
+
 def bring_forward(said: str, now: str, older: Iterable[str]) -> str:
     """What a room saying `said` should say, whose file says `now` and said
-    `older` before that, newest first.
+    `older` before that, newest first (as `as_in_order` gives them).
 
     Only for a room no copy speaks for (`Kept`): its text is all there is to
     tell one that went back in time from one with work nobody stored.
@@ -137,11 +187,7 @@ def bring_forward(said: str, now: str, older: Iterable[str]) -> str:
     nearest = min(versions, key=lambda text: _distance(text, said))
     if nearest == now:
         return said
-    doc = _open(b"")
-    doc[CONTENT] += now
-    live = doc.get_update()
-    update = build_carry_update(live, Change(before=nearest, after=_union(nearest, said)))
-    return text_in(put_back(live, update)[0])
+    return _with_change(now, Change(before=nearest, after=_union(nearest, said)))
 
 
 def _is_on_the_way(text: str, before: str, after: str) -> bool:

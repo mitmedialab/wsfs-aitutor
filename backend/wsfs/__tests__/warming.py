@@ -69,7 +69,7 @@ class _File:
     async def at(self, entry: str, version: str) -> str | None:
         return TEXT if version == "v1" else None
 
-    async def older(self, entry: str, version: str, most: int) -> list[str]:
+    async def older(self, entry: str, version: str, most: int) -> list[StoredFile]:
         return []
 
 

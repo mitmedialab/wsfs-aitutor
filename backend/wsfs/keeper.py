@@ -32,6 +32,7 @@ from database.sqlmodel_utils.associations import get_id
 from .collaboration import ICollaboration, Local, UnreadableRoom
 from .room_loss import (
     Kept,
+    as_in_order,
     bring_forward,
     build_first_update,
     clients_of,
@@ -114,8 +115,8 @@ class Files(Protocol):
     async def at(self, entry: str, version: str) -> str | None:
         """What the file said at this version, or None when there is no such text."""
 
-    async def older(self, entry: str, version: str, most: int) -> list[str]:
-        """What the file said before this version, newest first."""
+    async def older(self, entry: str, version: str, most: int) -> list[StoredFile]:
+        """The file as it was before this version, newest first."""
         ...
 
 
@@ -398,7 +399,7 @@ class Keeper:
         said = text_in(live)
         most = min(_OLDER, _OLDER_CHARACTERS // max(len(text), 1) + 1)
         older = await self._files.older(entry, base, most)
-        should_say = await asyncio.to_thread(bring_forward, said, text, older)
+        should_say = await asyncio.to_thread(_judge, said, [StoredFile(text=text, version=base), *older])
         if should_say == said:
             return live
         _log.warning("room %s: went back behind %s, and had no copy that new; brought forward by its text", entry, base)
@@ -735,6 +736,11 @@ class Keeper:
         return build_carry_update(live, change)
 
 
+def _judge(said: str, versions: list[StoredFile]) -> str:
+    now, *older = as_in_order(versions)
+    return bring_forward(said, now, older)
+
+
 async def remember_base(session: AsyncSession, entry: UUID, base: UUID | None) -> None:
     """The room exists, and its text stands at `base`; the caller commits.
 
@@ -837,7 +843,7 @@ class WsfsFiles:
                 return None
             return await self._text_of(session, content.entry_id, content.position)
 
-    async def older(self, entry: str, version: str, most: int) -> list[str]:
+    async def older(self, entry: str, version: str, most: int) -> list[StoredFile]:
         """See `Files.older`. Newest first, so each folds from the one before."""
         async with self._database.session() as session:
             before = select(TextContent.position).where(col(TextContent.id) == UUID(version))
@@ -850,7 +856,10 @@ class WsfsFiles:
                 .order_by(col(TextContent.position).desc())
                 .limit(most)
             )
-            return [await self._text_of(session, row.entry_id, row.position) for row in rows.all()]
+            return [
+                StoredFile(text=await self._text_of(session, row.entry_id, row.position), version=str(row.id))
+                for row in rows.all()
+            ]
 
     async def _content_row(self, session: AsyncSession, entry: UUID, version: UUID):
         workspace = await self._workspace_of(session, entry)

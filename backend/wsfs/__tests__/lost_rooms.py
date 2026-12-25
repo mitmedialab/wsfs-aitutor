@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import random
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -24,6 +25,7 @@ from pycrdt import Doc, Text
 from wsfs import keeper as keeping
 from wsfs.collaboration import InMemory, Liveblocks, YSweet
 from wsfs.keeper import Keeper
+from wsfs.minted import mint
 from wsfs.room_loss import text_in
 from wsfs.rooms import CONTENT
 
@@ -123,13 +125,14 @@ class _Browser:
     def text(self) -> str:
         return str(self.doc[CONTENT])
 
-    def save(self, *, syncs: bool = True) -> None:
-        """The room's own store, as `apply_within` lands it."""
+    def save(self, *, syncs: bool = True, version: str | None = None, text: str | None = None) -> None:
+        """The room's own store, as `apply_within` lands it: of what the browser
+        holds, unless that is a save of an earlier `text`, sent only now."""
         if syncs:
             self.sync()
-        version = f"v{len(self.world.file.versions) + 1}"
+        version = version or f"v{len(self.world.file.versions) + 1}"
         self.world.keeper.expect_own(ENTRY, version)
-        self.world.file.store(version, self.text())
+        self.world.file.store(version, self.text() if text is None else text)
         self.world.standings.base = version
         self.world.keeper.stand_at(ENTRY, version, self.doc.get_state())
 
@@ -500,6 +503,30 @@ async def test_a_room_that_went_back_with_no_copy_is_judged_by_its_text(world: _
     assert world.standings.copy.version == world.standings.base
     for _ in range(3):  # and the copy is of what the service holds, not of what it was sent
         assert (await _Browser(world).open()).text() == DONE
+
+
+async def test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted(world: _World) -> None:
+    """Ada types and loses her connection. Bo adds two lines, and deletes one
+    that no save says is gone. Ada's save then lands over Bo's, without his
+    lines, which the room has. The backend restarts, finds a room that isn't
+    what its file says, and must not take Bo's lines for deleted ones."""
+    minutes = [str(mint(datetime(2026, 1, 5, 10, minute, tzinfo=UTC))) for minute in range(4)]
+    world.store("one\ntwo\nthree\n")
+    ada, bo = [await _Browser(world).open() for _ in range(2)]
+    bo.save(version=minutes[0])
+    ada.type("Ada's\n")
+    typed_by_ada = ada.text()
+    for minute in (2, 3):
+        bo.type(f"Bo's at {minute}\n")
+        bo.save(version=minutes[minute])
+    del bo.doc[CONTENT][len("one\n") : len("one\ntwo\n")]
+    bo.sync()
+    ada.save(version=minutes[1], text=typed_by_ada)
+    await world.quiet()
+    world.restart_backend()
+
+    text = (await _Browser(world).open()).text()
+    assert sorted(text.splitlines()) == ["Ada's", "Bo's at 2", "Bo's at 3", "one", "three"]
 
 
 async def test_a_room_whose_writer_is_coming_back_waits_for_them(world: _World) -> None:

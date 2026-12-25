@@ -79,9 +79,9 @@ class _File:
     async def at(self, entry: str, version: str) -> str | None:
         return self.versions.get(version)
 
-    async def older(self, entry: str, version: str, most: int) -> list[str]:
+    async def older(self, entry: str, version: str, most: int) -> list[StoredFile]:
         names = list(self.versions)
-        return [self.versions[name] for name in names[: names.index(version)][::-1][:most]]
+        return [StoredFile(text=self.versions[name], version=name) for name in names[: names.index(version)][::-1][:most]]
 
 
 class _Copies:
