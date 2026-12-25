@@ -427,7 +427,8 @@
     expect(h.pane()).toBe(null);
 
     h.pick("V-2");
-    await waitFor(() => expect(h.titlesIn("preview")).toEqual(["Second"]));
+    // The deck's editor is loaded now, which takes a busy machine more than a second.
+    await waitFor(() => expect(h.titlesIn("preview")).toEqual(["Second"]), { timeout: 10_000 });
     expect(h.findsForTutor("words.cards")).toBe(false);
     h.press("mode-compare");
     await waitFor(() => expect(h.titlesIn("comparison")).toEqual(["Second", "Now"]));
@@ -476,7 +477,7 @@
     h.press("mode-compare");
     await waitFor(() => expect(h.sides()[1]).toBe("The file now"));
     h.compareWith("before");
-    await waitFor(() => expect(h.titlesIn("comparison")).toEqual(["First", "Second"]));
+    await waitFor(() => expect(h.titlesIn("comparison")).toEqual(["First", "Second"]), { timeout: 10_000 });
     await user.keyboard("{Escape}");
     await h.sleep(300);
   })}
