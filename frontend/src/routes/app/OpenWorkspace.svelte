@@ -45,8 +45,9 @@
   import { setHeaders } from "$lib/workspace/headers";
   import { merge, type Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
-  import { persist, wasInAnOldRoom } from "$lib/workspace/collaborator";
-  import { handOverUnsent, keptInHistoryOnly, withOldRoomsSaves } from "$lib/workspace/unsent-rooms";
+  import { createHost, persist, wasInAnOldRoom } from "$lib/workspace/collaborator";
+  import { Rooms } from "$lib/workspace/rooms";
+  import { handOverUnsent, keptInHistoryOnly, lastUnsentStores, storeWhatRoomsHold, withOldRoomsSaves } from "$lib/workspace/unsent-rooms";
   import { reopener } from "$lib/workspace/old-page";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import { allowEditors } from "$lib/documents/views";
@@ -208,6 +209,7 @@
         merge,
       });
       workspace = client;
+      if (!readonly) void storeWhatRoomsHold(lastUnsentStores(restoredOutbox), new Rooms(client, enter, createHost(client), persist));
       void keptInHistoryOnly(withoutCopy, client).then((count) => count && wentToHistory(count));
       recoverWhatTheLastSessionLeft(client);
       if (onchange) unhear = client.watch(() => onchange());

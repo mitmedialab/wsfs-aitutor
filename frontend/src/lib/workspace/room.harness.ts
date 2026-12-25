@@ -14,7 +14,7 @@ import { Rooms } from "./rooms";
 import { CONTENT } from "./room-text";
 
 /** A provider that has the document already, or never will. */
-const provider = (synced: boolean): Provider => ({
+export const provider = (synced: boolean): Provider => ({
   synced,
   once: () => {},
   watch: () => () => {},

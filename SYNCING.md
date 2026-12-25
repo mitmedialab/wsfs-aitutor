@@ -143,7 +143,7 @@ who else has it, and how each state ends.
 | **Room live.** The ordinary state. | The room. The file is at most about two seconds behind. | Becomes the file. | |
 | **Service away, backend here.** | This browser's document, and the file. Other browsers don't see it as it is typed. | Becomes the file. The document is handed over beside it (`#carryThroughHost`), and the backend merges it into its copy (`Keeper._keep_for_later`). Once the file has a write from outside, which nobody can carry into the room meanwhile, the room is out of touch: see that row. | The provider reconnects by itself and sends what is missing. Whoever opens the file first is given the copy (`Keeper.check`). |
 | **Backend away, service here.** | The room. | Waits in the outbox, tried again after half a second, up to every 30. | The first save to arrive becomes the file. Others may be refused, and their tabs store again if the file lacks anything (`#retryAfterRefusal`). |
-| **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`) and sends the saves after. |
+| **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`), sends the saves after, and then stores what others wrote meanwhile (`storeWhatRoomsHold`). |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty or gone. | The backend's copy and the file. | As with a live room. | `Keeper.check`, before anybody joins and when a copy is due, puts back what is missing. |
 | **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | The room asks again, less often each time (`RoomStore.askAgainLater`), and at the next change to the file. |
@@ -323,9 +323,14 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     (`room-text.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
-    refused.
+    refused. A save sent on the next visit lands over what others stored since,
+    with nobody in the room, so that visit opens it (`storeWhatRoomsHold`).
     *Tests:* `Room.StoredOnceStill` (`room.svelte.ts`),
-    `RoomStore.AgainAfterRefusals` (`room-store.ts`).
+    `RoomStore.AgainAfterRefusals` (`room-store.ts`),
+    `storeWhatRoomsHold.ComingBackToOthersWork` (`unsent-rooms.ts`).
+    *Not covered:* a file closed on a page that stays open, with no connection
+    until later. Its save lands so too, and the file is whole again once
+    somebody opens it.
 
 ### The queue and the server
 

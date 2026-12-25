@@ -18,11 +18,13 @@ import type { Transaction } from "../wsfs/contract";
 import type { RestoredOutbox } from "../wsfs/kept";
 import type { Workspace } from "../wsfs/types";
 import type { Host, Persist } from "./room-types";
+import type { Rooms } from "./rooms";
 
 /** A file whose room made a save that no server has answered, and the last of those saves. */
 export type UnsentStore = { entry: string; transaction: Transaction };
 
-const lastUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox): UnsentStore[] => {
+/** The files with such saves. Asked before `connect`, which sends them. */
+export const lastUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox): UnsentStore[] => {
   const answered = new Set<string>(answeredTransactions);
   const last = new Map<string, Transaction>();
   for (const { request } of entries) {
@@ -65,6 +67,44 @@ export const handOverUnsent = async (
   await Promise.race([all, new Promise((resolve) => (timer = setTimeout(resolve, patienceMs)))]);
   clearTimeout(timer);
   return withoutCopy;
+};
+
+/** How long `storeWhatRoomsHold` stays with one file, in ms, and how often it looks. */
+const STAYS_MS = 60_000;
+const LOOKS_EVERY_MS = 500;
+
+/**
+ * See that the files those saves were of say what their rooms do.
+ *
+ * A save that waited was made before whatever others stored meanwhile, and it
+ * lands over that: the room has both, and the file only what was typed here,
+ * until somebody next opens it. That is what the tutor reads and what is
+ * handed in. So the page that sent such a save opens each file's room for a
+ * moment, which stores what the file lacks (`Rooms.open`, `RoomStore`), and
+ * puts it down again. One at a time, and never rejects.
+ *
+ * `rooms` are for this alone, and are put away after: a file that is also open
+ * on this page has a room of its own there, as in a second tab.
+ */
+export const storeWhatRoomsHold = async (
+  stores: UnsentStore[],
+  rooms: Rooms,
+  { staysMs = STAYS_MS }: { staysMs?: number } = {},
+): Promise<void> => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, LOOKS_EVERY_MS));
+  for (const { entry, transaction } of stores) {
+    const until = Date.now() + staysMs;
+    const isWanted = () => Date.now() < until;
+    try {
+      await rooms.workspace.answered(transaction, staysMs);
+      const room = await rooms.openWhenItCan(entry, isWanted);
+      while (room && isWanted() && (!room.speaks || (await room.isUnstored()))) await pause();
+      await rooms.close(entry);
+    } catch (reason) {
+      console.warn(`could not see that ${entry} says what its room does`, reason);
+    }
+  }
+  await rooms.dispose();
 };
 
 /**
@@ -122,7 +162,7 @@ export const keptInHistoryOnly = async (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `unsent-rooms.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { comeBackTo, savesFromBeforeTheChange, savesOfAnOldRoom } from "./unsent-rooms.harness";
+import type { comeBackTo, comeBackToOthersWork, savesFromBeforeTheChange, savesOfAnOldRoom } from "./unsent-rooms.harness";
 
 declare namespace handOverUnsent {
   /**
@@ -141,6 +181,26 @@ declare namespace handOverUnsent {
       [args: [{ unsent: ["A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-0"] }],
       [args: [{ unsent: ["A", "B"]; copies: { A: "refused"; B: "and here" } }], expected: { given: { B: "and here" }; stopped: 2; withoutCopy: [] }],
       [args: [{ unsent: ["A"]; copies: { A: "unanswered" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
+    ]
+  >;
+}
+
+declare namespace storeWhatRoomsHold {
+  /**
+   * The save this visit sent again has landed without what others stored
+   * meanwhile, which the room holds: the file is stored whole, once, and the
+   * room is left. A file that says what its room does is left alone, and a
+   * room that never opens keeps nobody waiting for the next file.
+   */
+  export type ComingBackToOthersWork = Table<
+    typeof comeBackToOthersWork,
+    [
+      [args: [{ A: { file: "mine\n"; room: "theirs\nmine\n" } }], expected: { files: { A: "theirs\nmine\n" }; stores: 1; stillJoined: 0 }],
+      [args: [{ A: { file: "mine\n"; room: "mine\n" } }], expected: { files: { A: "mine\n" }; stores: 0; stillJoined: 0 }],
+      [
+        args: [{ A: { file: "a\n"; room: null }; B: { file: "mine\n"; room: "theirs\nmine\n" } }],
+        expected: { files: { A: "a\n"; B: "theirs\nmine\n" }; stores: 1; stillJoined: 0 },
+      ],
     ]
   >;
 }

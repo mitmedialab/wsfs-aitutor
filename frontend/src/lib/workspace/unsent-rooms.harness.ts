@@ -1,10 +1,14 @@
 /** Drives `handOverUnsent` for the examples in `unsent-rooms.ts`: a disk and a host in memory. */
 import * as Y from "yjs";
 import type { RestoredOutbox } from "../wsfs/kept";
-import type { Persist } from "./room-types";
+import { onTestFinished, vi } from "vitest";
+import type { Workspace } from "../wsfs/types";
+import type { Enter, Host, Persist } from "./room-types";
 import { CONTENT } from "./room-text";
+import { provider } from "./room.harness";
+import { Rooms } from "./rooms";
 import type { Transaction } from "../wsfs/contract";
-import { handOverUnsent, keptInHistoryOnly, withOldRoomsSaves } from "./unsent-rooms";
+import { handOverUnsent, keptInHistoryOnly, storeWhatRoomsHold, withOldRoomsSaves } from "./unsent-rooms";
 
 /**
  * A visit that finds saves of the files in `unsent`, one each time a file is
@@ -42,6 +46,53 @@ export const comeBackTo = async ({
   };
   const withoutCopy = (await handOverUnsent(outbox, { persist, handOver, patienceMs: 50 })).map(({ transaction }) => transaction);
   return { given, stopped, withoutCopy };
+};
+
+/**
+ * A visit that has sent its saves of `files` again: what each file says since,
+ * and its room, null for one that cannot be opened. What the files say once
+ * the page has seen to them, how often it stored, and the rooms it is still in.
+ */
+export const comeBackToOthersWork = async (files: Record<string, { file: string; room: string | null }>) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  onTestFinished(() => void vi.restoreAllMocks());
+  const said = Object.fromEntries(Object.entries(files).map(([entry, { file }]) => [entry, file]));
+  let [stores, joined] = [0, 0];
+  const workspace = {
+    watch: () => () => {},
+    entries: () => new Map(Object.keys(files).map((entry) => [entry, { content_version: "V-1" }])),
+    index: () => ({ paths: () => Object.keys(files), at: (path: string) => ({ id: path }) }),
+    read: async (path: string) => ({ kind: "text", text: said[path] }),
+    readCached: (path: string) => ({ kind: "text", text: said[path] }),
+    answered: async () => {},
+    unansweredSince: () => undefined,
+    writeShared: (entry: string, text: string) => {
+      stores += 1;
+      said[entry] = text;
+      return { transaction: "V-2", settled: Promise.resolve({ rejected: false }) };
+    },
+  } as unknown as Workspace;
+  const enter: Enter = (entry, doc) => {
+    joined += 1;
+    doc.getText(CONTENT).insert(0, files[entry].room ?? "");
+    return { provider: provider(true), leave: () => void (joined -= 1) };
+  };
+  const answer = async (entry: string) => {
+    if (files[entry].room === null) throw new Error("502");
+    return "V-1";
+  };
+  const host: Host = { settle: answer, open: answer, isWhole: async () => true, markStored: async () => {}, handOver: async () => {} };
+  const persist: Persist = () => ({ whenLoaded: Promise.resolve(), stop: async () => {} });
+  const seen = storeWhatRoomsHold(
+    Object.keys(files).map((entry) => ({ entry, transaction: "V-1" as Transaction })),
+    new Rooms(workspace, enter, host, persist),
+    { staysMs: 5_000 },
+  );
+  await vi.advanceTimersByTimeAsync(60_000);
+  await seen;
+  return { files: said, stores, stillJoined: joined };
 };
 
 /** Which saves of A and B still say that their room holds them, where A's were made in a room of an earlier generation. */
