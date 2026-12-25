@@ -12,6 +12,10 @@ import { MonacoEditorLanguageClientWrapper } from "monaco-editor-wrapper";
 import { configureDefaultWorkerFactory } from "monaco-editor-wrapper/workers/workerLoaders";
 import { getMonacoEnvironmentEnhanced } from "monaco-languageclient/vscode/services";
 
+import { fixBackwardSelections } from "./backwards";
+
+fixBackwardSelections();
+
 /** Read from the page rather than remembered, so that a second copy of this
  *  module — a dev server's reload, say — cannot answer differently. */
 export const servicesAreUp = () => getMonacoEnvironmentEnhanced()?.vscodeApiInitialised === true;

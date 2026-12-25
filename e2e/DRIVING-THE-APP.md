@@ -293,6 +293,19 @@ number _and_ per architecture; this container has `chromium-1234/chrome-linux`
 and `chromium-1243/chrome-linux-arm64` side by side. `agent.mjs` finds the
 newest that exists. `CHROME=/path/to/chrome` overrides.
 
+**`BROWSER=webkit` runs a script in Safari's engine,** Playwright's build of it,
+which is not Safari itself but refuses what Safari refuses:
+
+```bash
+cd e2e && npx playwright-core install webkit && sudo npx playwright-core install-deps webkit
+BROWSER=webkit APP=https://<where-the-app-is> node e2e/browser/cards.mjs
+```
+
+It needs the app over https. Over plain `http://localhost` it drops the session
+cookie, which is marked `Secure`, and nobody is ever signed in; Chromium makes
+an exception for localhost. Any certificate will do. Run the installer from
+`e2e/`, too: a different version of Playwright's deletes this one's browsers.
+
 **Cutting a page's connection reloads the page, in development only.** Vite's
 own client notices its socket close and reloads as soon as the server answers
 again, so a script that drops every connection (through a proxy, say) tests

@@ -11,7 +11,7 @@
  * app fail. See DRIVING-THE-APP.md for the reasoning; the short version is in
  * the comments below, at the line each one saves you from.
  */
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -65,6 +65,25 @@ export const chromePaths = () => {
 export const chromePath = () => chromePaths()[0];
 
 /**
+ * `BROWSER=webkit` runs a script in Safari's engine instead. Get it with
+ * `npx playwright-core install webkit` and `sudo npx playwright-core
+ * install-deps webkit` in `e2e/`. Playwright's builds of it for Linux are not
+ * Safari itself, but they are the same engine and refuse what it refuses: a
+ * secure cookie over plain http, for one, so `APP` has to be served over https
+ * for anybody to be signed in.
+ */
+const isWebkit = process.env.BROWSER === "webkit";
+
+/** It says it is a Mac, and its keyboard is this machine's: the editor would wait for Command, and a text box for Control. */
+const launchWebkit = async (options) => {
+  const browser = await webkit.launch(options);
+  const userAgent = `Mozilla/5.0 (X11; Linux) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${browser.version()} Safari/605.1.15`;
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = (context) => newContext({ userAgent, ...context });
+  return browser;
+};
+
+/**
  * TWO WAYS OF SAYING "DO NOT CHECK THE CERTIFICATE", because they cover
  * different traffic and this app needs both.
  *
@@ -82,6 +101,8 @@ export const chromePath = () => chromePaths()[0];
  * `args` are more Chromium flags, such as a fake camera (`call.mjs`).
  */
 export const launch = async ({ args = [] } = {}) => {
+  const slowMo = Number(process.env.SLOW ?? 0);
+  if (isWebkit) return keepingVideos(await launchWebkit({ slowMo }));
   /**
    * The first that STARTS, not the first that exists: a full build whose
    * system libraries are missing (`libcairo.so.2`, say) fails at launch, and
@@ -94,7 +115,7 @@ export const launch = async ({ args = [] } = {}) => {
         await chromium.launch({
           executablePath,
           args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
-          slowMo: Number(process.env.SLOW ?? 0),
+          slowMo,
         }),
       );
     } catch (error) {

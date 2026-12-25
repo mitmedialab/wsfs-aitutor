@@ -88,6 +88,9 @@ form and enrolls them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
+`BROWSER=webkit` runs any of these scripts in Safari's engine, given the app
+over https ([how](DRIVING-THE-APP.md#smaller-things-worth-knowing)).
+
 `browser/preservation.mjs` types known lines into a file under one hazard after
 another (a reload, a closed tab, no network, saves refused), then checks that the editor,
 and a fresh browser signed in as the same person, hold exactly those lines.
@@ -809,7 +812,7 @@ looking for a bug.
 **Chromium does not trust the devcontainer proxy's CA.** Playwright's browser
 ships its own trust store, so every third-party CDN the app loads — pyodide
 above all — fails with a bare `TypeError: Failed to fetch` that reads exactly
-like an application bug. `lib.mjs` passes `--ignore-certificate-errors` for
+like an application bug. `agent.mjs` passes `--ignore-certificate-errors` for
 this reason. Without such a proxy it is unnecessary and harmless.
 
 **Monaco renders spaces as non-breaking spaces.** Text that is plainly on

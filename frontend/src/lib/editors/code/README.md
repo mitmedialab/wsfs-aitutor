@@ -48,6 +48,9 @@ own at once, and onto the new path's when that is ready, with the text, the
 caret and the keyboard carried across. It can't stay at the old path: Monaco
 has one model per path, and the next file to be given that path would share it.
 
+`backwards.ts` corrects a fault of Monaco's own in Safari and Firefox, where a
+letter typed over text selected from right to left was lost.
+
 ---
 
 ## Text to look at
