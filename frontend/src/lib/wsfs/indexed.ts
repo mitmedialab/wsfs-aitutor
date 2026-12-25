@@ -3,7 +3,7 @@
  *
  * Three stores, and the split is the point. `queued` holds the rows of
  * pointers -- what was asked for and has not been answered. `answers` holds
- * the three things a snapshot cannot speak to. `bytes` holds the payloads
+ * the id of every transaction the server has answered. `bytes` holds the payloads
  * those rows point at, under their own digests.
  *
  * A ROW PER TRANSACTION, not a document per workspace. Two tabs share this

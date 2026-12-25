@@ -1,7 +1,7 @@
 /**
  * The difference between two versions of a text, as Yjs-shaped operations.
  *
- * A port of `release/backend/diff.py`, and deliberately the same vocabulary:
+ * A port of `backend/wsfs/diff.py`, and deliberately the same vocabulary:
  * `retain` skips, `insert` adds, and `delete` carries the text it removed
  * rather than its length -- which is what makes a delta invertible, and
  * therefore a chain of them walkable in both directions.

@@ -14,8 +14,8 @@ the declared shapes: importing the routers connects to nothing (the backend
 and the tutor are built on first use, and this never uses them), nothing is
 served, and nothing here is meant to be imported.
 
-The backend is the `backend/` directory that holds `pyproject.toml`, found by
-walking up from here; the frontend is its sibling `frontend/`.
+`wsfs/__tests__/generated_client.py` fails while what it wrote is not what the
+routes say now.
 """
 
 from __future__ import annotations
@@ -29,13 +29,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
-HERE = pathlib.Path(__file__).resolve().parent
-
-BACKEND = next(
-    parent / "backend"
-    for parent in HERE.parents
-    if (parent / "backend" / "pyproject.toml").is_file()
-)
+BACKEND = pathlib.Path(__file__).resolve().parents[1]
 """What has to be on `sys.path` for `wsfs` to import the way the app imports it."""
 
 ROOT = BACKEND.parent
@@ -68,6 +62,11 @@ def _stub() -> "FastAPI":
     return app
 
 
+def describe() -> dict[str, object]:
+    """The routes' OpenAPI document, as `DOCUMENT` should hold it."""
+    return _stub().openapi()
+
+
 def write_types(document: pathlib.Path, into: pathlib.Path) -> None:
     _ = subprocess.run(
         ["npx", "--yes", "openapi-typescript@7", str(document), "-o", str(into)],
@@ -77,7 +76,7 @@ def write_types(document: pathlib.Path, into: pathlib.Path) -> None:
 
 
 def main() -> None:
-    _ = DOCUMENT.write_text(json.dumps(_stub().openapi(), indent=2) + "\n")
+    _ = DOCUMENT.write_text(json.dumps(describe(), indent=2) + "\n")
     write_types(DOCUMENT, TYPES)
     print(f"wrote {DOCUMENT.name} and {TYPES.name}")
 

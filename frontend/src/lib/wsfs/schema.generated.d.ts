@@ -429,6 +429,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Is Room Whole
+         * @description Whether this room has all that its file says, by reading the room.
+         *
+         *     Asked by a browser that has the file open and sees that the two differ,
+         *     before it stores what the room says. See `Keeper.is_whole`.
+         */
+        post: operations["is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/warm": {
         parameters: {
             query?: never;
@@ -1333,6 +1356,14 @@ export interface components {
         RoomStanding: {
             /** Base */
             base: string | null;
+        };
+        /**
+         * RoomWholeness
+         * @description Whether a room has all that its file says (`Keeper.is_whole`).
+         */
+        RoomWholeness: {
+            /** Whole */
+            whole: boolean;
         };
         /**
          * SavedVersion
@@ -2400,7 +2431,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it. */
+            /** @description One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched_state` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2472,6 +2503,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoomStanding"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomWholeness"];
                 };
             };
             /** @description Validation Error */

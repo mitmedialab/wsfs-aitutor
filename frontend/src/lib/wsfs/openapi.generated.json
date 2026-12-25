@@ -802,7 +802,7 @@
         ],
         "responses": {
           "200": {
-            "description": "One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.",
+            "description": "One `data:` line per event, in position order, and a `: hb` comment every heartbeat. Declared here because this payload is what a client's confirmed map is mutated by -- an undeclared one could not be generated. Beside them, `event: watched_state` events, each a `WatchedState` without its schema: where a watched file stands, once for each as the stream opens and again whenever a check changes it.",
             "content": {
               "text/event-stream": {},
               "application/json": {
@@ -910,6 +910,57 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RoomStanding"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole": {
+      "post": {
+        "summary": "Is Room Whole",
+        "description": "Whether this room has all that its file says, by reading the room.\n\nAsked by a browser that has the file open and sees that the two differ,\nbefore it stores what the room says. See `Keeper.is_whole`.",
+        "operationId": "is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomWholeness"
                 }
               }
             }
@@ -2818,6 +2869,20 @@
         ],
         "title": "RoomStanding",
         "description": "Where a room's text stands, as this host remembers it."
+      },
+      "RoomWholeness": {
+        "properties": {
+          "whole": {
+            "type": "boolean",
+            "title": "Whole"
+          }
+        },
+        "type": "object",
+        "required": [
+          "whole"
+        ],
+        "title": "RoomWholeness",
+        "description": "Whether a room has all that its file says (`Keeper.is_whole`)."
       },
       "SavedVersion": {
         "properties": {

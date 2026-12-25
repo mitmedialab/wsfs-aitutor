@@ -121,6 +121,16 @@ the one row `wsfs_rooms_generation` starts with. The migrations written while
 the app was being built were squashed into it before its first release (last
 on 2026-12-23).
 
+**To change a route of the file system or the tutor** (`wsfs/main.py`,
+`llms/tutor/routes.py`), change it, then write the browser's view of it again:
+
+```bash
+(cd backend && poetry run python wsfs/generate_client.py)
+```
+
+`wsfs/__tests__/generated_client.py` fails where that was forgotten. The other
+routes' client is made by `npm run api` in `frontend/`.
+
 **To change a table,** change its model, then run:
 
 ```bash
@@ -128,13 +138,13 @@ on 2026-12-23).
 ```
 
 It stops this checkout's stack, starts its database alone, and has alembic
-autogenerate the new revision into `alembic/versions/` by comparing the
-models with that database. The database must be at head, as any `./dev.sh`
-since the last migration leaves it. Read the revision before committing: rename the file and
-its `revision` to a word or two that say what it does, as `initial` does, and
-add by hand what autogenerate cannot see, such as rows to insert or rewrite, a
-check constraint changed in place, a column's compression, or a type to drop on
-the way down.
+autogenerate the new revision into `alembic/versions/` by comparing the models
+with that database. The database must be at head, as any `./dev.sh` since the
+last migration leaves it. Read the revision before committing: rename the file
+and its `revision` to a number and what it guarantees (`0001_...`,
+[MIGRATIONS.md](MIGRATIONS.md)), and add by hand what autogenerate cannot see,
+such as rows to insert or rewrite, a check constraint changed in place, a
+column's compression, or a type to drop on the way down.
 `database/__tests__/migrations.py` upgrades an empty database to head, asks
 `alembic check` whether the models hold anything it lacks, and takes it down
 to nothing and up again. A migration that rewrites stored rows also gets a

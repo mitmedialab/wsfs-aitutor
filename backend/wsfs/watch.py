@@ -25,7 +25,7 @@ what is wrong with the one it holds (`GET /wsfs/workspaces/{id}/watched`).
 
 PUSHED, NOT ASKED FOR. Each time a check changes where a file stands, the
 watcher tells every stream open on its workspace (`tell`, which is
-`ControllerRegistry.tell`): a `watched` event beside the stream's file events
+`ControllerRegistry.tell`): a `watched_state` event beside the stream's file events
 (`main.follow`), with the file's state but not its schema, only the schema's
 hash, so a page holding an older schema knows to ask for it again. A stream
 that opens later is told where each file stands as it starts, so a page that

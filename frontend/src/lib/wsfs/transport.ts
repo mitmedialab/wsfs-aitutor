@@ -11,6 +11,7 @@ import type {
   History,
   Id,
   Response,
+  RoomWholeness,
   Snapshot,
   StreamEvent,
   SubmittedRequest,
@@ -54,7 +55,7 @@ export type StreamListener = {
   /** One event from the stream, in the order the server sent it. */
   event: (event: StreamEvent) => void;
   /**
-   * Where one of the workspace's watched files stands (an `event: watched`):
+   * Where one of the workspace's watched files stands (an `event: watched_state`):
    * told for each as the stream opens, and again each time the server checks
    * one. Not a change to a file, so never handed to `event`.
    */
@@ -303,8 +304,8 @@ const TRANSIENT = new Set([408, 425, 429, 502, 503, 504]);
  * Methods safe to send again with no thought about what the first one did.
  *
  * A POST is not on this list and gets no retry unless its call site says so,
- * because most of the ones here happen to be replayable and one is not:
- * asking the tutor twice starts answering twice. Opting in per route is what
+ * because not all of the ones here should be: the loop already asks for
+ * `initialize` again, and a tool's answer is sent once. Opting in per route is what
  * makes that a decision somebody made rather than one they inherited -- and a
  * route added later gets the safe behavior by not thinking about it.
  */
@@ -463,7 +464,7 @@ const readPayload = async (response: Response_): Promise<Payload> => {
  * proxy quietly eating the stream, which is the exact failure it is for.
  *
  * A message without an `event:` line is a change to a file. One named
- * `watched` is where a watched file stands; any other name is one this
+ * `watched_state` is where a watched file stands; any other name is one this
  * client doesn't know, and is skipped.
  */
 const read = async (body: ReadableStream<Uint8Array>, listener: StreamListener) => {
@@ -733,7 +734,7 @@ export const http = (
 
     isRoomWhole: async (workspace, entry) =>
       (
-        await json<{ whole: boolean }>(
+        await json<RoomWholeness>(
           await post(`${workspaces(workspace)}/rooms/${entry}/whole`, {}, REPLAYABLE),
         )
       ).whole,
@@ -872,8 +873,6 @@ export const http = (
       void (async () => {
         try {
           const stream = `${workspaces(workspace)}/stream?token=${token}`;
-          const openStream = () =>
-            once(stream, { signal: controller.signal });
           /**
            * The stream is not sent through `send`: a 401 here is not retried
            * in place, because the token in the URL was minted by an
@@ -881,10 +880,8 @@ export const http = (
            * worth doing -- the loop comes round to Initialize in a moment,
            * and it should find a live token when it gets there.
            */
-          let response = await openStream();
-          if (response.status === REFUSED_AUTH && (await reauthorize?.())) {
-            response = await openStream();
-          }
+          const response = await once(stream, { signal: controller.signal });
+          if (response.status === REFUSED_AUTH) await reauthorize?.();
           if (!response.ok || response.body === null) {
             throw new Error(`stream: ${response.status}`);
           }
@@ -1082,7 +1079,7 @@ declare namespace http {
    * The event stream, read with `fetch`: the stream opening, and every chunk
    * after it -- heartbeat comments included -- is life for the watchdog (one
    * plus seven here), every unnamed `data:` line is an event, one under
-   * `event: watched` is where a watched file stands and never an event, one
+   * `event: watched_state` is where a watched file stands and never an event, one
    * under a name this client doesn't know is skipped, lines split across
    * chunks are put back together, and the end of the stream is a failure
    * the loop re-enters on.
@@ -1519,16 +1516,11 @@ declare namespace http {
       /** a refused stream token, with no new authorization to be had, fails the same way */
       [args: [call: "follow", script: [401], reauthorizes: false], expected: { requests: 1; result: { failure: "stream: 401" } }],
       /**
-       * Re-authorized, the stream is OPENED AGAIN WITH THE SAME TOKEN. LOOKS
-       * WRONG: the route reads no authorization at all -- its only 401 is
-       * `claim_token` refusing an invalid or spent stream token -- so the
-       * second request presents the token that was just refused and is
-       * refused again. The comment above `follow`'s 401 handling says it is
-       * "not retried in place"; the code does retry it. Re-authorizing is
-       * still worth doing for the Initialize that follows; the second open is
-       * not. Pinned as it is; reported.
+       * ...and re-authorized, it fails the same way: the token just refused
+       * would be refused again, and the Initialize that follows has the new
+       * authorization to ask for another with
        */
-      [args: [call: "follow", script: [401], reauthorizes: true], expected: { requests: 2; result: { failure: "stream: 401" } }],
+      [args: [call: "follow", script: [401], reauthorizes: true], expected: { requests: 1; result: { failure: "stream: 401" } }],
     ]
   >;
 }

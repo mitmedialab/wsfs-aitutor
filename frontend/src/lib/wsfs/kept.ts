@@ -52,7 +52,7 @@ export type RestoredOutbox = {
    * Answers the confirmed map cannot speak to: drafts, refusals, and writes a
    * later write has moved past -- and every answer besides, because which of
    * those a transaction IS changes as the workspace moves on. Kept whole for
-   * that reason: see `Answers.recorded` in `waiting.ts`.
+   * that reason: see `Answers.answeredTransactions` in `waiting.ts`.
    */
   answeredTransactions: Transaction[];
 };

@@ -868,8 +868,9 @@ async def lifespan(_app: FastAPI):
     starting, as it did when the backend was built at import; a request that
     arrives without this having run (a test client that skips lifespans)
     builds it on first use instead. The database is the app's, so `main.py`
-    disconnects it; the only thing this router puts down is its own
-    controllers -- and only if the backend was ever built.
+    disconnects it; this router puts down only what is its own: the queue of
+    rooms to fill, and, if the backend was ever built, its controllers and its
+    watcher.
     """
     refuse_to_split_the_brain()
     _ = get_backend()
@@ -1524,7 +1525,7 @@ async def reconstruct_entries(
                 " `: hb` comment every heartbeat. Declared here because"
                 " this payload is what a client's confirmed map is"
                 " mutated by -- an undeclared one could not be generated."
-                " Beside them, `event: watched` events, each a"
+                " Beside them, `event: watched_state` events, each a"
                 " `WatchedState` without its schema: where a watched file"
                 " stands, once for each as the stream opens and again"
                 " whenever a check changes it."

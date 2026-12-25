@@ -2,7 +2,7 @@
  * The wire, named.
  *
  * Every type here is the generated schema under a shorter name. Nothing is
- * declared by hand: if a shape drifts, `generate.py` moves it and this file
+ * declared by hand: if a shape drifts, `generate_client.py` moves it and this file
  * stops compiling, which is the point.
  */
 import type { components } from "./schema.generated";
@@ -32,6 +32,8 @@ export type SeenVersions = Schemas["SeenVersions"];
 export type TextBody = Schemas["TextBody"];
 export type BinaryBody = Schemas["BinaryBody"];
 export type Body = TextBody | BinaryBody;
+
+export type RoomWholeness = Schemas["RoomWholeness"];
 
 export type Create = Schemas["Create"];
 export type Delete = Schemas["Delete"];
