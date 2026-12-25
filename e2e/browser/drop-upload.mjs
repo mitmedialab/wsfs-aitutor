@@ -21,7 +21,9 @@
  * carries its items in a plain object that can be read back; and its items
  * have no `webkitGetAsEntry()` entries, which is how a drop says it brought a
  * folder, so (3) carries entries made here in the shape Chromium's
- * `FileSystemDirectoryEntry` has. Every file's contents are made up here.
+ * `FileSystemDirectoryEntry` has. (Safari's engine does give an entry for a
+ * made-up file, and then cannot read it, there being no such file on the
+ * disk: it is left out, so the file is read as it is in Chromium.) Every file's contents are made up here.
  *
  *   node e2e/browser/drop-upload.mjs        # from the repo root, with the stack up
  *   APP=http://localhost:5174 DEV_ID=<id> BACKEND_URL=http://localhost:8001 node e2e/browser/drop-upload.mjs
@@ -131,7 +133,7 @@ const drag = (types, where, { files = [], folder } = {}) =>
         types: [...real.types, ...(folder ? ["Files"] : [])],
         items: folder
           ? Object.entries(folder).map((one) => ({ kind: "file", type: "", webkitGetAsEntry: () => entryOf(one), getAsFile: () => null }))
-          : real.items,
+          : [...real.items].map((item) => ({ kind: item.kind, type: item.type, webkitGetAsEntry: () => null, getAsFile: () => item.getAsFile() })),
         files: real.files,
         dropEffect: "none",
         effectAllowed: "all",

@@ -306,6 +306,12 @@ cookie, which is marked `Secure`, and nobody is ever signed in; Chromium makes
 an exception for localhost. Any certificate will do. Run the installer from
 `e2e/`, too: a different version of Playwright's deletes this one's browsers.
 
+**Click `.monaco-editor`, not the `.view-lines` inside it.** The lines are as
+tall as the whole file. Playwright scrolls them "into view" first, the editor
+scrolls with them, and the point to click ends up above the window: the click
+then waits its 30 seconds and says that `<html>` intercepts it. It happens now
+and then in Safari's engine, on a file longer than its pane.
+
 **Cutting a page's connection reloads the page, in development only.** Vite's
 own client notices its socket close and reloads as soon as the server answers
 again, so a script that drops every connection (through a proxy, say) tests

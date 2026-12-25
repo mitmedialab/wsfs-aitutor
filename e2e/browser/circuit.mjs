@@ -246,7 +246,8 @@ try {
   check(await until(b, async () => (await lines.innerText()).replace(/ /g, " ").includes('"parts": ['), 30_000), "the text is shown beside the breadboard");
   const inMonaco = () => b.evaluate(() => document.activeElement?.closest("[data-region=document-text]") !== null);
   for (let tries = 0; tries < 5 && !(await inMonaco()); tries++) {
-    await lines.click({ position: { x: 40, y: 30 } });
+    // The editor's own box, not `.view-lines`: that is taller than its pane, and scrolling it "into view" takes this point off the screen.
+    await b.locator('[data-region="document-text"] .monaco-editor').first().click({ position: { x: 140, y: 30 } });
     await b.waitForTimeout(300);
   }
   check(await inMonaco(), "and takes the keyboard");

@@ -146,7 +146,7 @@ const shareLink = async (page) => {
 const browser = await launch();
 const contexts = [];
 const as = async (email) => {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, ...recording({ width: 1400, height: 900 }) });
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, ignoreHTTPSErrors: true, ...recording({ width: 1400, height: 900 }) });
   contexts.push(context);
   return signIn(context, email);
 };

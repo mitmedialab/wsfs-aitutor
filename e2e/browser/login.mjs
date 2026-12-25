@@ -33,7 +33,7 @@ const encoded = (route) => Buffer.from(route).toString("base64url");
 const browser = await launch();
 try {
   // ---- 1 ----
-  const first = await browser.newContext({ viewport: { width: 1000, height: 800 }, ...recording({ width: 1000, height: 800 }) });
+  const first = await browser.newContext({ viewport: { width: 1000, height: 800 }, ignoreHTTPSErrors: true, ...recording({ width: 1000, height: 800 }) });
   const page = await first.newPage();
   await page.goto(`${APP}/login`, { waitUntil: "networkidle", timeout: 90_000 });
   const section = page.getByRole("region", { name: "Development sign-in" });
@@ -62,7 +62,7 @@ try {
   await first.close();
 
   // ---- 3 ----
-  const second = await browser.newContext({ viewport: { width: 1000, height: 800 }, ...recording({ width: 1000, height: 800 }) });
+  const second = await browser.newContext({ viewport: { width: 1000, height: 800 }, ignoreHTTPSErrors: true, ...recording({ width: 1000, height: 800 }) });
   const other = await second.newPage();
   const route = "/app/?activity=week-1-python";
   await other.goto(`${APP}/login?route=${encoded(route)}`, { waitUntil: "networkidle", timeout: 90_000 });
@@ -93,7 +93,7 @@ try {
   await second.close();
 
   // ---- 4 ----
-  const third = await browser.newContext({ viewport: { width: 1000, height: 800 }, ...recording({ width: 1000, height: 800 }) });
+  const third = await browser.newContext({ viewport: { width: 1000, height: 800 }, ignoreHTTPSErrors: true, ...recording({ width: 1000, height: 800 }) });
   const home = await third.newPage();
   await home.goto(`${APP}/login`, { waitUntil: "networkidle", timeout: 90_000 });
   await Promise.all([

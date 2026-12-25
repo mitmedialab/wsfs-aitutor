@@ -241,7 +241,7 @@ try {
   check(courseFiles.status >= 400, "no course files", String(courseFiles.status));
 
   // ── 6 ───────────────────────────────────────────────────────────────────
-  const { available } = await (await fetch(`${APP}/backend/call/available`)).json().catch(() => ({}));
+  const { available } = await guestPage.evaluate(() => fetch("/backend/call/available").then((answer) => answer.json()).catch(() => ({})));
   if (available) {
     console.log("\nthe student and the guest join the call");
     const [a, b] = await Promise.all([joinCall(owner.page, "Ada"), joinCall(guestPage, "Visitor")]);
