@@ -75,7 +75,8 @@ export type Reading = { ok: boolean; text: string; pictures: string[] };
 export type Turn = {
   /**
    * `<message_id>:asked` or `<message_id>:answered`. A question still on
-   * its way is `asking-<n>` until the server names it.
+   * its way is `asking-<n>` until the server names it, and why one could
+   * not be asked is `asking-<n>-failed`.
    */
   id: string;
   from: "user" | "assistant";
@@ -364,6 +365,8 @@ export class Conversation {
     const pathOf = (entry: string) => filesOnScreen.find((one) => one.entry === entry)?.path ?? this.#pathOf(entry);
     this.status = "submitted";
     this.refused = undefined;
+    /** A stop pressed on a question that never reached the server is not for this one. */
+    this.#isStopping = false;
     const pendingId = `asking-${this.turns.length}`;
     this.turns = [...this.turns, { id: pendingId, from: "user", text: trimmedText, screen: shown, behind }];
 
@@ -418,7 +421,7 @@ export class Conversation {
         return;
       }
       this.#showAnswer(
-        "asking",
+        `${pendingId}-failed`,
         "",
         reason instanceof Error ? reason.message : String(reason),
       );
@@ -751,4 +754,22 @@ export class Conversation {
     /** Newest first on the wire, oldest first on screen. */
     return [...exchanges].reverse().flatMap((one) => splitTurn(one, this.#pathOf));
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `conversation.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { askAfterAStoppedFailure, failTwice } from "./conversation.harness";
+
+declare namespace Conversation {
+  /** each question that could not be asked keeps its own answer saying why */
+  export type Failures = Expect<
+    Invoke<typeof failTwice, []>,
+    "=",
+    { shown: ["first", "offline 1", "second", "offline 2"]; named: 4 }
+  >;
+
+  /** a stop is for the question it was pressed on: the next one is answered */
+  export type StoppedFailure = Expect<Invoke<typeof askAfterAStoppedFailure, []>, "=", []>;
 }
