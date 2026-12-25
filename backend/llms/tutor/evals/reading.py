@@ -342,7 +342,7 @@ def _rounds(parts: Sequence[Mapping[str, Any]], is_unfinished: bool) -> tuple[li
     """Each tool part's round, how many rounds the answer took, and whether
     that is exact.
 
-    A PART KEEPS ITS ROUND since it was kept (`tutor._converse`). Before,
+    A PART KEEPS ITS ROUND since it was kept (`Generations._converse`). Before,
     only the words between calls tell rounds apart: the loop records a
     round's words before its calls, so words between two calls always mean
     a new round, but two calls with nothing said between them may be one

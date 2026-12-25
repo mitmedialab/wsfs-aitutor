@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 /**
- * The whiteboard itself: tldraw, on a `BoardRoom`, with Desmos and math.
+ * The whiteboard itself: tldraw, on the board's `TextRecords`, with Desmos and math.
  *
  * Mounted from Svelte by `mountBoard` -- the rest of the app knows nothing
  * about React. Loaded lazily (see `BoardView.svelte`), so nobody who never

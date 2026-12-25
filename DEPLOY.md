@@ -385,10 +385,12 @@ with the `backend/.env` you kept, copy the backups to it, and run the two
 commands above in place of step 4. Rooms the collaboration service has lost
 need nothing: each is put back as its file is opened, from the copy in the
 database ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
-A backup from before the database kept such copies (December 2026) has none:
-where `Y_SWEET_STORE` is empty too, `restore.sh` makes the rooms anew by itself,
-or files would open with their text in them twice. Then do steps 6 and 7
-again: neither the crontab nor what it runs came with the backup.
+A backup from before the database kept such copies (December 2026) has none, and
+files could then open with their text in them twice. Where `Y_SWEET_STORE` names
+a folder on this host that is empty too, `restore.sh` makes the rooms anew by
+itself. Where Y-Sweet runs elsewhere and has lost its rooms, or on Liveblocks,
+give `restore.sh` `--new-rooms`. Then do steps 6 and 7 again: neither the crontab
+nor what it runs came with the backup.
 
 **Moving from a host that still runs,** stop its backend first
 (`./backend/cli/prod-compose.sh stop app`), then back up there, so that nothing

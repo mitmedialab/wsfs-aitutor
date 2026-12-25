@@ -71,7 +71,7 @@ def get_generations() -> Generations:
 
     BUILT ON FIRST USE, and imported there too. `llm` builds the provider
     clients, which want their keys, and nothing that only describes these
-    routes (`generate.py`) or merely imports them should need any.
+    routes (`generate_client.py`) or merely imports them should need any.
     """
     from .deployed import LIMITS, TUTOR
 

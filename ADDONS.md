@@ -57,10 +57,10 @@ To turn it on, either:
 - **during development:** add a line to `EXAMPLES` in
   [`examples/index.ts`](frontend/src/lib/addons/examples/index.ts) and open
   `/app/?addons=tally`; or
-- **in a deployment:** pass it to the workspace in
-  [`routes/app/+page.svelte`](frontend/src/routes/app/+page.svelte), as
-  `addons={[tally()]}` on `<WorkspacePane>`. The page already passes the
-  development ones there.
+- **in a deployment:** add it to `addons` in
+  [`routes/app/+page.svelte`](frontend/src/routes/app/+page.svelte), which the
+  page gives to the workspace. The development ones are there already, and only
+  in development.
 
 ### What it can hear: `workspace.on(event, listener)`
 

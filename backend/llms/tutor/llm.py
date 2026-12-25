@@ -253,8 +253,7 @@ what the levels are called or how they are sent:
     any of this, and what a workspace with no panel still gets.
   * Gemini takes a `thinking_level`, REFUSES `minimal` on this model, and
     cannot be told not to think -- hence three rows, and `low` as its default.
-    3.8 Flash replaced 3.1 Pro here on 2026-10-02 with the same three rows;
-    rows already assigned to 3.1 Pro were moved, see `TutorModelAssignment`.
+    3.8 Flash replaced 3.1 Pro here on 2026-10-02 with the same three rows.
   * gpt-5.6 refuses `minimal` in turn and spells the floor `none`.
   * Kimi is switched off through `enabled` and turned up through `effort`,
     which are two different arguments rather than one.

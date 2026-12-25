@@ -237,14 +237,14 @@ any version's whole text. The tutor's `file_history` lists a file's versions,
 and its `read_file` can read any one of them.
 
 **Transaction.** One change to one property of one entry: create, rename,
-move, write or delete.
+move, write, delete or bring back.
 
 - The client mints its id, which is also the version token the next change
   must present.
 - Applied, a transaction takes the next **position** in the workspace's one
   ordered stream.
-- That stream is what every open tab follows (`/workspace/stream`). Beside
-  the changes, it says where the files the app acts on stand, as each is
+- That stream is what every open tab follows (`GET
+  /wsfs/workspaces/{id}/stream`). Beside the changes, it says where the files the app acts on stand, as each is
   checked ([FILESYSTEMS.md](FILESYSTEMS.md#files-the-app-acts-on)).
 
 **Refusal** (`refusals.py`). A transaction the server declined, kept with
@@ -268,9 +268,9 @@ step with it. A room is not a second copy of the truth: the file in wsfs is.
 
 - `liveblocks` (hosted);
 - `y-sweet` (self-hosted);
-- `none`, where each tab writes the file itself.
+- `none`, where the backend keeps the rooms in its own database (development only).
 
-It is one setting, `COLLABORATION_SERVICE`.
+It is one setting, `COLLABORATION`.
 
 ## Working in a workspace
 
@@ -280,7 +280,8 @@ extension:
 - code (Monaco);
 - notebook;
 - whiteboard (`.board`);
-- the structured editors: cards, beat, circuit, molecule, reading, JSON.
+- the structured editors: cards, beat, circuit, molecule, reading, matrix,
+  and the JSON tree (`.tree.json`).
 
 See [editors/README.md](frontend/src/lib/editors/README.md).
 
@@ -289,8 +290,9 @@ document, and the editor draws it. The tutor reads and changes a document by
 JSON path (`edit_document`). A whiteboard is one too, read as the list of its
 items.
 
-**Run.** Running Python in the browser (Pyodide, `lib/kernels/python`). The
-file system is mounted as the kernel's home folder. Runs are recorded with
+**Run.** Running a program in the browser: Python (Pyodide,
+`lib/kernels/python`), or C, C++, Go or Rust (`cpp`, `go` and `rust` beside it).
+The file system is mounted as the kernel's home folder. Runs are recorded with
 their output, so the tutor can read what a run printed (`read_run_output`).
 
 **Add-on** ([ADDONS.md](ADDONS.md)). Something a deployment plugs into the
@@ -425,8 +427,8 @@ Anything the run writes in `/tutor` or `/memory` is kept. A change anywhere
 else is reported and thrown away.
 
 **Workspace config** (`workspace_config`). Per activity: whether the tutor
-answers, whether guest links may be made, and the activity's **tutor
-settings**.
+answers, whether guest links may be made, its starter files, its layout, and its
+**tutor settings**.
 
 ## Getting in
 
@@ -480,6 +482,7 @@ activity:
 
 - enrolled in its course;
 - not blocked;
-- for a student, after the release.
+- for a student, after the release;
+- for a student in another student's work, while the activity is peer-to-peer.
 
 A subscription made by a guest link is the one exception.

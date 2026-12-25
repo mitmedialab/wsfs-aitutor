@@ -1,6 +1,6 @@
 """Judging a room the service gave back older, emptier or not at all, from its
-text and its file's history alone (`rooms.bring_forward`), and putting back what
-a copy of it holds (`rooms.put_back`). Pure: see `lost_rooms.py` for the keeper.
+text and its file's history alone (`room_loss.bring_forward`), and putting back what
+a copy of it holds (`room_loss.put_back`). Pure: see `lost_rooms.py` for the keeper.
 """
 
 from __future__ import annotations

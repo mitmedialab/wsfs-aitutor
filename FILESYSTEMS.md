@@ -64,6 +64,8 @@ instructors, and platform admins.
 joined it" means somebody holding a `WorkspaceSubscription` who is also a
 platform admin or passes `roles.require_may_open` for the activity: enrolled
 in its course, not blocked from it, and, for a student, once it has opened.
+A student in another student's work also needs the activity to be peer-to-peer:
+when staff turn that off, classmates are out from their next request.
 Somebody taken out of the course or blocked from the activity loses the
 workspace from their next request, its owner included. The one exception is
 a subscription made by a guest link (below).
@@ -320,7 +322,7 @@ and the editor draws them as a form from their schema.
 - **The first file.** Making a course or an activity writes its file.
   One made before settings were files gets its file from its row at the
   next start (`settings_files.write_first_settings_files`), written as its course's
-  first instructor. Anything that sets one before then writes it first
+  first instructor (or its first assistant, or a platform admin, where it has none). Anything that sets one before then writes it first
   (`settings_files.ensure`).
 - **Copying an activity** copies its `/activity` files, settings and all,
   and writes the copy's own name, release and link name into the copy's
@@ -380,7 +382,7 @@ slash (`backend/llms/tutor/mounts.py`):
 | `/course` | the course's files | reads |
 | `/activity` | this activity's files | reads |
 | `/tutor` | its own files beside this person's work here | reads, writes, runs |
-| `/memory` | notes every tutor of this person keeps across the course | reads, writes, runs |
+| `/memory` | notes every tutor of this person keeps across the course | reads, writes |
 | `/activities/<slug>/work` | this person's work in another activity of the course | reads, when asked |
 | `/activities/<slug>/activity` | that activity's files | reads, when asked |
 | `/activities/<slug>/tutor` | the tutor's files beside that work | reads, when asked |
@@ -530,9 +532,8 @@ browser (`frontend/src/lib/tutor/consent.svelte.ts`). With it on, the same
 changes are made at once, each one step to undo, and the tool's result tells
 the tutor which happened.
 
-**Code mode.** `run_file(path)` runs a Python file from `/tutor` or
-`/memory` in the student's browser, with every folder the tutor can read in
-place.
+**Code mode.** `run_file(path)` runs a Python file from `/tutor` in the
+student's browser, with every folder the tutor can read in place.
 
 1. The server fills in the call (`FolderWriter.prepare_run`, through the
    loop's `preparers` hook in `generations.py`). Each folder's text files are

@@ -200,7 +200,7 @@ class Generations:
         return self._tutor.list_thinking_levels(model)
 
     def find_default_level(self, model: str | None = None) -> ThinkingEffort | None:
-        """A model's own default level. See `ITutor.level`."""
+        """A model's own default level. See `ITutor.find_default_level`."""
         return self._tutor.find_default_level(model)
 
     @property

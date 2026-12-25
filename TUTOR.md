@@ -142,7 +142,7 @@ activity's setting holds over its course's, and a course's over the default.
 | Changes to the student's work | offer, or apply when allowed | `never`: it is not offered the tools that change the work, and says what to change instead. `offer`: each change is a card. `offer_or_apply`: a card, or made at once if the student turned on "Edits on" |
 | The tutor keeps notes | on | off: no `/tutor` or `/memory`, so no notes, no progress files and no `run_file`; the Files menu leaves them out |
 | The tutor runs code | on | off: no `run_python`. It never runs the student's own code either way |
-| Model | the server's | which model answers. A student cannot name another (`?model=` is refused, 403); staff and platform admins may, to try one |
+| Model | the server's | which model answers. A student cannot name another (`?model=` is refused, 403); staff and platform admins may, to try one, and so may anybody on a development server |
 | Thinking levels offered | every level the model has | which levels the student's slider offers, of those the model has |
 | Empty chat's title (`chat_title`) | "Ask the tutor" | what the chat says before the first question |
 | Empty chat's description (`chat_description`) | "It can read your files in this activity." | the line under that title |
@@ -332,6 +332,7 @@ cost anyway.
 | `jev:<model>` | a Jev by TypeSafe's name (`jev-latest`), from TypeSafe (untested) |
 | `decisions:<model>` | any model OpenRouter's Decisions API serves (`decisions:cloudflare/clef-flash`) |
 | a chat model's id | that model, asked for the probabilities as JSON, thinking off (`claude-haiku-5-5`, `gemini-3.5-flash-lite`). For comparing: on 2026-12-22 the two tried took about a second and said no to everything |
+| several, with commas | all at once; each read takes the highest probability any gave. For comparing them |
 
 THE DEFAULT IS OPENROUTER'S. On the labeled cases (`evals/prefill_cases.yaml`,
 three times each, 2026-12-22), Clef Flash through OpenRouter got every read
@@ -340,7 +341,6 @@ OpenRouter had 92% recall and precision and a median of 137 ms. Each request
 asks OpenRouter for providers that neither keep nor train on what they are
 sent (`deciders.OPENROUTER_DATA_POLICY`); the Decisions API accepts it, and
 does not say whether it routed by it.
-| several, with commas | all at once; each read takes the highest probability any gave. For comparing them |
 
 `TUTOR_PREFILL_DEADLINE_MS` and `TUTOR_PREFILL_THRESHOLD` change the other
 two. Each answer keeps what its prefill did (`ChatPrefill`, the table
@@ -462,8 +462,8 @@ can say to add one.
 | `write_file(path, content)` | server | writes a file in `/tutor` or `/memory` |
 | `edit_file(path, old_text, new_text)` | server | changes text that is in a `/tutor` or `/memory` file exactly once |
 | `delete_file(path)` | server | deletes a file or folder from `/tutor` or `/memory` |
-| `run_file(path)` | browser | runs a Python file from `/tutor` or `/memory` in a kernel of its own, with every folder at its own path; what it writes in `/tutor` and `/memory` is kept |
-| `run_python(code)` | browser | runs a scratch snippet of the tutor's own in the student's browser, to check something or draw a figure |
+| `run_file(path)` | browser | runs a Python file from `/tutor` in a kernel of its own, with every folder at its own path; what it writes in `/tutor` and `/memory` is kept |
+| `run_python(code, caption)` | browser | runs a scratch snippet of the tutor's own in the student's browser, to check something or draw a figure |
 
 The reads are in `backend/llms/tutor/workspace.py`. The browser tools are in
 `frontend/src/lib/tutor/code.svelte.ts`. The card is
@@ -484,8 +484,8 @@ including the asker's own unsaved drafts and never anyone else's. A question
 without a snapshot, or with one taken by someone else, is read as the
 workspace is now, and every answer says so. Each call first checks that the
 asker may still read the workspace, by the rule the routes use
-(`authorize_workspace_access`). Files over 1 MB are not read; the tool says to
-search them instead.
+(`authorize_workspace_access`). Files over 1 MB are neither read nor searched,
+and the tools say so.
 
 **The student stays in charge of their files.** By default no tool changes
 one. `propose_edit`, `create_file` and `edit_document` answer "proposed" at
@@ -669,7 +669,7 @@ told to ask again rather than shown a blank.
 
 ## Thinking levels
 
-Each model's levels are in `OFFERED` (`llm.py`); the panel starts at the
+Each model's levels are in `OFFERS` (`llm.py`); the panel starts at the
 least one offered. Kimi offers no `off`: with reasoning off it stops using
 its tools, and answers "can you fix it?" with "I can't directly modify
 files". Gemini offers no `off` because its API has none.

@@ -10,7 +10,7 @@
  * merged onto that change (`mergeOnto`), so it does not undo it.
  *
  * `TextRecords` (`text-records.ts`) writes with these; a notebook writes a
- * cell's fields with `entryEdits` (`notebook/model.ts`).
+ * cell's fields with `entryEdits` (`notebook/nbformat.ts`).
  */
 import { jsonTextEdit, type Edit } from "../../json/compile";
 import { type Node, type Span } from "../../json/parse";

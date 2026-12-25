@@ -16,7 +16,7 @@
  *
  * The crates programs may use (play.rust-lang.org's top 100 and their
  * dependencies, 351 in all, prebuilt by the same project for the same rustc)
- * go to `static/rust-crates/`, served at `/rust-crates/`: about 124 MB in 697
+ * go to `static/rust-crates/`, served at `/rust-crates/`: about 124 MB in 694
  * files, of which a page fetches only those of the crates its program names
  * (see `src/lib/kernels/rust/crates.ts`). Their `index.json` is pinned by its
  * SHA-256, each file is checked against the hash the index gives it, and the

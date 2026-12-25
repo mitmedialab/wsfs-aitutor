@@ -102,9 +102,8 @@ list everything.
 
 ## Vendored here
 
-`frontend/suede.nests`, `frontend/suede.nests.sweater-vest`,
-`frontend/suede.sweater-vest` and `frontend/suede.schemer` are copies of small
-libraries by this project's author. Each folder's `.gitrepo` names its upstream
+`frontend/suede.nests`, `frontend/suede.sweater-vest` and
+`frontend/suede.schemer` are copies of small libraries by this project's author. Each folder's `.gitrepo` names its upstream
 repository. They are included under the MIT license, as this repository is: the
 two test libraries as they are, and `suede.schemer` (which draws a JSON Schema
 as a form, for the settings editor in `frontend/src/lib/editors/settings/`)

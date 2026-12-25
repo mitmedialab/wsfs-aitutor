@@ -122,7 +122,7 @@ def _to_tool_messages(request: "Provider.TextStream.Request") -> list[MessagePar
             native = message.get("anthropic_content")
             if native:
                 # A deep copy, because `_mark_cacheable` writes into it. See
-                # `test_the_cache_mark_never_reaches_the_turn_the_caller_holds`.
+                # `test_the_cache_marks_never_reach_the_turn_the_caller_holds`.
                 said = [block for block in native if block.get("type") != "text" or block.get("text", "").strip()]
                 if said:
                     out.append({"role": "assistant", "content": copy.deepcopy(said)})
@@ -247,7 +247,7 @@ def _mark_cacheable(messages: list[MessageParam]) -> None:
 
     THE ONE BEFORE is where the conversation so far ends, which the next
     QUESTION repeats verbatim: what the final message carries -- the screen,
-    the files -- is not sent again with it (`tutor.prompt`).
+    the files -- is not sent again with it (`conversation.build_prompt`).
 
     THE FINAL ONE is for the next ROUND of the same question, which repeats
     all of this and adds the calls and their results. Without it a round's new

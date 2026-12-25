@@ -205,7 +205,7 @@ async def _forget(session: AsyncSession, question: UUID) -> None:
 
 def _pack(pieces: Sequence[str | dict[str, Any]]) -> list[str | dict[str, Any]]:
     """Pieces as they are kept while an answer is given: words joined, and of a
-    tool event only what is kept of it in the end (`tutor.parts_of`)."""
+    tool event only what is kept of it in the end (`generation.parts_of`)."""
     packed: list[str | dict[str, Any]] = []
     for is_words, run in itertools.groupby((piece for piece in pieces if piece), lambda piece: isinstance(piece, str)):
         if is_words:

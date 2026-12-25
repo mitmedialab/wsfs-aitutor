@@ -4,7 +4,7 @@ BUILT ON FIRST USE, never at import. `get_backend` is what the routes depend
 on and what an in-process caller (`main.place`, `main.clone`) reaches; the
 router's lifespan calls it at startup, so a blob store that cannot be reached
 still stops the app from starting. Importing this module -- or the routers,
-which `generate.py` does only to describe them -- connects to nothing.
+which `generate_client.py` does only to describe them -- connects to nothing.
 """
 
 from __future__ import annotations

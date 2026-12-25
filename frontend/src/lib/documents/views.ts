@@ -1,9 +1,9 @@
 /**
  * Which editor a file opens in, decided by its name: one table, `VIEWS`.
  *
- * A board, a notebook, a deck, a beat, a circuit and a molecule each have an
- * editor of their own over the file's JSON text; every other file opens as
- * text in Monaco. Decided by NAME, because a new file is empty and an empty
+ * A board, a notebook, a deck, a beat, a circuit, a molecule, a reading and a
+ * matrix each have an editor of their own over the file's JSON text; every other
+ * file opens as text in Monaco. Decided by NAME, because a new file is empty and an empty
  * file's content says nothing (see `FileView.svelte`).
  *
  * A new format is a row here. Give it an `editor` loader whose component takes

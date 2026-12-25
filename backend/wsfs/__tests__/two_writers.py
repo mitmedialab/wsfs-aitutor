@@ -2,12 +2,10 @@
 
 Each `ControllerRegistry` below stands for one server process -- its own
 controllers, its own in-process queue -- all writing the same file against the
-same version at once. Port of the audit's probe
-(`audit_probes2.test_probe_two_processes_lose_an_update`), which on the
-`initial` revision ends with several writes acknowledged at one position and a
-history that no longer folds. Here the workspace's row lock
-(`stream.Positions.lock`) queues them: exactly one is applied, the rest are
-refused as stale, no two rows share a position, and every version still reads.
+same version at once. Without a lock between them, that ends with several writes
+acknowledged at one position and a history that no longer folds. The workspace's
+row lock (`stream.Positions.lock`) queues them: exactly one is applied, the rest
+are refused as stale, no two rows share a position, and every version still reads.
 """
 
 import asyncio

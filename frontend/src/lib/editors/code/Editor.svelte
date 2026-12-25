@@ -208,7 +208,7 @@
      */
     const watcher = onEditor?.(editor);
 
-    // Only Python is analysed: the language server is basedpyright, and
+    // Only Python is analyzed: the language server is basedpyright, and
     // starting it for a C++ or text file costs a worker of ~75 MB for nothing.
     const isPython = () => /\.pyi?$/i.test(file.path);
 

@@ -38,7 +38,7 @@ export const read = async (person, workspace, entry) =>
 
 /**
  * Replace a root file's text, if it is still the version just read. The server
- * refuses (409, `already_written`) a write whose `content_version` is not the
+ * refuses (409, "content was already updated") a write whose `content_version` is not the
  * file's newest: somebody else wrote it in between.
  */
 export const rewrite = async (person, workspace, name, change) => {

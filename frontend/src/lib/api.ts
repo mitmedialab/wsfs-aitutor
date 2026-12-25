@@ -60,10 +60,10 @@ type MaybeNullable<T, Optional extends boolean> = Optional extends true
   ? T | null
   : T;
 
-/** What endpoint `Key` answers with: awaited, as a promise, or as the client's cancellable promise. */
+/** What endpoint `Key` answers with: awaited, as a promise, or as the client's cancelable promise. */
 export type APIResponse<
   Key extends keyof typeof DefaultService,
-  AwaitedOrNot extends "promise" | "awaited" | "cancellable" = "awaited",
+  AwaitedOrNot extends "promise" | "awaited" | "cancelable" = "awaited",
   Nullable extends boolean = false,
 > = (typeof DefaultService)[Key] extends Method
   ? AwaitedOrNot extends "awaited"
@@ -166,7 +166,7 @@ export function request<
     : false,
 >(
   key: NoBody extends true ? Key : never,
-): Expand<APIResponse<Key, "cancellable">>;
+): Expand<APIResponse<Key, "cancelable">>;
 
 /**
  * Call the backend by endpoint name, with a payload: `"body"`, `"form"` or
@@ -178,17 +178,17 @@ export function request<Key extends Endpoint, Payload>(
   key: Key,
   ...details: APIRequestBody<Key> & [RequestType, Payload]
 ): Payload extends ErrorHandler
-  ? APIResponse<Key, "cancellable"> | ReturnType<Payload["onError"]>
-  : APIResponse<Key, "cancellable">;
+  ? APIResponse<Key, "cancelable"> | ReturnType<Payload["onError"]>
+  : APIResponse<Key, "cancelable">;
 
 export function request<Key extends Endpoint, Payload>(
   key: Key,
   ...details: (APIRequestBody<Key> & [RequestType, Payload]) | []
-): APIResponse<Key, "cancellable"> {
+): APIResponse<Key, "cancelable"> {
   const method = DefaultService[key] as Method;
 
   if (details.length === 0)
-    return send(key, method, {}) as APIResponse<Key, "cancellable">;
+    return send(key, method, {}) as APIResponse<Key, "cancelable">;
 
   const [type, data] = details as APIRequestBody<Key>;
   const payload =
@@ -205,7 +205,7 @@ export function request<Key extends Endpoint, Payload>(
 
   return (onError ? handleErrors(call, onError) : call) as APIResponse<
     Key,
-    "cancellable"
+    "cancelable"
   >;
 }
 

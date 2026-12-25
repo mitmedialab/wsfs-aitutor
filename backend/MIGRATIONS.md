@@ -63,8 +63,8 @@ uniqueness; a double click stored two rows, and every later `.one()` answered 50
   `SELECT row->>'user_id' AS person, row->>'course_id' AS course, row->>'role' AS removed_role
    FROM migration_archive WHERE revision = '0002_one_membership_each' AND table_name = 'course_enrollments';`
 - adds a unique index on each (named `ix_<table>_one_per_...`, as `ix_workspaces_one_work` is);
-- is tested by `test_one_membership_each_keeps_the_least_privileged_duplicate_and_archives_the_rest`,
-  on a database at `initial` holding three enrollments, two subscriptions and two of each block.
+- was tested by `test_one_membership_each_keeps_the_least_privileged_duplicate_and_archives_the_rest`,
+  on a database at `initial` holding three enrollments, two subscriptions and two of each block; the test left with the file.
 
 The code that made the duplicates changed with it: joins, enrollments (admin and LTI launch),
 guest-link redemptions and blocks are each one `INSERT ... ON CONFLICT` (`routes/workspace/endpoints.py`,

@@ -399,7 +399,7 @@ async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
     return not await submission.blobs.holds(body.hash)
     # A name collision is NOT refused here: a create has no prior version to
     # CAS against, so refusing it would be the only thing standing between two
-    # offline clients and a lost `notes.md`. `_deduplicated_name` settles it.
+    # offline clients and a lost `notes.md`. `_available_name` settles it.
 
 
 def _find_pinned_refusal(submission: Submission, node: Node) -> str | None:

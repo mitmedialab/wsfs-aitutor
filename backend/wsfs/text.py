@@ -464,7 +464,7 @@ class Text:
         than a mapped object, so nothing in the session can hold a stale copy
         of this row.
 
-        Nothing is told to `_reconstructed` here. This runs inside the write's
+        Nothing is told to `_reconstructions` here. This runs inside the write's
         transaction, which may still be rolled back, and a write that lands
         invalidates nothing that is already held: the versions in hand are
         older ones, and what they say stays true.

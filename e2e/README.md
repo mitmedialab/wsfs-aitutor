@@ -88,6 +88,39 @@ form and enrolls them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
+`browser/preservation.mjs` types known lines into a file under one hazard after
+another (a reload, no network, a server restart), then checks that the editor,
+and a fresh browser signed in as the same person, hold exactly those lines.
+`browser/typing-race.mjs` types without a pause while the requests that save it
+are delayed and reordered, and checks that nothing was inserted twice.
+
+```bash
+ROUNDS=3 node e2e/browser/preservation.mjs     # every hazard, three times; ONLY=reload,offline for some
+SETTLE_DELAY=250 STORED_DELAY=1500 node e2e/browser/typing-race.mjs
+```
+
+`browser/restore-open-file.mjs` restores an earlier version of a file that is
+open: the restored text is in the editor at once and on the server, and typing
+goes on from it. Run it with a collaboration service, as production has one.
+`browser/switching.mjs` moves between files: a notebook keeps its kernel while
+another file is in front, and keys typed into another file after drawing never
+reach the whiteboard's shortcuts.
+
+```bash
+node e2e/browser/restore-open-file.mjs
+node e2e/browser/switching.mjs
+```
+
+Two scripts ask the tutor and print what it said, for somebody to read. Both
+need a model key. `browser/images.mjs` uploads a picture, opens it and asks what
+it shows. `browser/two-questions.mjs` asks twice in one sitting, so that the
+second question's cache read can be looked up in `wsfs_chat_usage`.
+
+```bash
+EMAIL=you@example.edu IMAGE=/path/to/picture.png node e2e/browser/images.mjs
+EMAIL=agent@example.edu node e2e/browser/two-questions.mjs
+```
+
 `browser/login.mjs` is the sign-in page of a development backend: it lists
 the seeded people and has no password field; one click signs in as the seeded
 admin; any other email signs in too and lands where `?route=` said, and the
@@ -534,12 +567,13 @@ as for `filesystems.mjs`.
 node e2e/browser/tutor-config.mjs
 ```
 
-`browser/tutor-prefill.mjs` is the prefill with no decider (`TUTOR_PREFILL_MODEL`
-unset), checked on what each answer kept in `wsfs_chat_prefills`: asked with no
-file open, nothing went with the question; asked with `main.py` open, the answer
-streams in and the row's rule is `read_file main.py`; asked with a file of
-15,600 characters open, past the rule's 12,000, the file was on screen and its
-text did not go. Every row says `rule`, with how long it took. The checks are
+`browser/tutor-prefill.mjs` is the prefill, with a decider or without one
+(`TUTOR_PREFILL_MODEL` empty or `off`, or no `OPENROUTER_API_KEY`), checked on
+what each answer kept in `wsfs_chat_prefills`: asked with no file open, the rule
+sent nothing; asked with `main.py` open, the answer streams in, the rule's read
+is `text main.py`, and the file under the question opens to show that text;
+asked with a file of 15,600 characters open, past the rule's 12,000, the file was
+on screen and the rule did not send its text (a decider may). The checks are
 on the rows, not the words, so the tour's stand-in model will do
 (`DEV_COMPOSE_OVERRIDE=tour/stand-in-model/compose.yml`; see `tour/README.md`).
 The rows are read with `psql` in the stack's database container, read-only:
@@ -685,6 +719,7 @@ backend's container. It revokes what it issued, whatever happens.
 ```bash
 BACKEND=wsfs-aitutor-backend node e2e/browser/agent-login.mjs   # docker ps for the name
 BACKEND_LOG=/path/to/backend.log node e2e/browser/agent-login.mjs  # a backend run outside docker
+```
 
 `browser/lti.mjs` is launching from a course (see `LTI.md`), from a made-up
 LMS that the script runs itself: real LTI 1.3, its own RSA keys, its pages on
@@ -773,8 +808,6 @@ ships its own trust store, so every third-party CDN the app loads — pyodide
 above all — fails with a bare `TypeError: Failed to fetch` that reads exactly
 like an application bug. `lib.mjs` passes `--ignore-certificate-errors` for
 this reason. Without such a proxy it is unnecessary and harmless.
-(The same CA problem stops `npm run report` building its browser image; see
-the note in the main README.)
 
 **Monaco renders spaces as non-breaking spaces.** Text that is plainly on
 screen fails `includes()` against the string that was typed, so a save that

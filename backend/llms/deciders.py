@@ -71,7 +71,7 @@ Jev and for the other decision models it serves."""
 DEFAULT = "decisions:cloudflare/clef-flash"
 """The decider a deployment with `OPENROUTER_API_KEY` and no
 `TUTOR_PREFILL_MODEL` runs: OpenRouter's Decisions API, serving Cloudflare's
-Clef Flash. Chosen on the prefill's labelled cases (`evals/prefill_cases.yaml`,
+Clef Flash. Chosen on the prefill's labeled cases (`evals/prefill_cases.yaml`,
 three times each, 2026-12-22): every read right, 48 of 48, at a median of
 262 ms (432 ms at p95, inside the one-second deadline) and $0.000015 a
 question. Jev, through OpenRouter, had 92% recall and precision at the same

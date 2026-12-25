@@ -14,7 +14,7 @@ COLLABORATION=none        # or y-sweet, or liveblocks
 | | `none` (the default) | `y-sweet` | `liveblocks` |
 |---|---|---|---|
 | Runs | nothing extra | one container | a hosted service |
-| Typing reaches others | at once (the backend tells each tab) | at once | at once |
+| Typing reaches others | at once (the backend tells each browser) | at once | at once |
 | Others' carets and selections in code | no | yes | yes |
 | Others' cursors on the whiteboard | no | yes | yes |
 | For | development, trying it out | self-hosted deployments | hosted deployments |
@@ -152,21 +152,26 @@ volume, with `AI_TUTOR_DB_DATA=ai_tutor_db`). The steps above also work, with
 
 The backend keeps the rooms in its own database, one row each in
 `wsfs_local_rooms`. The browser reads and writes them over routes on the
-backend (`/collaboration/rooms`), and keeps one more request open for all of
-a tab's rooms, `POST /collaboration/rooms/watch`. The backend answers it as
-soon as one of those rooms changes, the server's own edits (the tutor's, a
-restored version) included, and the tab then reads that room. Everything
+backend (`/collaboration/rooms`), and one tab in each browser keeps one more
+request open for all the rooms it has, `POST /collaboration/rooms/watch`. The
+backend answers it as soon as one of those rooms changes, the server's own edits
+(the tutor's, a restored version) included, and the tab then reads that room. Everything
 works: opening, typing, saving, reloading, history, running, the tutor. Two
 people in one file see each other's typing as they would over a socket, but
 without cursors.
 
-So when two people type at once, each tab hears the other within a round trip,
-well inside the half second a tab waits before saving, and the last save
-holds both people's typing, as under `y-sweet` or `liveblocks`.
+So when two people type at once, each in a browser of their own, each hears the
+other within a round trip, well inside the half second a tab waits before saving,
+and the last save holds both people's typing, as under `y-sweet` or `liveblocks`.
 
-A tab also reads each room every twenty seconds, in case a change was missed.
-If the watch fails, as it does against a backend without that route, the tab
-reads every room at once and then every two seconds until the watch answers
+A second tab of the same browser has no watch of its own, because a browser
+keeps only six connections to a server and every tab shares them. It reads its
+rooms every two seconds, or every ten while it is hidden, and takes the watch
+over when the first tab closes (`frontend/src/lib/workspace/collaboration/local.ts`).
+
+The tab with the watch also reads each room every twenty seconds, in case a
+change was missed. If the watch fails, as it does against a backend without that
+route, the tab reads every room at once and then every two seconds until the watch answers
 again.
 
 **The backend refuses `none` outside development and tests.** With
@@ -372,8 +377,10 @@ opens the file again, they are there twice, in sight, and the version before is
 in the file's history. With Y-Sweet's `--checkpoint-freq-seconds 1` that takes
 a stop within a second of the last save. The second: with the service away, a
 browser is cut off from the backend too just after a save lands and before its
-document does, a fraction of a second later, and stays cut off for more than five
-seconds. The backend then has the text alone and fills the room from it, and
+document does, a fraction of a second later, and is still cut off more than five
+seconds later, when somebody opens the file or something outside the room writes
+it. (If neither happens, the backend leaves the room to that browser for two
+minutes.) The backend then has the text alone and fills the room from it, and
 what the browser brings back stands beside that.
 
 The browser does its half in `Room.joinTheWhole`
@@ -436,7 +443,7 @@ committed there before the save that follows it, so a room can't be behind.
 
 ## In the browser, whatever the service
 
-Five things about typing hold under every service, and are easy to break from
+Six things about typing hold under every service, and are easy to break from
 outside the room code:
 
 - **An editor is watched from the moment it exists.** A text file's editor is
@@ -542,7 +549,7 @@ open by then.
   the connection is back. A browser with no disk to offer costs the copy and
   nothing else.
 - **A file opened meanwhile** shows its text, and its room is asked for again
-  every few seconds until it opens (`openWhenItCan` in
+  every few seconds, up to fifteen, until it opens (`openWhenItCan` in
   `frontend/src/lib/workspace/rooms.ts`), for as long as the file is open.
   What is typed until then is in no room, so it is kept on the timer that
   otherwise saves (half a second after the last key, and at least every two
@@ -562,14 +569,17 @@ work". On another computer it is in the file's history, as a draft.
 
 ## Another Yjs server (Hocuspocus, y-websocket, …)
 
-A service is two small pieces, and nothing else in the app knows which one is in
-use:
+A service is two small pieces, and three places that name it: `Kind` and
+`from_environment` in `backend/wsfs/collaboration/__init__.py`, the token route in
+`backend/routes/collaboration.py`, and the `switch` in
+`frontend/src/lib/workspace/collaboration/index.ts`. Nothing else in the app knows
+which one is in use. The pieces:
 
 - **Backend:** a class with `create(room)`, `document(room) -> bytes` and
   `send(room, update)`, the `ICollaboration` protocol in
   `backend/wsfs/collaboration/protocol.py`. The keeper uses it to put a stored
   file's text into a room exactly once, and to read a room back.
-  `ysweet.py` is about a hundred lines.
+  `liveblocks.py`, the shortest, is about 130 lines.
 - **Browser:** an `Enter`: a function that joins one room with a Yjs provider
   and reports four things: synced, still holding changes the server has not
   confirmed (`ahead`), a promise for when it no longer is (`waitForHandOver`), and

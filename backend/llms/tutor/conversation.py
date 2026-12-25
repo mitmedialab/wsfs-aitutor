@@ -1,6 +1,6 @@
 """The conversation so far, as a question is put to the model: what was asked
 and answered before, the calls and their results among it, then the question
-(`prompt`)."""
+(`build_prompt`)."""
 
 from __future__ import annotations
 

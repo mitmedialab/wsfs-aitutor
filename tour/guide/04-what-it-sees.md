@@ -42,7 +42,7 @@ mark: asyncio.wait_for(
 mark: return "late"
 ```
 
-`TUTOR_PREFILL_MODEL` picks it; [TUTOR.md](TUTOR.md#what-a-question-carries) has the table of what it may name. A deployment with an OpenRouter key gets Cloudflare's Clef Flash. On the project's 16 labelled cases, three times each, it made the right choice all 48 times, at about a quarter of a second and $0.000016 a question. Those cases are small and written by us, so they show it isn't obviously wrong, not that it's always right. Jev, TypeSafe's decision model, can be chosen too. It has been run through OpenRouter, but **straight from TypeSafe it is untested**.
+`TUTOR_PREFILL_MODEL` picks it; [TUTOR.md](TUTOR.md#what-a-question-carries) has the table of what it may name. A deployment with an OpenRouter key gets Cloudflare's Clef Flash. On the project's 16 labeled cases, three times each, it made the right choice all 48 times, at about a quarter of a second and $0.000016 a question. Those cases are small and written by us, so they show it isn't obviously wrong, not that it's always right. Jev, TypeSafe's decision model, can be chosen too. It has been run through OpenRouter, but **straight from TypeSafe it is untested**.
 
 This tour has no key, so its stand-in plays the decider as well, from the `decider` rows of its script:
 

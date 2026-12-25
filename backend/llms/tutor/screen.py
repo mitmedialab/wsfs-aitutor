@@ -534,7 +534,7 @@ async def describe_screen(
     with the question (`selection`).
 
     THE CURRENT QUESTION'S ONLY. What a past turn contributes is what was
-    said, and what its tools read (`tutor._replay`)."""
+    said, and what its tools read (`conversation._replay`)."""
     student = await view.student_files()
     by_entry = {file.entry: file for file in student.files.values()}
     runs = await _read_runs(view, query)

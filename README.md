@@ -109,9 +109,11 @@ containers. The database is kept for next time.
   `AI_TUTOR_DB_DATA=ai_tutor_db ./dev.sh`. The devcontainer sets this for
   you.
 - **A port is already in use** (5173, 8001, 5556, or 8002 with Y-Sweet). Stop
-  whatever holds it, or start a second, separate stack with its own ports:
-  `./dev.sh --id demo`. A clone inside `.worktrees/` gets its own stack
-  automatically.
+  whatever holds it. For 8001 and 5556 you can instead start a separate stack,
+  whose backend and database get ports of their own: `./dev.sh --id demo`. A
+  clone inside `.worktrees/` gets its own stack automatically. The frontend's
+  port, 5173, is fixed, and Y-Sweet's is 8002 unless `Y_SWEET_PORT` says
+  otherwise.
 - **The dev form does nothing.** Check `ENVIRONMENT=development` in
   `backend/.env`.
 

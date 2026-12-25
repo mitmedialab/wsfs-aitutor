@@ -23,7 +23,7 @@ TWO PARTS, AT ONCE, UNDER ONE DEADLINE (`screen.build_up_front_context`):
               One yes/no question for each, answered with a probability.
 
 The rule's reads are carried out while the decider thinks. A decider that
-has not answered by `Settings.deadline` (a second) is cancelled, and the
+has not answered by `Settings.deadline` (a second) is canceled, and the
 question goes with the rule's reads alone, as it would with no decider. So
 is one that fails. Of what it answered, every read at or above
 `Settings.threshold` goes too, most probable first, while it fits in

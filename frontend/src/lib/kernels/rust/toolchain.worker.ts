@@ -271,11 +271,11 @@ const textOf = (id: string, stream: string, bytes: Uint8Array) => {
 const running = new Map<string, any>();
 /**
  * Compilers, which Safari cannot kill: a process killed while it runs wasm
- * leaves a thread Safari can neither stop nor free. There a cancelled compile
+ * leaves a thread Safari can neither stop nor free. There a canceled compile
  * finishes, its output dropped, as the playground does.
  */
 const compilers = new WeakSet<object>();
-const cancelled = new Set<string>();
+const canceled = new Set<string>();
 
 /** One compiler at a time: a compile waits for the one before it. */
 let compilerFree = Promise.resolve();
@@ -310,14 +310,14 @@ const run = async ({
   const outFile = `${dir}/out.wasm`;
   const out =
     (stream: "compiler" | "stdout" | "stderr") => (bytes: Uint8Array) => {
-      if (!cancelled.has(id))
+      if (!canceled.has(id))
         post({ type: "output", id, stream, text: textOf(id, stream, bytes) });
     };
   let started = performance.now();
   let code: number;
   const freeCompiler = await takeCompiler();
   try {
-    if (cancelled.delete(id)) {
+    if (canceled.delete(id)) {
       post({
         type: "done",
         id,
@@ -377,9 +377,9 @@ const run = async ({
     compiling = undefined;
     freeCompiler();
   }
-  if (cancelled.has(id)) code = 137;
+  if (canceled.has(id)) code = 137;
   const built: Uint8Array | undefined = fs.readFile(outFile) ?? undefined;
-  const runs = code === 0 && built !== undefined && !cancelled.has(id);
+  const runs = code === 0 && built !== undefined && !canceled.has(id);
   post({
     type: "done",
     id,
@@ -391,7 +391,7 @@ const run = async ({
   fs.remove(dir);
   if (!runs) {
     running.delete(id);
-    cancelled.delete(id);
+    canceled.delete(id);
     status("Ready.");
     return;
   }
@@ -400,7 +400,7 @@ const run = async ({
   started = performance.now();
   const bytes = built.slice();
   const module = await WebAssembly.compile(bytes);
-  if (cancelled.delete(id)) {
+  if (canceled.delete(id)) {
     running.delete(id);
     post({ type: "done", id, stage: "run", code: 137, ms: 0 });
     status("Ready.");
@@ -425,7 +425,7 @@ const run = async ({
   running.set(id, process);
   const exitCode = await process.exited;
   running.delete(id);
-  cancelled.delete(id);
+  canceled.delete(id);
   post({
     type: "done",
     id,
@@ -455,7 +455,7 @@ const runTests = async (
 ) => {
   const started = performance.now();
   const say = (text: string) => {
-    if (!cancelled.has(id)) post({ type: "output", id, stream: "stdout", text });
+    if (!canceled.has(id)) post({ type: "output", id, stream: "stdout", text });
   };
   const capture = async (args: string[]) => {
     const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
@@ -480,12 +480,12 @@ const runTests = async (
     return { code, ...text };
   };
   const finish = (code: number, counts?: { passed: number; failed: number; ignored: number }) => {
-    cancelled.delete(id);
+    canceled.delete(id);
     post({ type: "done", id, stage: "run", code, ms: performance.now() - started, tests: counts });
   };
 
   const list = await capture(["--list", "--format=terse"]);
-  if (cancelled.has(id)) return finish(137);
+  if (canceled.has(id)) return finish(137);
   if (list.code !== 0) {
     post({ type: "output", id, stream: "stderr", text: list.stderr });
     return finish(list.code);
@@ -505,7 +505,7 @@ const runTests = async (
       "--force-run-in-process",
       "--format=json",
     ]);
-    if (cancelled.has(id)) return finish(137);
+    if (canceled.has(id)) return finish(137);
     const { event, output } = split(ran.stdout);
     const expected = panics[name.split("::").pop() ?? name];
     const outcome = judge(ran.code, event, ran.stderr, expected);
@@ -553,7 +553,7 @@ onmessage = (event: MessageEvent<ToWorker>) => {
       break;
     }
     case "cancel": {
-      cancelled.add(message.id);
+      canceled.add(message.id);
       const process = running.get(message.id);
       if (process && !(WEBKIT && compilers.has(process))) kernel.kill(process);
       break;

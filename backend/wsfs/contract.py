@@ -498,7 +498,7 @@ class Refusal:
     Not a conflict: nothing was superseded and there is nothing to rebase
     onto. It is a caller that said "put this here" being told the workspace
     already has an answer for that path -- which is the whole difference
-    between `place.placed_into(overwrite=False)` and an overwrite, and is
+    between `place.place_into(overwrite=False)` and an overwrite, and is
     reported per path so the rest of the placement still lands.
 
     A path already holding EXACTLY the text asked for never reaches this: it

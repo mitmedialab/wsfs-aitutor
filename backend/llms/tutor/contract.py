@@ -61,7 +61,7 @@ class EditorView(BaseModel):
     model_text: str | None = Field(default=None, max_length=1_000_000)
     """The editor's content as the model reads it: a structured document's
     JSON text as it is on screen, unsaved typing included; a board's items
-    (`BoardSummary` from `frontend/src/lib/editors/whiteboard/operations.ts`)
+    (`Summary` from `frontend/src/lib/editors/whiteboard/operations.ts`)
     as JSON. Absent for the text editor: the server reads the file at the
     snapshot."""
 
@@ -132,7 +132,8 @@ class UserQuery(Storable):
     """The path of the panel the person last worked in: one of the files on
     screen. A label, as `ScreenFile.path` is: the tutor is told which one it
     is, and it is the board or the document a tool means when it names none
-    and more than one of its kind is on screen (`screen.resolve_file_path`)."""
+    and more than one of its kind is on screen (`resolveFilePath` in
+    `frontend/src/lib/tutor/screen-files.ts`)."""
 
     background_tab_paths: list[Annotated[str, Field(max_length=1_000)]] = Field(default_factory=list, max_length=100)
     """The paths of the other files open in tabs, behind the ones on screen.

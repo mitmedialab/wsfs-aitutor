@@ -208,7 +208,8 @@ export const syncTree = ({
 
   /*
    * A gesture squares the mapping and tells the workspace, in that order and
-   * under `holding` -- see `Model.holding` for why it is both of those.
+   * under `performAndDeferAnyAnnouncements` -- see `Model.performAndDeferAnyAnnouncements`
+   * for why it is both of those.
    *
    * A create is the one that cannot square first: its id does not exist until
    * the workspace has been asked for it. `materialize` covers that by asking
