@@ -98,7 +98,7 @@ Two rules from [CLAUDE.md](CLAUDE.md) worth knowing early. First, a commit's sub
 | --- | --- | --- | --- |
 | a browser tool (acts on the student's screen) | `TOOLS` in a kit, no server function; carry it out in `frontend/src/lib/tutor/tools.ts` | `show_lines` in `code.svelte.ts` | its `declare namespace carryOutOnCode` table |
 | a new setting | a field on `ActivitySettings` or `CourseSettings` in `backend/routes/settings_files.py` | `peer_to_peer` | `backend/routes/__tests__/settings_files.py` |
-| a new file format with its own editor | `frontend/src/lib/documents/README.md` ("how to add a new format") | `frontend/src/lib/editors/reading/` | the editor's snippet tests, and a two-tab e2e like `cards.mjs` |
+| a new file format with its own editor | `frontend/src/lib/documents/README.md` ("A new format") | `frontend/src/lib/editors/reading/` | the editor's snippet tests, and a two-tab e2e like `cards.mjs` |
 | a new admin action | a panel in `frontend/src/routes/(admin)/admin/panels/` and its catalog entry | `CreateCourse.svelte` | the route's test, and `course-roles.mjs` |
 | a schema change | the SQLModel class, then `./backend/cli/generate-migration.sh --message "..."` | the latest file in `backend/alembic/versions/` | `backend/database/__tests__/migrations.py`: up from empty, `alembic check` against the models, down and up again |
 | a new language that runs in the browser | the C/C++ kernel, `frontend/src/lib/kernels/cpp/CppKernel.ts`, which picks a toolchain by extension | Go (below) | a kernel e2e like `e2e/browser/run-go.mjs`, and one in a workspace like `run-go-in-workspace.mjs` |

@@ -100,4 +100,39 @@ DEV_ID=tour node e2e/browser/board-edits.mjs      # every kind of edit on a real
 DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/__tests__/documents.py
 ```
 
+## When two people change it at once
+
+A document's text is shared like any other file's, character by character, and that alone can leave JSON that doesn't read. Two people set one number, and `10` becomes `2030`. So every browser **settles** the text by one rule, without asking anybody, and all of them make the same choice:
+
+```snippet
+file: frontend/src/lib/json/settle.ts
+from: * THE RULE: merge as deep
+to: *   else
+```
+
+Settling works by deleting what lost, so it must never delete more than that. What is left of a removed shape can lie right against a shape somebody has just added, and then neither reads. An item that is whole is found by its brackets and left alone:
+
+```snippet
+file: frontend/src/lib/json/whole-objects.ts
+from: * Objects that read whole
+to: */
+```
+
+> **A test can pass and prove nothing.** This rule was first tested on a whiteboard with made-up shapes that began with their `id`. Real shapes begin with `x`. The tests passed, the rule never applied on a real board, and a simulated class of three lost 59 shapes in two hours. The test shapes are now written as the drawing library writes them. Give your own tests what the app really makes.
+
+```run
+cd frontend && npx vitest run src/lib/json/settle.ts
+cd frontend && npx vitest run src/lib/editors/whiteboard/text-records.ts   # people drawing at once, going away and coming back
+```
+
+## What every editor does the same way
+
+Cards, beats, circuits, molecules, matrices and readings each draw something different over the same work: open the text, keep the text boxes in step with it, tell the tutor what is open, and let it all go. That is one class, and an editor begins with it:
+
+```snippet
+file: frontend/src/lib/documents/open-document.svelte.ts
+from: * A document open in its editor
+to: */
+```
+
 To add a format of your own, follow "A new format" in [frontend/src/lib/documents/README.md](frontend/src/lib/documents/README.md). [Add a feature](#your-feature) shows one, the matrix editor, start to finish.

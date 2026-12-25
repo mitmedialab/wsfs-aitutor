@@ -154,6 +154,36 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/held.py
 DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10s mid-typing; nothing is lost
 ```
 
+## A save that lands late
+
+A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. When the waiting save lands, it becomes the newest version, though it was typed before theirs and doesn't have their lines. The room does (the live document people type in together, in the [Sharing](#sharing) chapter), so nothing is gone. But a simulated class showed two things going wrong from there, and each now has its own piece of code.
+
+**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. So the page that sent such a save opens the file's room for a moment, which stores the whole:
+
+```snippet
+file: frontend/src/lib/workspace/unsent-rooms.ts
+from: * See that the files those saves were of say what their rooms do.
+to: await rooms.dispose();
+mark: rooms.workspace.answered(
+mark: rooms.openWhenItCan(
+```
+
+**The save must not be read as a deletion.** If the service loses a room just after the backend restarted, the file's history is all there is to judge the room by. Read in the order it was stored, a late save looks like somebody deleting everybody else's lines. But a transaction id carries the time it was made, so a save made before one the file already had gives itself away:
+
+```snippet
+file: backend/wsfs/room_loss.py
+from: def as_in_order(
+to: return whole[::-1]
+mark: minted < newest
+```
+
+```run
+cd frontend && npx vitest run src/lib/workspace/unsent-rooms.ts
+DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/room_loss.py
+```
+
+[SYNCING.md](SYNCING.md#what-must-always-hold) has every rule of this kind, each with the test that fails without it. Read it before you change how anything is saved.
+
 ## History and restore
 
 The history route lists a file's versions, newest first. Drafts (work that never reached anybody) are shown to their author only:

@@ -9,7 +9,7 @@ caption: Under the question, the student opens what went with it: main.py's text
 
 Try it with `tour/demo.sh state student`: open `main.py`, press Run, ask *Why does my program crash?*, then click `main.py` under your question.
 
-Two things pull against each other here. A tutor that must look everything up is slow: each lookup is a **round**, and a round sends the whole prompt again. A tutor that is handed everything is slow and expensive too. So a question carries a short description of where the student is, plus the few reads its answer will almost surely need. The tools fetch the rest.
+Two things pull against each other here. A tutor that must look everything up is slow: each lookup is a **round**, and a round sends the whole prompt again. A tutor that is handed everything is slow and expensive too. So a question carries a short description of where the student is, what they have changed since they last asked, and the few reads its answer will almost surely need. The tools fetch the rest.
 
 ## The prefill: a read made before it's asked for
 
@@ -58,9 +58,35 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/__tests__/screen.py
 DEV_ID=tour node e2e/browser/tutor-prefill.mjs    # in the app: what went, as the rows and the panel say
 ```
 
+## What changed since the last question
+
+A question shows the files as they are now. Earlier questions in the conversation carry no files, only what was said. So a student who fixed their code as they were told, then asked *is that it?*, showed the tutor a right answer beside its own memory of a wrong one. In a simulated class, it told such students that their fix hadn't saved.
+
+Now each question also says which lines on screen have changed since the last one. The snapshot of the last question, below, is what they are compared with:
+
+```snippet
+file: backend/llms/tutor/changes.py
+from: MOST_CHANGED = 2_000
+lines: 14
+```
+
+```snippet
+file: backend/llms/tutor/changes.py
+from: async def describe_changes(
+to: return "\n".join([_HEAD, *lines]) if lines else ""
+mark: before.content_version == file.content_version
+mark: kind != "board"
+```
+
+A whiteboard's file is the drawing library's own records, so for a board it says only that it changed.
+
+```run
+DEV_ID=tour ./backend/cli/quicktest.sh backend/llms/tutor/__tests__/changes.py
+```
+
 ## Showing it
 
-Everything the tutor is given can be opened, by the person who asked:
+Every file and every read the tutor is given can be opened, by the person who asked:
 
 - **Under the question**, each file says how it went: as text, as a picture, or by what its run printed. One that was only named is dimmed.
 - **In the answer**, each read the tutor made is a line that opens to what came back.

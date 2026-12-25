@@ -74,6 +74,16 @@ flowchart LR
    [`collaborator.ts`](frontend/src/lib/workspace/collaborator.ts), in
    IndexedDB.
 
+A file of JSON (cards, a notebook, a whiteboard) goes the same way. Its editor
+writes into the same `Y.Text`, through [`lib/json`](frontend/src/lib/json) or
+the whiteboard's `text-records.ts`. It does one thing more. When people change
+one place at once, characters can merge into JSON that doesn't read, so each
+browser **settles** the text: it deletes the side that lost, and what is left of
+things that were removed. Every browser picks the same characters
+([`settle.ts`](frontend/src/lib/json/settle.ts)). Apart from the tidying
+of a molecule's bonds, this is the only code in the browser that takes out text
+without anybody asking. Rule 18 says what it must leave.
+
 ### To a second person's screen
 
 - The provider made by `Enter`
@@ -187,7 +197,7 @@ one before:
 ## What must always hold
 
 Each rule names the code that keeps it and a test that fails without that code.
-Each was tried, on 24 December 2026: the code was broken in the smallest way
+Each was tried, on 24 and 25 December 2026: the code was broken in the smallest way
 that breaks the rule, and the test failed. A backend test is a function in
 `backend/wsfs/__tests__/`. A frontend test is a type at the end of the file
 named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
@@ -284,8 +294,8 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     with the service away too: nobody else would. The server refuses it
     besides: a room's write while the room still lacks one from outside
     (`_is_known_to_its_room` in `service.py`), since its text would take that
-    one out of the file for good. It goes by the table, so the keeper's memory must never be ahead of that
-    (`Keeper._move_base`, `_check_alone`).
+    one out of the file for good. It goes by the table, so the keeper's memory
+    must never be ahead of that (`Keeper._move_base`, `_check_alone`).
     *Tests:* `Room.WriteWhileDetached`, `Room.HeardAfterAnOutage`,
     `Room.StoreOnceTheHostIsBack` and `Room.StoreBehindTheFile`
     (`room.svelte.ts`), `isSpeaking.Cases`
@@ -332,27 +342,42 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     until later. Its save lands so too, and the file is whole again once
     somebody opens it.
 
+18. **Settling a JSON file never takes a whole item that nobody removed.** What
+    is left of a removed shape or card can lie right against one that somebody
+    just added, and make both unreadable. So whole items are found by their
+    brackets, not by the parse (`whole-objects.ts`), and `settlement` in
+    `settle.ts` leaves them alone (`Judge.spared`, and `recordsTaken` in the
+    whiteboard's `settling.ts`).
+    *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack` and
+    `TextRecords.Soak` (`editors/whiteboard/text-records.ts`), `DECK.Loss`
+    (`editors/cards/format.ts`). A test's items must be written as the editor
+    writes them. The whiteboard's once had their `id` first, which real shapes
+    don't, and the rule passed its tests and did nothing on a real board.
+    *Not covered:* the tree view of a plain JSON file, which has nothing to say
+    what an item is, can lose one when several people change a list at once.
+    The notebook has the rule too, but its tests pass without it.
+
 ### The queue and the server
 
-18. **The server takes a write only if it follows the file's current version.**
+19. **The server takes a write only if it follows the file's current version.**
     `_cas` in `service.py`.
     *Test:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`).
-19. **A write is applied once, however often it is sent.** `adjudicate` in
+20. **A write is applied once, however often it is sent.** `adjudicate` in
     `service.py` looks for its transaction first.
     *Test:* `test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands`
     (`stored.py`).
-20. **A write that is refused is kept,** in its author's history. `decline` in
+21. **A write that is refused is kept,** in its author's history. `decline` in
     `service.py`.
     *Test:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
     (`refused.py`).
-21. **One write per file is on its way at a time, in the order they were made.**
+22. **One write per file is on its way at a time, in the order they were made.**
     `drain` and `materialize` in `writes.ts`. The first waits for its file's
     creation.
     *Tests* (`writes.ts`): `pump.ChainOfTwo`, `pump.WaitsForCreate`.
-22. **A write that got no answer is sent again until it gets one.** `retryLater`
+23. **A write that got no answer is sent again until it gets one.** `retryLater`
     in `writes.ts`.
     *Test:* `RetryAlone` (`writes.ts`).
-23. **Whatever is in the queue can be read again.** A write is stored as a
+24. **Whatever is in the queue can be read again.** A write is stored as a
     difference only behind one that this page queued. One whose bytes couldn't be
     stored is taken out. One that is about to lose the write in front of it is
     stored whole first.
@@ -361,15 +386,15 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 
 ### The page goes
 
-24. **What was typed is on this computer before a request is made for it.** The
+25. **What was typed is on this computer before a request is made for it.** The
     note, in `rescue`. The last words of the document, in
     `Room.storeAsThePageGoes`.
     *Tests:* `connect.rescue.NoteFirst` (`rescue.ts`), `Room.AsThePageGoes`
     (`room.svelte.ts`), which sees that they are kept but not that they are first.
-25. **The last save is sent again as itself,** with its own transaction, and
+26. **The last save is sent again as itself,** with its own transaction, and
     marked as the room's.
     *Test:* `connect.rescue.WhatTheRoomHolds` (`rescue.ts`).
-26. **What a page left is never put over what somebody wrote since.** `actOn` in
+27. **What a page left is never put over what somebody wrote since.** `actOn` in
     `rescue.ts` merges it, or offers it to the person.
     *Test:* `connect.recover.EveryKind` (`rescue.ts`).
 
@@ -387,8 +412,8 @@ rest.
    the copy (`put_back`) or, when the copy is too old, from the text
    (`bring_forward`). It also builds the seed (`build_first_update`). Pure too.
    `bring_forward` is a guess from text, for want of anything better, and
-   `as_in_order` gives it the history without what late saves seem to delete. Don't use
-   it where there is a copy that is new enough.
+   `as_in_order` gives it the history without what late saves seem to delete.
+   Don't use it where there is a copy that is new enough.
 3. **[`keeper.py`](backend/wsfs/keeper.py)** does what those two decide. One
    `Keeper` for the process, one lock for each file. `ensure` goes by what it
    remembers and is nearly free. `check` reads the room and is for somebody
@@ -452,7 +477,11 @@ most questions end here. The file's History shows them, with the reader's own dr
 and refused writes among them. For everybody's:
 
 ```sql
-SELECT id, position, user_id, timestamp, size FROM wsfs_text_content
+-- `timestamp` is when the server stored it; `typed`, read from the id, is when
+-- the browser made it.
+SELECT id, position, user_id, timestamp, size,
+       to_timestamp(('x' || left(replace(id::text, '-', ''), 12))::bit(48)::bigint / 1000.0) AS typed
+  FROM wsfs_text_content
  WHERE entry_id = '<file>' ORDER BY position;
 SELECT transaction, user_id, timestamp, reason, cleared FROM wsfs_refused_text_content
  WHERE entry_id = '<file>' ORDER BY timestamp;
@@ -463,6 +492,8 @@ A `reason` of "the client had not shared this" is a draft.
 | What you find | What it means | Look at |
 |---|---|---|
 | A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who wrote the later one: a tab that joined an older room, a program, the tutor |
+| The same, and the later one was `typed` well before it was stored | A save that waited in an outbox landed over newer ones. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
+| The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rule 18 |
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
 | Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
@@ -502,7 +533,10 @@ Caddy's log (`backend/caddy_logs`) has every request, and shares its
 [e2e/README.md](e2e/README.md). `service-away.mjs` cuts the service, the backend
 or both. `stalled-saves.mjs` drops saves. `storm.mjs` has several people type at
 once, and with `RECORD=<file>` it writes down every update, which
-`replay-history.mjs` replays to find the first bad one.
+`replay-history.mjs` replays to find the first bad one. In a script of your own,
+cutting every connection makes the page reload, in development only: that tests
+opening the app again, not staying through the cut.
+[DRIVING-THE-APP.md](e2e/DRIVING-THE-APP.md) says how to keep the page.
 
 ## Traps
 
@@ -582,6 +616,8 @@ lose or double text.
    first.
 2. Run the whole backend suite and the frontend's tests of
    `src/lib/wsfs` and `src/lib/workspace`.
-3. Run `service-away.mjs` with `COLLABORATION=y-sweet`, and `storm.mjs`. The tests
+3. If you changed how JSON files settle, run the tests of `src/lib/json` and
+   `src/lib/editors`.
+4. Run `service-away.mjs` with `COLLABORATION=y-sweet`, and `storm.mjs`. The tests
    have stand-ins for the service and the browser. These use real ones.
-4. If a rule changed, change this page in the same commit.
+5. If a rule changed, change this page in the same commit.
