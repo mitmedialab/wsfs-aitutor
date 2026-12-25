@@ -59,6 +59,11 @@ export class RoomStore {
    */
   #pendingDrafts: contract.Transaction[] = [];
 
+  /** The last thing said here, if it was only kept as a draft and the file has yet to have it. */
+  get heldDraft(): contract.Transaction | undefined {
+    return this.#pendingDrafts.at(-1);
+  }
+
   /** How many stores were asked for, and which of them was the last to become the file. */
   #turn = 0;
   #storedTurn = 0;

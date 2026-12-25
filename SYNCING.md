@@ -157,7 +157,7 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The hand-over and the save are both tried until they land. If the tab was closed, the next visit hands over the document first (`handOverUnsent`), sends the saves after, and then stores what others wrote meanwhile (`storeWhatRoomsHold`). |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty or gone. | The backend's copy and the file. | As with a live room. | `Keeper.check`, before anybody joins and when a copy is due, puts back what is missing. |
-| **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | The room asks again, less often each time (`RoomStore.askAgainLater`), and at the next change to the file. |
+| **Out of touch.** The room is joined, but this browser hasn't heard everything (`#behind`). | The room, and this browser for what it typed. | Kept as a draft, and handed over. | The room asks again, less often each time (`RoomStore.askAgainLater`), and at the next change to the file. If the file is closed first, `Rooms.close` has its room opened again once there is a connection. If the page is closed, the next visit does that, as when both were away. |
 | **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
 
 Two of these need more words.
@@ -314,7 +314,8 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 ### What was typed gets there
 
 14. **The backend is given a browser's document before the text that was typed in
-    it.** `handOverUnsent` before `connect`, and `Rooms.open` for each file.
+    it,** whether that was saved or kept as a draft. `handOverUnsent` before
+    `connect`, and `Rooms.open` for each file.
     *Tests:* `Rooms.OpenAfterTypingOffline` (`rooms.ts`),
     `handOverUnsent.ComingBack` (`unsent-rooms.ts`).
 15. **What the service hasn't confirmed goes to the backend with the save, and is
@@ -339,13 +340,16 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
     refused. A save sent on the next visit lands over what others stored since,
-    with nobody in the room, so that visit opens it (`storeWhatRoomsHold`).
+    with nobody in the room, so that visit opens it (`storeWhatRoomsHold`). A
+    draft lands in no file at all, so the files that have one are opened too:
+    on the next visit, or by the page itself when the file was closed on it.
     *Tests:* `Room.StoredOnceStill` (`room.svelte.ts`),
     `RoomStore.AgainAfterRefusals` (`room-store.ts`),
-    `storeWhatRoomsHold.ComingBackToOthersWork` (`unsent-rooms.ts`).
-    *Not covered:* a file closed on a page that stays open, with no connection
-    until later. Its save lands so too, and the file is whole again once
-    somebody opens it.
+    `storeWhatRoomsHold.ComingBackToOthersWork` (`unsent-rooms.ts`),
+    `Rooms.ClosedWhileBehind` (`rooms.ts`).
+    *Not covered:* a file closed on a page that stays open, with a save (not a
+    draft) waiting for a connection. It lands so too, and the file is whole
+    again once somebody opens it.
 
 18. **Settling a JSON file never takes a whole item that nobody removed.** What
     is left of a removed shape or card can lie right against one that somebody
@@ -500,7 +504,7 @@ A `reason` of "the client had not shared this" is a draft.
 | The same, and the later one was `typed` well before it was stored | A save that waited in an outbox landed over newer ones. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rule 18 |
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
-| Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
+| Only a draft has it | The room was not open, or out of touch, when it was typed, and that browser has not been back in the workspace since. When it is, the file gets it. | `Room.#withheld`, `EarlyTyping`, `lastUnsentTyping` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
 | Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left. One line cut in two by another is the case that is left ([COLLABORATION.md](COLLABORATION.md)): somebody pressed Enter at its end while it was being typed. |
 | Nothing is missing, one line is in two or three pieces, and the pieces are far apart | A browser took a long stretch of the text out and put it back, while somebody typed in it. In the room, one client has a block of old lines as its first insertion. | Rule 16 |

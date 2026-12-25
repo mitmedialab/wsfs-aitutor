@@ -354,6 +354,11 @@ export class Room {
     return true;
   }
 
+  /** What was typed here last, while it is only in a draft. See `Rooms.close`. */
+  get heldDraft(): contract.Transaction | undefined {
+    return this.#roomStore.heldDraft;
+  }
+
   /** Whether the file says something else than this document, which may write it. */
   async isUnstored(): Promise<boolean> {
     if (!this.speaks || this.rooms.readonly) return false;

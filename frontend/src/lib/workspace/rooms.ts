@@ -7,6 +7,7 @@ import type { Change, contract, Workspace } from "../wsfs";
 import { jitter } from "../wsfs/loop";
 import { Room } from "./room.svelte";
 import type { Enter, Host, Persist } from "./room-types";
+import { storeWhatRoomsHold } from "./unsent-rooms";
 
 /**
  * How long to leave between tries at opening a room, doubling from the first
@@ -15,6 +16,9 @@ import type { Enter, Host, Persist } from "./room-types";
  * the collaboration service is away.
  */
 const REOPEN = { minMs: 1_000, maxMs: 15_000 };
+
+/** How long a page goes on trying to store what a closed file's room held, in ms: a day away from a network. */
+const SEEN_TO_FOR_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Every room one workspace is holding, and the stream that feeds them.
@@ -188,10 +192,14 @@ export class Rooms {
    * ordinary. The reopen builds a fresh room, because the closing one is
    * marked `isClosing`, and the close leaves that fresh room registered. See
    * `Rooms.ReopenWhileClosing`.
+   *
+   * What it held only as a draft is seen to after, once there is a connection:
+   * see `Rooms.ClosedWhileBehind`.
    */
   async close(entry: string): Promise<void> {
     const room = this.byEntry.get(entry);
     if (room === undefined) return;
+    const draft = room.heldDraft;
     await room.dispose();
     /**
      * ONLY IF IT IS STILL THIS ROOM.
@@ -211,6 +219,18 @@ export class Rooms {
      * it.
      */
     if (this.byEntry.get(entry) === room) this.byEntry.delete(entry);
+    if (draft !== undefined && !this.#gone) void this.#seeTo({ entry, transaction: draft });
+  }
+
+  /** Registers of their own, each seeing to one file that was closed with typing in a draft. */
+  readonly #seeingTo = new Set<Rooms>();
+
+  /** In a register of its own, because the file may be opened here again meanwhile, and closed. */
+  async #seeTo(draft: { entry: string; transaction: contract.Transaction }): Promise<void> {
+    const apart = new Rooms(this.workspace, this.enter, this.host, this.persist, this.readonly);
+    this.#seeingTo.add(apart);
+    await storeWhatRoomsHold([draft], apart, { opensWithinMs: SEEN_TO_FOR_MS });
+    this.#seeingTo.delete(apart);
   }
 
   /**
@@ -230,7 +250,7 @@ export class Rooms {
      * it. Settled rather than all: put every one down, then carry on.
      */
     await Promise.allSettled(
-      [...this.byEntry.values()].map((room) => room.dispose()),
+      [...this.byEntry.values(), ...this.#seeingTo].map((one) => one.dispose()),
     );
     this.byEntry.clear();
   }
@@ -242,6 +262,7 @@ export class Rooms {
 // answer in memory: see `room.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  closeWhileBehind,
   closeWhileOpening,
   disposeWithOneBrokenFlush,
   openARoom,
@@ -287,6 +308,21 @@ declare namespace Rooms {
     [
       [args: [{ everything: false }], expected: { isShown: false; stillJoined: 0 }],
       [args: [{ everything: true }], expected: { isShown: false; stillJoined: 0 }],
+    ]
+  >;
+
+  /**
+   * What was typed in a file, and kept only as a draft when the file was
+   * closed, is in the file once the connection is back, however long that
+   * takes, though nobody opens it again. Not once the workspace is closed:
+   * the next visit sees to it (`handOverUnsent`).
+   */
+  export type ClosedWhileBehind = Table<
+    typeof closeWhileBehind,
+    [
+      [args: [{ minutes: 1 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; stillJoined: 0 }],
+      [args: [{ minutes: 90 }], expected: { isDraft: true; before: "a\n"; after: "a\ntyped\n"; stillJoined: 0 }],
+      [args: [{ minutes: 1; putAway: true }], expected: { isDraft: true; before: "a\n"; after: "a\n"; stillJoined: 0 }],
     ]
   >;
 

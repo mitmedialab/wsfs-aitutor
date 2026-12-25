@@ -8,26 +8,29 @@ import { CONTENT } from "./room-text";
 import { provider } from "./room.harness";
 import { Rooms } from "./rooms";
 import type { Transaction } from "../wsfs/contract";
-import { handOverUnsent, keptInHistoryOnly, storeWhatRoomsHold, withOldRoomsSaves } from "./unsent-rooms";
+import { handOverUnsent, keptInHistoryOnly, lastUnsentTyping, storeWhatRoomsHold, withOldRoomsSaves } from "./unsent-rooms";
 
 /**
  * A visit that finds saves of the files in `unsent`, one each time a file is
  * named, and `copies` of rooms by file. The host refuses a document that says
- * "refused", and never answers one that says "unanswered".
+ * "refused", and never answers one that says "unanswered". `draft`: they were
+ * kept as drafts, their room having been out of touch.
  */
 export const comeBackTo = async ({
   unsent,
   answered = [],
   shared = true,
+  draft = false,
   copies,
 }: {
   unsent: string[];
   answered?: string[];
   shared?: boolean;
+  draft?: boolean;
   copies: Record<string, string>;
 }) => {
   const outbox = {
-    entries: unsent.map((id, at) => ({ request: { op: "write", id, shared, transaction: `${id}-${at}` } })),
+    entries: unsent.map((id, at) => ({ request: { op: "write", id, shared, draft, transaction: `${id}-${at}` } })),
     answeredTransactions: unsent.map((id, at) => `${id}-${at}`).filter((one) => answered.includes(one.split("-")[0])),
   } as unknown as RestoredOutbox;
   let stopped = 0;
@@ -45,7 +48,7 @@ export const comeBackTo = async ({
     given[entry] = text;
   };
   const withoutCopy = (await handOverUnsent(outbox, { persist, handOver, patienceMs: 50 })).map(({ transaction }) => transaction);
-  return { given, stopped, withoutCopy };
+  return { given, stopped, withoutCopy, seenTo: lastUnsentTyping(outbox).map(({ transaction }) => transaction) };
 };
 
 /**

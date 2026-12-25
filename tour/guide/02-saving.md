@@ -158,11 +158,11 @@ DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10
 
 A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. When the waiting save lands, it becomes the newest version, though it was typed before theirs and doesn't have their lines. The room does (the live document people type in together, in the [Sharing](#sharing) chapter), so nothing is gone. But a simulated class showed two things going wrong from there, and each now has its own piece of code.
 
-**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. So the page that sent such a save opens the file's room for a moment, which stores the whole:
+**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. So the page that sent such a save opens the file's room for a moment, which stores the whole. It does the same for a file that has only a draft from this person, which no save would put there:
 
 ```snippet
 file: frontend/src/lib/workspace/unsent-rooms.ts
-from: * See that the files those saves were of say what their rooms do.
+from: * See that the files those writes were of say what their rooms do.
 to: await rooms.dispose();
 mark: rooms.workspace.answered(
 mark: rooms.openWhenItCan(

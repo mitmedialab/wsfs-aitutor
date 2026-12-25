@@ -23,16 +23,30 @@ import type { Rooms } from "./rooms";
 /** A file whose room made a save that no server has answered, and the last of those saves. */
 export type UnsentStore = { entry: string; transaction: Transaction };
 
-/** The files with such saves. Asked before `connect`, which sends them. */
-export const lastUnsentStores = ({ entries, answeredTransactions }: RestoredOutbox): UnsentStore[] => {
+type Queued = { id?: string; shared?: boolean; draft?: boolean; transaction: Transaction };
+
+/** Each file with a queued write that nobody has answered and `isOne`, and the last of those. */
+const lastUnsent = ({ entries, answeredTransactions }: RestoredOutbox, isOne: (write: Queued) => boolean): UnsentStore[] => {
   const answered = new Set<string>(answeredTransactions);
   const last = new Map<string, Transaction>();
   for (const { request } of entries) {
-    const { id, shared, transaction } = request as { id?: string; shared?: boolean; transaction: Transaction };
-    if (id !== undefined && shared === true && !answered.has(transaction)) last.set(id, transaction);
+    const write = request as Queued;
+    if (write.id !== undefined && isOne(write) && !answered.has(write.transaction)) last.set(write.id, write.transaction);
   }
   return [...last].map(([entry, transaction]) => ({ entry, transaction }));
 };
+
+/** The files with such saves. Asked before `connect`, which sends them. */
+export const lastUnsentStores = (outbox: RestoredOutbox): UnsentStore[] =>
+  lastUnsent(outbox, ({ shared }) => shared === true);
+
+/**
+ * Those files, and the ones with drafts: a room that was behind its file kept
+ * what was typed as drafts, and a draft puts nothing into the file. Without
+ * this it stayed in this machine's copy until its author opened the file again.
+ */
+export const lastUnsentTyping = (outbox: RestoredOutbox): UnsentStore[] =>
+  lastUnsent(outbox, ({ shared, draft }) => shared === true || draft === true);
 
 /**
  * Give the host this machine's copy of every room the outbox still has saves
@@ -42,46 +56,49 @@ export const lastUnsentStores = ({ entries, answeredTransactions }: RestoredOutb
  *
  * Answers the files this machine has no copy of, whose saves are all there is
  * of that typing: after a change of service the rooms are new ones, and the
- * copy of an old one is never read. See `keptInHistoryOnly`.
+ * copy of an old one is never read. See `keptInHistoryOnly`. A file with
+ * drafts alone is not one: what is typed before a room opens has a note too.
  */
 export const handOverUnsent = async (
   outbox: RestoredOutbox,
   { persist, handOver, patienceMs = 5_000 }: { persist: Persist; handOver: Host["handOver"]; patienceMs?: number },
 ): Promise<UnsentStore[]> => {
+  const stores = new Map(lastUnsentStores(outbox).map((store) => [store.entry, store]));
   const withoutCopy: UnsentStore[] = [];
-  const give = async (store: UnsentStore) => {
-    const { entry } = store;
+  const give = async ({ entry }: UnsentStore) => {
+    const store = stores.get(entry);
     const doc = new Y.Doc();
     const { whenLoaded, stop } = persist(entry, doc);
     try {
       await whenLoaded;
       if (Y.encodeStateVector(doc).length > 1) await handOver(entry, Y.encodeStateAsUpdate(doc));
-      else withoutCopy.push(store);
+      else if (store) withoutCopy.push(store);
     } finally {
       await stop();
       doc.destroy();
     }
   };
-  const all = Promise.allSettled(lastUnsentStores(outbox).map(give));
+  const all = Promise.allSettled(lastUnsentTyping(outbox).map(give));
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([all, new Promise((resolve) => (timer = setTimeout(resolve, patienceMs)))]);
   clearTimeout(timer);
   return withoutCopy;
 };
 
-/** How long `storeWhatRoomsHold` stays with one file, in ms, and how often it looks. */
+/** How long `storeWhatRoomsHold` tries to open one room, and stays in it, in ms, and how often it looks. */
 const STAYS_MS = 60_000;
 const LOOKS_EVERY_MS = 500;
 
 /**
- * See that the files those saves were of say what their rooms do.
+ * See that the files those writes were of say what their rooms do.
  *
  * A save that waited was made before whatever others stored meanwhile, and it
  * lands over that: the room has both, and the file only what was typed here,
  * until somebody next opens it. That is what the tutor reads and what is
  * handed in. So the page that sent such a save opens each file's room for a
  * moment, which stores what the file lacks (`Rooms.open`, `RoomStore`), and
- * puts it down again. One at a time, and never rejects.
+ * puts it down again. One at a time, and never rejects. A draft is in no file
+ * at all until this.
  *
  * `rooms` are for this alone, and are put away after: a file that is also open
  * on this page has a room of its own there, as in a second tab.
@@ -89,16 +106,17 @@ const LOOKS_EVERY_MS = 500;
 export const storeWhatRoomsHold = async (
   stores: UnsentStore[],
   rooms: Rooms,
-  { staysMs = STAYS_MS }: { staysMs?: number } = {},
+  { staysMs = STAYS_MS, opensWithinMs = staysMs }: { staysMs?: number; opensWithinMs?: number } = {},
 ): Promise<void> => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, LOOKS_EVERY_MS));
   for (const { entry, transaction } of stores) {
-    const until = Date.now() + staysMs;
-    const isWanted = () => Date.now() < until;
+    const opensBy = Date.now() + opensWithinMs;
     try {
-      await rooms.workspace.answered(transaction, staysMs);
-      const room = await rooms.openWhenItCan(entry, isWanted);
-      while (room && isWanted() && (!room.speaks || (await room.isUnstored()))) await pause();
+      await rooms.workspace.answered(transaction, opensWithinMs);
+      const room = await rooms.openWhenItCan(entry, () => Date.now() < opensBy);
+      const until = Date.now() + staysMs;
+      const isStaying = () => !rooms.gone && Date.now() < until;
+      while (room && isStaying() && (!room.speaks || (await room.isUnstored()))) await pause();
       await rooms.close(entry);
     } catch (reason) {
       console.warn(`could not see that ${entry} says what its room does`, reason);
@@ -170,17 +188,23 @@ declare namespace handOverUnsent {
    * machine has it: not one that was answered, one written outside a room, or
    * one there is no copy of. A host that refuses, or never answers, is waited
    * for no longer than that.
+   *
+   * Drafts too: a room that was behind its file keeps what is typed as one,
+   * and the copy has it. A file with drafts and no copy has nothing lost to
+   * tell of: it was typed before the room opened, and a note has it.
    */
   export type ComingBack = Table<
     typeof comeBackTo,
     [
-      [args: [{ unsent: ["A", "A", "B"]; copies: { A: "typed offline"; B: "and here" } }], expected: { given: { A: "typed offline"; B: "and here" }; stopped: 2; withoutCopy: [] }],
-      [args: [{ unsent: ["A"]; answered: ["A"]; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
-      [args: [{ unsent: ["A"]; shared: false; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
-      [args: [{ unsent: ["A", "A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-1"] }],
-      [args: [{ unsent: ["A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-0"] }],
-      [args: [{ unsent: ["A", "B"]; copies: { A: "refused"; B: "and here" } }], expected: { given: { B: "and here" }; stopped: 2; withoutCopy: [] }],
-      [args: [{ unsent: ["A"]; copies: { A: "unanswered" } }], expected: { given: {}; stopped: 0; withoutCopy: [] }],
+      [args: [{ unsent: ["A", "A", "B"]; copies: { A: "typed offline"; B: "and here" } }], expected: { given: { A: "typed offline"; B: "and here" }; stopped: 2; withoutCopy: []; seenTo: ["A-1", "B-2"] }],
+      [args: [{ unsent: ["A"]; answered: ["A"]; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: []; seenTo: [] }],
+      [args: [{ unsent: ["A"]; shared: false; copies: { A: "typed offline" } }], expected: { given: {}; stopped: 0; withoutCopy: []; seenTo: [] }],
+      [args: [{ unsent: ["A", "A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-1"]; seenTo: ["A-1"] }],
+      [args: [{ unsent: ["A"]; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: ["A-0"]; seenTo: ["A-0"] }],
+      [args: [{ unsent: ["A", "B"]; copies: { A: "refused"; B: "and here" } }], expected: { given: { B: "and here" }; stopped: 2; withoutCopy: []; seenTo: ["A-0", "B-1"] }],
+      [args: [{ unsent: ["A"]; copies: { A: "unanswered" } }], expected: { given: {}; stopped: 0; withoutCopy: []; seenTo: ["A-0"] }],
+      [args: [{ unsent: ["A", "A"]; shared: false; draft: true; copies: { A: "typed offline" } }], expected: { given: { A: "typed offline" }; stopped: 1; withoutCopy: []; seenTo: ["A-1"] }],
+      [args: [{ unsent: ["A"]; shared: false; draft: true; copies: {} }], expected: { given: {}; stopped: 1; withoutCopy: []; seenTo: ["A-0"] }],
     ]
   >;
 }

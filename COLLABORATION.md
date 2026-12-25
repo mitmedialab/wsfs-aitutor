@@ -357,7 +357,8 @@ though the tab that typed it is closed.
 characters had, so a browser that kept its own copy of the room, or a tab that
 slept through the restart, brings back the same characters and adds nothing.
 A browser that typed with no connection and was then closed has its typing twice:
-in its copy of the room, and as saves it still owes the file. On the next visit it
+in its copy of the room, and as saves it still owes the file (or drafts, if it
+had not heard of somebody's last write). On the next visit it
 hands the server its copies first (`handOverUnsent` in
 `frontend/src/lib/workspace/unsent-rooms.ts`, and `Rooms.open` for each file as it
 is opened), and sends the saves after. The other way round, the server would find

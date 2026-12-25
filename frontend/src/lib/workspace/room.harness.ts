@@ -308,6 +308,67 @@ export const storeOnceTheHostIsBack = async () => {
 };
 
 /**
+ * A room hears of somebody's write just as the connection goes, so what is
+ * typed next is kept as a draft, and its file is then closed. `minutes` later
+ * the connection is back, unless `putAway` closed the workspace meanwhile.
+ * What the file says before and after, and the rooms the page is still in.
+ */
+export const closeWhileBehind = async ({ minutes, putAway = false }: { minutes: number; putAway?: boolean }) => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  onTestFinished(() => void vi.restoreAllMocks());
+  let [isAway, joined, file] = [false, 0, "a\n"];
+  const [service, copy] = [new Y.Doc(), new Y.Doc()];
+  service.getText(CONTENT).insert(0, file);
+  const answer = async () => {
+    while (isAway) await new Promise((resolve) => setTimeout(resolve, 500));
+  };
+  const { rooms } = createRooms({
+    answered: async (transaction) => (transaction === "T-draft" ? answer() : undefined),
+    settled: () => {
+      if (isAway) throw new Error("502");
+    },
+  });
+  const enter: Enter = (_, doc) => {
+    joined += 1;
+    const isReached = !isAway;
+    if (isReached) {
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(service));
+      Y.applyUpdate(service, Y.encodeStateAsUpdate(doc));
+    }
+    return { provider: { ...provider(isReached), ahead: () => isAway }, leave: () => void (joined -= 1) };
+  };
+  const persist: Persist = (_, doc) => {
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(copy));
+    return { whenLoaded: Promise.resolve(), stop: async () => Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc)) };
+  };
+  Object.assign(rooms, { enter, persist });
+  Object.assign(rooms.workspace, {
+    entries: () => new Map([["E-1", { content_version: "V-1" }]]),
+    index: () => ({ paths: () => ["main.py"], at: () => ({ id: "E-1" }) }),
+    read: async () => ({ kind: "text", text: file }),
+    unansweredSince: () => undefined,
+    keep: () => ({ transaction: "T-draft", settled: answer().then(() => ({ rejected: false })) }),
+    clearDrafts: async () => {},
+    writeShared: (_: string, text: string) => ((file = text), { transaction: "V-1", settled: Promise.resolve({ rejected: false }) }),
+  });
+  const room = await rooms.open("E-1");
+  isAway = true;
+  room.hear("V-1");
+  await vi.advanceTimersByTimeAsync(20);
+  room.text.insert(2, "typed\n");
+  const isDraft = room.send().held;
+  await rooms.close("E-1");
+  if (putAway) await rooms.dispose();
+  await vi.advanceTimersByTimeAsync(minutes * 60_000);
+  const before = file;
+  isAway = false;
+  await vi.advanceTimersByTimeAsync(3 * 60_000);
+  return { isDraft, before, after: file, stillJoined: joined };
+};
+
+/**
  * A file opened whose room says `room` (null: the service lost it, and has an
  * empty one). `written` is what a program adds to the file just after the room
  * is joined; the service has it once the host answers, and brings it only to
