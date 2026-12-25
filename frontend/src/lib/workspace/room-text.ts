@@ -58,6 +58,43 @@ const findReplaced = (before: string, after: string): Replaced[] => {
   return all;
 };
 
+/**
+ * What makes a text on screen say `next`, a change at a time, each one made
+ * when those before it have been: lined up by whole lines, and by letters only
+ * within what changed.
+ *
+ * BY LETTERS ALONE A LINE IS TAKEN FOR ANOTHER THAT BEGINS AS IT DOES. Lines
+ * that arrive above the one somebody is typing then go in after its first
+ * letters, with the caret among them, and what is typed next is in two places.
+ */
+export const editsInPlace = (before: string, next: string): Edit[] =>
+  findReplaced(before, next)
+    .reverse()
+    .flatMap(({ at, removed, added }) =>
+      editsFor(deltaBetween(removed, added)).map((one) => ({ ...one, at: at + one.at })),
+    );
+
+/**
+ * Where a caret at `caret` is once `edits` have been made, beside the same
+ * letters. Whole lines put in right where it is go above it: it is at the
+ * beginning of a line, which is its own.
+ */
+export const caretAfter = (edits: Edit[], caret: number): number => {
+  let [now, endOfRemoved] = [caret, -1];
+  for (const one of edits) {
+    if ("insert" in one) {
+      const isAbove = one.at < now || (one.at === now && (one.insert.endsWith("\n") || one.at === endOfRemoved));
+      if (isAbove) now += one.insert.length;
+      endOfRemoved = -1;
+      continue;
+    }
+    const isPast = now > one.at && now >= one.at + one.remove;
+    if (now > one.at) now = Math.max(one.at, now - one.remove);
+    endOfRemoved = isPast ? one.at : -1;
+  }
+  return now;
+};
+
 const isOneLine = (text: string) => text !== "" && text.indexOf("\n") === text.length - 1;
 
 const trimBreaks = (text: string) => text.replace(/^[\r\n]+|[\r\n]+$/g, "");
@@ -182,7 +219,7 @@ export const carryIn = (text: Y.Text, base: string, ours: string) => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `room-text.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carryInWhileSomebodyTypes, carryIntoRoom, mergeALongFile, typeOverTheSameWords } from "./room-text.harness";
+import type { carryInWhileSomebodyTypes, carryIntoRoom, mergeALongFile, typeOnAsTheRoomOpens, typeOverTheSameWords } from "./room-text.harness";
 
 declare namespace CarryIn {
   /**
@@ -248,6 +285,28 @@ declare namespace CarryIn {
     Invoke<typeof carryInWhileSomebodyTypes, []>,
     "=",
     { theirs: ["their line"]; first: "# at the top"; last: "# at the end" }
+  >;
+
+  /**
+   * The room opens in the middle of a word (`|`), with lines in it that this
+   * editor had not got, and the person types on: `…` is what they type. The
+   * line is in one piece, wherever the others are, and however they begin.
+   */
+  export type TypedThrough = Table<
+    typeof typeOnAsTheRoomOpens,
+    [
+      [args: [base: "# b\nend\n", ours: "# b\n# bx|\nend\n", theirs: "# b\n# bx01 count\n# bx02\nend\n"], expected: ["# b / # bx01 count / # bx02 / # bx… / end"]],
+      [args: [base: "# b\n", ours: "# b\n# bx|\n", theirs: "# a\n# b\n"], expected: ["# a / # b / # bx…"]],
+      /** just after Enter: the new line is still empty */
+      [args: [base: "# b\nend\n", ours: "# b\n|\nend\n", theirs: "# b\n# bx01 count\nend\n"], expected: ["# b / # bx01 count / end / …"]],
+      /** at the end of a file whose last line has no break */
+      [args: [base: "# b", ours: "# b\n# bx|", theirs: "# b\n# bx01 count"], expected: ["# b / # bx01 count / # bx…"]],
+      /** the other edit is in the very same line */
+      [args: [base: "f(1, 2)\n", ours: "f(10|, 2)\n", theirs: "f(1, 2, 3)\n"], expected: ["f(10…, 2, 3)"]],
+      /** nothing is typed yet, in a line that somebody changed */
+      [args: [base: "one two\n", ours: "one two|\n", theirs: "1 two\n"], expected: ["1 two…"]],
+      [args: [base: "one two\n", ours: "one two|\n", theirs: "one 2\n"], expected: ["one 2…"]],
+    ]
   >;
 
   /** Two people typed over the same words: each has a line, whichever is first, and neither is in pieces. */

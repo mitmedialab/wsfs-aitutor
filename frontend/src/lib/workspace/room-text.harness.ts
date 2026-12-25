@@ -4,7 +4,7 @@
  * only.
  */
 import * as Y from "yjs";
-import { carryIn, merge } from "./room-text";
+import { caretAfter, carryIn, editsInPlace, merge } from "./room-text";
 
 /**
  * What a room that says `theirs` says once typing done in an editor that
@@ -68,4 +68,28 @@ export const mergeALongFile = () => {
   });
   const most = (of: keyof (typeof outcomes)[number]) => Math.max(...outcomes.map((one) => one[of]));
   return { missing: most("missing"), twice: most("twice"), nobodys: most("nobodys") };
+};
+
+/**
+ * An editor that says `ours`, with the caret at `|`, as its room opens saying
+ * `theirs`; and the lines there are once the person has typed on. Whose line
+ * comes first is up to Yjs, so they are sorted, and it is done many times:
+ * every different answer.
+ */
+export const typeOnAsTheRoomOpens = (base: string, ours: string, theirs: string) => {
+  const [caret, shown] = [ours.indexOf("|"), ours.replace("|", "")];
+  const once = () => {
+    const room = new Y.Doc().getText("content");
+    room.insert(0, theirs);
+    carryIn(room, base, shown);
+    const edits = editsInPlace(shown, room.toString());
+    const now = edits.reduce(
+      (text, one) => text.slice(0, one.at) + ("insert" in one ? one.insert : "") + text.slice(one.at + ("insert" in one ? 0 : one.remove)),
+      shown,
+    );
+    if (now !== room.toString()) return `shows ${now}, and the room says ${room.toString()}`;
+    const at = caretAfter(edits, caret);
+    return `${now.slice(0, at)}…${now.slice(at)}`.split("\n").filter(Boolean).sort().join(" / ");
+  };
+  return [...new Set(Array.from({ length: 30 }, once))];
 };

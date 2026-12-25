@@ -14,13 +14,14 @@ import { Editor } from "../editors/code";
 import type { Awareness } from "../editors/code/presence";
 import { chosenName } from "../call/name.svelte";
 import { nameOf, holderOf } from "./paths";
-import { deltaBetween, editsFor, MappedDebouncer, type Workspace } from "../wsfs";
+import { MappedDebouncer, type Workspace } from "../wsfs";
 import {
   become,
   type Room,
   type OutgoingWrite,
   type WriteResult,
 } from "./room.svelte";
+import { caretAfter, editsInPlace } from "./room-text";
 import type { Rooms } from "./rooms";
 import type { editor } from "monaco-editor";
 import { EarlyTyping } from "./early-typing";
@@ -354,11 +355,20 @@ export class SharedTextFile {
    * where it is in the text. Replaced whole, as the binding would if they
    * differed, the caret goes to the top of the file -- and so does the next
    * thing somebody in the middle of a line types.
+   *
+   * The caret is put there, and not left to the editor: one that stands just
+   * where a line goes in could be on either side of it. See `caretAfter`.
    */
   #showInPlace(next: string) {
-    const model = this.editor?.getModel();
-    if (!model) return;
-    for (const edit of editsFor(deltaBetween(model.getValue(), next))) {
+    const { editor } = this;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const edits = editsInPlace(model.getValue(), next);
+    const selections = editor.getSelections()?.map((selection) => ({
+      from: model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn }),
+      to: model.getOffsetAt(selection.getPosition()),
+    }));
+    for (const edit of edits) {
       const from = model.getPositionAt(edit.at);
       const to = "insert" in edit ? from : model.getPositionAt(edit.at + edit.remove);
       const range = {
@@ -369,6 +379,19 @@ export class SharedTextFile {
       };
       model.applyEdits([{ range, text: "insert" in edit ? edit.insert : "" }]);
     }
+    if (edits.length === 0 || !selections) return;
+    editor.setSelections(
+      selections.map(({ from, to }) => {
+        const start = model.getPositionAt(caretAfter(edits, from));
+        const caret = model.getPositionAt(caretAfter(edits, to));
+        return {
+          selectionStartLineNumber: start.lineNumber,
+          selectionStartColumn: start.column,
+          positionLineNumber: caret.lineNumber,
+          positionColumn: caret.column,
+        };
+      }),
+    );
   }
 
   /**

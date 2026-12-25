@@ -344,8 +344,13 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     cuts the line of somebody who is typing there. An emoji is changed whole,
     never half of it, which would be stored as `�` (`commonEnds` in
     `common-ends.ts`).
-    *Tests:* `CarryIn.CarriedTyping`, `CarryIn.SameWords`, `CarryIn.LongFile` and
-    `CarryIn.WhileSomebodyTypes` (`room-text.ts`), `deltaBetween.FarApart`
+    People go on typing as the room opens, so the caret has to stay in their
+    line. The editor is brought to the room's text line by line
+    (`editsInPlace`, `caretAfter`): by letters alone, a line that arrives above
+    and begins as theirs does is taken for it, and the rest of what they type
+    goes into that one.
+    *Tests:* `CarryIn.CarriedTyping`, `CarryIn.SameWords`, `CarryIn.LongFile`,
+    `CarryIn.WhileSomebodyTypes` and `CarryIn.TypedThrough` (`room-text.ts`), `deltaBetween.FarApart`
     (`delta.ts`), `commonEnds.InASharedText` (`common-ends.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
