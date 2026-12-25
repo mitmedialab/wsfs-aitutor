@@ -52,6 +52,20 @@ export const typeTogether = (state: State) => {
   return { before, caret, file: textAt(doc, ["title"]) ?? null, box: box.value };
 };
 
+/** Somebody else types at both edges of what is selected here, the title's second word; then this person types over it. */
+export const typeOver = () => {
+  const { doc, box, type, other, at } = open("clean", ["title"]);
+  type("My Cells here");
+  box.focus();
+  box.setSelectionRange(3, 8);
+  other(at("Cells here"), 0, "tiny ");
+  other(at(" here"), 0, "!");
+  const [from, to] = [box.selectionStart ?? 0, box.selectionEnd ?? 0];
+  const selected = box.value.slice(from, to);
+  type(`${box.value.slice(0, from)}notes${box.value.slice(to)}`);
+  return { selected, file: textAt(doc, ["title"]) ?? null };
+};
+
 /** Card b is taken out of the text and put back first, by somebody else, while its front is open here; then it is typed into. */
 export const afterMove = () => {
   const { text, box, type, other, at } = open("clean", ["cards", "b", "front"]);

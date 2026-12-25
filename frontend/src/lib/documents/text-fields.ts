@@ -32,7 +32,11 @@ export type TextBox = HTMLInputElement | HTMLTextAreaElement;
  */
 export type Field = readonly [name: string] | readonly [list: string, id: string, name: string];
 
-/** Put `value` in a box, keeping the caret where it was in the text around it. */
+/**
+ * Put `value` in a box, keeping the caret where it was in the text around it,
+ * and a selection on what was selected: typing over it takes out nothing that
+ * somebody typed at its edges, as in the code editor (`places.ts`).
+ */
 export const showText = (box: TextBox, value: string) => {
   if (box.value === value) return;
   const change = characterEdit(0, box.value, value);
@@ -45,7 +49,9 @@ export const showText = (box: TextBox, value: string) => {
   const focused = document.activeElement === box;
   const [start, stop] = [box.selectionStart ?? 0, box.selectionEnd ?? 0];
   box.value = value;
-  if (focused) box.setSelectionRange(mapOffset(start), mapOffset(stop));
+  if (!focused) return;
+  const isTypedAtStart = start < stop && change.length === 0 && change.offset === start;
+  box.setSelectionRange(isTypedAtStart ? start + change.content.length : mapOffset(start), mapOffset(stop));
 };
 
 /** A text area as tall as its text. Hidden -- in a background tab -- it measures nothing: `fitOnResize` fits it when it shows. */
@@ -188,7 +194,7 @@ export class TextFields<T> {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { afterMove, typeInto, typeTogether } from "./text-fields.harness";
+import type { afterMove, typeInto, typeOver, typeTogether } from "./text-fields.harness";
 
 declare namespace TextFields {
   /** What a keystroke in a box does to the file, whatever state the file is in. */
@@ -216,6 +222,9 @@ declare namespace TextFields {
       [args: ["broken elsewhere"], expected: { before: "Cells (unit 2)"; caret: 5; file: "My Cells (unit 2)"; box: "My Cells (unit 2)" }],
     ]
   >;
+
+  /** what somebody types at either edge of a selection is not in it, so typing over it leaves theirs */
+  export type Over = Expect<Invoke<typeof typeOver, []>, "=", { selected: "Cells"; file: "My tiny notes! here" }>;
 
   /** a card moved while its box is typed into: the typing goes to that card, wherever it is, and out of the text for a moment the box is left alone */
   export type Moved = Expect<
