@@ -10,7 +10,7 @@ as `rooms.py` is: `keeper.py` reads the service and the database, and asks.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Container, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -83,9 +83,14 @@ def holds_all_of(live: bytes, state: bytes) -> bool:
     """Whether every character that a document in `state` (a Yjs state vector)
     had was in the room at some time. One that the room doesn't say was then
     deleted, not lost: a deleted character leaves its number behind."""
-    named = _clocks(state)
-    held = _clocks(_open(live).get_state())
-    return bool(named) and all(held.get(client, 0) >= clock for client, clock in named.items())
+    return bool(_clocks(state)) and covers(state_of(live), state)
+
+
+def covers(state: bytes, other: bytes) -> bool:
+    """Whether a document in `state` had every character that one in `other`
+    did (both Yjs state vectors)."""
+    held = _clocks(state)
+    return all(held.get(client, 0) >= clock for client, clock in _clocks(other).items())
 
 
 def state_of(update: bytes) -> bytes:
@@ -142,14 +147,16 @@ def is_within(text: str, whole: str) -> bool:
     return all(character in rest for character in text)
 
 
-def as_in_order(versions: Sequence[StoredFile]) -> list[str]:
+def as_in_order(versions: Sequence[StoredFile], partial: Container[str] = frozenset()) -> list[str]:
     """What a file's `versions`, newest first, would have said had each been
     made from the one before it.
 
     A save can wait for minutes, with its author offline, and land over what
     others stored meanwhile. Its room lacks nothing, and it says without their
     lines: read as the next version, it deleted them. Such a save was minted
-    before one that the file already had (`minted.py`). What it did is taken
+    before one that the file already had (`minted.py`), or is known to be
+    `partial`: its author's browser had not been brought all that the file said,
+    as when the service stops reaching it. What it did is taken
     from the version nearest to it, which its author most likely started from,
     and done to what the file said by then. So is what is made from it in turn,
     until a version is nearer to the whole again.
@@ -159,7 +166,7 @@ def as_in_order(versions: Sequence[StoredFile]) -> list[str]:
     newest: datetime | None = None
     for n, one in enumerate(stored):
         minted = _minted_at(one.version)
-        if n and minted and newest and minted < newest:
+        if n and (one.version in partial or (minted and newest and minted < newest)):
             start = min(range(n), key=lambda at: _distance(stored[at].text, one.text))
             whole.append(_with_change(whole[-1], Change(before=stored[start].text, after=one.text)))
         elif (

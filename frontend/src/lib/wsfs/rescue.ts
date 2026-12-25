@@ -11,11 +11,11 @@
  */
 import * as aside from "./aside";
 import type { Content, Payload } from "./content";
-import type { Id, Metadata, SubmittedRequest } from "./contract";
+import type { Id, SubmittedRequest, Transaction } from "./contract";
 import type * as effective from "./effective";
 import { mint, session } from "./identity";
 import { offset } from "./minted";
-import { TEXT, type Mutations } from "./mutations";
+import type { Mutations } from "./mutations";
 import { forget, stash, listStashed, STALE_MS, type StashedNote } from "./stash";
 import type { Transport } from "./transport";
 import type { Options, Recovery, Workspace } from "./types";
@@ -29,8 +29,6 @@ export type Wiring = {
   readAt: Workspace["at"];
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
-  /** An ordinary write, through the pump: `writeEntry` in `mutations.ts`. */
-  written: Mutations["writeEntry"];
   /** The version a write that skips the pump should follow: `Pump.toFollow`. */
   toFollow: Mutations["flight"]["toFollow"];
   /** What this page wrote last and has not heard back about: `Mutations.unheard`. */
@@ -61,6 +59,9 @@ const newestOfEach = (notes: StashedNote[]): StashedNote[] => {
  */
 const fitsKeepalive = (text: string) => new TextEncoder().encode(JSON.stringify(text)).length < 60_000;
 
+/** How often one note is merged again because somebody stored the file meanwhile. */
+const MERGES = 5;
+
 /**
  * What became of one note. `refused` is one the server kept in the file's
  * history instead; `contested` one it was not given, and `later` one it could
@@ -72,7 +73,7 @@ type Fate = "replayed" | "landed" | "refused" | "contested" | "dropped" | "later
 export const rescueAndRecovery = (
   wiring: Wiring,
 ): Pick<Workspace, "rescue" | "setAside" | "takeBack" | "recover"> => {
-  const { workspace, transport, content, readAt, view, written, toFollow, unheard, merge } = wiring;
+  const { workspace, transport, content, readAt, view, toFollow, unheard, merge } = wiring;
 
   /**
    * `text` as the file should have it: with `base` known, the typing alone,
@@ -101,12 +102,47 @@ export const rescueAndRecovery = (
       options,
     );
 
-  /** What was put back just now, by file: a second page's note about it goes on top of that. */
-  const putBack = new Map<Id, string>();
-  const replay = (metadata: Metadata, text: string): Fate => {
-    putBack.set(metadata.id, text);
-    void written(metadata, text, TEXT).settled.catch(() => undefined);
-    return "replayed";
+  /** What a file says at a version, where that is known. */
+  type Stored = { version: Transaction; text: string | undefined };
+  /** What was put back just now, by file: the stream may not have brought it yet, and a second page's note goes on top. */
+  const putBack = new Map<Id, Stored>();
+  const readStored = async (entry: Id, version: Transaction): Promise<Stored> => ({
+    version,
+    text: textIn(await readAt(entry, version).catch(() => undefined)),
+  });
+
+  /**
+   * The typing in `note`, written on top of what the file says.
+   *
+   * NOT THROUGH THE PUMP, which has a write follow whatever version the file is
+   * at as it leaves. Text that was merged into one version would then say that
+   * what a classmate stored since had been taken out, and the server would take
+   * it out of the file's room as well. Sent as what it is, it is refused, and
+   * merged again. See `connect.recover.WhileAClassmateStores`.
+   */
+  const putOnTop = async (note: StashedNote, stored: Stored): Promise<Fate> => {
+    let isInHistory = note.transaction !== undefined;
+    for (let merges = 0; merges < MERGES; merges += 1) {
+      const text = onTopOf(stored.text, note.text, note.base);
+      if (text === undefined) break;
+      if (text === stored.text) return "landed";
+      const transaction = mint();
+      const answer = await sendRescue({ entry: note.entry, basis: stored.version, text, transaction }).catch(() => undefined);
+      if (answer === undefined) return "later";
+      if (!answer.rejected) {
+        putBack.set(note.entry, { version: transaction, text });
+        return "replayed";
+      }
+      isInHistory = true;
+      // With no `base` nobody can tell what was typed from what was there.
+      if (answer.version == null || note.base === undefined) break;
+      stored = await readStored(note.entry, answer.version);
+    }
+    /**
+     * KEPT, NOT APPLIED. Something else is on top of this file, and writing
+     * the note over it would be this session taking away work it never saw.
+     */
+    return isInHistory ? "refused" : "contested";
   };
 
   const actOn = async (note: StashedNote): Promise<Fate> => {
@@ -128,7 +164,7 @@ export const rescueAndRecovery = (
      */
     const isUntouched = metadata.content_version === note.basis;
     if (isUntouched && note.base === undefined && note.transaction === undefined)
-      return replay(metadata, note.text);
+      return putOnTop(note, { version: note.basis, text: undefined });
 
     /**
      * Somebody has. Usually that somebody is the rescue write this note was
@@ -137,13 +173,8 @@ export const rescueAndRecovery = (
      * Asked of the CONTENT rather than the version, because the version
      * moving is what both cases look like.
      */
-    const theirs =
-      putBack.get(note.entry) ??
-      textIn(
-        content.peek(metadata) ??
-          (await readAt(note.entry, metadata.content_version).catch(() => undefined)),
-      );
-    if (theirs === note.text) return "landed";
+    const stored = putBack.get(note.entry) ?? (await readStored(note.entry, metadata.content_version));
+    if (stored.text === note.text) return "landed";
 
     /**
      * It may have landed and been written over since. The server remembers
@@ -157,13 +188,7 @@ export const rescueAndRecovery = (
     }
 
     /** Typing no room held: added to whatever the file says now. */
-    const merged = note.base === undefined ? undefined : onTopOf(theirs, note.text, note.base);
-    if (merged !== undefined) return merged === theirs ? "landed" : replay(metadata, merged);
-
-    /**
-     * KEPT, NOT APPLIED. Something else is on top of this file, and writing
-     * the note over it would be this session taking away work it never saw.
-     */
+    if (note.base !== undefined) return putOnTop(note, stored);
     return note.transaction === undefined ? "contested" : "refused";
   };
 
@@ -256,6 +281,7 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 import type {
   recoverNotes,
   recoverOneOfTwo,
+  recoverWhileAClassmateStores,
   recoverTypingNoRoomHeld,
   recoverWhatLandedLongAgo,
   rescueAsThePageGoes,
@@ -398,6 +424,18 @@ declare namespace connect.recover {
       written: { MAIN: "a = 1\nz = 0\nb = 2\n"; THEIRS: "# theirs\na = 1\nb = 2\n"; TWICE: "a = 1\nb = 2\nc = 3\n" };
       notesLeft: [];
     }
+  >;
+
+  /**
+   * What was merged says which version it was merged into. Sent as if it
+   * followed whatever a classmate stored in that moment, it took their line
+   * out of the file, and the server took it out of the room besides, as
+   * something a program had done.
+   */
+  export type WhileAClassmateStores = Expect<
+    Invoke<typeof recoverWhileAClassmateStores, []>,
+    "=",
+    { replayedEntries: ["MAIN"]; contestedNotes: []; file: "one\ntwo\nthree\na = 1\nmine\n"; notesLeft: 0 }
   >;
 
   /** Acting on one page's note leaves another's about the same file where it is, for when the server can be asked. */

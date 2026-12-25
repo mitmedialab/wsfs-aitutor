@@ -37,6 +37,7 @@ from .room_loss import (
     bring_forward,
     build_first_update,
     clients_of,
+    covers,
     holds_all_of,
     is_within,
     put_back,
@@ -197,6 +198,11 @@ class Keeper:
         as a Yjs state vector, beside that version. It is the one a member's
         write was made from (`stand_at`), or the room itself as a write from
         outside was carried into it (`_note_carried`)."""
+        self._partial: set[str] = set()
+        """Versions in `_own` that were made from a document which lacked some
+        of what the version before held (`_held_at`). The service had not
+        brought its author's browser everything, and what such a version leaves
+        out nobody need have deleted (`room_loss.as_in_order`)."""
         self._handed: dict[str, list[bytes]] = {}
         """What clients have handed over for each room (`hand_over`), until it is
         in it: behind a service that hangs, that can take minutes."""
@@ -448,7 +454,8 @@ class Keeper:
         said = text_in(live)
         most = min(_OLDER, _OLDER_CHARACTERS // max(len(text), 1) + 1)
         older = await self._files.older(entry, base, most)
-        should_say = await asyncio.to_thread(_judge, said, [StoredFile(text=text, version=base), *older])
+        versions = [StoredFile(text=text, version=base), *older]
+        should_say = await asyncio.to_thread(_judge, said, versions, frozenset(self._partial))
         if should_say == said:
             return live
         _log.warning("room %s: went back behind %s, and had no copy that new; brought forward by its text", entry, base)
@@ -547,14 +554,15 @@ class Keeper:
         own = self._own.setdefault(entry, OrderedDict())
         self._own.move_to_end(entry)
         while len(self._own) > _ROOMS:
-            forgotten, _ = self._own.popitem(last=False)
+            forgotten, versions = self._own.popitem(last=False)
+            self._partial.difference_update(versions)
             _ = self._written_at.pop(forgotten, None)
             _ = self._held_at.pop(forgotten, None)
         if version in own:
             return False
         own[version] = None
         while len(own) > _OWN:
-            own.popitem(last=False)
+            self._partial.discard(own.popitem(last=False)[0])
         return True
 
     def stand_at(self, entry: str, version: str, state: bytes | None = None) -> None:
@@ -571,6 +579,10 @@ class Keeper:
         if state is None:
             _ = self._held_at.pop(entry, None)
         else:
+            _, before = self._held_at.get(entry, (None, b""))
+            if not covers(state, before):
+                self._partial.add(version)
+                state = state_of_both(state, before)
             self._held_at[entry] = (version, state)
         self._copy_later(entry)
 
@@ -799,8 +811,8 @@ class Keeper:
         return build_carry_update(live, change)
 
 
-def _judge(said: str, versions: list[StoredFile]) -> str:
-    now, *older = as_in_order(versions)
+def _judge(said: str, versions: list[StoredFile], partial: frozenset[str]) -> str:
+    now, *older = as_in_order(versions, partial)
     return bring_forward(said, now, older)
 
 

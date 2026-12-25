@@ -213,7 +213,6 @@ export const connect = (options: Options): Workspace => {
     content,
     readAt,
     view: () => effectiveView.view,
-    written: writeEntry,
     toFollow: flight.toFollow,
     unheard,
     merge: options.merge,

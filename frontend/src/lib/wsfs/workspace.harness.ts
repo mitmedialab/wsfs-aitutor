@@ -466,6 +466,44 @@ export const recoverOneOfTwo = async () => {
   return { replayedEntries, notesLeft: listStashed("WS-1").map((one) => one.text) };
 };
 
+/**
+ * Typing that no room held, put back while a classmate is storing the same
+ * file: once as the server is asked about the note's own write, and once more
+ * as what was merged is on its way. The server takes a write only against the
+ * version the file is at.
+ */
+export const recoverWhileAClassmateStores = async () => {
+  await freshAside();
+  noNotes();
+  const base = "a = 1\n";
+  stash("WS-1", { entry: "MAIN", basis: "V-1", text: base + "mine\n", base, at: Date.now(), transaction: "T-LAST", session: "CLOSED" });
+  const says: Record<string, string> = { "V-1": base, "V-2": "one\n" + base, "V-3": "one\ntwo\n" + base, "V-4": "one\ntwo\nthree\n" + base };
+  let now = "V-2";
+  let push: Awaited<ReturnType<typeof connectToFake>>["push"];
+  const storeTo = (version: string) => {
+    now = version;
+    push({ type: "write", id: "MAIN", transaction: version });
+  };
+  const client = await connectToFake({
+    tree: [entry("MAIN", "main.py", { content_version: "V-2" })],
+    files: Object.fromEntries(Object.entries(says).map(([version, says]) => [`MAIN@${version}`, text(says)])),
+    merge: mergeLines,
+    answer: async (request) => {
+      const { against, text: said } = wire(request);
+      if (now === "V-2") storeTo("V-3");
+      else if (now === "V-3") storeTo("V-4");
+      await tick();
+      if (request.transaction === "T-LAST" || against !== now) return { rejected: true, draft: false, reason: "content was already updated", version: now };
+      says[(now = request.transaction)] = said!;
+      return { rejected: false };
+    },
+  });
+  push = client.push;
+  const { replayedEntries, contestedNotes } = await client.workspace.recover();
+  await tick();
+  return { replayedEntries, contestedNotes, file: says[now], notesLeft: listStashed("WS-1").length };
+};
+
 /** A note whose write landed, or was refused, in a file written again since. */
 export const recoverWhatLandedLongAgo = async (isRefused = false) => {
   noNotes();

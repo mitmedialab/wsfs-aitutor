@@ -252,7 +252,9 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    have handed over and is still waiting its turn, as behind a service that
    hangs, goes in first (`_handed`). With neither, as
    after a restart, the file's history says. There, a save that waited in an
-   outbox and landed over newer ones took nothing out (`as_in_order`).
+   outbox and landed over newer ones took nothing out (`as_in_order`). Neither did
+   one from a browser that the service had stopped reaching, which had been told
+   of a version and not been brought its text (`Keeper._partial`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
    `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
    `test_a_line_deleted_as_a_program_writes_stays_deleted`,
@@ -262,7 +264,8 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    `test_typing_that_waits_its_turn_behind_somebody_opening_the_file_is_there_once`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
    `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`,
-   `test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted`.
+   `test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted`,
+   `test_a_line_missing_from_the_save_of_somebody_who_never_got_it_is_not_deleted`.
 7. **A copy of a document is only read back into the rooms it came from.**
    `copyName` in `collaborator.ts` has the generation in it.
    *Test:* `keepCopiesOf.AcrossAReset` (`collaborator.ts`).
@@ -428,8 +431,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     marked as the room's.
     *Test:* `connect.rescue.WhatTheRoomHolds` (`rescue.ts`).
 27. **What a page left is never put over what somebody wrote since.** `actOn` in
-    `rescue.ts` merges it, or offers it to the person.
-    *Test:* `connect.recover.EveryKind` (`rescue.ts`).
+    `rescue.ts` merges it, or offers it to the person. What was merged is sent
+    as following the version it was merged into, and merged again if the file
+    has moved on (`putOnTop`). Through the pump it would follow the newest, and
+    the lines stored in between would be taken out of the room as well.
+    *Tests:* `connect.recover.EveryKind` and
+    `connect.recover.WhileAClassmateStores` (`rescue.ts`).
 
 ## The six files
 

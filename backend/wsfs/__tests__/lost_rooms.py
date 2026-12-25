@@ -592,6 +592,31 @@ async def test_a_room_that_went_back_with_no_copy_is_judged_by_its_text(world: _
         assert (await _Browser(world).open()).text() == DONE
 
 
+@pytest.mark.parametrize("by", ["a classmate", "a program"])
+async def test_a_line_missing_from_the_save_of_somebody_who_never_got_it_is_not_deleted(world: _World, by: str) -> None:
+    """The service stops reaching Ada's browser, and it takes some seconds to
+    notice. It hears of a line somebody else stored, but not the line, and
+    stores the file without it. What Ada typed isn't in the room yet, so the
+    room says less than its file. Whoever opened the file then had the line
+    taken out of the room, which was the last to have it."""
+    _ = await _a_session(world)
+    ada, bo = await _Browser(world).open(), await _Browser(world).open()
+    await world.quiet()
+    if by == "a program":
+        world.store("# not Ada's\n" + DONE)
+        assert await world.keeper.ensure(ENTRY) == world.file.head
+    else:
+        bo.type("# not Ada's\n", at=0)
+        bo.save()
+    ada.type("# Ada's\n")
+    ada.save(syncs=False)
+
+    assert (await _Browser(world).open()).text().count("# not Ada's\n") == 1
+    ada.sync()
+    assert world.text().count("# not Ada's\n") == 1
+    assert "# Ada's\n" in world.text()
+
+
 async def test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted(world: _World) -> None:
     """Ada types and loses her connection. Bo adds two lines, and deletes one
     that no save says is gone. Ada's save then lands over Bo's, without his
