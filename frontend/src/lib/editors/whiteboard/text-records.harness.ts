@@ -213,6 +213,53 @@ export const removeWinsOverChange = () => {
   };
 };
 
+/**
+ * The comma between two shapes is gone, as when this host put back what a room
+ * lost, in letters of its own, and the room had it after all. Whoever has the
+ * board open mends it, `people` at once: one comma, every shape, and the next
+ * shape drawn is there to stay.
+ */
+export const mendMissingCommas = (between: "on one line" | "on two lines", people: number) => {
+  const replicas = boards(people);
+  const [a] = replicas;
+  for (const id of ["m", "z"]) {
+    const text = a.text.toString();
+    const key = text.indexOf(`"shape:${id}"`);
+    const comma = text.lastIndexOf(",", key);
+    a.text.delete(comma, between === "on one line" ? key - comma : 1);
+  }
+  settle(replicas);
+  const { refusedIds } = replicas.at(-1)!.records.write((records) => records.put(geo("new")));
+  settle(replicas);
+  return {
+    same: new Set(replicas.map((one) => one.text.toString())).size === 1,
+    clean: scan(a.text.toString())?.clean ?? false,
+    refusedIds,
+    shapes: scan(a.text.toString())?.clean ? shapesIn(a.text) : "",
+  };
+};
+
+/**
+ * One shape twice, with nobody's change meeting anybody's: the copy everybody
+ * sees, the last, is the one that stays, and the next shape drawn is there too.
+ */
+export const dropEarlierCopy = (people: number) => {
+  const replicas = boards(people);
+  const [a] = replicas;
+  const line = a.text.toString().split("\n").find((one) => one.includes('"shape:m":'))!;
+  a.text.insert(a.text.toString().indexOf(line), `${line.replace('"x":30', '"x":-7')}\n`);
+  settle(replicas);
+  const { refusedIds } = replicas.at(-1)!.records.write((records) => records.put(geo("new")));
+  settle(replicas);
+  return {
+    same: new Set(replicas.map((one) => one.text.toString())).size === 1,
+    clean: scan(a.text.toString())?.clean ?? false,
+    refusedIds,
+    shapes: shapesIn(a.text),
+    x: replicas.map((one) => one.records.get("shape:m")!.x),
+  };
+};
+
 /** Two people add different shapes into the same gap: both stay. */
 export const bothAdds = () => {
   const [a, b] = boards(2);

@@ -245,7 +245,9 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    after it to what was known before (`_note_carried`). So a line deleted around
    the time of that write stays deleted too.
    A room that holds less than that browser did is left for it to complete,
-   until somebody opens the file, or for two minutes (`_AWAY`). With neither, as
+   until somebody opens the file, or for two minutes (`_AWAY`). What browsers
+   have handed over and is still waiting its turn, as behind a service that
+   hangs, goes in first (`_handed`). With neither, as
    after a restart, the file's history says. There, a save that waited in an
    outbox and landed over newer ones took nothing out (`as_in_order`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
@@ -254,6 +256,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    `test_a_line_still_to_come_as_a_program_writes_is_there_once`,
    `test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back`,
    `test_a_browser_still_to_bring_what_it_stored_finds_it_there_once`,
+   `test_typing_that_waits_its_turn_behind_somebody_opening_the_file_is_there_once`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
    `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`,
    `test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted`.
@@ -363,9 +366,11 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     just added, and make both unreadable. So whole items are found by their
     brackets, not by the parse (`whole-objects.ts`), and `settlement` in
     `settle.ts` leaves them alone (`Judge.spared`, and `recordsTaken` in the
-    whiteboard's `settling.ts`).
-    *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack` and
-    `TextRecords.Soak` (`editors/whiteboard/text-records.ts`), `DECK.Loss`
+    whiteboard's `settling.ts`). Where only the comma between two is missing, or
+    one is there twice, whoever has the file open puts that right.
+    *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack`,
+    `TextRecords.Soak`, `TextRecords.MissingCommas` and `TextRecords.SaidTwice`
+    (`editors/whiteboard/text-records.ts`), `DECK.Loss`
     (`editors/cards/format.ts`). A test's items must be written as the editor
     writes them. The whiteboard's once had their `id` first, which real shapes
     don't, and the rule passed its tests and did nothing on a real board.
@@ -528,7 +533,7 @@ it puts text of its own into a room, other than to fill it. Each begins
 | `carrying a write from … to …` | A write from outside was merged into the room. Ordinary after the tutor or a program wrote. **If only a person was typing, this is where a doubling comes from.** |
 | `standing put back behind its own write …` | The room had made that write itself. Nothing was sent. |
 | `the service had lost some of what it held; put back` | From the copy, as the same characters. |
-| `went back behind …; brought forward by its text` | There was no copy new enough, and the room lacked something the last save held. These are new characters, which a browser's old ones can stand beside. |
+| `went back behind …; brought forward by its text` | There was no copy new enough, and the room lacked something the last save held. These are new characters, which a browser's old ones can stand beside. A structured file is mended by whoever has it open: a missing comma goes in, and an item that is there twice becomes one. |
 | `the service is away …; a client's update is kept for it` | A hand-over went into the copy. |
 | `no copy could be taken` | Usually the service is away. The next save tries again. |
 | `held text this host never put there` | The service still had a room from an earlier time. |

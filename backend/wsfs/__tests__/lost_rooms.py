@@ -266,6 +266,28 @@ async def test_typing_while_the_service_is_away_is_there_next_time_once(
     assert world.text() == DONE + "# during the outage\n"
 
 
+async def test_typing_that_waits_its_turn_behind_somebody_opening_the_file_is_there_once(world: _World) -> None:
+    """The service hangs for two minutes, and what this host was asked for in
+    the meantime waits in line: Bo, who opens the file, and behind him what Ada
+    typed, whose save has landed. Bo's look found the room without her words and
+    put them in by the file's text, and then her own went in beside them. On a
+    whiteboard that left a file nobody could read, or draw on."""
+    ada, _ = await _a_session(world)
+    await world.quiet()
+    async with world.keeper._alone_with(ENTRY):  # whoever is being served hangs
+        opening = asyncio.create_task(world.keeper.check(ENTRY))
+        await asyncio.sleep(0)
+        ada.type("# as the service hung\n")
+        handing = asyncio.create_task(world.keeper.hand_over(ENTRY, ada.doc.get_update()))
+        ada.save(syncs=False)
+        nonsense = asyncio.create_task(world.keeper.hand_over(ENTRY, b"nonsense"))
+        await asyncio.sleep(QUIET * 1.2)
+    _ = await asyncio.gather(opening, handing)
+    _ = await asyncio.gather(nonsense, return_exceptions=True)
+    assert world.text() == DONE + "# as the service hung\n"
+    assert not world.keeper._handed
+
+
 async def test_an_open_tab_comes_back_to_its_own_words_however_long_the_outage(world: _World) -> None:
     """The service confirms the last words, loses them, and is away for longer
     than a room is waited for. The tab hands over what it has as its connection

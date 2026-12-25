@@ -14,6 +14,7 @@ or with none, and says so to nobody. So a room is read before anybody joins it
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections import OrderedDict
@@ -196,6 +197,9 @@ class Keeper:
         as a Yjs state vector, beside that version. It is the one a member's
         write was made from (`stand_at`), or the room itself as a write from
         outside was carried into it (`_note_carried`)."""
+        self._handed: dict[str, list[bytes]] = {}
+        """What clients have handed over for each room (`hand_over`), until it is
+        in it: behind a service that hangs, that can take minutes."""
         self._started = time.monotonic()
         self._copying: dict[str, asyncio.Task[None]] = {}
         """The copy each room is waiting for (`_copy_later`)."""
@@ -369,6 +373,13 @@ class Keeper:
                 await self._collaboration.send(entry, lost)
         if text is None:
             return live  # a base nobody can read says nothing about the room
+        if not is_within(text, text_in(live)) and (handed := self._handed.get(entry)):
+            # What is missing may be waiting its turn behind this. Put in by its
+            # text instead, it would be there twice once that has its turn.
+            for update in [*handed]:
+                with contextlib.suppress(RuntimeError, ValueError):  # refused: its sender hears of it in its turn
+                    await self._collaboration.send(entry, update)
+            live = await self._read(entry)
         if not is_within(text, text_in(live)):
             if kept is not None and kept.version == base:
                 # It has held all of `text`, so somebody took out what is missing.
@@ -601,18 +612,25 @@ class Keeper:
         room is created first if it has to be
         (`test_a_hand_over_to_a_room_nobody_opened_creates_it_first`).
         """
-        async with self._alone_with(entry):
-            await self._create_once(entry)
-            try:
+        waiting = self._handed.setdefault(entry, [])
+        waiting.append(update)
+        try:
+            async with self._alone_with(entry):
+                await self._create_once(entry)
                 try:
-                    await self._collaboration.send(entry, update)
-                except RuntimeError:  # refused: the service may have lost the room
-                    await self._collaboration.create(entry)
-                    await self._collaboration.send(entry, update)
-            except Exception as problem:
-                if not await self._keep_for_later(entry, update):
-                    raise
-                _log.warning("room %s: the service is away (%r); a client's update is kept for it", entry, problem)
+                    try:
+                        await self._collaboration.send(entry, update)
+                    except RuntimeError:  # refused: the service may have lost the room
+                        await self._collaboration.create(entry)
+                        await self._collaboration.send(entry, update)
+                except Exception as problem:
+                    if not await self._keep_for_later(entry, update):
+                        raise
+                    _log.warning("room %s: the service is away (%r); a client's update is kept for it", entry, problem)
+        finally:
+            waiting.remove(update)
+            if not waiting and self._handed.get(entry) is waiting:
+                del self._handed[entry]
 
     async def _keep_for_later(self, entry: str, update: bytes) -> bool:
         """Put a client's update in this host's copy, for a service that is

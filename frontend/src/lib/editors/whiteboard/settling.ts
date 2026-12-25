@@ -6,7 +6,8 @@
  * `settle` is the one entry: the shared rules (`json/settle.ts`'s
  * `settlement`), judged for a board (`matters`, `shouldDrop`) with values two
  * people glued together pulled apart (`unglue`); then, when nothing is left
- * for those, a comma between two entries added at once (`separate`), and
+ * for those, a comma where one is missing (`separate`), a record that is
+ * there twice made one (`dropEarlierCopies`), and
  * the last resort, a damaged record written out again (`rewriteDamaged`).
  * Where the records are is `board-file.ts`'s `Look`.
  */
@@ -187,7 +188,7 @@ export const settle = (look: Look, board: Board): boolean => {
     spared: (clearing) => recordsTaken(look.text, clearing),
     extra: () => unglue(look, board),
   });
-  if (edits.length === 0) return separate(look, board) || rewriteDamaged(look, board);
+  if (edits.length === 0) return separate(look, board) || dropEarlierCopies(look, board) || rewriteDamaged(look, board);
   write(board.text, edits, board.origin);
   board.onWrite();
   return true;
@@ -243,11 +244,12 @@ const unglue = (look: Look, board: Board): Edit[] => {
  * the same place, and two of them made at once are two commas, which
  * settling takes back to one (a collision, one side kept). What
  * `JsonDocument` does for a keyed list's items. Only where two people's
- * insertions met (`isConcurrentSeam`).
+ * insertions met (`isConcurrentSeam`); between two records, anywhere
+ * (`commasMissingBetweenRecords`).
  */
 const separate = (look: Look, board: Board): boolean => {
   if (!look.shape?.exact || look.status !== "board") return false;
-  const at: number[] = [];
+  const at: number[] = commasMissingBetweenRecords(look);
   for (const entry of look.shape.records?.entries ?? []) {
     const raw = look.text.slice(entry.value.offset, end(entry.value));
     if (board.raw.get(entry.key) === raw || parsesAs(entry.key, raw)) continue;
@@ -269,6 +271,23 @@ const separate = (look: Look, board: Board): boolean => {
 };
 
 /**
+ * Where one whole record runs on into the next with no comma. Mended whoever
+ * left it so, unlike inside a record: nobody can add or remove a shape on
+ * such a board, and no half-typed thing looks like this. The backend can
+ * leave it so, when it has put back by its text what a room lost and the
+ * browsers bring the same again (`Keeper._bring_forward`).
+ */
+const commasMissingBetweenRecords = (look: Look): number[] => {
+  if (look.shape?.clean) return [];
+  const records = recordsAnywhereIn(look.text);
+  return records
+    .slice(1)
+    .map((after, n) => ({ from: end(records[n]), to: after.offset }))
+    .filter(({ from, to }) => /^\s*$/.test(look.text.slice(from, to)))
+    .map(({ from }) => from);
+};
+
+/**
  * Whether `text[from, to)` is where two people's insertions met: typed by
  * different clients, and nothing deleted there. A comma somebody deleted
  * leaves deleted text at the seam: that record is theirs, broken by hand
@@ -278,6 +297,30 @@ const isConcurrentSeam = (board: Board, from: number, to: number): boolean => {
   const pieces = livePieces(board.text, from, to);
   if (pieces.length < 2 || pieces.slice(1).some((one) => one.afterDeletion)) return false;
   return pieces[0].client !== pieces.at(-1)!.client;
+};
+
+/**
+ * A record that is there twice, with no two people's insertions meeting for
+ * the rules above to settle, goes down to the last of the two: the one
+ * `JSON.parse` keeps and every board shows. Until then nobody can add or
+ * remove a shape. The backend can leave it so, as it can leave a comma out
+ * (`commasMissingBetweenRecords`). Each goes with the comma after it, and
+ * every client deletes the same characters.
+ */
+const dropEarlierCopies = (look: Look, board: Board): boolean => {
+  if (look.shape?.clean || look.status !== "board") return false;
+  const records = recordsAnywhereIn(look.text).map((span) => ({ span, id: idsOfRecordsIn(look.text.slice(span.offset, end(span)))[0] }));
+  const lastOf = new Map(records.map(({ id }, n) => [id, n]));
+  const edits: Edit[] = [];
+  for (const [n, { span, id }] of records.entries()) {
+    if (lastOf.get(id) === n) continue;
+    const next = records[n + 1].span;
+    if (/^\s*,\s*$/.test(look.text.slice(end(span), next.offset))) edits.push({ offset: span.offset, length: next.offset - span.offset, content: "" });
+  }
+  if (edits.length === 0) return false;
+  write(board.text, edits, board.origin);
+  board.onWrite();
+  return true;
 };
 
 /**
@@ -327,6 +370,9 @@ const rewriteDamaged = (look: Look, board: Board): boolean => {
 
 /** Whether a concurrent insertion made something nobody wrote -- the JSON editor's test. */
 const matters = (look: Look, conflict: Conflict, all: Conflict[] = []): boolean => {
+  // The same missing comma, put in by several boards at once (`separate`): one stays.
+  if (!look.shape?.clean && conflict.runs.every((run) => run.pieces.map((piece) => look.text.slice(piece.offset, end(piece))).join("") === ","))
+    return true;
   // Only where a record's span is known: a guessed one can hold the records after it.
   const entry = look.shape?.exact
     ? look.shape.records?.entries.find((one) => within(conflict, one.value))

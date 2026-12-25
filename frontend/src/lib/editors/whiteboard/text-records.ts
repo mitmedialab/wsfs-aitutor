@@ -553,11 +553,13 @@ import type {
   bothAdds,
   comingBackSoak,
   dragIsTwoTokens,
+  dropEarlierCopy,
   everyPair,
   hearsTheText,
   holdsWhatIsBroken,
   keepsHandFormatting,
   labelsMerge,
+  mendMissingCommas,
   removeWinsOverChange,
   roundTrip,
   sameValueAtOnce,
@@ -624,6 +626,26 @@ declare namespace TextRecords {
 
   /** two people add shapes in the same place at once: both stay */
   export type BothAdds = Expect<Invoke<typeof bothAdds, []>, "=", { same: true; clean: true; count: [7, 7] }>;
+
+  /** two shapes with no comma between them get one from whoever has the board open, and the board can be drawn on again */
+  export type MissingCommas = Table<
+    typeof mendMissingCommas,
+    [
+      [args: [between: "on one line", people: 1], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z" }],
+      [args: [between: "on one line", people: 3], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z" }],
+      [args: [between: "on two lines", people: 1], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z" }],
+      [args: [between: "on two lines", people: 3], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z" }],
+    ]
+  >;
+
+  /** a shape that is there twice is there once again, as everybody saw it, and the board can be drawn on again */
+  export type SaidTwice = Table<
+    typeof dropEarlierCopy,
+    [
+      [args: [people: 1], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z"; x: [30] }],
+      [args: [people: 3], expected: { same: true; clean: true; refusedIds: []; shapes: "a m new z"; x: [30, 30, 30] }],
+    ]
+  >;
 
   /** a shape added next to what is left of a removed one stays: only the leftovers go */
   export type AddedBesideLeftovers = Expect<Invoke<typeof addedBesideLeftovers, []>, "=", "a m2">;
