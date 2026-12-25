@@ -548,8 +548,8 @@ open by then.
   `persist` in `frontend/src/lib/workspace/collaborator.ts`), and is sent when
   the connection is back. A browser with no disk to offer costs the copy and
   nothing else.
-- **A file opened meanwhile** shows its text, and its room is asked for again
-  every few seconds, up to fifteen, until it opens (`openWhenItCan` in
+- **A text file opened meanwhile** shows its text, and its room is asked for
+  again every few seconds, up to fifteen, until it opens (`openWhenItCan` in
   `frontend/src/lib/workspace/rooms.ts`), for as long as the file is open.
   What is typed until then is in no room, so it is kept on the timer that
   otherwise saves (half a second after the last key, and at least every two
@@ -557,6 +557,11 @@ open by then.
   (`frontend/src/lib/wsfs/aside.ts`), and as a draft on the server. It goes
   into the room once, when the room opens, merged with whatever others wrote
   in between (`early-typing.ts`).
+- **A whiteboard, notebook, deck, beat or settings file opened meanwhile** says
+  "Opening…" until its room opens, which is asked for again in the same way.
+  Its editor works on the room's text and on nothing else (`room?.ready` in
+  `frontend/src/lib/workspace/FileView.svelte`), so there is nothing to type
+  in until then.
 
 The file's bar tells the person which it is. "Saved, not live" is a room
 whose connection is away and whose file is up to date; "Not saved yet" is

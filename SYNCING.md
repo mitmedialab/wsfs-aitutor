@@ -150,7 +150,7 @@ who else has it, and how each state ends.
 
 | State | Who has the newest text | What a save does | How it ends |
 |---|---|---|---|
-| **Room not open yet.** The editor shows the file's text and is bound to nothing. | The editor. `EarlyTyping` keeps it as a note on this computer and as a draft on the server. | Kept as a draft. | The room opens, and `carryIn` puts the typing in it once. |
+| **Room not open yet.** A text editor shows the file's text and is bound to nothing. (A whiteboard or notebook says "Opening…", and nobody can type in it.) | The editor. `EarlyTyping` keeps it as a note on this computer and as a draft on the server. | Kept as a draft. | The room opens, and `carryIn` puts the typing in it once. |
 | **Room live.** The ordinary state. | The room. The file is at most about two seconds behind. | Becomes the file. | |
 | **Service away, backend here.** | This browser's document, and the file. Other browsers don't see it as it is typed. | Becomes the file. The document is handed over beside it (`#carryThroughHost`), and the backend merges it into its copy (`Keeper._keep_for_later`). Once the file has a write from outside, which nobody can carry into the room meanwhile, the room is out of touch: see that row. | The provider reconnects by itself and sends what is missing. Whoever opens the file first is given the copy (`Keeper.check`). |
 | **Backend away, service here.** | The room. | Waits in the outbox, tried again after half a second, up to every 30. | The first save to arrive becomes the file. Others may be refused, and their tabs store again if the file lacks anything (`#retryAfterRefusal`). |
