@@ -498,7 +498,7 @@ A `reason` of "the client had not shared this" is a draft.
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
 | Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
-| Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left |
+| Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left. One line cut in two by another is the case that is left ([COLLABORATION.md](COLLABORATION.md)): somebody pressed Enter at its end while it was being typed. |
 | It is there twice, from one version to the next | Two sets of characters met in the room | The log lines below, at that time |
 | The version is right and the screen isn't | The room is behind its file, or has more | `wsfs_rooms.base` against the file's `content_version` |
 

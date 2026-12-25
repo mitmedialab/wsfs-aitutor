@@ -465,7 +465,11 @@ outside the room code:
   the letter on its left, and a selection to what was selected, so typing over
   it takes out nothing that somebody typed at its edges (`places.ts`). The text
   boxes of the other editors do the same (`showText` in
-  `frontend/src/lib/documents/text-fields.ts`).
+  `frontend/src/lib/documents/text-fields.ts`). One case is left, as in any
+  shared editor: press Enter at the end of a line while somebody is still
+  typing it, before their last letters have arrived, and their line may be cut
+  there, its tail after what you type. Two keys pressed at one spot, neither
+  seen by the other yet, have no right order. No letter is lost.
 
 - **An open file comes to say what its room does, though nobody types.**
   Whoever makes an edit stores it, and that alone can leave the file short: a
