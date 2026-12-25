@@ -435,6 +435,9 @@ class Refusal:
 
     PARENT_DELETED = "parent was deleted"
     ENTRY_DELETED = "entry was deleted"
+    DELETED_AND_BACK = "entry was deleted and brought back"
+    """A delete sent by somebody who saw it before that. What it holds, and
+    where it is, are as they saw them."""
     DESTINATION_DELETED = "the destination was deleted"
     NAME_TAKEN = "entry with name already exists within destination"
     ALREADY_RENAMED = "entry was already renamed"

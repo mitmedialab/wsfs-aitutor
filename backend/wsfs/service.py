@@ -479,11 +479,11 @@ def _what_later_versions_touched(node: Node, seen_versions: SeenVersions) -> str
     A move counts as a change of name: both change where the entry lives in
     the namespace, and the contract's reasons have no third word.
     """
-    return Refusal.describe_modification(
-        name=(seen_versions.name_version, seen_versions.parent_version)
-        != (node.name_version, node.parent_version),
-        content=seen_versions.content_version != node.content_version,
-    )
+    name = (seen_versions.name_version, seen_versions.parent_version) != (node.name_version, node.parent_version)
+    content = seen_versions.content_version != node.content_version
+    if not name and not content:
+        return Refusal.DELETED_AND_BACK
+    return Refusal.describe_modification(name=name, content=content)
 
 
 async def _refuses_rename(submission: Submission, request: Rename) -> str | None:

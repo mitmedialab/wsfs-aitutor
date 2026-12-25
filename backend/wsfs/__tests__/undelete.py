@@ -57,19 +57,18 @@ class _Workspace(_Client):
         )
         return entry
 
-    async def delete(self, entry: UUID) -> UUID:
+    async def versions(self, entry: UUID) -> dict[str, str | None]:
         nodes = await get_backend().schema.tree.nodes(self.session, self.workspace)
         (node,) = (node for node in nodes if node.id == entry)
-        return await self.accept(
-            op="delete",
-            id=str(entry),
-            seen_versions={
-                "name_version": str(node.name_version),
-                "parent_version": str(node.parent_version),
-                "deleted_version": str(node.deleted_version),
-                "content_version": node.content_version and str(node.content_version),
-            },
-        )
+        return {
+            "name_version": str(node.name_version),
+            "parent_version": str(node.parent_version),
+            "deleted_version": str(node.deleted_version),
+            "content_version": node.content_version and str(node.content_version),
+        }
+
+    async def delete(self, entry: UUID) -> UUID:
+        return await self.accept(op="delete", id=str(entry), seen_versions=await self.versions(entry))
 
     async def undelete(self, entry: UUID) -> UUID:
         return await self.accept(op="undelete", id=str(entry))
@@ -133,6 +132,25 @@ async def test_a_file_comes_back_as_it_was_and_the_log_says_who_brought_it(
     # A deletion's id is not an undelete's.
     _, answer = await here.submit(op="undelete", id=str(main_py), transaction=str(deleted))
     assert answer["rejected"] is True, answer
+
+
+async def test_a_deletion_from_before_it_came_back_is_told_so(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    here = await _workspace(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    main_py = await here.file("main.py")
+    seen_first = await here.versions(main_py)
+    await here.delete(main_py)
+    await here.undelete(main_py)
+
+    _, answer = await here.submit(op="delete", id=str(main_py), seen_versions=seen_first)
+
+    assert (answer["rejected"], answer["reason"]) == (True, Refusal.DELETED_AND_BACK)
+    assert set(await here.paths()) == {"main.py"}
 
 
 async def test_what_is_there_now_is_never_written_over(
