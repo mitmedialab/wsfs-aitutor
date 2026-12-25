@@ -1153,6 +1153,21 @@ export const snapshotBehindAWrite = async (ruling: "accepted" | "refused") => {
   };
 };
 
+/** A run recorded against a snapshot whose first sending failed: what reached the server, in the order it did. */
+export const runBehindAFailedSnapshot = async () => {
+  let failures = 1;
+  const { workspace, requests } = await connectToFake({
+    answer: (request) => {
+      if (request.op === "snapshot" && failures-- > 0) throw new Error("offline");
+      return { rejected: false };
+    },
+  });
+  const { transaction, settled } = workspace.snapshot(["MAIN"]);
+  await settled.catch(() => undefined);
+  await workspace.recordExecution("MAIN", transaction, [], true).settled;
+  return requests.map((one) => one.op);
+};
+
 /** A write the caller has only just made, named through `storedTransactions`. */
 export const snapshotOfStored = async () => {
   const { answer, release } = holdWrites();

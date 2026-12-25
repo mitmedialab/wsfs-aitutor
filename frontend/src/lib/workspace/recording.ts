@@ -123,15 +123,16 @@ export const createRunRecorder = ({
      * Awaited so an execution never names a snapshot that was refused.
      * EVERY RUN IS RECORDED: if the snapshot is refused anyway -- by a server
      * older than this client, say -- the run goes against one naming only
-     * confirmed versions instead of being dropped.
+     * confirmed versions instead of being dropped. One that could not be
+     * sent yet is in the outbox, and the run goes in behind it.
      */
+    const isRefused = async ({ settled }: Submission) =>
+      (await settled.catch(() => undefined))?.rejected === true;
     let against = submission;
-    let answer = await submission.settled;
-    if (answer.rejected) {
+    if (await isRefused(against)) {
       against = workspace.snapshot(files, { confirmedOnly: true });
-      answer = await against.settled;
+      if (await isRefused(against)) return run.forget();
     }
-    if (answer.rejected) return run.forget();
     const execution = workspace.recordExecution(
       entry,
       against.transaction,
@@ -168,7 +169,7 @@ declare namespace createRunRecorder {
     typeof recordOnce,
     [
       [
-        args: [tab: "open", snapshotRefused: false],
+        args: [tab: "open", firstSnapshot: "kept"],
         expected: {
           recorded: [
             ["announced", 1],
@@ -179,7 +180,7 @@ declare namespace createRunRecorder {
         },
       ],
       [
-        args: [tab: "closed", snapshotRefused: true],
+        args: [tab: "closed", firstSnapshot: "refused"],
         expected: {
           recorded: [
             ["announced", 1],
@@ -187,6 +188,18 @@ declare namespace createRunRecorder {
           ];
           kept: 0;
           onTheTerminal: null;
+        },
+      ],
+      /** a snapshot that could not be sent yet is still on its way, and so is the run */
+      [
+        args: [tab: "open", firstSnapshot: "not sent"],
+        expected: {
+          recorded: [
+            ["announced", 1],
+            ["E", "S-1", [{ output_type: "stream"; name: "stdout"; text: "hello\n" }], true, "RUN"],
+          ];
+          kept: 0;
+          onTheTerminal: "RUN";
         },
       ],
     ]

@@ -202,6 +202,7 @@ export const createRecorder = (
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  runBehindAFailedSnapshot,
   snapshotBehindAWrite,
   snapshotConfirmedOnly,
   snapshotGivesUpWaiting,
@@ -263,5 +264,14 @@ declare namespace connect.snapshot {
     Invoke<typeof snapshotGivesUpWaiting, []>,
     "=",
     { hasWaited: true; op: "snapshot"; content: "V-1"; entries: ["MAIN"] }
+  >;
+}
+
+declare namespace connect.recordExecution {
+  /** a run is kept against a snapshot, so it goes once the server has that: never ahead of one that has to be sent again */
+  export type BehindItsSnapshot = Expect<
+    Invoke<typeof runBehindAFailedSnapshot, []>,
+    "=",
+    ["snapshot", "snapshot", "execute"]
   >;
 }

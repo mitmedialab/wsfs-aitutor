@@ -177,6 +177,8 @@ export const mutations = (wiring: Wiring): Mutations => {
   const sendInTurn = async (request: SubmittedRequest): Promise<Response> => {
     const creates = needs(request).flatMap((entry) => findBarrier(entry) ?? []);
     if (creates.length > 0) await Promise.all(creates);
+    /** A run is kept against its snapshot, which the server has to have first. */
+    if (request.op === "execute" && queue.find(request.snapshot) !== undefined) await awaitAnswer(request.snapshot);
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction);
     if (isSettledHere(response)) {

@@ -72,8 +72,8 @@ export const recordRun = async (store: "stores" | "refuses" | "never answers") =
   };
 };
 
-/** A run whose file is open, or whose tab was closed before the program ended. */
-export const recordOnce = async (tab: "open" | "closed", snapshotRefused: boolean) => {
+/** A run whose file is open, or whose tab was closed before the program ended, and what became of its snapshot. */
+export const recordOnce = async (tab: "open" | "closed", firstSnapshot: "kept" | "refused" | "not sent") => {
   const printed = [{ output_type: "stream", name: "stdout", text: "hello\n" }] as Output.Specific[];
   const sharedText = {
     executions: [{ at: "T", outputs: printed, ok: true }] as { at: string; outputs: unknown[]; ok: boolean; transaction?: string }[],
@@ -88,7 +88,10 @@ export const recordOnce = async (tab: "open" | "closed", snapshotRefused: boolea
     workspace: {
       snapshot: () => {
         snapshots += 1;
-        const settled = Promise.resolve({ rejected: snapshotRefused && snapshots === 1 } as never);
+        const settled =
+          firstSnapshot === "not sent"
+            ? Promise.reject(new Error("offline"))
+            : Promise.resolve({ rejected: firstSnapshot === "refused" && snapshots === 1 } as never);
         return { transaction: `S-${snapshots}`, settled };
       },
       recordExecution: (entry, snapshot, outputs, ok, { transaction = "" } = {}) => {
