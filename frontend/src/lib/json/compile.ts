@@ -19,6 +19,7 @@
  * is the whole of "a structured user cannot author invalid JSON", and it
  * holds however broken the rest of the file is.
  */
+import { commonEnds } from "../common-ends";
 import {
   at,
   formatOf,
@@ -329,12 +330,8 @@ const draft = (
  * either end is left alone. A typed character is an insertion of it alone.
  */
 export const characterEdit = (offset: number, before: string, after: string): Edit => {
-  let head = 0;
-  const most = Math.min(before.length, after.length);
-  while (head < most && before[head] === after[head]) head++;
-  let tail = 0;
-  while (tail < most - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
-  return { offset: offset + head, length: before.length - head - tail, content: after.slice(head, after.length - tail) };
+  const { start, end } = commonEnds(before, after);
+  return { offset: offset + start, length: before.length - start - end, content: after.slice(start, after.length - end) };
 };
 
 /**

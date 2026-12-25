@@ -10,6 +10,7 @@
  * And the text as read once per change (`Look`), which the judge
  * (`judge.ts`) and the repairs (`repairs.ts`) are handed too.
  */
+import { commonEnds } from "../../common-ends";
 import type { Edit } from "../../json/compile";
 import { formatOf, valueOf, type Node, type Projection, type Span } from "../../json/parse";
 import type { Policy } from "../../json/settle";
@@ -98,11 +99,7 @@ export const linesOf = (source: string): string[] => {
 export const linesAfter = (lines: string[], source: string): string[] => {
   const oldSource = lines.join("");
   // Where the change is: what is the same at each end.
-  const most = Math.min(oldSource.length, source.length);
-  let head = 0;
-  while (head < most && oldSource[head] === source[head]) head++;
-  let tail = 0;
-  while (tail < most - head && oldSource[oldSource.length - 1 - tail] === source[source.length - 1 - tail]) tail++;
+  const { start: head, end: tail } = commonEnds(oldSource, source);
   // The lines it is in: from the one it starts in to the one it ends in.
   let first = 0;
   let start = 0;

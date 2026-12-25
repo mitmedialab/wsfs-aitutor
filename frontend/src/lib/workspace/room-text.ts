@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 
+import { commonEnds } from "../common-ends";
 import { deltaBetween, deltaByLine, editsFor, type Edit } from "../wsfs";
 
 /** The name a room's text has in its document. */
@@ -76,10 +77,7 @@ const isSamePlace = (base: string, one: Replaced, other: Replaced, others: Repla
 /** Whether two edits of one line are to different parts of it. */
 const areApart = (line: string, one: string, other: string): boolean => {
   const findSpan = (edited: string) => {
-    const shorter = Math.min(line.length, edited.length);
-    let [start, end] = [0, 0];
-    while (start < shorter && line[start] === edited[start]) start += 1;
-    while (end < shorter - start && line.at(-1 - end) === edited.at(-1 - end)) end += 1;
+    const { start, end } = commonEnds(line, edited);
     return { start, end: line.length - end };
   };
   const [a, b] = [findSpan(one), findSpan(other)];

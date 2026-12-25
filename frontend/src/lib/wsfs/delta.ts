@@ -9,8 +9,8 @@
  * One thing the Python has to work for and this gets free. Yjs counts
  * positions in UTF-16 code units, so `diff.py` encodes to `utf-16-le` and
  * counts bytes; a JavaScript string is already UTF-16, so `length` is the
- * number Yjs wants. The two agree until the first emoji, and there the Python
- * has to be careful and this does not.
+ * number Yjs wants. What this has to be careful of instead is not to cut an
+ * emoji, which takes two units, in half (`commonEnds`, and `refine` below).
  *
  * Why not a prefix/suffix trim, which is shorter and was here first: because
  * one write can change several places at once. Replacing everything between
@@ -19,6 +19,7 @@
  * file -- which is wrong about what happened, throws away every cursor in
  * between, and gives a merge nothing to work with.
  */
+import { commonEnds } from "../common-ends";
 
 /** Skip this many UTF-16 code units of the base, unchanged. */
 export type Retain = { retain: number };
@@ -175,15 +176,7 @@ export const deltaBetween = (before: string, after: string): Delta => {
 
   // Trimmed first, so the expensive part only sees what actually differs --
   // and typing at the end of a file leaves it almost nothing to look at.
-  let start = 0;
-  const shortest = Math.min(before.length, after.length);
-  while (start < shortest && before[start] === after[start]) start += 1;
-  let end = 0;
-  while (
-    end < shortest - start &&
-    before[before.length - 1 - end] === after[after.length - 1 - end]
-  )
-    end += 1;
+  const { start, end } = commonEnds(before, after);
 
   const oldMiddle = before.slice(start, before.length - end);
   const newMiddle = after.slice(start, after.length - end);
@@ -306,6 +299,9 @@ declare namespace deltaBetween {
       /** a word changed inside a line reads as that word, not the line */
       [args: [before: "print(1)\n", after: "print(2)\n"], expected: [{ retain: 6 }, { delete: "1" }, { insert: "2" }, { retain: 2 }]],
       [args: [before: "", after: "new"], expected: [{ insert: "new" }]],
+      /** an emoji is changed whole: these two share their first half, and the next two their last */
+      [args: [before: "x = 😀", after: "x = 😁"], expected: [{ retain: 4 }, { delete: "😀" }, { insert: "😁" }]],
+      [args: [before: "😀!", after: "🨀!"], expected: [{ delete: "😀" }, { insert: "🨀" }, { retain: 1 }]],
       /**
        * TWO PLACES AT ONCE are two edits, with the untouched middle retained.
        * The old prefix/suffix trim replaced everything between the first and

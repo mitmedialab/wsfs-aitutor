@@ -7,14 +7,11 @@
  * what a notebook cell's source does (`notebook/model.ts`). A board merges
  * a label's text over the same `splice` (`whiteboard/edits.ts`).
  */
+import { commonEnds } from "../common-ends";
 
 /** The one stretch `before` -> `after` changed: where, how much of `before` went, and what came in. */
 export const splice = (before: string, after: string) => {
-  const most = Math.min(before.length, after.length);
-  let at = 0;
-  while (at < most && before[at] === after[at]) at++;
-  let end = 0;
-  while (end < most - at && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const { start: at, end } = commonEnds(before, after);
   return { at, removedCount: before.length - at - end, insertedText: after.slice(at, after.length - end) };
 };
 
