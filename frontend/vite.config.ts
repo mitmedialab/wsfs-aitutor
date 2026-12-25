@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
-import { defineConfig, type UserConfig } from "vite";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import { applyConfig as applyMonacoConfig } from "./config/editor/vite.js";
 import { applyConfig as applyKernelConfig } from "./config/python-kernel/vite.js";
@@ -67,6 +67,23 @@ const PAGE_ONLY = ["src/lib/workspace/FileView.svelte", "src/lib/editors/code/Ed
  */
 const ONLY_READING =
   process.argv.includes("sync") || (process.argv[1] ?? "").includes("svelte-language-server");
+
+/**
+ * For `nests`, which gives each test its own copy of the modules it reaches,
+ * by a query on their imports, and drops the query an import already had. A
+ * file asked for as text, a URL or a worker (`?raw` on the kernel's Python) is
+ * no module to copy, so it is found as it was asked for.
+ */
+const filesAsAsked: Plugin = {
+  name: "files-as-asked",
+  enforce: "pre",
+  resolveId(id, importer) {
+    const [file = "", query = ""] = id.split("?");
+    const asked = query.split("&").filter((one) => !one.startsWith("namespace-test="));
+    if (!asked.some((one) => ["raw", "url", "worker"].includes(one))) return null;
+    return this.resolve(`${file}?${asked.join("&")}`, importer, { skipSelf: true });
+  },
+};
 
 const config = defineConfig({
   plugins: [
@@ -214,7 +231,7 @@ const config = defineConfig({
        */
       {
         extends: true,
-        plugins: [namespaceTests({ exclude: NOT_OURS })],
+        plugins: [filesAsAsked, namespaceTests({ exclude: NOT_OURS })],
         test: {
           name: "nests",
           environment: "jsdom",
