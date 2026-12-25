@@ -35,15 +35,21 @@ export type Operation = Retain | Insert | Remove;
 export type Delta = Operation[];
 
 /**
- * Beyond this, finding the SHORTEST edit script costs more than the edit is
- * worth. Myers is O(ND) in the length and the number of differences, so two
- * texts with nothing in common is the case that bites -- and that case is a
- * replacement, which is what this falls back to saying.
+ * With more differences than this, finding the SHORTEST edit script costs more
+ * than the edit is worth. Myers is O(ND) in the length and the number of
+ * differences, so two texts with nothing in common is the case that bites --
+ * and that case is a replacement, which is what this falls back to saying.
+ *
+ * THE DIFFERENCES ARE COUNTED, NOT THE LENGTH. Two small changes far apart are
+ * cheap to find however much lies between them. A limit on the length called
+ * them one replacement, from the first to the last, and the line that somebody
+ * else was typing between them was cut in pieces.
  */
-const MAX_DIFF_LENGTH = 4_000;
+const MOST_DIFFERENCES = 1_000;
 
 type Kind = "=" | "-" | "+";
 type Run<T> = { kind: Kind; items: T[] };
+type Allowance = { left: number };
 
 /**
  * Myers' shortest edit script, over anything comparable by `===`.
@@ -51,55 +57,66 @@ type Run<T> = { kind: Kind; items: T[] };
  * Used twice: once over LINES, which is what makes the result readable and
  * cheap for code, and again over the CHARACTERS of a line that was replaced,
  * so that changing a word inside a line does not read as replacing the line.
+ *
+ * `allowed` is how many differences may still be looked for, shared by all the
+ * scripts of one delta. Past it, all of the one is replaced by all of the other.
  */
-const script = <T>(from: readonly T[], to: readonly T[]): Run<T>[] => {
+const script = <T>(from: readonly T[], to: readonly T[], allowed: Allowance): Run<T>[] => {
   const n = from.length;
   const m = to.length;
-  const trace: Map<number, number>[] = [];
-  let v = new Map<number, number>([[1, 0]]);
+  const most = Math.min(n + m, allowed.left);
+  // How far along `from` each diagonal has got; diagonal k is at k + middle.
+  const middle = most + 1;
+  const reached = new Int32Array(2 * middle + 1);
+  const trace: Int32Array[] = [];
 
-  for (let d = 0; d <= n + m; d += 1) {
-    trace.push(new Map(v));
+  for (let d = 0; d <= most; d += 1) {
+    trace.push(reached.slice(middle - d - 1, middle + d + 2));
     for (let k = -d; k <= d; k += 2) {
-      const below = v.get(k - 1) ?? 0;
-      const above = v.get(k + 1) ?? 0;
-      let x = k === -d || (k !== d && below < above) ? above : below + 1;
+      const below = reached[middle + k - 1]!;
+      const above = reached[middle + k + 1]!;
+      let x = d === 0 ? 0 : k === -d || (k !== d && below < above) ? above : below + 1;
       let y = x - k;
       while (x < n && y < m && from[x] === to[y]) (x += 1), (y += 1);
-      v.set(k, x);
-      if (x >= n && y >= m) return backtrack(trace, from, to, d);
+      reached[middle + k] = x;
+      if (x >= n && y >= m) {
+        allowed.left -= d;
+        return backtrack(trace, from, to, d);
+      }
     }
-    v = new Map(v);
   }
-  /* c8 ignore next */
-  throw new Error("no edit script exists, which cannot happen");
+  allowed.left = 0;
+  const replaced: Run<T>[] = [{ kind: "-", items: [...from] }, { kind: "+", items: [...to] }];
+  return replaced.filter(({ items }) => items.length > 0);
 };
 
 /** The path back through the traces, turned into runs of one kind each. */
 const backtrack = <T>(
-  trace: readonly Map<number, number>[],
+  trace: readonly Int32Array[],
   from: readonly T[],
   to: readonly T[],
   distance: number,
 ): Run<T>[] => {
+  /** Last first, and so are the items in each. */
   const runs: Run<T>[] = [];
   const put = (kind: Kind, item: T) => {
-    const last = runs[0];
-    if (last?.kind === kind) last.items.unshift(item);
-    else runs.unshift({ kind, items: [item] });
+    const last = runs.at(-1);
+    if (last?.kind === kind) last.items.push(item);
+    else runs.push({ kind, items: [item] });
   };
 
   let x = from.length;
   let y = to.length;
 
   for (let d = distance; d > 0; d -= 1) {
-    const v = trace[d]!;
+    // The diagonals from -d - 1 to d + 1, as they were before step d.
+    const before = trace[d]!;
     const k = x - y;
-    const below = v.get(k - 1) ?? 0;
-    const above = v.get(k + 1) ?? 0;
-    const previous = k === -d || (k !== d && below < above) ? k + 1 : k - 1;
-    const startX = v.get(previous) ?? 0;
-    const startY = startX - previous;
+    const below = before[k + d]!;
+    const above = before[k + d + 2]!;
+    const isDown = k === -d || (k !== d && below < above);
+    const startX = isDown ? above : below;
+    const startY = startX - (isDown ? k + 1 : k - 1);
 
     while (x > startX && y > startY) (x -= 1), (y -= 1), put("=", from[x]!);
     if (x > startX) (x -= 1), put("-", from[x]!);
@@ -107,7 +124,7 @@ const backtrack = <T>(
   }
   while (x > 0) (x -= 1), (y -= 1), put("=", from[x]!);
 
-  return runs;
+  return runs.reverse().map(({ kind, items }) => ({ kind, items: items.reverse() }));
 };
 
 /** Splits keeping the newlines, so joining the pieces rebuilds the text. */
@@ -118,7 +135,7 @@ const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+/g) ?? [];
  * compared again by character. Anything else is left as it is: a line that
  * only appeared or only went has nothing to compare against.
  */
-const refine = (runs: Run<string>[]): Run<string>[] => {
+const refine = (runs: Run<string>[], allowed: Allowance): Run<string>[] => {
   const out: Run<string>[] = [];
   for (let at = 0; at < runs.length; at += 1) {
     const removal = runs[at]!;
@@ -129,7 +146,7 @@ const refine = (runs: Run<string>[]): Run<string>[] => {
     }
     const oldText = removal.items.join("");
     const newText = addition.items.join("");
-    for (const run of script([...oldText], [...newText]))
+    for (const run of script([...oldText], [...newText], allowed))
       out.push({ kind: run.kind, items: [run.items.join("")] });
     at += 1;
   }
@@ -171,13 +188,8 @@ export const deltaBetween = (before: string, after: string): Delta => {
   const oldMiddle = before.slice(start, before.length - end);
   const newMiddle = after.slice(start, after.length - end);
 
-  const middle: Run<string>[] =
-    oldMiddle.length + newMiddle.length > MAX_DIFF_LENGTH
-      ? [
-          ...(oldMiddle ? [{ kind: "-" as const, items: [oldMiddle] }] : []),
-          ...(newMiddle ? [{ kind: "+" as const, items: [newMiddle] }] : []),
-        ]
-      : refine(script(lines(oldMiddle), lines(newMiddle)));
+  const allowed = { left: MOST_DIFFERENCES };
+  const middle = refine(script(lines(oldMiddle), lines(newMiddle), allowed), allowed);
 
   const delta: Delta = [];
   if (start > 0) merge(delta, { retain: start });
@@ -188,9 +200,6 @@ export const deltaBetween = (before: string, after: string): Delta => {
   if (end > 0) merge(delta, { retain: end });
   return delta;
 };
-
-/** Past this many lines the shortest script costs too much, as `MAX_DIFF_LENGTH` says of characters. */
-const MAX_DIFF_LINES = 1_000;
 
 /**
  * The delta taking `before` to `after` in whole lines, none looked inside:
@@ -208,10 +217,9 @@ export const deltaByLine = (before: string, after: string): Delta => {
   let end = 0;
   while (end < shortest - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
   const [removed, added] = [from.slice(start, from.length - end), to.slice(start, to.length - end)];
-  const isLong = removed.length + added.length > MAX_DIFF_LINES;
   const runs: Run<string>[] = [
     { kind: "=", items: from.slice(0, start) },
-    ...(isLong ? [{ kind: "-" as const, items: removed }, { kind: "+" as const, items: added }] : script(removed, added)),
+    ...script(removed, added, { left: MOST_DIFFERENCES }),
     { kind: "=", items: from.slice(from.length - end) },
   ];
   return runs
@@ -283,7 +291,7 @@ import type {
   Table,
   Throws,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { bigRewrite, roundTrips, roundTripsByLine } from "./delta.harness";
+import type { bigRewrite, roundTrips, roundTripsByLine, twoPlacesFarApart } from "./delta.harness";
 
 declare namespace deltaBetween {
   export type Cases = Table<
@@ -319,7 +327,20 @@ declare namespace deltaBetween {
   >;
 
   /**
-   * Past `MAX_DIFF_LENGTH` the shortest script costs more than it is worth, and
+   * However long the file is between them. Said as one replacement, that
+   * would take out and put back what somebody else is typing there.
+   */
+  export type FarApart = Table<
+    typeof twoPlacesFarApart,
+    [
+      [args: [length: 20], expected: { isRight: true; characters: 10; wholeLines: 42 }],
+      [args: [length: 400], expected: { isRight: true; characters: 10; wholeLines: 42 }],
+      [args: [length: 20000], expected: { isRight: true; characters: 10; wholeLines: 42 }],
+    ]
+  >;
+
+  /**
+   * Past `MOST_DIFFERENCES` the shortest script costs more than it is worth, and
    * two long texts with nothing in common are said as a replacement.
    */
   export type Replacement = Expect<

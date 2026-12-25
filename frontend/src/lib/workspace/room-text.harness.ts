@@ -18,6 +18,25 @@ export const carryIntoRoom = (base: string, ours: string, theirs: string) => {
   return text.toString();
 };
 
+/**
+ * Somebody is part way through a line in the middle of a long file when what
+ * another person typed at its end, before their editor was bound, is carried
+ * into it, and with it a line that a program added at the top. They go on
+ * typing, their caret by the last letter they typed: what their line says.
+ */
+export const carryInWhileSomebodyTypes = () => {
+  const lines = Array.from({ length: 400 }, (_, n) => `# line ${n} of a file\n`);
+  const doc = new Y.Doc();
+  const text = doc.getText("content");
+  text.insert(0, [...lines.slice(0, 200), "their li", "\n", ...lines.slice(200)].join(""));
+  const at = text.toString().indexOf("their li") + "their li".length;
+  const caret = Y.createRelativePositionFromTypeIndex(text, at, -1);
+  carryIn(text, lines.join(""), ["# at the top\n", ...lines, "# at the end\n"].join(""));
+  text.insert(Y.createAbsolutePositionFromRelativePosition(caret, doc)!.index, "ne");
+  const now = text.toString().split("\n");
+  return { theirs: now.filter((line) => !line.startsWith("#") && line !== ""), first: now[0], last: now.at(-2) };
+};
+
 /** The lines, in order of the alphabet, of a file whose placeholder two people replaced without seeing each other. */
 export const typeOverTheSameWords = () =>
   merge("f()\n    pass\n", "f()\n    return x + 1\n", "f()\n    print(x)\n").split("\n").sort();

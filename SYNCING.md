@@ -329,9 +329,13 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 16. **Typing done before the room opened is merged into it, not put over it,**
     in whole lines, and once though it comes twice: saved as the page went, and
     from the note that the page left. Two edits go into one line only where they
-    are to different parts of it. `carryIn` and `merge` in `room-text.ts`.
-    *Tests:* `CarryIn.CarriedTyping`, `CarryIn.SameWords` and `CarryIn.LongFile`
-    (`room-text.ts`).
+    are to different parts of it. `carryIn` and `merge` in `room-text.ts`. Only
+    what differs is written into the room, however much text lies between two
+    changes (`deltaBetween` in `delta.ts`): whatever is taken out and put back
+    cuts the line of somebody who is typing there.
+    *Tests:* `CarryIn.CarriedTyping`, `CarryIn.SameWords`, `CarryIn.LongFile` and
+    `CarryIn.WhileSomebodyTypes` (`room-text.ts`), `deltaBetween.FarApart`
+    (`delta.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
     refused. A save sent on the next visit lands over what others stored since,
@@ -499,6 +503,7 @@ A `reason` of "the client had not shared this" is a draft.
 | Only a draft has it | The room was not open, or out of touch, when it was typed | `Room.#withheld`, `EarlyTyping` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the room |
 | Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left. One line cut in two by another is the case that is left ([COLLABORATION.md](COLLABORATION.md)): somebody pressed Enter at its end while it was being typed. |
+| Nothing is missing, one line is in two or three pieces, and the pieces are far apart | A browser took a long stretch of the text out and put it back, while somebody typed in it. In the room, one client has a block of old lines as its first insertion. | Rule 16 |
 | It is there twice, from one version to the next | Two sets of characters met in the room | The log lines below, at that time |
 | The version is right and the screen isn't | The room is behind its file, or has more | `wsfs_rooms.base` against the file's `content_version` |
 

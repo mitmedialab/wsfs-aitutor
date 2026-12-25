@@ -184,7 +184,7 @@ export const carryIn = (text: Y.Text, base: string, ours: string) => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `room-text.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carryIntoRoom, mergeALongFile, typeOverTheSameWords } from "./room-text.harness";
+import type { carryInWhileSomebodyTypes, carryIntoRoom, mergeALongFile, typeOverTheSameWords } from "./room-text.harness";
 
 declare namespace CarryIn {
   /**
@@ -243,6 +243,13 @@ declare namespace CarryIn {
       /** nothing was typed: the room is left as it is */
       [args: [base: "a = 1\n", ours: "a = 1\n", theirs: "a = 1\nb = 2\n"], expected: "a = 1\nb = 2\n"],
     ]
+  >;
+
+  /** What is carried in leaves alone the line that somebody is typing in the middle of the file. */
+  export type WhileSomebodyTypes = Expect<
+    Invoke<typeof carryInWhileSomebodyTypes, []>,
+    "=",
+    { theirs: ["their line"]; first: "# at the top"; last: "# at the end" }
   >;
 
   /** Two people typed over the same words: each has a line, whichever is first, and neither is in pieces. */
