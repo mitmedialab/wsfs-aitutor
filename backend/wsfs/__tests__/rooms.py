@@ -156,6 +156,24 @@ def test_a_line_added_among_others_like_it_is_carried() -> None:
     assert _after(_room(before), Change(before=before, after=after)) == after
 
 
+def test_a_line_spelled_across_two_of_the_room_s_is_still_carried() -> None:
+    """The file is behind its room, which has two lines much like the one a
+    program adds: `add row 113` can be read from the start of one and the end
+    of the other, and is in neither."""
+    theirs = "# add row 140 by hand\n# add row 213 by hand\n"
+    for before, end in (("", ""), ("total = 0\n", "print(total)\n")):
+        change = Change(before=before + end, after=f"{before}# add row 113 by hand\n{end}")
+        said = _after(_room(before + theirs + end), change).splitlines()
+        assert sorted(said) == sorted([*(before + theirs + end).splitlines(), "# add row 113 by hand"])
+
+
+def test_a_line_typed_in_the_room_is_not_taken_apart_for_two_like_it() -> None:
+    """The other way about: the room has the one, and the file comes with the two."""
+    two = "# add row 140 by hand\n# add row 213 by hand\n"
+    said = _after(_room("# add row 113 by hand\n"), Change(before="", after=two)).splitlines()
+    assert sorted(said) == sorted([*two.splitlines(), "# add row 113 by hand"])
+
+
 def test_two_people_s_lines_that_begin_alike_are_both_whole() -> None:
     """The `    x = ` they share was taken as typed once, and the room said
     `    x = 1` and then a line `2`."""

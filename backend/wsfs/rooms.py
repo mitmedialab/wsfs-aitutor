@@ -330,7 +330,8 @@ def _is_typed_further(
     `first` goes from `before` to `early`, `second` from there to `late`, and
     `both` from `before` to `late`. If `early` lies on the way, what the two
     halves change adds up to what the whole does. Changes in different places
-    never do. Nor may what was typed first be gone, or be found only in bits.
+    never do. Nor may what was typed first be gone, or be found only in bits,
+    or across two lines (`_is_line_taken_apart`).
     """
     if _is_one_place_typed_further(*texts):
         return True
@@ -342,10 +343,22 @@ def _is_typed_further(
         start, end = typed.y, typed.y + typed.length
         if any(step.op == "-" and step.x < end and start < step.x + step.length for step in second):
             return False
-        cuts = sum(step.op == "+" and start <= step.x < end for step in second)
-        if typed.length < cuts * SMALLEST_PIECE:
+        within = [step for step in second if step.op == "+" and start <= step.x < end]
+        if typed.length < len(within) * SMALLEST_PIECE:
+            return False
+        if any(_is_line_taken_apart(texts[1], step.x, texts[2][step.y : step.y + step.length]) for step in within):
             return False
     return True
+
+
+def _is_line_taken_apart(early: str, at: int, more: str) -> bool:
+    """Whether `more`, in the middle of a line of `early`, holds the end of
+    one line and the beginning of another. That line is then in neither:
+    `add row 113` is spelled across `add row 140` and `add row 213`, and was
+    lost as held already. Somebody who only pressed Enter there split their
+    own line, which is still what they typed."""
+    is_mid_line = 0 < at < len(early) and early[at - 1] != "\n" and early[at] != "\n"
+    return is_mid_line and "\n" in more and not more.isspace()
 
 
 def _is_one_place_typed_further(before: str, early: str, late: str) -> bool:
