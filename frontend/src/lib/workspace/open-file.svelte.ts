@@ -522,7 +522,7 @@ export class SharedTextFile {
    */
   #storeOnClosing() {
     if (!this.dirty) return;
-    if (this.room !== undefined) return void this.store();
+    if (this.room !== undefined) return void this.store().catch(() => undefined);
     this.#early.store(this.rooms.path(this.id));
     typingDebouncer.clear(this.id);
     this.dirty = false;

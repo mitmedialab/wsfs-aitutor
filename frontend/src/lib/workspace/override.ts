@@ -69,7 +69,7 @@ export const openFilesOverride = ({
     // would be a version identical to the one before it -- which is waste
     // at best, and at worst a second write racing the first with the same
     // token to present.
-    if (sharedText.forceReplace(value)) void sharedText.store();
+    if (sharedText.forceReplace(value)) void sharedText.store().catch(() => undefined);
     return true;
   },
   /**
