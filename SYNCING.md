@@ -116,7 +116,8 @@ Meanwhile, in the browser that was typed in:
    [`writes.ts`](frontend/src/lib/wsfs/writes.ts).
 7. `captureWrite` puts it in the outbox. `drain` sends one write per file at a
    time, and `materialize` decides which version it says it follows: the write
-   in front of it, or the last version the stream confirmed.
+   in front of it, or the last version the stream confirmed, unless somebody
+   else wrote since it was made (`versionFor`, rule 22).
 8. `POST /transactions` reaches `apply_within` in
    [`main.py`](backend/wsfs/main.py). `open_submission` locks the workspace's
    row. `adjudicate` in [`service.py`](backend/wsfs/service.py) answers a write
@@ -251,8 +252,9 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    until somebody opens the file, or for two minutes (`_AWAY`). What browsers
    have handed over and is still waiting its turn, as behind a service that
    hangs, goes in first (`_handed`). With neither, as
-   after a restart, the file's history says. There, a save that waited in an
-   outbox and landed over newer ones took nothing out (`as_in_order`). Neither did
+   after a restart, the file's history says. There, a save older than the one
+   it was stored over took nothing out (`as_in_order`): pages opened before
+   `versionFor` (rule 22) sent such saves. Neither did
    one from a browser that the service had stopped reaching, which had been told
    of a version and not been brought its text (`Keeper._partial`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
@@ -360,7 +362,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     (`delta.ts`), `commonEnds.InASharedText` (`common-ends.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
-    refused. A save sent on the next visit lands over what others stored since,
+    refused. Saves sent on the next visit are refused if others stored since,
     with nobody in the room, so that visit opens it (`storeWhatRoomsHold`). A
     draft lands in no file at all, so the files that have one are opened too:
     on the next visit, or by the page itself when the file was closed on it.
@@ -408,8 +410,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     (`refused.py`).
 22. **One write per file is on its way at a time, in the order they were made.**
     `drain` and `materialize` in `writes.ts`. The first waits for its file's
-    creation.
-    *Tests* (`writes.ts`): `pump.ChainOfTwo`, `pump.WaitsForCreate`.
+    creation. Each follows the newest version only while everything since it was
+    made is this computer's own (`versionFor`). Otherwise it follows the version
+    it was made on, and is refused: sent after a classmate's save it had never
+    seen, it would take their lines out of the file.
+    *Tests:* `pump.ChainOfTwo`, `pump.WaitsForCreate`, `pump.AcrossTheirs`
+    (`writes.ts`), `connect.reconnect.TypedWhileAClassmateStored` (`workspace.ts`).
 23. **A write that got no answer is sent again until it gets one.** `retryLater`
     in `writes.ts`.
     *Test:* `RetryAlone` (`writes.ts`).
@@ -532,7 +538,7 @@ A `reason` of "the client had not shared this" is a draft.
 | What you find | What it means | Look at |
 |---|---|---|
 | A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who wrote the later one: a tab that joined an older room, a program, the tutor |
-| The same, and the later one was `typed` well before it was stored | A save that waited in an outbox landed over newer ones. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
+| The same, and the later one was `typed` well before it was stored | A page from before rule 22's `versionFor` sent a save that had waited after a version it had never seen. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rule 18 |
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
 | Only a draft has it | The room was not open, or out of touch, when it was typed, and that browser has not been back in the workspace since. When it is, the file gets it. | `Room.#withheld`, `EarlyTyping`, `lastUnsentTyping` |

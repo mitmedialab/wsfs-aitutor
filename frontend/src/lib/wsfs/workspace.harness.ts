@@ -1062,6 +1062,34 @@ export const saveAfterAnOutage = async (landing: "before" | "during" | "during, 
   return { presented: presentations.at(-1)?.length, answers };
 };
 
+/**
+ * Three saves typed with no connection, and a classmate's stored meanwhile:
+ * what the file says once the page is back, and how many of the three the
+ * server took. It judges as the real one does.
+ */
+export const savesTypedWhileAClassmateStored = async () => {
+  let head = "V-MAIN";
+  const said: Record<string, string> = {};
+  const answer = (request: SubmittedRequest): Response => {
+    const { transaction, content_version, content } = request as Write;
+    if (content_version !== head) return { rejected: true, reason: "content was already updated", version: head };
+    said[(head = transaction)] = (content as { content: string }).content;
+    return { rejected: false };
+  };
+  const tree = [entry("MAIN", "main.py", { content_version: head })];
+  const { workspace, offline } = await connectToFake({ answer, tree });
+  offline(true);
+  for (const text of ["one", "one two", "one two three"])
+    void workspace.write("main.py", text).settled.catch(() => undefined);
+  await tick();
+  tree[0]!.content_version = head = "V-THEIRS";
+  said[head] = "a classmate's lines";
+  offline(false);
+  workspace.nudge();
+  await tick(60);
+  return { file: said[head], taken: Object.keys(said).length - 1 };
+};
+
 /** A create the server refused is never confirmed: the wait gives up at thirty seconds and asks anyway. */
 export const settleWithoutTheEntry = async () => {
   const { workspace, calls } = await connectToFake({

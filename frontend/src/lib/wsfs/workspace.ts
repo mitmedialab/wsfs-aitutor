@@ -132,10 +132,10 @@ export const connect = (options: Options): Workspace => {
     if (event.type === "write") content.forget(event.id);
     // One of this client's own, whose answer was lost on the way: this is it.
     if (queue.find(event.transaction) !== undefined) recordAnswer(event.transaction);
+    // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
+    flight.settle(event.transaction, { rejected: false });
     bytes.forget(queue.evict([event.transaction]));
     recompute();
-    // Off the queue, it is never sent from here, and one that another window sent has no other answer.
-    flight.settle(event.transaction, { rejected: false });
     arrivals();
     warmEntry(map.get(event.id));
   };
@@ -465,6 +465,7 @@ export const connect = (options: Options): Workspace => {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   saveAfterAnOutage,
+  savesTypedWhileAClassmateStored,
   saveTurnedAwayAtFirst,
   savesAnotherWindowSent,
   afterAReload,
@@ -713,11 +714,22 @@ declare namespace connect.reconnect {
     "=",
     { presented: 1; answers: ["stored", "stored"] }
   >;
-  /** With another person's save on top, the snapshot can't show it. The next save is refused once, and that settles it. */
+  /** With another person's save on top, the snapshot can't show it. The next save is made on theirs, and follows it. */
   export type LandedUnderAnother = Expect<
     Invoke<typeof saveAfterAnOutage, ["during, and somebody else's"]>,
     "=",
-    { presented: 1; answers: ["refused", "stored"] }
+    { presented: 1; answers: ["stored", "stored"] }
+  >;
+
+  /**
+   * None of the saves typed with no connection is taken over what a classmate
+   * stored meanwhile, not only the first of them. They are in the file's
+   * history, and the room, which has both, stores what it says.
+   */
+  export type TypedWhileAClassmateStored = Expect<
+    Invoke<typeof savesTypedWhileAClassmateStored, []>,
+    "=",
+    { file: "a classmate's lines"; taken: 0 }
   >;
 
   /**

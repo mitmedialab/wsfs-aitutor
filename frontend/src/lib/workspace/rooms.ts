@@ -19,8 +19,6 @@ const REOPEN = { minMs: 1_000, maxMs: 15_000 };
 
 /** How long a page goes on trying to store what a closed file's room held, in ms: a day away from a network. */
 const SEEN_TO_FOR_MS = 24 * 60 * 60 * 1000;
-/** How long a closed file's last save may go unanswered, in ms, before it is one that waits for a connection. */
-const SAVED_WITHIN_MS = 2_000;
 
 /**
  * Every room one workspace is holding, and the stream that feeds them.
@@ -196,14 +194,15 @@ export class Rooms {
    * `Rooms.ReopenWhileClosing`.
    *
    * What it held only as a draft is seen to after, once there is a connection,
-   * and so is a save that waits for one, which lands over whatever others
-   * stored meanwhile. Opening another file in its place closes a file too, so
-   * this is all it takes to leave one short. See `Rooms.ClosedWhileBehind`.
+   * and so is a last save that waits for one, or was refused for what others
+   * stored meanwhile, with nobody here to store again. Opening another file in
+   * its place closes a file too, so this is all it takes to leave one short.
+   * See `Rooms.ClosedWhileBehind`.
    */
   async close(entry: string): Promise<void> {
     const room = this.byEntry.get(entry);
     if (room === undefined) return;
-    const { heldDraft: draft, waitingSave: save } = room;
+    const { heldDraft: draft, lastSave: save } = room;
     await room.dispose();
     /**
      * ONLY IF IT IS STILL THIS ROOM.
@@ -225,7 +224,9 @@ export class Rooms {
     if (this.byEntry.get(entry) === room) this.byEntry.delete(entry);
     if (draft !== undefined) void this.#seeTo({ entry, transaction: draft });
     else if (save !== undefined)
-      void this.workspace.answered(save, SAVED_WITHIN_MS).catch(() => this.#seeTo({ entry, transaction: save }));
+      void save.hasLanded.then((hasLanded) => {
+        if (!hasLanded) return this.#seeTo({ entry, transaction: save.transaction });
+      });
   }
 
   /** Registers of their own, each seeing to one file that was closed before it had what was typed. */
@@ -324,9 +325,9 @@ declare namespace Rooms {
    * takes, though nobody opens it again. Not once the workspace is closed:
    * the next visit sees to it (`handOverUnsent`).
    *
-   * A save that was waiting lands over what others stored meanwhile, and the
-   * file is made whole in the same way. One that is answered at once is an
-   * ordinary close, and the room isn't joined again for it.
+   * A save that was waiting is refused if others stored meanwhile, and the file
+   * is made whole in the same way. So also one refused as the file is closed.
+   * One that lands is an ordinary close, and the room isn't joined again for it.
    */
   export type ClosedWhileBehind = Table<
     typeof closeWhileBehind,
@@ -336,7 +337,8 @@ declare namespace Rooms {
       [args: [{ minutes: 1; putAway: true }], expected: { isDraft: true; before: "a\n"; after: "a\n"; joins: 1; stillJoined: 0 }],
       [args: [{ isSave: true; minutes: 1 }], expected: { isDraft: false; before: "theirs\na\n"; after: "theirs\na\ntyped\n"; joins: 2; stillJoined: 0 }],
       [args: [{ isSave: true; minutes: 90 }], expected: { isDraft: false; before: "theirs\na\n"; after: "theirs\na\ntyped\n"; joins: 2; stillJoined: 0 }],
-      [args: [{ isSave: true; isAlone: true; minutes: 0.01 }], expected: { isDraft: false; before: "a\n"; after: "a\ntyped\n"; joins: 1; stillJoined: 0 }],
+      [args: [{ isSave: true; isOnline: true; minutes: 1 }], expected: { isDraft: false; before: "theirs\na\ntyped\n"; after: "theirs\na\ntyped\n"; joins: 2; stillJoined: 0 }],
+      [args: [{ isSave: true; isOnline: true; isAlone: true; minutes: 1 }], expected: { isDraft: false; before: "a\ntyped\n"; after: "a\ntyped\n"; joins: 1; stillJoined: 0 }],
     ]
   >;
 

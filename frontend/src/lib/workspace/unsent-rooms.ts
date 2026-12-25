@@ -92,10 +92,9 @@ const LOOKS_EVERY_MS = 500;
 /**
  * See that the files those writes were of say what their rooms do.
  *
- * A save that waited was made before whatever others stored meanwhile, and it
- * lands over that: the room has both, and the file only what was typed here,
- * until somebody next opens it. That is what the tutor reads and what is
- * handed in. So the page that sent such a save opens each file's room for a
+ * A save that waited was made before whatever others stored meanwhile, and is
+ * refused for it: the room has both, and the file only what they typed, until
+ * somebody next opens it. That is what the tutor reads and what is handed in. So the page that sent such a save opens each file's room for a
  * moment, which stores what the file lacks (`Rooms.open`, `RoomStore`), and
  * puts it down again. One at a time, and never rejects. A draft is in no file
  * at all until this.
@@ -212,8 +211,8 @@ declare namespace handOverUnsent {
 
 declare namespace storeWhatRoomsHold {
   /**
-   * The save this visit sent again has landed without what others stored
-   * meanwhile, which the room holds: the file is stored whole, once, and the
+   * The file has not what was typed on the last visit beside what others
+   * stored meanwhile, and the room does: the file is stored whole, once, and the
    * room is left. A file that says what its room does is left alone, and a
    * room that never opens keeps nobody waiting for the next file.
    */

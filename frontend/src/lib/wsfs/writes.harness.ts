@@ -10,7 +10,7 @@ import { pump, type Wiring } from "./writes";
 
 const ENTRY = "ENTRY-1" as Id;
 
-const makeWrite = (transaction: string, content: string, seenVersion = "SEEN-1"): Write =>
+const makeWrite = (transaction: string, content: string, seenVersion = "V-1"): Write =>
   ({
     op: "write",
     transaction,
@@ -120,6 +120,45 @@ export const chainOfTwo = async () => {
     storedAsDelta,
     rememberedVersions: rig.rememberedVersions,
   };
+};
+
+/**
+ * Two saves made on "V-1", and somebody else's stored before both have gone:
+ * the version each says it follows, to a server that judges as the real one
+ * does, and what the file ends at.
+ */
+export const followAcrossTheirs = async (stored: "before the first" | "after the first" | "between a send and its retry") => {
+  let head = "V-1";
+  let isAway = stored === "between a send and its retry";
+  const theirs = () => (head = "V-THEIRS");
+  const rig = rigPump({
+    token: () => head as never,
+    retry: { minMs: 10, maxMs: 40 },
+    answer: async (request) => {
+      if (isAway) {
+        isAway = false;
+        theirs();
+        throw new Error("turned away");
+      }
+      if (stored === "before the first") theirs();
+      const { transaction, content_version } = request as Write;
+      if (content_version !== head) return { rejected: true, reason: "content was already updated", version: head as never };
+      head = transaction;
+      // The stream brings both before the second leaves.
+      if (stored === "after the first") {
+        rig.queue.evict([transaction]);
+        theirs();
+      }
+      return APPLIED;
+    },
+  });
+  const saves = [["TX-1", "a"], ["TX-2", "ab"]].map(([transaction, text]) =>
+    rig.flight.write(ENTRY, makeWrite(transaction!, text!, "V-1"), text!, "text/plain").catch(() => undefined),
+  );
+  await Promise.all(saves);
+  await settle(120);
+  rig.flight.stop();
+  return { followed: rig.wire.map((request) => `${request.transaction} after ${(request as Write).content_version}`), file: head };
 };
 
 const ANSWERS: Record<string, Response> = {

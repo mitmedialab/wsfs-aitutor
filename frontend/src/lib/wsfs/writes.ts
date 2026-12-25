@@ -146,10 +146,15 @@ export const pump = (wiring: Wiring): Pump => {
   const resolvers = new Map<Transaction, (answer: Response) => void>();
   const rejecters = new Map<Transaction, (error: unknown) => void>();
   const settle = (transaction: Transaction, answer: Response) => {
+    // Sent by another page, or by Initialize: as it was made. See `versionFor`.
+    const row = queue.find(transaction)?.request as Write | undefined;
+    if (row !== undefined && !followed.has(transaction)) followed.set(transaction, row.content_version);
     resolvers.get(transaction)?.(answer);
     resolvers.delete(transaction);
     rejecters.delete(transaction);
   };
+  /** The version each write from this machine was sent after. Kept once they have left the queue. */
+  const followed = new Map<Transaction, Version | null>();
   /** Sent and still unanswered, or answered and not yet off the queue. */
   const inFlight = new Set<Transaction>();
   /**
@@ -358,6 +363,22 @@ export const pump = (wiring: Wiring): Pump => {
   };
 
   /**
+   * The version `write` goes after: the newest, while all that the file was
+   * given since the write was made is this machine's own, and so in its text.
+   *
+   * WITH SOMEBODY ELSE'S AMONG IT, the version the write was made on, and the
+   * server refuses it. Sent after the newest, it said that what a classmate
+   * had stored meanwhile was taken out: several saves typed with no
+   * connection did that, all but the first, which Initialize presents as made.
+   */
+  const versionFor = (write: Write, newest: Version | null): Version | null => {
+    let version = newest;
+    while (version !== null && version !== write.content_version && followed.has(version))
+      version = followed.get(version) ?? null;
+    return newest !== null && version === write.content_version ? newest : write.content_version;
+  };
+
+  /**
    * The request as it goes out: body filled back in, token chosen now rather
    * than when it was queued.
    *
@@ -407,11 +428,16 @@ export const pump = (wiring: Wiring): Pump => {
      * file whose CREATE is itself still queued: the entry exists nowhere but
      * this outbox, and the only name its content has is the transaction that
      * is bringing it into existence.
+     *
+     * Either only as far as nobody else has written since: `versionFor`.
      */
-    const against =
+    const against = versionFor(
+      request,
       ahead !== undefined && acceptedTransactions.has(ahead.request.transaction)
         ? ahead.request.transaction
-        : (wiring.token(request.id) ?? request.content_version);
+        : wiring.token(request.id),
+    );
+    followed.set(request.transaction, against);
 
     /**
      * What the server diffs this against if it has to keep it. Only ever the
@@ -624,6 +650,7 @@ import type {
   answerWith,
   chainOfTwo,
   diskFullOnTheWayOut,
+  followAcrossTheirs,
   heldBackIsKept,
   loseBytesOnTheWayOut,
   noBarrierNoDelay,
@@ -717,6 +744,31 @@ declare namespace pump {
       rememberedVersions: ["TX-1", "TX-2"];
     }
   >;
+
+  /**
+   * SOMEBODY ELSE'S SAVE REFUSES EVERY ONE MADE BEFORE IT WAS HEARD OF. The
+   * first of several typed offline was refused, and those behind it went as
+   * if they had been made after the classmate's version: each took the
+   * classmate's lines out of the file. So also when the first had landed, and
+   * when a save was only tried again.
+   */
+  export type AcrossTheirs = [
+    Expect<
+      Invoke<typeof followAcrossTheirs, [stored: "before the first"]>,
+      "=",
+      { followed: ["TX-1 after V-1", "TX-2 after V-1"]; file: "V-THEIRS" }
+    >,
+    Expect<
+      Invoke<typeof followAcrossTheirs, [stored: "after the first"]>,
+      "=",
+      { followed: ["TX-1 after V-1", "TX-2 after V-1"]; file: "V-THEIRS" }
+    >,
+    Expect<
+      Invoke<typeof followAcrossTheirs, [stored: "between a send and its retry"]>,
+      "=",
+      { followed: ["TX-1 after V-1", "TX-1 after V-1", "TX-2 after V-1"]; file: "V-THEIRS" }
+    >,
+  ];
 
   /**
    * What each answer does to the queue. Applied stays queued until the

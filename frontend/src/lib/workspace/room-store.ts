@@ -64,8 +64,8 @@ export class RoomStore {
     return this.#pendingDrafts.at(-1);
   }
 
-  /** The last save made here, until it is answered: the file has it only then. */
-  waitingSave: contract.Transaction | undefined;
+  /** The last save made here, and whether it became the file, once that is known. See `Rooms.close`. */
+  lastSave: { transaction: contract.Transaction; hasLanded: Promise<boolean> } | undefined;
 
   /** How many stores were asked for, and which of them was the last to become the file. */
   #turn = 0;
@@ -221,7 +221,11 @@ export class RoomStore {
      * them, so that whoever opens the file next finds the same words there,
      * and not a second set beside the ones this browser brings back.
      */
-    this.waitingSave = transaction;
+    this.lastSave = {
+      transaction,
+      // Not answered is not landed: it is sent again, and may be refused by then.
+      hasLanded: settled.then(({ rejected }) => !rejected, () => false),
+    };
     const isAhead = this.room.isHandingOver;
     if (isAhead) void this.#carryThroughHost();
     const handOver = this.#handOver;
@@ -233,7 +237,6 @@ export class RoomStore {
      */
     void settled.then(
       (answer) => {
-        if (this.waitingSave === transaction) this.waitingSave = undefined;
         if (answer.rejected) {
           this.#noteUnstored(turn, askedAt);
           return void this.#retryAfterRefusal();

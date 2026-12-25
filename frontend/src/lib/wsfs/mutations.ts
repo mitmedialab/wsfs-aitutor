@@ -290,10 +290,10 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
     /**
-     * The token here is the one the CACHE knows, and it is only a starting
-     * point: `flight` chooses what actually goes on the wire, because by the
+     * The token here is the one the CACHE knows, and says what this was made
+     * on. `flight` chooses what actually goes on the wire, because by the
      * time this leaves there may be a write of this client's own in front of
-     * it that the confirmed view has not heard about yet.
+     * it that the confirmed view has not heard about yet (`versionFor`).
      */
     const outcome = (async () => {
       const answer = await flight.write(

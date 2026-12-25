@@ -312,8 +312,9 @@ export const storeOnceTheHostIsBack = async () => {
  * typed next is kept as a draft, and its file is then closed. `minutes` later
  * the connection is back, unless `putAway` closed the workspace meanwhile.
  * `isSave`: the room had heard nothing, so what is typed is an ordinary save.
- * It waits for the connection, and lands over what somebody else, whose
+ * It waits for the connection, and is refused if somebody else, whose
  * connection is well, stored meanwhile. `isAlone`: there is nobody else.
+ * `isOnline`: there is a connection all along, and the save is refused at once.
  *
  * What the file says before and after, how often the room was joined, and the
  * rooms the page is still in.
@@ -323,11 +324,13 @@ export const closeWhileBehind = async ({
   putAway = false,
   isSave = false,
   isAlone = !isSave,
+  isOnline = false,
 }: {
   minutes: number;
   putAway?: boolean;
   isSave?: boolean;
   isAlone?: boolean;
+  isOnline?: boolean;
 }) => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
@@ -336,9 +339,14 @@ export const closeWhileBehind = async ({
   let [isAway, joined, joins, file] = [false, 0, 0, "a\n"];
   const [service, copy] = [new Y.Doc(), new Y.Doc()];
   service.getText(CONTENT).insert(0, file);
+  // As the client's own does, it says nothing of whether there was an answer.
   const answer = async (within = Infinity) => {
-    for (const until = Date.now() + within; isAway; await new Promise((resolve) => setTimeout(resolve, 500)))
-      if (Date.now() >= until) throw new Error("not answered");
+    for (const until = Date.now() + within; isAway && Date.now() < until; )
+      await new Promise((resolve) => setTimeout(resolve, 500));
+  };
+  const theirs = () => {
+    service.getText(CONTENT).insert(0, "theirs\n");
+    file = service.getText(CONTENT).toString();
   };
   const { rooms } = createRooms({
     answered: async (transaction, within) => (["T-draft", "V-2"].includes(transaction) ? answer(within) : undefined),
@@ -368,25 +376,25 @@ export const closeWhileBehind = async ({
     unansweredSince: () => undefined,
     keep: () => ({ transaction: "T-draft", settled: answer().then(() => ({ rejected: false })) }),
     clearDrafts: async () => {},
+    // The server's rule: a save made before the file said what it does now is refused.
     writeShared: (_: string, text: string) => {
-      const land = () => ((file = text), { rejected: false });
-      return isAway
-        ? { transaction: "V-2", settled: answer().then(land) }
-        : { transaction: "V-1", settled: Promise.resolve(land()) };
+      const madeOn = file;
+      const land = () => (file === madeOn ? ((file = text), { rejected: false }) : { rejected: true });
+      if (!isAway) return { transaction: "V-1", settled: Promise.resolve().then(land) };
+      void answer().then(land);
+      return { transaction: "V-2", settled: Promise.reject(new Error("502")) };
     },
   });
   const room = await rooms.open("E-1");
-  isAway = true;
+  isAway = !isOnline;
   if (!isSave) room.hear("V-1");
   await vi.advanceTimersByTimeAsync(20);
   room.text.insert(2, "typed\n");
   const isDraft = room.send().held;
+  if (isOnline && !isAlone) theirs();
   await rooms.close("E-1");
   if (putAway) await rooms.dispose();
-  if (!isAlone) {
-    service.getText(CONTENT).insert(0, "theirs\n");
-    file = service.getText(CONTENT).toString();
-  }
+  if (!isOnline && !isAlone) theirs();
   await vi.advanceTimersByTimeAsync(minutes * 60_000);
   const before = file;
   isAway = false;

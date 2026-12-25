@@ -359,9 +359,9 @@ export class Room {
     return this.#roomStore.heldDraft;
   }
 
-  /** The last save made here, while it is unanswered. See `Rooms.close`. */
-  get waitingSave(): contract.Transaction | undefined {
-    return this.#roomStore.waitingSave;
+  /** The last save made here, and what became of it. See `Rooms.close`. */
+  get lastSave(): RoomStore["lastSave"] {
+    return this.#roomStore.lastSave;
   }
 
   /** Whether the file says something else than this document, which may write it. */
