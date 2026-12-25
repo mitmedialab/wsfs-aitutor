@@ -16,7 +16,7 @@
 # component tests).
 #
 # WHICH STACK. Every worktree shares one docker daemon, so each stack has an
-# id and every container name, compose project and host port is derived from
+# id and its container names, compose project and host ports are derived from
 # it (see backend/cli/instance.sh). The id defaults to the worktree's directory
 # name; with none -- the main checkout -- the original names are used.
 #

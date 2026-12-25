@@ -3,8 +3,9 @@
 # Every worktree of this repo shares one docker daemon (docker-outside-of-
 # docker), so two stacks that both want a container called `wsfs-aitutor-db`,
 # the same compose project, or host port 8001 take each other down. A
-# stack therefore has an id, and everything that has a name or a port is
-# derived from it.
+# stack therefore has an id, and its names and ports are derived from it. Not
+# Y-Sweet's port (below), nor the container that writes a migration
+# (generate-migration.sh): run one of those at a time.
 #
 #   DEV_ID unset   -> the worktree's directory name when this is a worktree
 #                     (.worktrees/issue-324 -> "issue-324"), otherwise none

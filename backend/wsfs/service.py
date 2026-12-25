@@ -3,13 +3,15 @@
 The two halves are kept apart on purpose.
 
 `refusal()` is judgment, and it is pure: it reads the workspace and answers
-why a request cannot be applied, or None. Nothing about a refusal is stored,
-because nothing about a refusal happened -- presenting the same transaction
-again re-runs this function and produces the same answer, computed against the
-workspace as it stands rather than as it once stood.
+why a request cannot be applied, or None. A refusal is kept in tables of its
+own (`decline`), which dedup, the stream and a file's history never read --
+presenting the same transaction again re-runs this function and produces the
+same answer, computed against the workspace as it stands rather than as it
+once stood.
 
-`approve()` is the choke point, and it is the only thing that writes: it takes
-the next workspace position, stamps it onto the rows, and appends them -- all
+`approve()` is the choke point. It and, for a workspace's first files,
+`create_first()` are the only things that write what was applied: they take
+the next workspace position, stamp it onto the rows, and append them -- all
 in the caller's single database transaction. The rows ARE the event log, so
 there is nothing that could drift from them.
 
@@ -164,14 +166,14 @@ class Submission:
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
 
-    A unit of work reads the same entries over and over: every create walks
-    its whole lineage to the root, and a thousand queued creates into one
-    folder walk the same twenty ancestors a thousand times. Nothing else can
-    write this workspace while the submission holds its controller, so the
-    only thing that can make a remembered entry wrong is this submission
-    itself -- and everything it applies goes through `approve`, which forgets
-    the entries it stamped. Absence is remembered on the same terms: a folder
-    that does not exist yet is created here or not at all.
+    A unit of work reads the same entries over and over: every create walks its
+    whole lineage to the root, and a thousand queued creates into one folder
+    walk the same twenty ancestors a thousand times. Nothing else can write
+    this workspace while the submission holds its controller, so the only thing
+    that can make a remembered entry wrong is this submission itself -- and
+    whatever it applies forgets the entries it stamped. Absence is remembered
+    on the same terms: a folder that does not exist yet is created here or not
+    at all.
     """
 
     @property
@@ -374,7 +376,10 @@ def _find_folder_refusal(where: Destination, reasons: FolderRefusals) -> str | N
 
 async def _overfull(submission: Submission, where: Destination) -> str | None:
     """A client that mints its own ids can mint unbounded ones offline, so the
-    shape of the tree is bounded here rather than by how much a client sends."""
+    shape of the tree is bounded here rather than by how much a client sends.
+
+    Only the place itself is looked at: a folder moved may hold folders that
+    end up deeper than `MOST_NESTING`."""
     if where.child_depth >= MOST_NESTING:
         return Refusal.TOO_DEEP
     if await submission.children(where.parent) >= MOST_SIBLINGS:
@@ -383,6 +388,9 @@ async def _overfull(submission: Submission, where: Destination) -> str | None:
 
 
 async def _refuses_create(submission: Submission, request: Create) -> str | None:
+    # A name collision is NOT refused here: a create has no prior version to
+    # CAS against, so refusing it would be the only thing standing between two
+    # offline clients and a lost `notes.md`. `_available_name` settles it.
     if (unnameable := refuses_name(request.name)) is not None:
         return unnameable
     if await _bytes_are_missing(submission, request.content):
@@ -397,9 +405,6 @@ async def _bytes_are_missing(submission: Submission, body: Body | None) -> bool:
     if not isinstance(body, BinaryBody) or body.hash in submission.stored_blobs:
         return False
     return not await submission.blobs.holds(body.hash)
-    # A name collision is NOT refused here: a create has no prior version to
-    # CAS against, so refusing it would be the only thing standing between two
-    # offline clients and a lost `notes.md`. `_available_name` settles it.
 
 
 def _find_pinned_refusal(submission: Submission, node: Node) -> str | None:
@@ -649,8 +654,7 @@ _JUDGMENT: dict[Operation, Callable[[Submission, Any], Awaitable[str | None]]] =
 async def refusal(submission: Submission, request: SubmittedRequest) -> str | None:
     """Why this request cannot be applied to this workspace, if it cannot.
 
-    Reads only. Re-running it is how the reason for an earlier refusal is
-    recovered, so no refusal is ever written down.
+    Reads only. `decline` is what keeps a record.
     """
     return await _JUDGMENT[request.op](submission, request)
 
@@ -690,8 +694,8 @@ async def approve(submission: Submission, *rows: TransactionRow) -> AppliedRows:
     The head (`models.Head`) is written in the same transaction, so the
     current tree can never disagree with the logs.
 
-    Rows sharing a position are one transaction, and only a create writes more
-    than one -- which is how the stream tells a birth from a change.
+    Rows sharing a position are one transaction, and only a create or a move
+    writes more than one.
 
     The stamped rows come back rather than the number, because the rows ARE
     the event: announcing what just happened by re-reading five logs at that
@@ -926,9 +930,10 @@ async def _settle_name(submission: Submission, entry_id: UUID) -> AppliedRows | 
 
 
 async def _issue_from_controller(submission: Submission, node: Node) -> Name:
-    """The one transaction no client minted. Its id is the controller's, and
-    it reaches every client as an ordinary name event. Attributed to whoever
-    is presenting the work, because their work is what needed settling.
+    """A transaction no client minted (`_place_again` makes the other kind).
+    Its id is the controller's, and it reaches every client as an ordinary name
+    event. Attributed to whoever is presenting the work, because their work is
+    what needed settling.
 
     A v7 like everyone else's, so this transaction answers "when did it happen"
     out of its id the way every other one does. No offset: the only clock that

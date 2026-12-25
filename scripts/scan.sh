@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The scan that keeps student data and secrets out of this public repository.
 #
-# It runs in three places, and must pass in all of them:
+# It runs in four places, and must pass in all of them:
 #   - the pre-commit hook   scripts/scan.sh staged          (every file the commit will hold)
 #   - the commit-msg hook   scripts/scan.sh message <file>  (the message)
 #   - the pre-push hook     scripts/scan.sh push <remote>   (every commit being pushed, and its tree)
@@ -14,7 +14,8 @@
 #   scripts/scan.sh commits <rev-args>    every commit `git log <rev-args>` selects
 #   scripts/scan.sh history --report      everything, listing what scan-allow.txt lets through
 #
-# Add --show to see what matched (hidden by default, so CI logs never repeat it).
+# Add --show to see what matched (hidden by default, but for institution names
+# and what is wrong with a file, so CI logs never repeat a secret).
 #
 # Exceptions live in scripts/scan-allow.txt, one per line, each with its reason.
 # What the scan checks for is described at the top of scripts/scan.py.

@@ -1,18 +1,20 @@
 """The tutor that actually talks to a model.
 
-The one file in `llms/tutor` that imports the providers (`llms.providers`),
-and the only one that knows a model exists. The deployment builds one (`TUTOR`,
-in `deployed.py`) and the tutor's router holds it inside a `Generations`;
-everything else here takes `ITutor` and never learns which of them it has.
+The one file in `llms/tutor` that calls the providers (`llms.providers`; others
+import only its `Tool` type), and the only one that knows a model exists. The
+deployment builds one (`TUTOR`, in `deployed.py`) and the tutor's router holds
+it inside a `Generations`; everything else here takes `ITutor` and never learns
+which of them it has.
 
 WHY A MODEL IN THIS TIER. Tutoring is a conversation, and a conversation that
 pauses for a minute is not one. So the choice is the fastest model that can
 still read code and be right about it, thinking as little as it is asked to --
-see `THINKING_LEVELS`. Keeping the reply short is `SYSTEM`'s job rather than a token
-cap's -- a tutor that answers a two-line question with two pages has misjudged
-the room, and the instruction not to is the one control that reads the same to
-every model. What `MOST_TOKENS` is for is stopping a runaway, identically
-everywhere; see it for why that distinction is worth the paragraph.
+see `THINKING_LEVELS`. Keeping the reply short is the instructions' job
+(`briefing.DEFAULT_INSTRUCTIONS`, or what the course wrote instead) rather than
+a token cap's -- a tutor that answers a two-line question with two pages has
+misjudged the room, and the instruction not to is the one control that reads
+the same to every model. What `MOST_TOKENS` is for is stopping a runaway,
+identically everywhere; see it for why that distinction is worth the paragraph.
 
 MORE THAN ONE MODEL, because a question may name the one it wants, and more
 than one THINKING LEVEL, because a person waiting on an answer is the only one
@@ -21,8 +23,9 @@ recorded -- `ChatAnswer.model` and `.thinking_level` -- which is what makes two
 answers to the same question tellable apart afterwards.
 
 WHAT A QUESTION MAY NOT DO IS NAME ANYTHING AT ALL. `OFFERS` is the whole
-list, `routes.py` refuses the rest, and a caller that says nothing gets `MODEL`
-at that model's own default level -- exactly what it got before any of this.
+list, `routes.py` refuses the rest, and a caller that says nothing gets
+`TUTOR_MODEL`, or else the first model offered, at that model's own default
+level.
 """
 
 from __future__ import annotations
@@ -57,7 +60,7 @@ wait, and four steps is as fine as that judgment gets.
 """
 
 MODEL = "claude-sonnet-5"
-"""What answers a question that does not name a model.
+"""What answers when nothing says which model should, and none is offered.
 
 Fast enough to hold a conversation, and able to read code. Haiku answers sooner
 and is worse at the part that matters here -- saying WHY something is wrong
@@ -82,11 +85,11 @@ where none of them reaches it.
 A GUARD RAIL, NOT A CONTROL, and the distinction is the whole point. These
 answers are compared against each other, so anything that shortens one model
 and not another is a difference in the MEASUREMENT rather than in the models.
-Measured on a real tutoring question with the system prompt below in place,
-the four come back at roughly 280-350 tokens (Sonnet), 280-370 (gpt-5.6),
-410-710 (Kimi) and 560-1,016 (Gemini, which is much the heaviest). Eight
-thousand is several times the worst of those: nothing here is trimmed by it,
-and a model that ran away would still be stopped.
+Measured on a real tutoring question with the system prompt in `tutor.py` in
+place, the four come back at roughly 280-350 tokens (Sonnet), 280-370
+(gpt-5.6), 410-710 (Kimi) and 560-1,016 (Gemini, which is much the heaviest).
+Eight thousand is several times the worst of those: nothing here is trimmed by
+it, and a model that ran away would still be stopped.
 
 WHY IT IS SENT AT ALL, given nobody needs it. Anthropic REQUIRES `max_tokens`
 and the other three do not, so the honest choices are one cap everywhere or a
@@ -95,9 +98,10 @@ of the one comparison this feature exists to support. Sending it to everybody
 costs nothing and makes the sentence in the write-up true: all models were
 capped identically, and none of them came close.
 
-WHAT ACTUALLY KEEPS ANSWERS SHORT is `SYSTEM` in `tutor.py` -- "be direct and
-brief", said in the same words to every model. That is a control that applies
-equally by construction, which a token cap can only ever approximate.
+WHAT ACTUALLY KEEPS ANSWERS SHORT is `briefing.DEFAULT_INSTRUCTIONS` ("Be
+brief"), or what the course wrote instead, the same words to every model. That
+is a control that applies equally by construction, which a token cap can only
+ever approximate.
 
 THIS USED TO BE 1,500, AND USED TO CLIMB WITH THE THINKING LEVEL. Both are
 gone. The climb was answering a truncation measured WITHOUT the system prompt;

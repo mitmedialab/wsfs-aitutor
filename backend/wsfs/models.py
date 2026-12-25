@@ -12,9 +12,9 @@ makes a retry free, and the CAS token the next mutation of that property must
 present. A client can therefore predict the token its own work will produce,
 which is what lets it compose a whole session's work offline.
 
-Only transactions that were applied are recorded. A refused one changed
-nothing, so there is nothing to store: presenting it again re-runs the same
-adjudication and produces the same reason (see `service.refusal`).
+The logs hold only transactions that were applied. A refused one changed
+nothing, and is kept in the refused tables below: presenting it again re-runs
+the same adjudication and produces the same reason (see `service.refusal`).
 
 These rows are also the event stream: one applied transaction takes exactly
 one position, and which table its rows are in IS which event it was. There is
@@ -187,7 +187,7 @@ class TransactionRow(  # pyright: ignore[reportUnsafeMultipleInheritance]
     `minted.minted_at` reads it back out. Storing that in a column beside the
     primary key would be storing the key's own contents twice, where the two
     can drift. What is genuinely NOT derivable is which clock the client was
-    reading, and that is the one thing added below.
+    reading, and that is `ActedRow.utc_offset`.
 
     WHO WROTE IT IS KEPT, NOT CASCADED (`RESTRICT`). A delta chain is folded
     through every row of a file, whoever wrote it: deleting a user whose rows sat in somebody
@@ -226,8 +226,8 @@ def build_position_check() -> CheckConstraint:
 
 
 def build_log_constraints(part: str) -> tuple[SchemaItem, ...]:
-    """Only a create writes more than one log at a position, which is what
-    makes "these rows are one transaction" a fact rather than a
+    """Only a create or a move writes more than one log at a position, which is
+    what makes "these rows are one transaction" a fact rather than a
     convention.
 
     UNIQUE, so that two rows of one property of one entry can never share a
@@ -279,11 +279,8 @@ class DeletionPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
     A create appends `False` here, which is what gives a newborn entry a
     deletion token to present -- the same shape as its other three, so nothing
     special-cases "not deleted yet". The field being a flag rather than the
-    row being a tombstone also means restoring an entry would be an ordinary
-    append of `False`, judged like any other transaction. NOTHING IN THE
-    CONTRACT DOES THAT TODAY: `delete` is the only operation that writes here
-    and it only ever writes `True`. The field anticipates restore; it does not
-    implement it.
+    row being a tombstone also means that bringing an entry back (`Undelete`)
+    is an ordinary append of `False`, judged like any other transaction.
     """
 
 
@@ -452,7 +449,7 @@ class RefusedText(
     accepted head with every one, so diffing each against that head stores the
     whole divergence again and again. Diffing against the PREVIOUS REFUSAL
     stores only what the user typed since. The client says which one that was;
-    see `refusals.basis`.
+    see `refusals._base_for`.
 
     Purely how this row is stored. It has no bearing on what was accepted, and
     could not: by the time this row exists the answer has already been given.
@@ -535,17 +532,17 @@ class TextContentCache(WithID, name_table("text_cache"), table=True):
 class Head(name_table("heads"), table=True):
     """Derived: one entry's current state, kept in step with its logs.
 
-    The logs stay the truth and the event stream. This row is what their
-    newest rows SAY, written by the choke point (`service.approve`) in the
-    same database transaction as the rows themselves, so it is never ahead of
-    them or behind them. What it buys is that "the current tree" is an
-    indexed read of one row per entry instead of a newest-row-per-property
-    computation over every log -- which grew with each file's history -- and
-    that the version a compare-and-swap is judged against is one primary-key
-    read.
+    The logs stay the truth and the event stream. This row is what their newest
+    rows SAY, written by the choke point (`service.approve`, and `create_first`
+    for a workspace's first files) in the same database transaction as the rows
+    themselves, so it is never ahead of them or behind them. What it buys is
+    that "the current tree" is an indexed read of one row per entry instead of
+    a newest-row-per-property computation over every log -- which grew with
+    each file's history -- and that the version a compare-and-swap is judged
+    against is one primary-key read.
 
-    Rebuildable from the logs at any time (the migration that introduced it
-    does exactly that), so it can be checked against them too.
+    Rebuildable from the logs at any time, so it can be checked against them
+    too.
     """
 
     entry_id: ID = Field(
@@ -639,10 +636,10 @@ class Room(WithID, name_table("rooms"), table=True):
     entry_id: ID = ForeignKeyField(Entry, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
     base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
     """The stored write the room's text descends from, or null when nobody has
-    filled it yet. Null is what `rooms.is_unseeded` reads, and a room judged
-    unseeded is seeded again -- so this being wrongly null doubles a file's
-    contents. That is why the foreign key refuses a delete rather than
-    nulling it."""
+    filled it yet. Null is what `rooms.is_unseeded` reads, so this being
+    wrongly null loses where the room stands, and its text is compared with the
+    file's from scratch. That is why the foreign key refuses a delete rather
+    than nulling it."""
     other_name: str | None = Field(default=None)
     """What the service knows the room by, where that isn't its entry's id:
     Y-Sweet could not read what it had stored of it, and it went on in a new
@@ -761,8 +758,8 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
     ONE ROW PER ENTRY, not one per clone. "Where did this file come from" is
     the question worth answering, and it is asked of a file; a row holding a
     list would make it a scan. The clone as a whole is recoverable from these
-    -- same source, same target, same timestamp -- and is not itself a thing
-    anything here needs to name.
+    -- same source, same target, timestamps moments apart -- and is not itself
+    a thing anything here needs to name.
 
     NOT `WithMintedID`, and not in the event stream. Cloning appends ordinary
     creates through the ordinary choke point, so the target's stream already
@@ -807,9 +804,10 @@ class EntryClone(WithID, WithTime, name_table("cloned_entries"), table=True):
             "target_workspace_id",
         ),
     )
-    """An entry is cloned FROM many things and INTO exactly one, so the
-    target side is unique and the source side is merely indexed. The pair
-    index is what makes "everything that came out of that clone" a seek."""
+    """One entry may be copied many times, but each copy comes from exactly
+    one, so the target side is unique and the source side is merely indexed.
+    The pair index is what makes "everything that came out of that clone" a
+    seek."""
 
 
 class WorkspaceSnapshot(WithMintedID, WithTime, name_table("snapshots"), table=True):
@@ -874,11 +872,9 @@ class Execution(ActedRow, name_table("executions"), table=True):
 
     `ActedRow` RATHER THAN `TransactionRow`, and the difference is exactly
     `WithPosition`. A position is a place in the workspace's one ordered stream
-    of CHANGES, stamped at the choke point and seeded from the highest one in
-    the logs. Running a file changes nothing, so taking a position would put a
-    number in that sequence that the stream never emits and the controller's
-    counter never sees -- a gap at best, and a collision once the counter is
-    reseeded from logs this row is not in.
+    of CHANGES, stamped at the choke point and issued from the workspace's
+    `WorkspaceHead` row. Running a file changes nothing, so taking a position
+    would leave a gap in that sequence, which the stream never emits.
 
     Everything else a transaction carries, it carries: its own id, who, when,
     and which clock they were reading.
@@ -929,7 +925,8 @@ class Execution(ActedRow, name_table("executions"), table=True):
         Index("ix_wsfs_executions_entry_time", "entry_id", "timestamp"),
         build_time_range_index("executions"),
     )
-    """Newest-first for one file is the only way these are ever read."""
+    """Newest-first for one file is the usual read; by time is how `health.sh`
+    counts them."""
 
 
 class StreamToken(name_table("stream_tokens"), table=True):

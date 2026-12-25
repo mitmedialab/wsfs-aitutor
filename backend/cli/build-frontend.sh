@@ -10,7 +10,7 @@
 # The container is the default because it is the Node the project is
 # developed with (NODE_IMAGE), whatever this host has. Its packages are kept
 # in a docker volume (wsfs-aitutor-frontend-modules), so the checkout's own
-# frontend/node_modules is left alone and a second build installs nothing new.
+# frontend/node_modules is left alone. Each build installs them again.
 #
 # A running backend serves the new build at once: the files are replaced in
 # the folder it mounts. Pages already open are offered a refresh.

@@ -3,8 +3,8 @@
  * file's document, update by update, to find WHO first broke the text.
  *
  *   RECORD=/tmp/run.json PEOPLE=3 ONLY=molecule node e2e/browser/storm.mjs
- *   node e2e/browser/replay-history.mjs /tmp/run.json          # where each tab's text stopped reading
- *   node e2e/browser/replay-history.mjs /tmp/run.json around   # and the updates either side of it
+ *   node e2e/browser/replay-history.mjs /tmp/run.molecule.json          # where each tab's text stopped reading
+ *   node e2e/browser/replay-history.mjs /tmp/run.molecule.json around   # and the updates either side of it
  *
  * Every update is attributed by the Yjs client that made its content: one of
  * the tabs (and, for that tab's own, what made it -- `settling`,

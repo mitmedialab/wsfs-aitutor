@@ -2,17 +2,15 @@
 
 # Database migration script using Alembic
 # 
-# This script manages database schema migrations by:
-# 1. Stopping any running database containers
-# 2. Starting the database and generate-migrations services
-# 3. By default, rebuilds containers unless --no-build is passed
-# 4. Optionally setting a custom migration message with --message flag
+# Writes a new migration file, from the difference between the models and the
+# database, and applies nothing. This stack's containers are taken down first,
+# then the database and the service that writes the file are started.
 #
 # Usage:
-#   ./backend/cli/generate-migration.sh                              # Rebuild containers and run migrations with auto-generated message
-#   ./backend/cli/generate-migration.sh --no-build                   # Run migrations without rebuilding containers
-#   ./backend/cli/generate-migration.sh --message "Add user table"   # Rebuild containers and run migrations with custom message
-#   ./backend/cli/generate-migration.sh --no-build --message "msg"   # Run migrations without rebuilding, with custom message
+#   ./backend/cli/generate-migration.sh                              # rebuild the containers first; an automatic message
+#   ./backend/cli/generate-migration.sh --no-build                   # without rebuilding them
+#   ./backend/cli/generate-migration.sh --message "Add user table"   # with a message of your own
+#   ./backend/cli/generate-migration.sh --no-build --message "msg"   # both
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCKER_DIR="$SCRIPT_DIR/../docker"

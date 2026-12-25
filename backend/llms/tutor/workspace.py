@@ -1,11 +1,13 @@
 """The tutor in the student's workspace: what it can look at, and what it can offer.
 
-The workspace's KIT (`kit.py`): every question to a tutor that can use tools
-is offered these (`briefing.py`), after the documents' own tools when any is
-on screen -- the reads always, and `propose_edit` and
-`create_file` (`CHANGE_TOOLS`) unless the activity says the tutor changes
-nothing (`TutorSettings.changes`). The same list every time for each kind of
-question, so a provider can serve the prompt's start from its cache.
+The workspace's KIT (`kit.py`): every question to a tutor that can use tools is
+offered these (`briefing.py`), after the documents' own tools when any is on
+screen -- the reads always, and `propose_edit` and `create_file`
+(`CHANGE_TOOLS`) unless the activity says the tutor changes nothing
+(`TutorSettings.changes`) or its layout leaves nothing to change: the chat
+alone, or one file, which can be edited and no other made. The same list every
+time for each kind of question, so a provider can serve the prompt's start from
+its cache.
 
 The tools are carried out in two places:
 
@@ -438,7 +440,7 @@ class TutorView:
     (`main.py`). Beside it are the tutor's other folders, at paths that start
     with a slash (`/course/README.md`; see `mounts.py`).
 
-    BUILT PER QUESTION, in `routes.py`, and handed to the tool loop as
+    BUILT PER QUESTION, in `briefing.py`, and handed to the tool loop as
     closures (`server_tools`), because a tool call carries only its input and
     every read here needs to know whose question it is answering.
 
@@ -453,7 +455,7 @@ class TutorView:
 
     WHAT IS READ IS KEPT for the rest of the answer: each tree once, each
     file's text the first time it is asked for. The snapshot does not
-    change, and an answer is a minute at most. A folder the tutor writes is
+    change, and an answer is minutes at most. A folder the tutor writes is
     read afresh after (`reload`).
     """
 

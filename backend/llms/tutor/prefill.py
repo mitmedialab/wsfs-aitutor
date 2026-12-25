@@ -8,7 +8,8 @@ need and makes them first, the way a processor fetches what it expects to
 be asked for. The tools stay: a guess that leaves something out costs the
 round it would have cost anyway, so the answer is never worse for it.
 
-TWO PARTS, AT ONCE, UNDER ONE DEADLINE (`screen.build_up_front_context`):
+TWO PARTS, AT ONCE, and the second has a deadline
+(`screen.build_up_front_context`):
 
   THE RULE    Instant and fixed, and always applied. Small documents go
               whole, and a board's picture when it holds handwriting
@@ -82,7 +83,7 @@ should look into itself."""
 
 MOST_OTHER_FILES = 6
 """Of the files not on screen nor in a tab, how many a decider is asked
-about: the smallest text files first, which are cheapest to send."""
+about: the smallest first, text or picture, which are cheapest to send."""
 
 DEADLINE_SECONDS = 1.0
 """How long a decider has. A round of the tutor's takes several seconds, so

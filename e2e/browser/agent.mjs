@@ -1,8 +1,8 @@
 /**
  * Driving the real app from a coding agent.
  *
- * `lib.mjs` next door signs a person in through the login form and walks the
- * workspace picker, which is the right shape for the load harness it was
+ * `lib.mjs` next door signs a person in through the login form and opens the
+ * workspace by its link, which is the right shape for the load harness it was
  * written for. This is the other shape: get an agent into ONE known workspace
  * in as few moves as possible, then let it use the thing -- open a file, run
  * code, ask the tutor -- and read back what a person would see.
@@ -128,19 +128,6 @@ export const newContext = async (browser) => {
 };
 
 /**
- * Become `email` and land in the workspace for `activity`, in one navigation.
- *
- * NOT THE LOGIN FORM. `/dev/session` exists for exactly this (see
- * `backend/routes/dev.py`): it creates the user if new, sets the same cookie
- * the real login sets, and 303s to wherever you asked for. One GET replaces a
- * form fill, a checkbox, a redirect and a workspace picker -- and it is the
- * only one of those that cannot break when the login page is restyled.
- *
- * The user must be ENROLLED in the course or the workspace renders the word
- * "Forbidden" and nothing else; enrollment has no route. See the SQL in
- * DRIVING-THE-APP.md.
- */
-/**
  * Enroll `email` in the seeded course, so `enter` finds a workspace rather than
  * "Forbidden". Harmless when already enrolled. See `enroll.sh`, which this
  * finds beside itself, whatever folder the script runs from.
@@ -148,6 +135,18 @@ export const newContext = async (browser) => {
 export const enroll = (email) =>
   execFileSync(new URL("./enroll.sh", import.meta.url).pathname, [email], { stdio: "ignore" });
 
+/**
+ * Become `email` and land in the workspace for `activity`, in one navigation.
+ *
+ * NOT THE LOGIN FORM. `/dev/session` exists for exactly this (see
+ * `backend/routes/dev.py`): it creates the user if new, sets the same cookie
+ * the real login sets, and 303s to wherever you asked for. One GET replaces a
+ * form fill, a checkbox and a redirect -- and it is the only one of those that
+ * cannot break when the login page is restyled.
+ *
+ * The user must be ENROLLED in the course or the workspace renders the word
+ * "Forbidden" and nothing else: `enroll` first.
+ */
 export const enter = async (context, { email, activity, app = APP }) => {
   const page = await context.newPage();
   const route = encodeURIComponent(`/app/?activity=${activity}`);

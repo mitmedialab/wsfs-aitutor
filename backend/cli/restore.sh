@@ -13,7 +13,8 @@
 #                              are put back by themselves, from the backup's own
 #                              copy of each, which this deletes. (A backup with
 #                              no such copies, from before there were any, gets
-#                              new rooms without being asked.)
+#                              new rooms without being asked, on Y-Sweet with
+#                              an empty Y_SWEET_STORE.)
 #
 # The dump is read whole before anything is touched, then restored into a
 # new database beside the present one, and only takes its place once it is

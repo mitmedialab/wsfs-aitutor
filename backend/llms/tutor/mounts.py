@@ -28,8 +28,9 @@ tutor's from `/tutor`.
   the listing tells the tutor it is answering staff, not the student. The
   Files menu opens the same ones (`routes/workspace/files.py`), so the
   `/tutor` the tutor reads is the `/tutor` the person looking can open.
-A question asked in the course's or an activity's own files (by staff, say)
-has `/course` and nothing to write.
+A question asked in an activity's own files (by staff, say) has `/course`, and
+one in the course's own files has nothing beside them. Neither has anything to
+write.
 
 THE PERSON READS WHAT THEIR TUTOR READS (`routes/filesystems.py`): a folder
 is mounted only if the asker may open it, and the asker may open their own
@@ -42,8 +43,8 @@ when a tool asks for a path in it (`TutorView.open`).
 
 WRITES ARE IN-PROCESS, on the asker's behalf (`wsfs.main.revise` and
 `remove`), so they go through the same controller, rules and live rooms as
-anybody's typing. Since the person may only read these two folders, anything
-in them under the person's own id was written by their tutor
+anybody's typing. Since a student may only read these two folders, anything
+in them under the student's own id was written by their tutor
 (`author_label`).
 """
 
@@ -484,8 +485,9 @@ Past it, the largest are left out and the run is told which."""
 
 FOLDER_TEXT_BUDGET = 8_000
 """Characters of folder files written out whole in the listing that goes
-with each question: the READMEs and the progress files, in that order, while
-they fit. Everything else is listed by its first line."""
+with each question: the READMEs, the progress files, then other notes in the
+folders it may write, in that order, while they fit. Everything else is listed
+by what it says it is (`describe_file`)."""
 
 PATHS_WRITTEN_OUT_FIRST = (
     "/course/README.md",
@@ -816,10 +818,11 @@ def author_label(
 
 
 async def listing(view: workspace_kit.TutorView, mounts: list[Mount]) -> str:
-    """Every folder and its files, for the question: the READMEs and the
-    progress files written out while they fit, everything else by what it
-    says it is (`describe_file`), and the other activities a line each. Headed by
-    the day it was asked, for dating the progress files."""
+    """Every folder and its files, for the question: the READMEs, the progress
+    files and other notes in the folders it may write, written out while they
+    fit; everything else by what it says it is (`describe_file`), and the other
+    activities a line each. Headed by the day it was asked, for dating the
+    progress files."""
     folder_files = await view.folder_files()
     described = {
         path: file

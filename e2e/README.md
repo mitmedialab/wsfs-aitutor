@@ -2,8 +2,8 @@
 
 Two ways to exercise a running stack, because they answer different questions.
 
-**`browser/`** drives real Chromium through the real app: the `/login` form, the
-workspace picker, the editor. It answers *does a person's session work* — and
+**`browser/`** drives real Chromium through the real app: the `/login` form, a
+workspace opened by its link, the editor. It answers *does a person's session work* — and
 it is the only thing that can catch a broken render, a blocked asset, or a
 click that goes nowhere.
 
@@ -44,8 +44,8 @@ cd frontend && npm run dev      # the app :5173 -- /, /app/, /login, /admin
 
 ```bash
 # Make N users with real sessions and real workspaces. Everything that can go
-# over HTTP does; the database is touched only for course enrollment, which no
-# route exposes, and for joining the one shared workspace, which is one more
+# over HTTP does; the database is touched only for course enrollment, which only
+# an admin's route does, and for joining the one shared workspace, which is one more
 # user's (`loadtest-<run>-host`): a person has one work per activity. Their
 # workspaces are in the seed's week-1-python activity, starter file and all;
 # ACTIVITY=week-1-cpp (or any activity's slug) picks another.
@@ -83,13 +83,13 @@ PEOPLE=2 node browser/usage.mjs           # sign in, type, reload, check it surv
 SHARED=1 PEOPLE=3 node browser/usage.mjs  # three people in one workspace
 ```
 
-It signs its own users in (`loadtest-usage-N@example.edu`) through the login
+It signs its own users in (`loadtest-usage-<run>-N@example.edu`) through the login
 form and enrolls them itself; nothing has to be set up first. Each opens the
 activity's workspace by its link (`ACTIVITY`, default `week-1-python`), and
 with `SHARED=1` everyone after the first follows the first person's share link.
 
 `browser/preservation.mjs` types known lines into a file under one hazard after
-another (a reload, no network, a server restart), then checks that the editor,
+another (a reload, a closed tab, no network, saves refused), then checks that the editor,
 and a fresh browser signed in as the same person, hold exactly those lines.
 `browser/typing-race.mjs` types without a pause while the requests that save it
 are delayed and reordered, and checks that nothing was inserted twice.
@@ -172,7 +172,8 @@ somebody who types, for a stack on `y-sweet` or `liveblocks`: a tab closed right
 after a key, the service and then the backend out of reach, the backend back well
 before the service, a connection that stays open and carries nothing, a person
 cut off while another writes the same file, and files of 1 and 5 MB. Each time a
-browser that has never seen the file must find every line in it, once. `ONLY=` picks among `closing`, `cut`,
+browser that has never seen the file must find every line in it, once (for `big`,
+the server and a second open tab must). `ONLY=` picks among `closing`, `cut`,
 `pause`, `silent`, `elsewhere` and `big`:
 
 All of it at once is some fifteen pages: on a machine with 8 GB run two or three
@@ -254,9 +255,9 @@ node e2e/browser/code-cursors.mjs
 `browser/json-dual-editing.mjs` opens one `.tree.json` file in two tabs -- two
 Yjs clients in its room -- and checks the structured editor end to end: a
 structured edit reaches the text and is stored, typing in one tab updates the
-other's tree, broken text marks only the broken part, a real concurrent edit
-of one number is shown in both tabs and settled by one click, and undo takes
-back only its own edit.
+other's tree, broken text marks only the broken part, two tabs changing one
+number at once end on one of the two values with nobody asked to choose, and
+undo takes back only its own edit.
 
 ```bash
 node e2e/browser/json-dual-editing.mjs
@@ -462,7 +463,7 @@ server stored read back.
 SESSIONS=A,B,C node e2e/browser/collab-host.mjs
 ```
 
-All three files' settling rules are `frontend/src/lib/json/settle.ts`.
+All of these files' settling rules are `frontend/src/lib/json/settle.ts`.
 
 `browser/tutor-documents.mjs` is the tutor working on structured documents,
 for real -- a real model through the real chat: it reads a flashcard deck
@@ -611,8 +612,8 @@ page that has it open (see "Files the app acts on" in `FILESYSTEMS.md`). The
 platform admin makes a course of the run's own with an activity, and an
 instructor opens the activity's `settings.json` in `/app/embed/` (what the
 admin page frames): its tab says "Activity settings", and its top says it is
-in effect, saved by the admin. The admin changes when it opens through the
-admin route, and the instructor's page shows the new value and a new version
+in effect, saved by the admin. The admin changes what the chat is titled
+through the admin route, and the instructor's page shows the new value and a new version
 in effect without a reload. The instructor types a link name that isn't one:
 the page says it isn't in effect and marks the field. A second page opened
 after that says the same at once, and fixes it; the first then says it is in
@@ -786,11 +787,6 @@ node e2e/browser/drop-upload.mjs
 file`), the full build is missing system libraries. `agent.mjs`'s `launch`
 falls back to the cached headless shell, which needs far fewer; `CHROME=` picks
 a binary outright.
-
-**On a host-network devcontainer with a `DEV_ID`**, `./dev.sh` restarts the
-backend on a port of docker's choosing, so start the two halves yourself:
-`./backend/cli/dev.sh`, then
-`cd frontend && BACKEND_URL=http://localhost:$(docker port wsfs-aitutor-backend-<id> 80 | cut -d: -f2) npm run dev`.
 
 ### Four things that will waste your afternoon
 

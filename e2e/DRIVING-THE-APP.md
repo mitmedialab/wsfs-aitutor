@@ -6,7 +6,7 @@ reads back what a person would see.
 
 This is a companion to [`README.md`](README.md), which covers the two harnesses
 that were here first. `browser/usage.mjs` signs a person in through the login
-form and walks the workspace picker, because it is testing the thing a person
+form and opens a workspace by its link, because it is testing the thing a person
 does. This is the other shape: get into **one known workspace in as few moves as
 possible**, then use it.
 
@@ -84,8 +84,8 @@ to wherever you asked to land:
 http://localhost:5173/backend/dev/session?email=<email>&route=%2Fapp%2F%3Factivity%3Dweek-1-python
 ```
 
-That replaces a form fill, a checkbox, a redirect and a workspace picker — and
-it is the only one of those that cannot break when the login page is restyled.
+That replaces a form fill, a checkbox, and a redirect — and it cannot break when
+the login page is restyled.
 `route` carries its own query string, so it has to arrive percent-encoded.
 
 Two things to know:
@@ -349,4 +349,4 @@ reporting no error — which looks exactly like a `DELETE` that matched no rows.
 | [`browser/agent.mjs`](browser/agent.mjs)                                       | the library — `launch`, `enter`, `files`, `openFile`, `write`, `runCode`, `ask`, `editorText` |
 | [`browser/drive.mjs`](browser/drive.mjs)                                       | end-to-end proof and smoke test; exits non-zero on any failed check                  |
 | [`browser/enroll.sh`](browser/enroll.sh)                                       | enroll a user in a course; `--list` shows courses and activity slugs                  |
-| [`browser/lib.mjs`](browser/lib.mjs), [`browser/usage.mjs`](browser/usage.mjs) | the older harness — login form, workspace picker, multi-person collaboration         |
+| [`browser/lib.mjs`](browser/lib.mjs), [`browser/usage.mjs`](browser/usage.mjs) | the older harness — login form, multi-person collaboration         |

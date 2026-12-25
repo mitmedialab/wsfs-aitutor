@@ -240,7 +240,7 @@ def execution_row(
 async def executions_of(
     session: AsyncSession, workspace_id: UUID, entry_id: UUID, limit: int
 ) -> list[Execution]:
-    """Newest first, which is the only order these are ever read in."""
+    """One file's runs, newest first."""
     return list(
         (
             await session.exec(

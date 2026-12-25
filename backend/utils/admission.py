@@ -84,20 +84,21 @@ one response guaranteed to make a saturated server worse.
 
 Served by `routes/health.py`: `/healthz` (the process answers; what Docker's
 healthcheck asks) and `/readyz` (the database answers and is migrated; what
-Caddy and a deploy wait for). `/readyz` holds one connection for one
-`SELECT`, so leaving it ungated costs at most that.
+Caddy and a deploy wait for). `/readyz` holds one connection at a time, for two
+`SELECT`s and now and then a small write, so leaving it ungated costs at most
+that.
 """
 
 LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
 """Suffixes of routes that are held open rather than answered and closed.
 
-An SSE stream lives for minutes. Counting one against a concurrency limit
-would mean a handful of connected clients exhausting the gate while doing
-nothing at all -- so these are not admitted, they are waved through. They are
-cheap to leave out: a stream reads the database once, during replay, and then
-holds no connection for the rest of its life. A room watch (`COLLABORATION=none`)
-is the same shape: one short query to check who is asking, then up to half a
-minute holding nothing.
+An SSE stream lives for minutes. Counting one against a concurrency limit would
+mean a handful of connected clients exhausting the gate while doing nothing at
+all -- so these are not admitted, they are waved through. They are cheap to
+leave out: a stream reads the database for its replay, and then only briefly at
+each heartbeat, holding no connection in between. A room watch
+(`COLLABORATION=none`) is the same shape: one short query to check who is
+asking, then up to half a minute holding nothing.
 """
 
 UPLOADS = r"/workspaces/[^/]+/(?:blobs|assets)/[^/]+$"

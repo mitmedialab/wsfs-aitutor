@@ -12,8 +12,7 @@
 # behind an admin session, and an admin session is itself a database flag. One
 # INSERT is less machinery than bootstrapping an admin to make the same row.
 #
-# The user does not have to exist yet: visit `/dev/session?email=...` once (or
-# run `drive.mjs`, which does) and come back. Re-running is harmless.
+# The user does not have to exist yet: this makes them. Re-running is harmless.
 #
 # Defaults to "Intro to Programming", the course the development seed makes
 # (backend/dev.py). `./e2e/browser/enroll.sh --list` shows what else is there.

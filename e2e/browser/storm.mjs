@@ -22,7 +22,7 @@
  *   PEOPLE=5 SEPARATE=1 node e2e/browser/storm.mjs   # each in a browser of their own
  *   RECORD=/tmp/run.json ONLY=molecule node e2e/browser/storm.mjs
  *       # every tab's history of the molecule's document, for
- *       # `node e2e/browser/replay-history.mjs /tmp/run.json`
+ *       # `node e2e/browser/replay-history.mjs /tmp/run.molecule.json`
  */
 import { editorText, enter, newContext } from "./agent.mjs";
 import { check, finish, session, until } from "./collab.mjs";

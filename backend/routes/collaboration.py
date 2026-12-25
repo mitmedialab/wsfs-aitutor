@@ -12,8 +12,9 @@ request held open for all of a tab's rooms, answered as soon as one of them
 changes. Updates travel as base64 in JSON, like everything else the generated
 client sends.
 
-A ROOM IS AN ENTRY, and only somebody subscribed to that entry's workspace may
-have a token for it or read it -- the same gate as every other workspace route.
+A ROOM IS AN ENTRY, and only somebody who may open that entry's workspace
+(`filesystems.access`) may have a token for it or read it -- the same gate as
+every other workspace route.
 """
 
 from __future__ import annotations

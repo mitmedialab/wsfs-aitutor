@@ -129,8 +129,8 @@ def is_based_on_file(room: Standing, file: StoredFile) -> bool:
 def already_says_it(room: Standing, file: StoredFile) -> bool:
     """The same conclusion for a write whose bookkeeping has not arrived yet.
 
-    The two travel by different routes -- the write through the server, the
-    room's note of it through the document -- and nothing orders them.
+    What was written may be in the room's text, which travels by the service,
+    before the room's row says so: nothing orders the two.
     """
     return room.text == file.text
 

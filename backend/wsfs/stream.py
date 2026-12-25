@@ -190,8 +190,9 @@ class Stream:
         return None
 
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
-        """A create writes every log at once, which is exactly what makes it
-        recognizable: no other transaction touches more than one."""
+        """A create writes the entry's name, parent and deletion logs at once
+        (and its content, for a file), which is exactly what makes it
+        recognizable: no other transaction does."""
         name_row = _one(rows, Name)
         parentage = _one(rows, Parent)
         deletion = _one(rows, Deletion)
@@ -307,10 +308,9 @@ class Stream:
     async def high_water(self, session: AsyncSession, workspace_id: UUID) -> int:
         """The last position this workspace used, read out of the logs.
 
-        Not out of a stored counter: a counter is only as current as its last
-        write, and a process that dies without ceremony would leave the next
-        one re-issuing positions that are already committed. The rows cannot
-        lie.
+        Used only to make a `WorkspaceHead` row that is missing. After that the
+        row is the counter: it is written in the same database transaction as
+        the rows it numbers.
         """
         newest = union_all(
             *(
@@ -362,7 +362,8 @@ Row = TypeVar("Row", bound=TransactionRow)
 
 
 def _one(rows: list[TransactionRow], kind: type[Row]) -> Row:
-    """The row a create wrote to one particular log -- there is exactly one."""
+    """The row a transaction wrote to one particular log -- there is exactly
+    one."""
     (match,) = (row for row in rows if isinstance(row, kind))
     return match
 

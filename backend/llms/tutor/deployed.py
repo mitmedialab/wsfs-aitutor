@@ -2,7 +2,7 @@
 
 ITS OWN MODULE SO THAT EVERY PLACE ASKS IT THE SAME QUESTIONS. The tutor's
 routes (`routes.py`, through `get_generations`) are what actually put questions
-to a model; `routes/workspace/endpoints.py` asks it which models exist and
+to a model; `routes/tutor_settings.py` asks it which models exist and
 which thinking levels each of them offers, so that a workspace can be told on
 the way in rather than having to go and find out.
 

@@ -98,12 +98,13 @@ ABOUT: dict[WorkspaceKind, str] = {
     "tutor": (
         "These are the tutor's own files beside one person's work in one "
         "activity: its notes on how that work is going, and code it ran to "
-        "check something. The tutor writes them; the person and course staff "
-        "read them."
+        "check something. The tutor writes them; the person reads them, and "
+        "course staff may read and edit them."
     ),
     "memory": (
         "These are the notes every tutor keeps on one person across the whole "
-        "course. The tutors write them; the person and course staff read them."
+        "course. The tutors write them; the person reads them, and course staff "
+        "may read and edit them."
     ),
 }
 """What a workspace of each kind is for: told to the tutor when a question is
@@ -376,9 +377,10 @@ async def students_kept_apart(session: AsyncSession, user_id: ID, workspace: Wor
     so staff and platform admins never are), and its activity does not let
     students into each other's work (`CourseActivity.peer_to_peer`).
 
-    Asked when somebody joins (`/workspace/subscribe`) and on every request
-    after (`access_to`), so a classmate who joined while the activity allowed
-    it is out from the next request after staff turn it off."""
+    Asked when somebody joins (`/workspace/subscribe`); every request after
+    asks the same of what it has already read (`_decide`), so a classmate who
+    joined while the activity allowed it is out from the next request after
+    staff turn it off."""
     assert workspace.activity_id is not None and workspace.user_id is not None
     if await CourseActivity.Supports_Peer_to_Peer(session, workspace.activity_id):
         return False

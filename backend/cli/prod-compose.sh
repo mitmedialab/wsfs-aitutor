@@ -52,7 +52,7 @@ fi
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 # Building takes the tag `latest` off the image that is running, and Docker may
-# drop one no tag names. prod.sh tags each version it starts `serving`; one that
+# drop one no tag names. prod.sh tags each version that answers `serving`; one that
 # was started before it did is given that here, to go back to.
 if [ "${1:-}" = "build" ] && ! docker image inspect "$COMPOSE_PROJECT_NAME-app:serving" >/dev/null 2>&1; then
     # shellcheck source=host.sh

@@ -5,10 +5,11 @@ Run it through scripts/scan.sh, which documents the modes. Standard library only
 Python 3.8 or later, so the git hooks work on any machine that can run the backend.
 
 What it looks for, in every file of a tree and in every line a commit adds
-(and in every commit message):
+(and, but for gitleaks, those about a line in every commit message too):
 
   secret       key-shaped strings: provider key prefixes, production key prefixes,
-               AWS key ids, agent sign-in tokens, PEM blocks, api_key = "...", other credential assignments
+               AWS key ids, agent sign-in tokens, PEM blocks, api_key = "...",
+               other credential assignments
   gitleaks     anything gitleaks finds with its default rules
   suppression  inline gitleaks allow-markers (they would silence gitleaks)
   email        any address that is not at example.com, example.edu or example.org
@@ -17,12 +18,13 @@ What it looks for, in every file of a tree and in every line a commit adds
   trace        names and hosts of the institutions and studies the source app served
   envfile      .env files (only .env.example is allowed)
   binary       images, video, audio, PDFs, archives, notebooks, spreadsheets, CSV,
-               SQL, databases and other data files, any file with NUL bytes, and
-               any .json over 100 KB
+               SQL, databases and other data files, any file with NUL bytes
+               near its start, and any .json over 100 KB
   large        any file over 1 MB
   lfs          Git LFS pointers (their content is pushed outside of git, unscanned)
   submodule    gitlinks
   identity     commit author or committer emails other than GitHub noreply addresses
+               and example ones
 
 Every finding fails the scan unless scripts/scan-allow.txt lists it, with a reason.
 """

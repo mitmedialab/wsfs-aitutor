@@ -2,10 +2,10 @@
 and `/activity/settings.json`.
 
 THE FILE IS WHERE THEY ARE SET. Staff edit it like any other file (the app
-draws it as a form from its JSON Schema), and every committed version of it
-is projected into the database (`wsfs/watch.py`), which keeps a copy so no
-request reads the file. One direction only: file to database. What sets a
-setting any other way (the admin routes, making or copying an activity)
+draws it as a form from its JSON Schema), and each version that is current once
+it stops changing is projected into the database (`wsfs/watch.py`), which keeps
+a copy so no request reads the file. One direction only: file to database. What
+sets a setting any other way (the admin routes, making or copying an activity)
 writes the file (`edit`), and the file's version is what takes effect.
 
 ALL OR NOTHING PER VERSION. A version is checked whole before anything is

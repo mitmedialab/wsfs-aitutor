@@ -235,7 +235,8 @@ class Briefing:
     """The offered tools carried out here; the rest go to the browser."""
 
     preparers: dict[str, Preparer]
-    """The offered browser tools the server adds to first (`run_file`)."""
+    """The offered browser tools the server adds to or checks first: `run_file`,
+    and those that change a file."""
 
     pictures: Callable[[Sequence[str]], Awaitable[list[dict[str, Any]]]]
     """The pictures a tool's result names, as the model is shown them: only
