@@ -279,7 +279,8 @@ async def test_a_file_too_large_to_read_is_refused_and_search_is_suggested(
 
     read_result = await view.read_file({"path": "data.csv"})
     assert read_result["ok"] is False
-    assert "too large to read (200 bytes)" in read_result["text"] and "search_files" in read_result["text"]
+    assert "too large to read or search (200 bytes" in read_result["text"]
+    assert "search_files" not in read_result["text"], "it would only say the same"
 
     search_result = await view.search_files({"pattern": "a,b"})
     assert "Not searched, too large: data.csv." in search_result["text"]

@@ -291,7 +291,7 @@ def kit(changes: bool, only: str | None = None) -> Kit:
 
 
 def only_edits(path: str) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
-    """A `propose_edit` preparer (`tutor.Preparer`) that answers a change to
+    """A `propose_edit` preparer (`rounds.Preparer`) that answers a change to
     any file but `path` itself, without the browser: the server's half of
     the `file_and_chat` layout's rule, which the prompt alone can't keep."""
 
@@ -334,7 +334,7 @@ MOST_RUNS = 5
 """How many runs one `read_run_output` answers with at most."""
 
 MOST_OUTPUT_SHOWN = 6_000
-"""Characters of each run's output shown, middle removed. See `_abridge`."""
+"""Characters of each run's output shown, middle removed. See `shown.abridge`."""
 
 MOST_PATHS_LISTED = 300
 """How many paths one `list_files` answers with at most."""
@@ -714,8 +714,9 @@ class TutorView:
                 )
             if file.content.size > MOST_BYTES_READ:
                 return _refuse(
-                    f"{file.path} is too large to read ({file.content.size:,} bytes). Use"
-                    " search_files to find the lines you need in it."
+                    f"{file.path} is too large to read or search ({file.content.size:,} bytes, and the"
+                    f" most is {MOST_BYTES_READ:,}). Say so, and ask for the part that matters to be copied"
+                    " into a smaller file."
                 )
             body = await self.text(file)
             read_version = file.content_version
