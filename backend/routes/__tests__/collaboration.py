@@ -40,6 +40,7 @@ from wsfs.collaboration.names import RoomNames
 from wsfs.keeper import WsfsFiles
 from wsfs.models import Entry, Type
 from wsfs.room_loss import text_in
+from wsfs.rooms import StoredFile
 
 
 async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
@@ -560,8 +561,10 @@ async def test_what_a_file_said_before_a_version_is_read_newest_first(
         test_session, test_client, test_student, test_student_header, test_workspace.id
     )
     entry, version = await me.create("main.py", "0")
+    said = [StoredFile("0", str(version))]
     for text in ("01", "012", "0123"):
         version, _ = await me.write(entry, version, text)
+        said.insert(0, StoredFile(text, str(version)))
     files = WsfsFiles(get_backend().schema, get_backend().database)
-    assert await files.older(str(entry), str(version), 10) == ["012", "01", "0"]
-    assert await files.older(str(entry), str(version), 2) == ["012", "01"]
+    assert await files.older(str(entry), str(version), 10) == said[1:]
+    assert await files.older(str(entry), str(version), 2) == said[1:3]
