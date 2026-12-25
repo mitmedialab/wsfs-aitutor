@@ -58,7 +58,7 @@ const PICTURE_WAIT_MS = 5_000;
  * A PICTURE THAT CANNOT BE STORED STAYS WITH THE RUN TOO -- offline, or for
  * somebody who may only read the workspace, whose runs are recorded and whose
  * uploads may not be. And one that is slow to store is not waited for: until
- * it is recorded, a run is only in this page.
+ * it is recorded, a run is only in this browser (`going-runs.ts`).
  */
 const keepOutputs = (outputs: Output.Any[], put: Put, waitMs: number) => {
   const printedOutputs = outputs.map(fromKernel);

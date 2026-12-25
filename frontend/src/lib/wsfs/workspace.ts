@@ -8,7 +8,8 @@
  * `connect` is here: the state -- what the server has confirmed, the outbox,
  * and the view the two make -- and the sync loop that keeps it. The rest is
  * beside it, each lent that state by `connect`: `mutations.ts` (every way to
- * change a file, queued and sent), `snapshots.ts` (what the workspace looked
+ * change a file: queued and sent, but for `undelete`, which the server is only
+ * asked), `snapshots.ts` (what the workspace looked
  * like, and runs recorded against it), `rescue.ts` (the last write as a page
  * goes, and the notes it leaves) and `waiting.ts` (waiting, for so long, for
  * the server to answer or to know an entry). The types `connect` takes and

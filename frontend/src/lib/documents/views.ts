@@ -191,7 +191,8 @@ declare namespace chooseView {
 declare namespace allowEditors {
   /**
    * An intro-programming deployment (`EDITORS=notebook`): notebooks open as
-   * notebooks, and every other structured file as its text, tree and all.
+   * notebooks, and every other structured file as plain text, a `.tree.json`
+   * without its tree.
    */
   export type OnlyNotebooks = Table<
     typeof viewAllowing,

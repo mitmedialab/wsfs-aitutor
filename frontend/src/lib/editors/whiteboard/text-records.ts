@@ -34,7 +34,8 @@
  * text TOKEN BY TOKEN, and only the tokens that differ are replaced -- whole
  * tokens, as `lib/json/compile.ts` does it, so two people changing one value
  * leave two whole tokens for the conflict detector rather than one spliced
- * number. Dragging a shape rewrites its `x` and `y` and nothing else; a
+ * number -- but for a label's words, where only the characters that changed
+ * are written. Dragging a shape rewrites its `x` and `y` and nothing else; a
  * stroke being drawn appends its new points before the `]`.
  *
  * WHY NOT THE JSON EDITOR'S OWN PARSE. `parse.ts` builds a node for every
@@ -54,7 +55,8 @@
  *   an edit to a record somebody        the edit is dropped -- removing a
  *     removed at the same moment         thing wins over changing it
  *
- * Every settlement only DELETES, and every client chooses the same
+ * Every settlement only DELETES (but for a missing comma, and a damaged record
+ * written out again: see `settling.ts`), and every client chooses the same
  * characters to delete, so clients that settle the same conflict at once
  * delete the same characters -- which Yjs merges into one deletion. (Two
  * clients each keeping a DIFFERENT side would delete both; that is why the
@@ -62,7 +64,7 @@
  *
  * THE PARTS. This file holds `TextRecords`, which reads the text into
  * records and writes the board's changes back; what it is made of is
- * beside it, and re-exported from here as it always was:
+ * beside it:
  * `board-file.ts` (the file's layout, and reading it fast: `scan`,
  * `byLines`), `edits.ts` (a change written as the tokens and entries it
  * changed, and merged onto what it was not read with) and `settling.ts`
@@ -157,10 +159,8 @@ export class TextRecords<T extends Recordlike> {
     this.#look = undefined;
     if (transaction.origin === this.origin) return;
     /**
-     * Typing into this board's text, on this machine: stored like any write.
-     * Monaco's own way of saying a person typed starts only once the editor
-     * has finished setting up, which on a page where it is the first editor
-     * is seconds after it can be typed into.
+     * Typing into this board's text, on this machine: stored like any write,
+     * whether or not the editor's own watcher (`UserEdits`) reports it.
      */
     if (transaction.local && (transaction.origin as { ytext?: unknown } | null)?.ytext === this.text)
       this.options.onWrite?.();

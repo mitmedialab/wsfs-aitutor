@@ -64,7 +64,7 @@ const LATE: State = {
   look: "late",
   label: "Not saved yet",
   advice: "keep this page open",
-  why: "The server has not answered for your last changes. They are sent again every few seconds, and this says Synced once they are saved. You can keep working.",
+  why: "The server has not answered for your last changes. They are sent again by themselves, at least every half minute, and this says Synced once they are saved. You can keep working.",
 };
 
 const SAVING: State = {

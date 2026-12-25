@@ -3,7 +3,8 @@
  * `restore`, `create`, `folder`, `move` and `remove` -- each minted, queued
  * in the outbox and sent (`submit`). A write to a file's content goes through
  * the pump instead (`flight`, see `writes.ts`), behind any write of this
- * client's own still in front of it.
+ * client's own still in front of it. `undelete` is only asked of the server,
+ * and is not queued.
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring`, hands the
  * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
@@ -629,7 +630,7 @@ declare namespace connect.write {
 
   /**
    * LOOKS WRONG, pinned as it is. A file made and written BY PATH on the very
-   * next line -- the case `createFile` says it registers its barrier early for
+   * next line -- the case `holdUntilAnswered` is called early for
    * -- is not found: the create is only captured into the outbox after its
    * payload has been hashed, so the path is not in the index yet, and `write`
    * makes a SECOND create for a new entry with the same name. The text goes

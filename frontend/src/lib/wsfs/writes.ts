@@ -122,8 +122,8 @@ export type Pump = {
    */
   toFollow: (entry: Id, write?: Transaction) => Version | null;
   /**
-   * Tell whoever waits for a write what the server said of it when it was
-   * presented to Initialize. It leaves the queue then, and nothing is sent
+   * Tell whoever waits for a write what the server said of it, when that came
+   * by Initialize or by the stream. It leaves the queue then, and nothing is sent
    * from here that would be answered.
    */
   settle: (transaction: Transaction, answer: Response) => void;
@@ -310,7 +310,7 @@ export const pump = (wiring: Wiring): Pump => {
    * Staged and queued with nothing in between, and retried if the tail moved.
    *
    * Staging is not instantaneous -- it reads the write in front, diffs against
-   * it, and stores the result -- and the answer to that write can arrive
+   * it, and hashes the result -- and the answer to that write can arrive
    * during it. The tail then leaves the queue, taking the hand-off that would
    * have given this delta the bytes it needs, and what gets queued is a delta
    * against a predecessor that is not there: unreadable, and unreadable
@@ -336,11 +336,10 @@ export const pump = (wiring: Wiring): Pump => {
        * transaction, being handed them in one breath.)
        *
        * That is the right order for a tab that dies, and the wrong thing to
-       * leave behind when the store simply REFUSES. This row is the entry's
-       * chain tail, so the next write diffs against it, cannot read it, and
-       * throws -- and so does every write to that file after it, for the life
-       * of the page. Saying "the work is gone" is not the same as being right
-       * to leave a poisoned tail behind, so the row comes back with it.
+       * leave behind when the store simply REFUSES. The caller is told that
+       * this write failed, and still has the text; a row left behind would be
+       * the tail that the next write is made against, and would then be
+       * reported as work that was lost. So the row comes back out with it.
        */
       const queuedEntry = queue.capture(
         { ...request, offset: offset() },
@@ -746,8 +745,8 @@ declare namespace pump {
 
   /**
    * A store that refuses the bytes takes the row back with them: left behind,
-   * it would be the chain's tail, and every later write to the file would
-   * diff against bytes it cannot read.
+   * it would be the chain's tail, made of bytes that nobody can read, and be
+   * reported as lost.
    */
   export type StoreRefuses = Expect<
     Invoke<typeof storeRefuses, []>,

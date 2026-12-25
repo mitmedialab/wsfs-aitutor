@@ -545,9 +545,9 @@ export class SharedTextFile {
    * alive -- a panel shutting, a tab being switched away from -- because it
    * goes through the outbox, which is what promises the text will arrive
    * eventually even if this attempt does not. It is the WRONG thing on the
-   * way out of the document: the outbox hashes and writes to IndexedDB
-   * before anything reaches the network, and a document being torn down
-   * does not come back from those awaits. Which is how "created a file,
+   * way out of the document: the outbox hashes the text before anything
+   * reaches the network, and a document being torn down does not come back
+   * from that wait. Which is how "created a file,
    * typed into it, reloaded" ended with an empty file and no version to
    * recover: the write never left, and the queue that was supposed to
    * remember it never got written down either.

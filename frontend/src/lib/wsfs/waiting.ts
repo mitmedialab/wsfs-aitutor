@@ -1,13 +1,13 @@
 /**
- * Waiting for the server to have heard of something, for so long and no
- * longer.
+ * Waiting for the server to have heard of something.
  *
  * Two things are waited on. An answer to one of this client's own
  * transactions (`createAnswers`): a snapshot naming a write waits for it, because
  * one that overtook the write would name a version the server has not got
  * yet. And an entry existing at all (`createArrivals`): a room is opened the moment
  * a file is, and the server answers for an entry minted a moment ago with a
- * truthful 404. Both give up in the end and go anyway. `connect`
+ * truthful 404. Waiting for an entry gives up in the end and goes anyway;
+ * waiting for an answer does only when it is given a limit. `connect`
  * (`workspace.ts`) makes one of each and lets them go as answers and events
  * arrive; they are tested through it (`connect.snapshot`, `connect.room`).
  */

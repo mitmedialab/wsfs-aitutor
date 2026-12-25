@@ -1,6 +1,7 @@
 <!--
   @component
-  A Monaco editor for one file, with Python and C/C++ language services.
+  A Monaco editor for one file: language services for Python, and coloring
+  for Python, C and C++, Go and Rust.
   Bound to `file.sourceSync` (a Y.Text) when it has one, so every editor on
   that text shows the same thing; otherwise it opens on `file.source`. Fills
   its parent. A file renamed or moved takes its editor with it, caret,
@@ -135,15 +136,7 @@
     }
   };
 
-  /**
-   * The grammar that colors Python arrives with an extension the editor
-   * itself brings up. A model created before it registers is never tokenized
-   * again on its own — left alone, the first keystroke in a cell is what
-   * colors that cell and no other.
-   *
-   * Setting a model's language resets its tokenization, and setting it to the
-   * language it already has does nothing at all, hence the round trip.
-   */
+  /** Make an editor on `file` in `target`: claim its path, start the editor, hand it out, then analyze the file. */
   const attachEditor = async (
     target: HTMLElement,
     file: Attachable,
@@ -175,11 +168,10 @@
            */
           fixedOverflowWidgets: true,
           /**
-           * READ-ONLY FROM THE START, not only once this resolves. The effect
-           * that follows `file.readonly` waits on this whole function, and
-           * `analyze` below can take seconds on a busy machine -- for all of
-           * which the editor is on screen and taking keystrokes into a file
-           * that was never meant to be written.
+           * READ-ONLY FROM THE START. The effect that follows
+           * `file.readonly` reaches the editor only once it is made, and it
+           * would take keystrokes until then into a file that was never
+           * meant to be written.
            */
           readOnly,
           ...languageFeatureOptions(languageFeatures.enabled),
@@ -495,7 +487,7 @@
 <!--
   A file renamed by somebody else under somebody's typing, back, and again,
   with its room open and before it has one: every character is in the file, in order, and the
-  keyboard and the caret are in the editor that took over.
+  keyboard and the caret are still in the same editor.
 -->
 {#snippet typingGoesOnAcrossARename(
   EditorView: typeof Self,

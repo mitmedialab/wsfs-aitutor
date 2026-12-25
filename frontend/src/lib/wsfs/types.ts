@@ -564,7 +564,7 @@ export type Workspace = {
   stop: () => void;
   /**
    * Go back through Initialize now: drop the stream if one is open, and skip
-   * any backoff. For a tab that has just become visible or come online.
+   * any backoff. Done here when the server says a token was never issued.
    */
   nudge: () => void;
 };

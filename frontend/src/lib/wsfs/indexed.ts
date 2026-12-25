@@ -58,11 +58,13 @@ type Bytes = {
   /**
    * When these bytes were written, as milliseconds since the epoch.
    *
-   * DURABLE, and that is the point: a payload is stored before the row that
-   * names it, so there is always a moment when it looks like garbage. The
+   * DURABLE, and that is the point: when a write is written out whole, its
+   * bytes are stored before its row names them (`materialize`,
+   * `presentQueue`), so there is a moment when they look like garbage. The
    * in-memory guard that covers that moment is TAB-LOCAL, so a sweep in one
    * tab cannot see that another stored bytes a moment ago and has not
-   * captured the row yet. A timestamp on the row is a fact both tabs read.
+   * pointed the row at them yet. A timestamp on the row is a fact both tabs
+   * read.
    *
    * Absent on rows written before this was added, which reads as "older than
    * any sweep" -- correct, because they are.
@@ -1114,7 +1116,8 @@ declare namespace persistenceMechanism {
    * their digest join it only once they are hashed -- so a `flush` called
    * in between settles without them: a teardown that waited on it would
    * still lose them. That looks wrong against "everything asked for so
-   * far", though every caller today passes the digest it already computed.
+   * far", though a write a person makes comes with its digest: only
+   * `presentQueue`, writing out what is already queued, has none to pass.
    */
   export type FlushWhileHashing = Expect<
     Invoke<typeof flushWhileHashing, []>,

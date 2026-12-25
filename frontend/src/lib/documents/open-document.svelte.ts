@@ -49,7 +49,7 @@ export class OpenDocument<T> {
   #root: HTMLElement | undefined;
 
   constructor(props: () => EditorProps, format: Format<T>, { name, describe, picture, fits = false }: Options<T>) {
-    // Once: the panel mounts a new view for a new room (`{#key}`), and none of these changes under one.
+    // Once: the panel mounts a new view for a new room (`{#key}`), and under one only `path` can change (`documents.rename`).
     const { entry, path, text, readonly = false } = untrack(props);
     this.#entry = entry;
     this.#fits = fits;

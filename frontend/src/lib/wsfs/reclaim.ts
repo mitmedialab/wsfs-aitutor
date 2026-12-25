@@ -12,14 +12,13 @@
  * So this is two things, and the verdict is the more important one.
  *
  * WHAT IT COLLECTS. Payloads that no queued row names. They are pure garbage:
- * a payload is stored before the row that names it, and a tab that dies in
- * between leaves one behind -- as does `materialize`, which stores whole text
- * before it re-points a row at it, deliberately (see `writes.ts`).
+ * whole text is stored before a row already queued is re-pointed at it
+ * (`materialize` in `writes.ts`, `presentQueue` in `outbox.ts`), and a tab
+ * that dies in between leaves it behind.
  *
  * WHAT IT DOES NOT TOUCH, and why:
  *
- *   - Rows in `answers`. They are three ids each and every reconcile prunes
- *     them to the few a snapshot cannot answer for. Dropping them would cost
+ *   - Rows in `answers`. They are three ids each. Dropping them would cost
  *     the accuracy of `unsettled` to save almost nothing.
  *   - Yjs documents. Compacting one means enumerating databases this module
  *     did not create, which `indexedDB.databases()` does not offer in every

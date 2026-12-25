@@ -435,7 +435,7 @@ const withoutSeparators = (text: string, span: Span): Span => {
  * of an edit to a removed record: outside every record there still is, and
  * either breaking the file or looking like a property.
  */
-const shouldDrop = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boolean => {
+const shouldDrop = (look: Look, stray: Conflict): boolean => {
   const core = withoutSeparators(look.text, stray);
   const inRecord = look.shape?.records?.entries.some((entry) => {
     if (!within(core, entry.property)) return false;
@@ -443,22 +443,17 @@ const shouldDrop = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boo
   });
   if (inRecord) return false;
   /**
-   * Or inside a record that no longer parses BECAUSE of it: the remains of
-   * an edit to something removed from INSIDE a record that stayed -- a
-   * step of worked steps, a point of a number line, a paragraph of a
-   * label -- typed by somebody who had not yet heard it was removed. Taken
-   * out, with whatever else was stranded in that record, the record
-   * parses: they go. Without this the scan of the board, which looks no
-   * deeper than the records, finds the file clean and keeps them, and the
-   * record is left to the last resort (`rewriteDamaged`) -- which writes
-   * it whole from one client's copy, and with it that client's view of
-   * everybody's edits to the record, the removal included or not.
-   * Judged on the text alone, so every client drops the same.
+   * NOT LOOKED FOR HERE: the remains of an edit to something removed from
+   * INSIDE a record that stayed -- a step of worked steps, a paragraph of a
+   * label. The scan of the board looks no deeper than the records, so it
+   * finds the file clean and those are kept; the record no longer parses, and
+   * is left to the last resort (`rewriteDamaged`), which writes it whole from
+   * one client's copy.
    */
   /**
-   * Or whole records itself: one added next to a record somebody removed
-   * at the same moment, typed against that record's brace. It is a new
-   * record, and it parses -- keep it.
+   * Kept too: whole records, such as one added next to a record somebody
+   * removed at the same moment, typed against that record's brace. It is a
+   * new record, and it parses.
    */
   const holdsRecords = look.shape?.records?.entries.some(
     (entry) =>
@@ -467,7 +462,7 @@ const shouldDrop = (look: Look, stray: Conflict, all: Conflict[] = [stray]): boo
   );
   if (holdsRecords) return false;
   /**
-   * Or a whole record VALUE for the key it sits under -- a record written
+   * And a whole record VALUE for the key it sits under -- a record written
    * out whole (`rewriteDamaged`) where earlier rounds left deleted text
    * behind: Yjs types an insertion after deleted text, so its neighbors
    * on both sides can be deleted ones, and it looks stranded. It is the

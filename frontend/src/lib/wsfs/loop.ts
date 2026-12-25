@@ -8,7 +8,7 @@
  *   consume until the stream fails or the watchdog expires
  *   back off, jittered; re-enter
  *
- * Backoff resets only once a stream is ESTABLISHED, not once one is attempted,
+ * Backoff resets only once Initialize has ANSWERED, not once it is attempted,
  * or a server refusing connections instantly would be retried in a tight loop.
  */
 export type Timing = {
@@ -121,10 +121,9 @@ export const run = (cycle: Cycle, timing: Timing = DEFAULTS): Loop => {
     /**
      * Re-enter at Initialize now.
      *
-     * What a tab becoming visible or coming online means -- and what a client
-     * means when the server tells it a token it presented was never issued,
-     * which says its state is unsound and the only sound answer is to throw
-     * it away and start again.
+     * For when the server says a token this client presented was never
+     * issued: its state is unsound, and the only sound answer is to throw it
+     * away and start again.
      *
      * Waking the backoff is not enough, and the case that matters is exactly
      * the one it misses: a client whose state has just been called unsound is
@@ -168,7 +167,7 @@ declare namespace run {
   >;
 
   /**
-   * Backoff resets once a stream is ESTABLISHED: a stream that keeps dropping
+   * Backoff resets once Initialize has answered: a stream that keeps dropping
    * after reconciling is re-entered at the floor every time.
    */
   export type ResetsOnceEstablished = Expect<
@@ -196,8 +195,7 @@ declare namespace run {
   >;
 
   /**
-   * A nudge -- the tab back in view, or the server saying a token was never
-   * issued -- gives the HEALTHY stream back, which waking the backoff alone
+   * A nudge -- the server saying a token was never issued -- gives the HEALTHY stream back, which waking the backoff alone
    * would miss (there is no backoff to wake from). The loop comes round to
    * Initialize after the floor's rest (100ms here), whatever the ladder had
    * climbed to.

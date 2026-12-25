@@ -40,8 +40,8 @@ export const keepOnLeaving = (openFiles: ReadonlyMap<Id, OpenFile>, afterwards: 
    * back/forward cache in several browsers, and this needs no prompt.
    *
    * RESCUE RATHER THAN THE ORDINARY KEEP, which is the whole of the fix
-   * here: the ordinary one queues, and queueing is a round trip to
-   * IndexedDB that a dying document never returns from. See
+   * here: the ordinary one hashes the text before it sends it, and a dying
+   * document never comes back from that wait. See
    * `rescueWhatWasTyped`.
    */
   const keepWhatNobodySaved = (event: PageTransitionEvent) => {

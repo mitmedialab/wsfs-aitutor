@@ -333,10 +333,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     are to different parts of it. `carryIn` and `merge` in `room-text.ts`. Only
     what differs is written into the room, however much text lies between two
     changes (`deltaBetween` in `delta.ts`): whatever is taken out and put back
-    cuts the line of somebody who is typing there.
+    cuts the line of somebody who is typing there. An emoji is changed whole,
+    never half of it, which would be stored as `�` (`commonEnds` in
+    `common-ends.ts`).
     *Tests:* `CarryIn.CarriedTyping`, `CarryIn.SameWords`, `CarryIn.LongFile` and
     `CarryIn.WhileSomebodyTypes` (`room-text.ts`), `deltaBetween.FarApart`
-    (`delta.ts`).
+    (`delta.ts`), `commonEnds.InASharedText` (`common-ends.ts`).
 17. **Once nobody types, the file comes to say what the room does.**
     `RoomStore.noteChange`, and `#retryAfterRefusal` after a save that was
     refused. A save sent on the next visit lands over what others stored since,

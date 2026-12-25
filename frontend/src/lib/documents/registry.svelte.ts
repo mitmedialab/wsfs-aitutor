@@ -38,9 +38,9 @@ export type EditResult = { ok: boolean; messages: string[]; now?: string };
 export type DocumentHandle = {
   /** The open file's id: one handle per file, the latest registered wins. */
   entry: string;
-  /** The file's path in the workspace; {@link Documents.find} looks it up by this. */
+  /** The file's path in the workspace, by which the tutor's tools find it (`findHandle` in `screen-files.ts`). */
   path: string;
-  /** `cards`, `beat`, `notebook`, `board`, `json`: what the tutor is told the document is. */
+  /** `cards`, `beat`, `notebook`, `board`, `circuit`, `molecule`, `reading`, `matrix`, `json`: what the tutor is told the document is. */
   format: string;
   /** The file's JSON, exactly as it is now. */
   text: () => string;
@@ -101,7 +101,7 @@ class Documents {
     return [...this.#open].sort((a, b) => b.active - a.active).map(({ handle }) => handle);
   }
 
-  /** The document the person is working on: the one they touched last. */
+  /** The document the person is working on: the one they touched last. For the browser checks, as `find` is. */
   get current(): DocumentHandle | undefined {
     return this.all[0];
   }
