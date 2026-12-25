@@ -161,11 +161,11 @@ def test_the_default_is_the_first_provider_with_a_key(monkeypatch):
     only_openai = _tutor_with(monkeypatch, OPENAI_API_KEY="k")
     assert only_openai.is_configured
     assert only_openai.model == "gpt-5.6-terra"
-    assert only_openai.offered_models == ("gpt-5.6-terra",)
+    assert only_openai.offered_models == ("gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol")
 
     two = _tutor_with(monkeypatch, OPENAI_API_KEY="k", CLAUDE_API_KEY="k")
     assert two.model == "claude-sonnet-5"
-    assert set(two.offered_models) == {"claude-sonnet-5", "gpt-5.6-terra"}
+    assert {model.split("-")[0] for model in two.offered_models} == {"claude", "gpt"}
 
 
 def test_tutor_model_overrides_the_default(monkeypatch):

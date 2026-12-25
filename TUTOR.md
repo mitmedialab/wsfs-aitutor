@@ -65,10 +65,10 @@ are kept for an hour, since everybody in the activity begins with them, and
 the conversation and the question for five minutes: the conversation for the
 person's next question, the question for its own next round
 (`_mark_cacheable` in `llms/providers/anthropic.py`). A read costs a tenth of
-the input price, so a first question costs over four times what the same
+the input price (a twentieth on Sonnet 5.6), so a first question costs over four times what the same
 question costs once somebody else in the activity has asked one.
 
-GPT-5.6 also caches only up to a breakpoint, and makes one itself after the
+GPT-5.6 and later also cache only up to a breakpoint, and make one after the
 question, where the next question no longer agrees. So three more are placed:
 after the instructions, and after each of the last two questions
 (`mark_reusable` in `llms/providers/openai.py`). That is from OpenAI's
@@ -650,9 +650,12 @@ A question over one of the last four is refused before anything is written
 the box. The people who teach are held to them too.
 
 The dollars are counted from the tokens each answer used and the prices in
-`backend/llms/prices.py`, which are dated and can go stale. An answer still
-being written is not in them yet, nor is what chose the reads that went with a
-question (a small fraction of a cent each).
+`backend/llms/prices.py`, which are dated and can go stale:
+`./backend/cli/check-prices.sh` compares them with two public lists, and writes
+the line for a model that has none (`check-prices.sh <model>`). For a model
+through OpenRouter they are its maker's price, and the host that answers mostly
+charges less. An answer still being written is not in the count yet, nor is what
+chose the reads that went with a question (a small fraction of a cent each).
 
 **Set a spend limit at the provider as well**, in its console. These count what
 the app asks for; only the provider counts what is billed.
@@ -672,7 +675,11 @@ told to ask again rather than shown a blank.
 Each model's levels are in `OFFERS` (`llm.py`); the panel starts at the
 least one offered. Kimi offers no `off`: with reasoning off it stops using
 its tools, and answers "can you fix it?" with "I can't directly modify
-files". Gemini offers no `off` because its API has none.
+files". Gemini, Claude Sonnet 5.6 and GPT-6.2 Sol offer no `off` because they
+always think, or decide for themselves.
+
+A course that wants one level for everybody names just that one (`"thinking":
+["medium"]` under `tutor` in its settings), and the panel then draws no choice.
 
 Tests: `backend/llms/tutor/__tests__/briefing.py` (the one tutor: settings,
 kits by what is on screen and by the switches, a board beside a deck, the

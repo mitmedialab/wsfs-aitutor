@@ -1,8 +1,8 @@
 /**
  * How hard the tutor is asked to think, and which settings this model has.
  *
- * THE LEVELS ARE HANDED IN, NOT DISCOVERED. The four models behind the tutor
- * offer different sets -- two of them have no `off` -- so a control drawn
+ * THE LEVELS ARE HANDED IN, NOT DISCOVERED. The models behind the tutor
+ * offer different sets -- most of them have no `off` -- so a control drawn
  * from a list compiled into this client would offer settings that do not
  * exist. What is offered is settled on the server, long
  * before anybody opens a workspace, and arrives with everything else the

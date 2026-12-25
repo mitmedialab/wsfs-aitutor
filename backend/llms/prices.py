@@ -13,6 +13,8 @@ must be here (`llms/tutor/__tests__/offers.py`).
 WHERE EACH COMES FROM is beside it, with the day it was read. When a vendor
 changes one, add a `Price` with the day it starts (`since`) after the others:
 what was said before that day is still counted at what it cost.
+`./backend/cli/check-prices.sh` says which of these two public price lists
+disagree with, and writes the line for a model that is not here.
 """
 
 from __future__ import annotations
@@ -40,24 +42,36 @@ class Price:
 
 
 PRICES: Mapping[str, tuple[Price, ...]] = {
-    # https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-23.
+    # https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-25.
     "claude-sonnet-5": (Price(input=2, output=10, cache_read=0.20, cache_write=2.50, cache_write_1h=4),),
+    "claude-sonnet-5-6": (Price(input=2, output=10, cache_read=0.10, cache_write=2.50, cache_write_1h=4),),
     "claude-haiku-4-5-20251001": (Price(input=1, output=5, cache_read=0.10, cache_write=1.25, cache_write_1h=2),),
-    # https://developers.openai.com/api/docs/models/gpt-5.6-terra, as a search
-    # and LiteLLM's price table quoted it on 2026-12-23: the page itself could
-    # not be opened. The write is 1.25x the input, by OpenAI's caching guide.
-    # A prompt over 272,000 tokens costs twice this; none here comes near it.
+    # https://developers.openai.com/api/docs/pricing, read 2026-12-25. A write
+    # is kept for 30 minutes. A prompt over 272,000 tokens costs twice this;
+    # none here comes near it.
     "gpt-5.6-terra": (Price(input=2, output=12, cache_read=0.20, cache_write=2.50),),
-    # https://ai.google.dev/gemini-api/docs/pricing, quoted the same way that
-    # day: an introductory price through 2026-12-31, then twice it. CHECK THE
-    # SECOND ROW against the page once it is in force.
+    "gpt-6.1-terra": (Price(input=1, output=5, cache_read=0.05, cache_write=1.25),),
+    "gpt-6.2-sol": (Price(input=2, output=10, cache_read=0.10, cache_write=2.50),),
+    # https://aistudio.google.com/docs/pricing, read 2026-12-25: 3.8 Flash has
+    # an introductory price through 2026-12-31, then twice it.
     "gemini-3.8-flash": (
         Price(input=0.75, output=3.75, cache_read=0.075, cache_write=0.75),
         Price(input=1.50, output=7.50, cache_read=0.15, cache_write=1.50, since=date(2027, 1, 1)),
     ),
-    # https://openrouter.ai/moonshotai/kimi-k3, quoted the same way that day.
-    # OpenRouter picks the host, and one may charge less.
+    # And from 2027-01-12 a write to the cache of a Gemini 4 model costs 1.25x
+    # its input. That page names no such day for Helium. Google's counts say
+    # nothing of a write, so the app takes one for plain input.
+    "gemini-helium": (Price(input=1.50, output=7.50, cache_read=0.075, cache_write=1.50),),
+    "gemini-4-neon": (
+        Price(input=3, output=15, cache_read=0.15, cache_write=3),
+        Price(input=3, output=15, cache_read=0.15, cache_write=3.75, since=date(2027, 1, 12)),
+    ),
+    # Moonshot's own price, as https://openrouter.ai/moonshotai/kimi-k3 and
+    # .../kimi-k3.1-pro gave it on 2026-12-25. OPENROUTER PICKS THE HOST, and
+    # most charge less: ten answers that day cost 45 to 95 % of this. The price
+    # it shows first is its cheapest host's, which is not what is paid.
     "moonshotai/kimi-k3": (Price(input=3, output=15, cache_read=0.30, cache_write=3),),
+    "moonshotai/kimi-k3.1-pro": (Price(input=2, output=10, cache_read=0.20, cache_write=2),),
 }
 
 

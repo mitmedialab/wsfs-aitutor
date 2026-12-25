@@ -166,7 +166,7 @@ class ChatAnswer(WithID, WithTime, name_table("chat_answers"), table=True):
     is spelled `off` -- and a column that defaulted to some word would erase
     the difference between a setting and the absence of one.
 
-    A word from `ThinkingEffort` in `llms/tutor/tutor.py`, not a provider's: the four models
+    A word from `ThinkingEffort` in `llms/tutor/tutor.py`, not a provider's: the providers
     here spell their levels four different ways, and a study reading this back
     needs one vocabulary to group by. See `llms/tutor/llm.py` for the translation.
 

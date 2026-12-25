@@ -459,7 +459,7 @@ class DefaultWorkspaceForActivity:
         """The thinking levels `model` may be asked for, least first.
 
         SENT RATHER THAN LOOKED UP BY THE CLIENT, which is the whole reason
-        this field exists. Models offer different levels -- two of them have no
+        this field exists. Models offer different levels -- most have no
         `off` (see `Offer` in `llm.py`) -- so a panel drawing the
         control has to be told which are real, and this is already the call
         that tells a workspace everything else it needs to open.

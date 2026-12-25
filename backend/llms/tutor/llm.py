@@ -79,7 +79,7 @@ than a second attempt at a house that is down.
 """
 
 MOST_TOKENS = 8_192
-"""The most any of them may produce -- THE SAME NUMBER FOR ALL FOUR, and set
+"""The most any of them may produce -- THE SAME NUMBER FOR ALL, and set
 where none of them reaches it.
 
 A GUARD RAIL, NOT A CONTROL, and the distinction is the whole point. These
@@ -148,7 +148,8 @@ class Offer:
     onto the arguments that mean it to whichever provider serves this model --
     and a level a model cannot do is simply ABSENT, which is the whole of how
     a subset is expressed. Gemini has no `off` row because that API has no way
-    to switch thinking off; nothing anywhere else needs to know that.
+    to switch thinking off, and neither have Sonnet 5.6 and GPT-6.2 Sol;
+    nothing anywhere else needs to know that.
 
     KIMI HAS NO `off` EITHER, though its API has one: with reasoning off it
     stops using its tools. Asked "can you fix it?" it answered in words --
@@ -164,7 +165,7 @@ class Offer:
 
     WHAT IT GOT BEFORE LEVELS EXISTED, for every model here, so that a
     workspace with no panel -- a cohort that was never offered the choice --
-    keeps asking exactly what it always asked. For three of the four that is
+    keeps asking exactly what it always asked. For all but Claude's that is
     the fastest level they have. For Claude it is `default`: nothing said
     about thinking, which on that API means adaptive thinking at the model's
     own effort, and which is NOT the same request as `off` now that `off`
@@ -172,8 +173,8 @@ class Offer:
     never drawn and cannot be sent; it only ever arrives by being nobody's
     choice.
 
-    A model with no `off` (Gemini, Kimi) says its least level here, since a
-    default must be a level it has or `default`.
+    A model with no `off` (Gemini, Kimi, GPT-6.2 Sol) says its least level
+    here, since a default must be a level it has or `default`.
     """
 
     @property
@@ -214,7 +215,31 @@ OFFERS: Mapping[str, Offer] = {
         },
         default="default",
     ),
+    "claude-sonnet-5-6": Offer(
+        levels={
+            "low": (AnthropicProvider.ModelMetadata(effort="low"),),
+            "medium": (AnthropicProvider.ModelMetadata(effort="medium"),),
+            "high": (AnthropicProvider.ModelMetadata(effort="high"),),
+        },
+        default="default",
+    ),
     "gemini-3.8-flash": Offer(
+        levels={
+            "low": (GoogleProvider.ModelMetadata(thinking_level="low"),),
+            "medium": (GoogleProvider.ModelMetadata(thinking_level="medium"),),
+            "high": (GoogleProvider.ModelMetadata(thinking_level="high"),),
+        },
+        default="low",
+    ),
+    "gemini-helium": Offer(
+        levels={
+            "low": (GoogleProvider.ModelMetadata(thinking_level="low"),),
+            "medium": (GoogleProvider.ModelMetadata(thinking_level="medium"),),
+            "high": (GoogleProvider.ModelMetadata(thinking_level="high"),),
+        },
+        default="low",
+    ),
+    "gemini-4-neon": Offer(
         levels={
             "low": (GoogleProvider.ModelMetadata(thinking_level="low"),),
             "medium": (GoogleProvider.ModelMetadata(thinking_level="medium"),),
@@ -230,7 +255,31 @@ OFFERS: Mapping[str, Offer] = {
             "high": (OpenAIProvider.ModelMetadata(reasoning_effort="high"),),
         },
     ),
+    "gpt-6.1-terra": Offer(
+        levels={
+            "off": (OpenAIProvider.ModelMetadata(reasoning_effort="none"),),
+            "low": (OpenAIProvider.ModelMetadata(reasoning_effort="low"),),
+            "medium": (OpenAIProvider.ModelMetadata(reasoning_effort="medium"),),
+            "high": (OpenAIProvider.ModelMetadata(reasoning_effort="high"),),
+        },
+    ),
+    "gpt-6.2-sol": Offer(
+        levels={
+            "low": (OpenAIProvider.ModelMetadata(reasoning_effort="low"),),
+            "medium": (OpenAIProvider.ModelMetadata(reasoning_effort="medium"),),
+            "high": (OpenAIProvider.ModelMetadata(reasoning_effort="high"),),
+        },
+        default="low",
+    ),
     "moonshotai/kimi-k3": Offer(
+        levels={
+            "low": (OpenRouterProvider.ModelMetadata(reasoning_effort="low"),),
+            "medium": (OpenRouterProvider.ModelMetadata(reasoning_effort="medium"),),
+            "high": (OpenRouterProvider.ModelMetadata(reasoning_effort="high"),),
+        },
+        default="low",
+    ),
+    "moonshotai/kimi-k3.1-pro": Offer(
         levels={
             "low": (OpenRouterProvider.ModelMetadata(reasoning_effort="low"),),
             "medium": (OpenRouterProvider.ModelMetadata(reasoning_effort="medium"),),
@@ -246,6 +295,12 @@ a caller sends, what `routes.py` checks against, and what goes in the transcript
 -- one spelling for all three, so a row saying `gpt-5.6-terra` names something
 that can be looked up rather than something that has to be translated first.
 
+THE FIRST OF EACH PROVIDER'S IS WHAT ANSWERS when only that provider has a key
+and nobody chose (`Tutor`), so a newer one goes after it. The newer ones here
+are each provider's middle model on 2026-12-25 -- Sonnet 5.6, Gemini 4 Neon,
+GPT-6.2 Sol, Kimi K3.1 Pro -- and what replaces one already offered: Helium for
+3.8 Flash, GPT-6.1 Terra for 5.6 Terra.
+
 FOUR WORDS, FOUR DIFFERENT APIS UNDERNEATH, and the table is where that stops
 being anybody else's problem. None of these providers agrees with another about
 what the levels are called or how they are sent:
@@ -254,11 +309,14 @@ what the levels are called or how they are sent:
     `off` has to be said as `thinking.type: disabled` -- left off entirely,
     current models think anyway, at an effort of their own choosing. That
     unsaid case is real too: it is `default`, the model as it behaved before
-    any of this, and what a workspace with no panel still gets.
+    any of this, and what a workspace with no panel still gets. Sonnet 5.6
+    refuses `disabled`, so it has no `off`; its own effort is `medium`.
   * Gemini takes a `thinking_level`, REFUSES `minimal` on this model, and
     cannot be told not to think -- hence three rows, and `low` as its default.
-    3.8 Flash replaced 3.1 Pro here on 2026-10-02 with the same three rows.
-  * gpt-5.6 refuses `minimal` in turn and spells the floor `none`.
+    3.8 Flash replaced 3.1 Pro here on 2026-10-02 with the same three rows,
+    and Helium and Neon take them too.
+  * gpt-5.6 refuses `minimal` in turn and spells the floor `none`, as does
+    GPT-6.1 Terra. GPT-6.2 Sol always reasons, and its floor is `low`.
   * Kimi is switched off through `enabled` and turned up through `effort`,
     which are two different arguments rather than one.
 
