@@ -98,7 +98,7 @@ it is `/course/TUTOR.md` then `/activity/TUTOR.md`. The tutor is told each
 file there is, in the order listed, and follows the later where they differ
 (`teaching` in `llms/tutor/briefing.py`). A path that isn't there yet is
 skipped, and the settings editor notes it. When nothing from `/course/` is
-told, `DEFAULT_TEACHING` comes first: hint first, point at what is off, do
+told, `DEFAULT_INSTRUCTIONS` comes first: hint first, point at what is off, do
 not hand over the solution, be brief. Each file is cut at 20,000 characters
 (`MOST_INSTRUCTIONS`), and the tutor is told so. The admin page previews
 what the tutor is told, and how long it is (`POST
@@ -333,7 +333,7 @@ cost anyway.
 | `decisions:<model>` | any model OpenRouter's Decisions API serves (`decisions:cloudflare/clef-flash`) |
 | a chat model's id | that model, asked for the probabilities as JSON, thinking off (`claude-haiku-5-5`, `gemini-3.5-flash-lite`). For comparing: on 2026-12-22 the two tried took about a second and said no to everything |
 
-THE DEFAULT IS OPENROUTER'S. On the labelled cases (`evals/prefill_cases.yaml`,
+THE DEFAULT IS OPENROUTER'S. On the labeled cases (`evals/prefill_cases.yaml`,
 three times each, 2026-12-22), Clef Flash through OpenRouter got every read
 right (48 of 48) at a median of 262 ms and $0.000015 a question; Jev through
 OpenRouter had 92% recall and precision and a median of 137 ms. Each request
@@ -360,7 +360,7 @@ as they asked; and the tabs behind. Each tool call in the answer's `parts`
 keeps the round it was made in (`round`, from 0). Two ways to compare
 deciders:
 - `EVAL_DECIDERS="jev;claude-haiku-5-5" ./backend/cli/test.sh
-  llms/tutor/evals/__tests__/prefill_cases.py`: each decider on hand-labelled
+  llms/tutor/evals/__tests__/prefill_cases.py`: each decider on hand-labeled
   questions (`evals/prefill_cases.yaml`), for recall, precision and time,
   without the tutor;
 - `EVAL_PREFILL="before;rule;jev"` with the live evaluation
@@ -536,7 +536,9 @@ The reads read them by their whole path. The tutor writes only `/tutor` and
 progress changed. When it replies first and writes its notes after, it is
 asked to say only `DONE` if it has replied, and that word is not passed on:
 some models otherwise say the whole reply again (`CLOSE_AFTER_NOTES` in
-`rounds.py`). It runs its Python files with every folder at its own path
+`rounds.py`). When it writes its notes and the student has been shown no words
+yet, it is told so (`NOTHING_SAID_YET`): Claude's newer models hide most of what
+they write before a tool call, and then go on as if the student had read it. It runs its Python files with every folder at its own path
 (code mode). The student can read all of it. See
 [FILESYSTEMS.md](FILESYSTEMS.md).
 
@@ -605,7 +607,7 @@ say it at the end, so for them the round that was stopped is not counted.
 
 A tool belongs to a kit (`kit.py`): the paragraphs that say what it is for,
 and the tools. Add it to the kit it belongs with, or make a kit and add it to
-`briefing_for` in `briefing.py`. A tool that changes the student's work goes
+`brief_tutor` in `briefing.py`. A tool that changes the student's work goes
 in the kit's `CHANGE_TOOLS`, so `never` leaves it out. Say what the tool
 does, not how to teach with it: that is the course's to say.
 
@@ -660,6 +662,10 @@ tool results (`FINISH_IN_WORDS` in `rounds.py`). On every provider but Claude it
 is also not allowed another call. On Claude that would cost the cache of the
 whole conversation, so there it is only told, and is made to if it calls a
 tool anyway.
+
+An answer that ends without a word is asked for its words once more
+(`NOTHING_SAID_YET`). If it still has none it counts as failed, so the student is
+told to ask again rather than shown a blank.
 
 ## Thinking levels
 

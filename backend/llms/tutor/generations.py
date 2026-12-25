@@ -31,6 +31,7 @@ from .rounds import (
     FINISH_IN_WORDS,
     MOST_TOOL_ROUNDS,
     NOTE_TOOLS,
+    NOTHING_SAID_YET,
     SHORTEST_REPLY,
     Closing,
     Preparer,
@@ -303,6 +304,7 @@ class Generations:
             messages: list[Any] = tutor.messages(conversation)
             choice = "auto"
             has_replied = False
+            was_asked_for_words = False
             for round_ in itertools.count():
                 calls: list[Any] = []
                 closing = Closing() if has_replied else None
@@ -332,7 +334,15 @@ class Generations:
                 if closing is not None and (unsaid := closing.finish()):
                     await generation.add(unsaid)
                 if not calls or choice == "none":
-                    break
+                    # AN ANSWER HAS WORDS. One without is asked for them once.
+                    if generation.text.strip():
+                        break
+                    if was_asked_for_words:
+                        failure = "The model ended its answer without a word."
+                        break
+                    was_asked_for_words = True
+                    messages.append({"role": "user", "content": NOTHING_SAID_YET})
+                    continue
                 if choice == "avoid":
                     # Told it had no more calls, it made one. The same again,
                     # and now it cannot.
@@ -371,7 +381,7 @@ class Generations:
                 is_spent = most is not None and spent + in_this_round >= most
                 if is_spent:
                     logger.warning("An answer had used %s tokens after %s rounds, and was told to finish", spent, round_ + 1)
-                if is_spent or round_ + 1 == MOST_TOOL_ROUNDS:
+                if is_spent or round_ + 1 >= MOST_TOOL_ROUNDS:
                     messages.append({"role": "user", "content": FINISH_IN_WORDS})
                     choice = "avoid"
                     has_replied = False
@@ -382,6 +392,8 @@ class Generations:
                 has_replied = has_kept_notes and (has_replied or len(text.strip()) >= SHORTEST_REPLY)
                 if has_replied:
                     messages.append({"role": "user", "content": CLOSE_AFTER_NOTES})
+                elif has_kept_notes and not generation.text.strip():
+                    messages.append({"role": "user", "content": NOTHING_SAID_YET})
         except asyncio.CancelledError:
             cut_short = generation.was_canceled()
             if cut_short == "interrupted":

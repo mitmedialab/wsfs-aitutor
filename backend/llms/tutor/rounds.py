@@ -57,6 +57,19 @@ eight such notes; with this, after none of 93 (Claude Sonnet 5, none of 64).
 The same words at the end of the tool's result did not stop it."""
 
 
+NOTHING_SAID_YET = (
+    "[The student has not seen a word of a reply from you: anything you wrote before a tool call"
+    " did not reach them. Write your whole reply to them now.]"
+)
+"""What the model is told when it has kept notes, or ended, and the student
+has been shown no words at all. Sent to the model only.
+
+THE MODEL MAY BELIEVE IT REPLIED. Claude Sonnet 5.6 and its like return what
+they write before a tool call as hidden thinking, not as text. A model that
+replied and then kept notes went on with a remark about an example nobody had
+seen, or with nothing: 3 of 295 of Sonnet 5.6's answers were blank."""
+
+
 class Closing:
     """What a model says after `CLOSE_AFTER_NOTES`, without the word it was
     asked for. It is held back only while it may still be that word alone, so

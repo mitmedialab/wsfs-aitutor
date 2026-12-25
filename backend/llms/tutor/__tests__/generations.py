@@ -22,7 +22,7 @@ from llms.providers.__tests__.fakes import Vendor, install
 from llms.providers.anthropic import AnthropicProvider
 from llms.providers.base import Tool, ToolCall
 from llms.tutor import mounts
-from llms.tutor.rounds import CLOSE_AFTER_NOTES, FINISH_IN_WORDS, MOST_TOOL_ROUNDS, NOTE_TOOLS
+from llms.tutor.rounds import CLOSE_AFTER_NOTES, FINISH_IN_WORDS, MOST_TOOL_ROUNDS, NOTE_TOOLS, NOTHING_SAID_YET
 from llms.tutor.limits import Limits
 from llms.tutor.llm import Tutor
 from llms.tutor.generation import AnswerRecord
@@ -290,14 +290,46 @@ async def test_what_a_tutor_goes_on_to_say_after_its_notes_is_said_whole(said: l
 
 
 @pytest.mark.parametrize(
-    "first", [[NOTE], ["Let me note where you are first.", NOTE], [HINT, DRAW], [HINT, NOTE, DRAW]],
-    ids=["nothing said", "a preamble", "another tool", "notes and another tool"],
+    "first", [["Let me note where you are first.", NOTE], [HINT, DRAW], [HINT, NOTE, DRAW]],
+    ids=["a preamble", "another tool", "notes and another tool"],
 )
 async def test_a_tutor_that_may_not_have_replied_yet_is_not_asked_to_close(first: list[Any]):
     tutor = _in_turn(first, ["DONE"])
     result = await _with_tools(tutor, {**NOTING, "draw": lambda _: {"ok": True}})
     assert tutor.conversations[-1][0][-1]["role"] == "tool"
     assert result.text.endswith("DONE"), "nobody asked for the word, so it is the tutor's own"
+
+
+async def test_a_tutor_that_kept_notes_and_said_nothing_is_told_the_student_has_no_reply():
+    """Claude's newer models hide what they say before a call, so a reply said
+    there never came, and the model went on as if it had been read."""
+    tutor = _in_turn([NOTE], [HINT])
+    result = await _with_tools(tutor, NOTING)
+    assert tutor.conversations[-1][0][-1] == {"role": "user", "content": NOTHING_SAID_YET}
+    assert (result.text, result.failure) == (HINT, None)
+
+
+@pytest.mark.parametrize("before", [[], [[NOTE]], [[DRAW]]], ids=["at once", "after notes", "after another tool"])
+async def test_an_answer_that_ends_without_a_word_is_asked_for_once_more(before: list[list[Any]]):
+    tutor = _in_turn(*before, ["\n"], [HINT])
+    result = await _with_tools(tutor, {**NOTING, "draw": lambda _: {"ok": True}})
+    assert tutor.conversations[-1][0][-1] == {"role": "user", "content": NOTHING_SAID_YET}
+    assert (result.text.strip(), result.failure) == (HINT, None)
+
+
+async def test_being_asked_for_words_on_the_last_round_does_not_lift_the_bound():
+    tutor = _in_turn(*[[DRAW]] * (MOST_TOOL_ROUNDS - 1), [], [DRAW], ["In words."])
+    result = await _with_tools(tutor, {"draw": lambda _: {"ok": True}})
+    assert tutor.choices[-2:] == ["auto", "avoid"]
+    assert result.text == "In words."
+
+
+async def test_an_answer_that_never_says_a_word_has_failed():
+    """So that the student is told to ask again, rather than shown a blank."""
+    tutor = _in_turn([], [])
+    result = await _with_tools(tutor, {})
+    assert (result.text, len(tutor.conversations)) == ("", 2)
+    assert result.failure
 
 
 async def test_notes_that_were_not_kept_are_the_tutors_to_put_right():
