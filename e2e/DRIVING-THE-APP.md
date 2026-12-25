@@ -293,6 +293,13 @@ number _and_ per architecture; this container has `chromium-1234/chrome-linux`
 and `chromium-1243/chrome-linux-arm64` side by side. `agent.mjs` finds the
 newest that exists. `CHROME=/path/to/chrome` overrides.
 
+**Cutting a page's connection reloads the page, in development only.** Vite's
+own client notices its socket close and reloads as soon as the server answers
+again, so a script that drops every connection (through a proxy, say) tests
+somebody opening the app afresh, not a page that lived through the cut. To
+keep the page, hold that socket open before opening it:
+`await context.routeWebSocket(/localhost:5173\/\?token/, () => {})`.
+
 **`data-region` is the stable selector vocabulary.** The workspace labels its
 structure: `explorer`, `tree`, `file`, `file-toolbar`, `runner`, `run`, `clear`,
 `run-history`, `outputs`, `execution`, `assistant`, `files-on-screen`,
