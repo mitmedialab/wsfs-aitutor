@@ -173,8 +173,9 @@ export async function carryOutOnCode(
   const match = resolvePath(hands.files(), input.path);
   if ("why" in match) return failure(match.why);
   const { path } = match;
-  const text = await hands.text(path);
-  if (text === undefined) return failure(`${path} is not a text file.`);
+  const stored = await hands.text(path);
+  if (stored === undefined) return failure(`${path} is not a text file.`);
+  const text = lf(stored);
 
   if (name === "show_lines") {
     const total = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
@@ -308,6 +309,11 @@ declare namespace carryOutOnCode {
       [
         args: ["propose_edit", { path: "./util.py"; find: "X = 1"; replace: "X = 2"; why: "" }],
         expected: { ok: true; sentence: "Offered to the student as a card with Apply and Dismiss (at line 1 of src/util.py)"; data: { status: "proposed"; path: "src/util.py"; line: 1 }; changes: [] },
+      ],
+      /** lines are found in a file stored with Windows line endings, which the tutor reads without them */
+      [
+        args: ["propose_edit", { path: "windows.py"; find: "a = 1\nb = 2"; replace: "a = 2"; why: "" }],
+        expected: { ok: true; sentence: "Offered to the student as a card with Apply and Dismiss (at line 1 of windows.py)"; data: { status: "proposed"; path: "windows.py"; line: 1 }; changes: [] },
       ],
       /** text that is not in the file exactly once is refused, and the tutor is told to read it again */
       [

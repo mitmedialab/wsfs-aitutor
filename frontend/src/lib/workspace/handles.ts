@@ -80,8 +80,11 @@ export const createReach = ({
   openEntry: (entry: FileTreeModel.Entry) => Promise<void>;
 }): Reach => {
   const openPath = async (path: string) => {
-    const find = () =>
-      snapshot().entries.find((one) => one.path === path || nameOf(one.path) === nameOf(path));
+    /** The very path first: a file of the same name in another folder may come before it. */
+    const find = () => {
+      const { entries } = snapshot();
+      return entries.find((one) => one.path === path) ?? entries.find((one) => nameOf(one.path) === nameOf(path));
+    };
     let entry = find();
     for (let tries = 0; !entry && tries < 100; tries += 1) {
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -259,6 +262,8 @@ export const codeHands = ({
     apply: async (path, find, replace): Promise<ApplyResult> => {
       const refusal = hands.refusal(path);
       if (refusal) return { ok: false, why: refusal };
+      /** `openEditor` would settle for a file of the same name, which this change was not offered for. */
+      if (!hands.files().includes(path)) return { ok: false, why: `${path} is no longer there` };
       const target = await openEditor(path);
       const room = target?.open.room;
       if (!target || !room) return { ok: false, why: `${path} could not be opened` };
@@ -325,3 +330,29 @@ export const codeHands = ({
   };
   return hands;
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `handles.harness.ts`.
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { applyIn, openIn } from "./handles.harness";
+
+declare namespace createReach {
+  /** the file at that very path, though another of the same name comes first; failing that, one of that name */
+  export type OpenPath = Table<
+    typeof openIn,
+    [
+      [args: [paths: ["old/main.py", "main.py"], path: "main.py"], expected: ["main.py"]],
+      [args: [paths: ["src/util.py", "main.py"], path: "util.py"], expected: ["src/util.py"]],
+    ]
+  >;
+}
+
+declare namespace codeHands {
+  /** a change is made to the file it was offered for, never to another of the same name once that one has gone */
+  export type FileHasGone = Expect<
+    Invoke<typeof applyIn, [paths: ["old/main.py"], path: "main.py"]>,
+    "=",
+    { outcome: { ok: false; why: "main.py is no longer there" }; opened: [] }
+  >;
+}

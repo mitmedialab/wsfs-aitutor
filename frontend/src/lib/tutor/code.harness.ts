@@ -16,6 +16,7 @@ const carryOut = (name: string, input: Record<string, unknown>) => carryOutOnCod
 const FILES: Record<string, string> = {
   "main.py": "def average(xs):\n    return sum(xs) / len(xs)\n\nprint(average([]))\n",
   "src/util.py": "X = 1\n",
+  "windows.py": "a = 1\r\nb = 2\r\n",
   "given.py": "def given():\n    pass\n",
 };
 
