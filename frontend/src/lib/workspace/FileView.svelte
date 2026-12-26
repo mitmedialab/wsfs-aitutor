@@ -286,6 +286,14 @@
   let panelElement = $state<HTMLElement>();
   let drawnPane = $state<HTMLElement>();
   let panelWidth = $state(0);
+  /** Behind another tab of the dock nothing is drawn again until it is looked at. A test page has no dock. */
+  let isInFront = $state(true);
+  $effect(() => {
+    if (!api) return;
+    isInFront = api.isVisible;
+    const heard = api.onDidVisibilityChange(({ isVisible }) => (isInFront = isVisible));
+    return () => heard.dispose();
+  });
   $effect.pre(() => {
     if (shown !== "text") isDrawn = true;
   });
@@ -715,7 +723,7 @@
         />
       </div>
       {#if beside && isDrawn && room?.ready}
-        <div class="drawn" bind:this={drawnPane} inert={shown === "text"} tabindex="-1" data-region="beside">
+        <div class="drawn" class:is-tree={!beside.standsForText} bind:this={drawnPane} inert={shown === "text"} tabindex="-1" data-region="beside">
           {#key room}
             {#await beside.view() then BesideText}
               <BesideText
@@ -727,7 +735,7 @@
                 workspace={params.workspace}
                 open={params.openPath}
                 editor={params.openFile.sharedText.editor}
-                shown={shown !== "text"}
+                shown={shown !== "text" && isInFront}
               />
             {:catch}
               <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">The {beside.noun} could not be loaded. Reload the page to try again; the file is safe.</p>
@@ -757,12 +765,13 @@
 
 <style>
   /*
-   * The text and what is drawn from it: half each, or one of them on top of
-   * the other. The one out of sight keeps a size, the panel's, so that it is
-   * laid out, scrolled and ready when it is turned to; at no size at all, the
-   * editor would lose its place. The halves are shares rather than a second
-   * resizable pane, so that opening such a file does not move the splitter
-   * people already set between the editor and the terminal.
+   * The text and what is drawn from it: half each, or for a tree, which is
+   * narrow, two fifths up to a width; or one of them on top of the other. The
+   * one out of sight keeps a size, the panel's, so that it is laid out,
+   * scrolled and ready when it is turned to; at no size at all, the editor
+   * would lose its place. The two are shares rather than a second resizable
+   * pane, so that opening such a file does not move the splitter people
+   * already set between the editor and the terminal.
    */
   .document {
     position: relative;
@@ -780,6 +789,12 @@
     overflow: hidden;
     border-left: 1px solid var(--border);
     outline: none;
+  }
+  .drawn.is-tree {
+    flex: 0 0 clamp(16rem, 40%, 32rem);
+  }
+  .document[data-face="drawn"] .drawn {
+    flex: 1 1 100%;
   }
   .document[data-face="drawn"] .text-editor,
   .document[data-face="text"] .drawn {

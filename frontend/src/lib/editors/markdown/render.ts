@@ -52,7 +52,7 @@ const ALERT = ["markdown-alert", /^markdown-alert-(note|tip|important|warning|ca
 const SCHEMA: typeof defaultSchema = {
   ...defaultSchema,
   clobberPrefix: ID_PREFIX,
-  tagNames: tagNames.filter((name) => !["picture", "source"].includes(name)),
+  tagNames: [...tagNames.filter((name) => !["picture", "source"].includes(name)), "mark"],
   strip: [...strip, "style", "title"],
   protocols: { ...protocols, href: ["http", "https", "mailto"] },
   attributes: {
@@ -157,7 +157,7 @@ export const render = (source: string): Block[] => {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests. See `render.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { drawn, extentOf, formulasIn, linesOf, reachOf, saidIn } from "./render.harness";
+import type { drawn, extentOf, formulasIn, linesOf, mistakesIn, reachOf, saidIn } from "./render.harness";
 
 declare namespace render {
   /** What GitHub adds to Markdown, and the HTML it lets through, as GitHub draws them. */
@@ -170,6 +170,11 @@ declare namespace render {
       [args: [source: "www.example.com"], expected: '<p><a href="http://www.example.com/" target="_blank" rel="noopener noreferrer">www.example.com</a></p>'],
       [args: [source: "> [!TIP]\n> Do *this*."], expected: '<div class="markdown-alert markdown-alert-tip"><p class="markdown-alert-title">Tip</p><p>Do <em>this</em>.</p></div>'],
       [args: [source: "> [!note]  \n> **So**\n\n> [!NOTE]\n>\n> - it is"], expected: '<div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p><strong>So</strong></p></div><div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><ul><li>it is</li></ul></div>'],
+      /** in a list, or with nothing in it, a quote */
+      [args: [source: "- > [!NOTE]\n  > x\n\n> [!TIP]"], expected: "<ul><li><blockquote><p>[!NOTE]\nx</p></blockquote></li></ul><blockquote><p>[!TIP]</p></blockquote>"],
+      [args: [source: "<mark>so</mark>"], expected: "<p><mark>so</mark></p>"],
+      /** a picture's height is the most it has, whatever its width comes to */
+      [args: [source: '<img src="a.png" height="60"><img src="b.png" height="50%">'], expected: '<p><img height="60" style="max-height: 60px" data-address="a.png"><img height="50%" data-address="b.png"></p>'],
       /** with more on the line, a quote */
       [args: [source: "> [!NOTE] A title\n> Words.\n\n> [!TIP] **Bold**"], expected: "<blockquote><p>[!NOTE] A title\nWords.</p></blockquote><blockquote><p>[!TIP] <strong>Bold</strong></p></blockquote>"],
       [args: [source: "---\ntitle: A plan\n---\n# Plan"], expected: '<pre><code class="hljs language-yaml"><span class="hljs-attr">title:</span> <span class="hljs-string">A</span> <span class="hljs-string">plan</span></code></pre><h1 id="user-content-plan">Plan</h1>'],
@@ -212,6 +217,11 @@ declare namespace render {
       [args: [source: "$$x\n  \n+ 1$$"], expected: ["$$x", "1$$"]],
       [args: [source: "$$\nx\n\nAfter."], expected: ["$$\nx", "After."]],
       [args: [source: "$$$ is a lot\n\nAfter."], expected: ["$$$ is a lot", "After."]],
+      /** dollars in prose about programs and money */
+      [args: [source: "$PATH and `$HOME`"], expected: ["$PATH and $HOME"]],
+      [args: [source: 'print "$a$b", US$5/A$ x and n$x$'], expected: ['print "$a$b", US$5/A$ x and n$x$']],
+      [args: [source: "$x$, ($y$) and **$z$**-th"], expected: [["line", "x"], ["line", "y"], ["line", "z"], ", () and -th"]],
+      [args: [source: "| a |\n|---|\n| $\\|v\\|$ |"], expected: [["line", "|v|"], "a"]],
       [args: [source: "$$x$$ in words"], expected: [["line", "x"], "in words"]],
       [args: [source: "> $$x\nout of it$$"], expected: [["line", "x\nout of it"]]],
     ]
@@ -233,6 +243,17 @@ declare namespace render {
       [args: [name: "code of numbers"], expected: { start: true; end: false; isCut: true; isHuge: false }],
       [args: [name: "brackets in brackets"], expected: { start: true; end: true; isCut: false; isHuge: false }],
       [args: [name: "200 KB of words"], expected: { start: true; end: true; isCut: false; isHuge: false }],
+    ]
+  >;
+
+  /** How many formulas of a file are mistakes: those whose commands come to a page or more, and not those that use a command often. */
+  export type Mistakes = Table<
+    typeof mistakesIn,
+    [
+      [args: [name: "a formula of its own commands"], expected: 1],
+      [args: [name: "an argument over and over"], expected: 1],
+      [args: [name: "a formula too long"], expected: 1],
+      [args: [name: "60 uses of two commands"], expected: 0],
     ]
   >;
 

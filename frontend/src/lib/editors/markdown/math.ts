@@ -4,6 +4,7 @@
  */
 import katex from "katex";
 import type { Element, ElementContent, Parents, Root } from "hast";
+import type { Root as Source } from "mdast";
 // The names of the parts of a formula, which `display` below gives them.
 import type {} from "micromark-extension-math";
 import type { Code, Construct, Extension, State } from "micromark-util-types";
@@ -13,24 +14,27 @@ import { SKIP, visitParents } from "unist-util-visit-parents";
 /** The code of `$`. */
 const DOLLAR = 36;
 
+const isWord = (code: Code) => code !== null && code > 0 && /[A-Za-z0-9]/.test(String.fromCodePoint(code));
+
 /**
- * "It cost $5 and then $6" IS PROSE. `remark-math` takes any two dollars for
- * math; GitHub wants the first to touch what follows it, the second to touch
- * what goes before it, and no digit right after. A pair that fails is let go
- * while it is read, so its second dollar may still open math of its own.
+ * "It cost $5 and then $6" IS PROSE, and so is `print "$a$b"`. `remark-math`
+ * takes any two dollars for math. Here, as GitHub's own renderer was seen to
+ * do, the first touches what follows it, the second what goes before it, and
+ * neither has a letter or a digit on its other side. A pair that fails is let
+ * go while it is read, so its second dollar may still open math of its own.
  */
 const touching = (math: Construct): Construct => ({
   ...math,
   // `math` resolves what it read itself, inside the attempt below.
   resolve: undefined,
   tokenize(effects, ok, nok) {
-    const start = this.now();
+    const [start, before] = [this.now(), this.previous];
     return effects.attempt(
       math,
       (code) => {
         const said = this.sliceSerialize({ start, end: this.now() });
         const isSingle = !said.startsWith("$$");
-        const isLoose = /^\$\s|\s\$$/.test(said) || (code !== null && code >= 48 && code <= 57);
+        const isLoose = /^\$\s|\s\$$/.test(said) || isWord(before) || isWord(code);
         return isSingle && isLoose ? nok(code) : ok(code);
       },
       nok,
@@ -142,7 +146,15 @@ const display: Construct = {
   },
 };
 
-/** A remark plugin, used after `remark-math`: which dollars are math, and where it ends. */
+/** `|` in a table is written `\|`, in a formula as in everything else. `remark-gfm` sees to the rest of a cell. */
+const readPipes = (tree: Source) =>
+  visitParents(tree, "inlineMath", (node, ancestors) => {
+    if (!ancestors.some(({ type }) => type === "tableCell")) return;
+    const said = node.value.replace(/\\([\\|])/g, (whole, one: string) => (one === "|" ? one : whole));
+    node.data = { ...node.data, hChildren: [{ type: "text", value: said }] };
+  });
+
+/** A remark plugin, used after `remark-math`: which dollars are math, where it ends, and what it says. */
 export function dollars(this: Processor) {
   const { micromarkExtensions = [] } = this.data() as { micromarkExtensions?: Extension[] };
   for (const extension of micromarkExtensions) {
@@ -151,6 +163,7 @@ export function dollars(this: Processor) {
     extension.text = { ...extension.text, [DOLLAR]: touching(math) };
     extension.flow = { ...extension.flow, [DOLLAR]: display };
   }
+  return readPipes;
 }
 
 /**
@@ -159,28 +172,51 @@ export function dollars(this: Processor) {
  * `maxSize` keeps `\rule{1000em}{1000em}` from being a page of black. Math that
  * can't be read is shown as it was written, in the app's color for mistakes.
  *
- * A formula that defines commands of its own may use them only so often: each
- * use can be as long as the formula, and a line of them would be a million
- * elements.
+ * A SHORT FORMULA CAN BE A LONG ONE, by commands it defines itself, and each
+ * letter of it takes KaTeX some kilobytes. KaTeX counts how often they are
+ * used (`maxExpand`) and not what that comes to, so what is put in their
+ * place is counted here.
  */
 const setMath = (tex: string, displayMode: boolean): string | undefined => {
+  if (tex.length > MOST) return undefined;
   try {
-    return katex.renderToString(tex, {
-      displayMode,
-      throwOnError: false,
-      errorColor: "var(--destructive)",
-      strict: false,
-      trust: false,
-      maxSize: 20,
-      maxExpand: DEFINES.test(tex) ? 50 : 1000,
-    });
+    return katex
+      .renderToString(COUNTED + tex, {
+        displayMode,
+        throwOnError: false,
+        errorColor: "var(--destructive)",
+        strict: false,
+        trust: false,
+        maxSize: 20,
+        macros: { [COUNTED]: count },
+      })
+      .replaceAll(COUNTED, "");
   } catch {
-    /** Not a mistake it knows of: brackets so deep that it ran out of stack. */
+    /** Too long, or not a mistake KaTeX knows of: brackets so deep that it ran out of stack. */
     return undefined;
   }
 };
 
-const DEFINES = /\\([egx]?def|let|(re)?newcommand|providecommand)/;
+/** Of characters in a formula, and of parts put in the place of its commands. */
+const MOST = 20_000;
+
+/** Seen nowhere. Put before each formula as a command of its own, which does nothing but `count`. */
+const COUNTED = "\u2060";
+
+/** What KaTeX gives a command that is a function: what every part of the formula is taken from, and put back into. */
+type Expander = { pushTokens: (parts: readonly unknown[]) => void };
+
+const count = (expander: object) => {
+  const from = expander as Expander;
+  const put = from.pushTokens.bind(from);
+  let left = MOST;
+  from.pushTokens = (parts) => {
+    left -= parts.length;
+    if (left < 0) throw new Error("This formula is too long");
+    put(parts);
+  };
+  return "";
+};
 
 const isMath = (node: Element) =>
   node.tagName === "code" && Array.isArray(node.properties.className) && node.properties.className.includes("language-math");

@@ -40,6 +40,9 @@ const FILES = {
   "a table filled up": `# Start\n\n${"|a".repeat(100)}|\n${"|-".repeat(100)}|\n${"|\n".repeat(5000)}`,
   "a title on every link": `# Start\n\n[a]: b.md "${"t".repeat(5000)}"\n\n${"[a]\n\n".repeat(5000)}`,
   "a formula of its own commands": `# Start\n\n$\\def\\a{${"x".repeat(400)}}${"\\a".repeat(250)}$\n\nThe end.`,
+  "an argument over and over": `# Start\n\n$\\def\\a#1{${"#1".repeat(700)}}\\a{${"x".repeat(1500)}}$\n\nThe end.`,
+  "60 uses of two commands": `# Start\n\n$$\n\\newcommand{\\RR}{\\mathbb{R}}\\newcommand{\\norm}[1]{\\left\\lVert #1\\right\\rVert}\n${"\\norm{x}+\\RR ".repeat(30)}\n$$\n\nThe end.`,
+  "a formula too long": `# Start\n\n$${"x+".repeat(15_000)}x$\n\nThe end.`,
   "formulas without end": `# Start\n\n${`$${"x+".repeat(200)}x$\n\n`.repeat(2000)}`,
   "tags": `# Start\n\n${`${"<b>a</b>".repeat(500)}\n\n`.repeat(230)}`,
   "code of numbers": `# Start\n\n\`\`\`js\n${"1 1 1 1 1 1 1 1\n".repeat(13_500)}\`\`\`\n`,
@@ -58,8 +61,12 @@ export const extentOf = (name: keyof typeof FILES) => {
   };
 };
 
+/** How many formulas of a file are shown as mistakes. */
+export const mistakesIn = (name: keyof typeof FILES) =>
+  render(FILES[name]).reduce((count, { html }) => count + html.split('class="katex-error"').length - 1, 0);
+
 const INERT = new Set(
-  ("a b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input ins kbd li ol p pre q rp rt ruby " +
+  ("a b blockquote br code dd del details div dl dt em h1 h2 h3 h4 h5 h6 hr i img input ins kbd li mark ol p pre q rp rt ruby " +
     "s samp section span strike strong sub summary sup table tbody td tfoot th thead tr tt ul var").split(" "),
 );
 const OWN_CLASS = /^(contains-task-list|task-list-item|footnotes|sr-only|data-footnote-backref|remote-picture|markdown-alert(-\w+)?|hljs(-\w+)?|language-.*|\w+_)$/;
@@ -80,6 +87,8 @@ const wrongWith = (element: Element, { name, value }: Attr): boolean => {
       );
     case "type":
       return value !== "checkbox" || !element.hasAttribute("disabled");
+    case "style":
+      return element.localName !== "img" || !/^max-height: \d+px$/.test(value);
     default:
       return (
         name.startsWith("on") ||

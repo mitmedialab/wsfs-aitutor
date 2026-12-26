@@ -81,9 +81,12 @@
     isDrawing = false;
     pause = Math.max(PAUSE_MS, performance.now() - began);
     if (isGone) return;
+    const isNewer = isBehind;
     if ("drawn" in result) put(keep(blocks ?? [], result.drawn));
     failure = "reason" in result ? result.reason : undefined;
-    if (isBehind) redrawSoon();
+    // Tried again when it is next looked at, not over and over: it may be the network, or the computer, that was slow.
+    isBehind ||= failure !== undefined;
+    if (isNewer) redrawSoon();
   };
   const redrawSoon = () => {
     timer ??= setTimeout(() => {
@@ -299,6 +302,29 @@
     fixture.type(h.UNDRAWABLE, "Third");
     await waitFor(() => expect(pocket.root.querySelector("article")?.textContent).toContain("Third"));
     expect(pocket.root.querySelector('[data-region="markdown-failure"]')).toBe(null);
+  })}
+{/snippet}
+
+<!--
+  What couldn't be drawn is tried again when it is looked at again, once each
+  time, though nobody has typed: the worker may not have loaded.
+-->
+{#snippet triedAgainAtTheNextLook(MarkdownView: typeof Self, pocket: { root: HTMLElement; isShown: Widen<true> }, h: typeof harness, test: Test)}
+  {@const fixture = h.fixture("First")}
+  {@const drawer = h.failingOnce(fixture.props.drawer)}
+  <div bind:this={pocket.root}><MarkdownView {...fixture.props} {drawer} shown={pocket.isShown} /></div>
+  {test(async ({ expect, waitFor }) => {
+    pocket.isShown = true;
+    const failure = () => pocket.root.querySelector('[data-region="markdown-failure"]');
+    await waitFor(() => expect(failure()).not.toBe(null));
+    await h.sleep(300);
+    expect(fixture.drawn).toEqual([]);
+    pocket.isShown = false;
+    await h.sleep(20);
+    pocket.isShown = true;
+    await waitFor(() => expect(pocket.root.querySelector("p")?.textContent).toBe("First"));
+    expect(failure()).toBe(null);
+    expect(fixture.drawn).toEqual(["First"]);
   })}
 {/snippet}
 

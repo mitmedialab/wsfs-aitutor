@@ -68,6 +68,8 @@ const pictureAt = (node: Element, isInLink: boolean) => {
   const address = String(node.properties.src ?? "");
   const target = targetOf(address);
   delete node.properties.src;
+  // Ours, of a number: the app's own styles make every picture as high as its width asks for.
+  if (/^\d{1,5}$/.test(String(node.properties.height ?? ""))) node.properties.style = `max-height: ${node.properties.height}px`;
   if (target?.to === "file") node.properties.dataAddress = address;
   if (target?.to !== "web") return;
   const { hostname, pathname } = new URL(target.href);

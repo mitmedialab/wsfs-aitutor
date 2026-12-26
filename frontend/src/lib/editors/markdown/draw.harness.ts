@@ -7,8 +7,12 @@ import type { Answered } from "./render.worker";
 const answerTo = (source: string): Answered | undefined =>
   source === "endless" ? undefined : source === "broken" ? { failure: "it is broken" } : { blocks: [{ html: source, line: 1, end: 1 }] };
 
-/** `files` drawn one after another, by workers that take `loadsIn` ms to load, and the preview closed: what each came to, and how many workers were started and ended. */
-export const drawnInTurn = async (files: readonly string[], loadsIn = 0) => {
+/**
+ * `files` drawn one after another, by workers that take `loadsIn` ms to load,
+ * with nothing to draw for `rests` ms after each, and the preview closed: what
+ * each came to, and how many workers were started and ended.
+ */
+export const drawnInTurn = async (files: readonly string[], loadsIn = 0, rests = 0) => {
   let [workers, ended] = [0, 0];
   class FakeWorker {
     onmessage?: (event: { data: unknown }) => void;
@@ -34,13 +38,13 @@ export const drawnInTurn = async (files: readonly string[], loadsIn = 0) => {
   try {
     const { draw, end } = startDrawer();
     const results: string[] = [];
-    for (const file of files) {
-      const drawn = draw(file).then(
-        (blocks) => blocks.map(({ html }) => html).join(),
-        (reason: Error) => reason.message,
+    for (const [at, file] of files.entries()) {
+      void draw(file).then(
+        (blocks) => results.push(blocks.map(({ html }) => html).join()),
+        (reason: Error) => results.push(reason.message),
       );
-      await vi.advanceTimersByTimeAsync(120_000);
-      results.push(await drawn);
+      for (let ms = 0; results.length === at && ms < 120_000; ms += 100) await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(rests);
     }
     end();
     return { results, workers, ended };

@@ -44,14 +44,20 @@
 .markdown-preview .markdown-body ul:not(.contains-task-list) {
   list-style: disc;
 }
-.markdown-preview .markdown-body ul ul:not(.contains-task-list) {
+.markdown-preview .markdown-body :is(ol, ul) ul:not(.contains-task-list) {
   list-style: circle;
+}
+.markdown-preview .markdown-body :is(ol, ul) :is(ol, ul) ul:not(.contains-task-list) {
+  list-style: square;
 }
 .markdown-preview .markdown-body ol:not([type]) {
   list-style: decimal;
 }
-.markdown-preview .markdown-body ol ol:not([type]) {
+.markdown-preview .markdown-body :is(ol, ul) ol:not([type]) {
   list-style: lower-roman;
+}
+.markdown-preview .markdown-body :is(ol, ul) :is(ol, ul) ol:not([type]) {
+  list-style: lower-alpha;
 }
 .markdown-preview .markdown-body img {
   display: inline;

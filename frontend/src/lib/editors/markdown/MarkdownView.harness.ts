@@ -4,7 +4,7 @@
  */
 import * as Y from "yjs";
 import type { Payload } from "../../wsfs/content";
-import { render } from "./render";
+import { render, type Block } from "./render";
 
 import { sleep } from "$lib/harness";
 
@@ -21,6 +21,19 @@ const FILES: Record<string, Payload> = {
   "notes/plan.md": { kind: "text", text: "" },
   "notes/chart.png": { kind: "binary", bytes: new Uint8Array([1]), mime: "text/html" },
   "plan.svg": { kind: "text", text: "<svg/>" },
+};
+
+type Draw = (source: string) => Promise<Block[]>;
+
+/** `drawer`, but what it draws with doesn't load the first time. */
+export const failingOnce = <D extends { draw: Draw }>(drawer: D): D => {
+  let isLoaded = false;
+  const draw: Draw = async (source) => {
+    if (isLoaded) return drawer.draw(source);
+    isLoaded = true;
+    throw new Error("What draws Markdown could not be loaded");
+  };
+  return { ...drawer, draw };
 };
 
 type Listener = (changes: { entry: string; kind: string }[]) => void;

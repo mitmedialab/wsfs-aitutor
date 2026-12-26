@@ -18,14 +18,14 @@ both shows one of the two, and the History dialog shows an old version as it
 | file | what it holds |
 |---|---|
 | `render.ts` | the text as HTML, block by block, and what may be in it |
-| `math.ts` | `$...$` and `$$...$$`: which dollars are a formula and where it ends, and KaTeX, which sets it |
+| `math.ts` | `$...$` and `$$...$$`: which dollars are a formula and where it ends, and KaTeX, which sets it, up to a length |
 | `alerts.ts` | `> [!NOTE]` and the four others |
 | `addresses.ts` | where links and pictures lead |
-| `render.worker.ts`, `draw.ts` | `render`, in a worker of the preview's own, given up on after 10 seconds |
+| `render.worker.ts`, `draw.ts` | `render`, in a worker of the preview's own, given up on after 10 seconds and ended after 30 with nothing to draw |
 | `blocks.ts` | which block of a new drawing is which of the last, and lines against heights |
 | `together.ts` | the text and the preview scrolled together, and the reader's place kept |
 | `pictures.ts` | the workspace's files as pictures |
-| `writing.ts` | Enter and Tab in a list, Ctrl/Cmd+B and Ctrl/Cmd+I, in the text editor |
+| `writing.ts` | Enter and Tab in a list, Ctrl/Cmd+B and Ctrl/Cmd+I, in the text editor. Each edits only what differs, so that a classmate's caret stays where it is |
 | `MarkdownView.svelte`, `preview.css` | the preview itself, and how it looks |
 
 All of it is loaded when the first Markdown file is opened, and the preview
@@ -83,11 +83,18 @@ a click:
 doesn't wait for it. Drawings come one after another, each of the newest
 text, and only blocks that changed are put in the page. A preview rests as long
 as its last drawing took, so one that is slow, or is given up on, leaves the
-computer half of its time.
+computer half of its time. Nothing is drawn while the preview is behind another
+tab. What couldn't be drawn is tried again at the next key, or when the preview
+is next looked at.
 
 A short file can also be a very long drawing: a table is filled up to the width
-of its first row, a title is on every link that names it, a formula can define
-commands. So what comes out is limited too (`MOST` in `render.ts`), by whole
+of its first row, a title is on every link that names it. So what comes out is limited too (`MOST` in `render.ts`), by whole
 blocks from the top, and the preview says that the rest is left out. It is
 counted before each step that could make much of little. The most that is let
 through held Chromium up for under half a second when it was measured.
+
+A formula can define commands, and a few of them can say more than memory
+holds. One of more than 20,000 characters, or whose commands come to more than
+20,000 parts, is shown as a mistake (`math.ts`). The parts are counted as KaTeX
+puts them in: its own limit is on how many commands are used, whatever each
+comes to.

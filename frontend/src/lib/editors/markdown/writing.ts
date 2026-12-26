@@ -48,49 +48,71 @@ export const nextItem = (line: string, column: number): string | null | undefine
   return `${indent}${number === undefined ? mark : `${Number(number) + 1}${stop}`}${space}${box ? "[ ] " : ""}`;
 };
 
+/** `words` in place of what is between two offsets. */
+type Edit = { from: number; to: number; words: string };
+
 /**
- * `line`, an item with nothing in it yet, as Tab leaves it: under the item
- * above, as far in as that one's words, and the first there if it has a
- * number. Undefined for any other line.
+ * What a key does: the edits, up the file or down it, and what is selected
+ * after. ONLY WHAT DIFFERS IS EDITED. Somebody else's caret, and what they are
+ * just typing, is at a character of the text: a paragraph taken out and put
+ * back with `**` around it is another paragraph to them.
  */
-export const nestedItem = (line: string): string | undefined => {
+type Change = { edits: Edit[]; selected: readonly [from: number, to: number] };
+
+/**
+ * What Tab does to `line`, an item with nothing in it yet: it goes under the
+ * item above, as far in as that one's words, and is the first there if it has
+ * a number. Offsets are from the start of the line. Undefined for any other.
+ */
+export const nestItem = (line: string): Change | undefined => {
   const item = itemOf(line);
   if (item?.[0] !== line) return undefined;
-  const [, indent = "", mark = "", number, stop, space = "", box = ""] = item;
-  return `${indent}${" ".repeat(mark.length + space.length)}${number === undefined ? mark : `1${stop}`}${space}${box}`;
+  const [, { length: from } = "", mark = "", number, , space = ""] = item;
+  const deeper = { from, to: from, words: " ".repeat(mark.length + space.length) };
+  const first = number === undefined ? [] : [{ from, to: from + number.length, words: "1" }];
+  const end = line.length + deeper.words.length + 1 - (number?.length ?? 1);
+  return { edits: [deeper, ...first], selected: [end, end] };
 };
 
-/**
- * `text` with `mark` around what is between `from` and `to`, or without it if
- * it is there, just outside or just inside; and where that is afterwards.
- */
-export const toggleMark = (text: string, from: number, to: number, mark: string) => {
-  /** How many `*` there are at `at`, before it and after. */
-  const stars = (at: number) => /\**$/.exec(text.slice(0, at))![0].length + /^\**/.exec(text.slice(at))![0].length;
+/** How many `*` there are at `at`, before it and after. */
+const starsAt = (text: string, at: number) => {
+  let [start, end] = [at, at];
+  while (text[start - 1] === "*") start -= 1;
+  while (text[end] === "*") end += 1;
+  return end - start;
+};
+
+/** `mark` put around what is between `from` and `to` in `text`, or taken off if it is there, just outside or just inside. */
+export const toggleMark = (text: string, from: number, to: number, mark: string): Change => {
+  const size = mark.length;
   const isAround = (start: number, end: number) =>
-    text.slice(0, start).endsWith(mark) &&
+    text.startsWith(mark, start - size) &&
     text.startsWith(mark, end) &&
     // One of the two of `**bold**` is no `*`, unless there are three.
-    (mark !== "*" || (stars(start) % 2 === 1 && stars(end) % 2 === 1));
-  const size = mark.length;
-  if (isAround(from, to))
-    return { from: from - size, to: to + size, text: text.slice(from, to), selected: [from - size, to - size] as const };
-  if (to - from > 2 * size && isAround(from + size, to - size))
-    return { from, to, text: text.slice(from + size, to - size), selected: [from, to - 2 * size] as const };
-  return { from, to, text: `${mark}${text.slice(from, to)}${mark}`, selected: [from + size, to + size] as const };
+    (mark !== "*" || (starsAt(text, start) % 2 === 1 && starsAt(text, end) % 2 === 1));
+  const takeOff = (start: number, end: number): Change => ({
+    edits: [
+      { from: start - size, to: start, words: "" },
+      { from: end, to: end + size, words: "" },
+    ],
+    selected: [start - size, end - size],
+  });
+  if (from >= size && isAround(from, to)) return takeOff(from, to);
+  if (to - from > 2 * size && isAround(from + size, to - size)) return takeOff(from + size, to - size);
+  return { edits: [from, to].map((at) => ({ from: at, to: at, words: mark })), selected: [from + size, to + size] };
 };
 
-type Change = ReturnType<typeof toggleMark>;
-
-/** `change` made, as one command: `from` to `to` replaced by `text`, and what is then `selected`. */
-const make = (editor: TextEditor, selection: Selection, { from, to, text, selected }: Change) =>
+/** `change` made, as one command. */
+const make = (editor: TextEditor, selection: Selection, { edits, selected }: Change) =>
   editor.executeCommand("markdown", {
     getEditOperations: (model, builder) => {
-      const [start, end] = [model.getPositionAt(from), model.getPositionAt(to)];
-      builder.addEditOperation(
-        { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column },
-        text,
-      );
+      for (const { from, to, words } of edits) {
+        const [start, end] = [model.getPositionAt(from), model.getPositionAt(to)];
+        builder.addEditOperation(
+          { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column },
+          words,
+        );
+      }
     },
     computeCursorState: (model) => {
       const [start, end] = selected.map((offset) => model.getPositionAt(offset)) as [Position, Position];
@@ -111,11 +133,17 @@ const markedAt = (model: editor.ITextModel, selection: Selection, [from, to]: re
   const word = selection.isEmpty() ? model.getWordAtPosition(selection.getStartPosition()) : null;
   if (word && word.startColumn < selection.startColumn && selection.startColumn < word.endColumn) {
     const start = from - selection.startColumn + word.startColumn;
-    const bare = toggleMark(text, start, start + word.word.length, mark);
-    if (bare.text === word.word) return { ...bare, selected: [from - mark.length, from - mark.length] };
+    const ofWord = toggleMark(text, start, start + word.word.length, mark);
+    if (ofWord.edits[0]!.words === "") return { ...ofWord, selected: [from - mark.length, from - mark.length] };
   }
   return toggleMark(text, from, to, mark);
 };
+
+/** `change`, of a line, for the text that has the line at `start`. */
+const moved = ({ edits, selected: [from, to] }: Change, start: number): Change => ({
+  edits: edits.map((edit) => ({ ...edit, from: edit.from + start, to: edit.to + start })),
+  selected: [from + start, to + start],
+});
 
 /** The change a key makes, or undefined where it does what it does everywhere. */
 const changeFor = (key: KeyboardEvent, model: editor.ITextModel, selection: Selection): Change | undefined => {
@@ -125,11 +153,17 @@ const changeFor = (key: KeyboardEvent, model: editor.ITextModel, selection: Sele
   if (!["Enter", "Tab"].includes(key.key) || !isPlain(key) || from !== to) return undefined;
   const { lineNumber, column } = selection.getStartPosition();
   const line = model.getLineContent(lineNumber);
-  const next = key.key === "Enter" ? nextItem(line, column) : column > line.length ? nestedItem(line) : undefined;
-  if (next === undefined || isInCode(model.getLinesContent().slice(0, lineNumber - 1))) return undefined;
-  if (next !== null && key.key === "Enter") return { from, to, text: `\n${next}`, selected: [from + 1 + next.length, from + 1 + next.length] };
-  const [start, whole] = [from - column + 1, next ?? ""];
-  return { from: start, to: start + line.length, text: whole, selected: [start + whole.length, start + whole.length] };
+  const start = from - column + 1;
+  const isListed = () => !isInCode(model.getLinesContent().slice(0, lineNumber - 1));
+  if (key.key === "Tab") {
+    const nested = column > line.length ? nestItem(line) : undefined;
+    return nested && isListed() ? moved(nested, start) : undefined;
+  }
+  const next = nextItem(line, column);
+  if (next === undefined || !isListed()) return undefined;
+  if (next === null) return { edits: [{ from: start, to: start + line.length, words: "" }], selected: [start, start] };
+  const end = from + 1 + next.length;
+  return { edits: [{ from, to, words: `\n${next}` }], selected: [end, end] };
 };
 
 /**
@@ -186,7 +220,31 @@ export const helpWriting = (editor: TextEditor) => {
 // What needs an editor -- that it is stored, sent and undone -- is checked in
 // a browser: `e2e/browser/markdown.mjs`.
 import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { marked } from "./writing.harness";
+import type { marked, nested, writeTogether } from "./writing.harness";
+
+declare namespace helpWriting {
+  /**
+   * Ada presses a key in a text that Ben has open too. He types "TP" where his
+   * caret is, `^`, once her edit has reached him, or before that. What they
+   * both have then, and once she has taken hers back.
+   */
+  export type Together = Table<
+    typeof writeTogether,
+    [
+      [args: [text: "[The cell makes energy^ here.]", key: "b"], expected: ["**The cell makes energyTP here.**", "The cell makes energyTP here."]],
+      [args: [text: "[The cell makes energy^ here.]", key: "b", isAtOnce: true], expected: ["**The cell makes energyTP here.**", "The cell makes energyTP here."]],
+      [args: [text: "**[The cell^ here.]**", key: "b"], expected: ["The cellTP here.", "**The cellTP here.**"]],
+      [args: [text: "[**The cell^ here.**]", key: "b", isAtOnce: true], expected: ["The cellTP here.", "**The cellTP here.**"]],
+      [args: [text: "a [wo^rd] here", key: "i"], expected: ["a *woTPrd* here", "a woTPrd here"]],
+      /** with only the caret in it, the word's marks */
+      [args: [text: "a **w[]o^rd** here", key: "b"], expected: ["a woTPrd here", "a **woTPrd** here"]],
+      [args: [text: "- one\n- []^", key: "Tab"], expected: ["- one\n  - TP", "- one\n- TP"]],
+      [args: [text: "1. one\n2. []^", key: "Tab", isAtOnce: true], expected: ["1. one\n   1. TP", "1. one\n2. TP"]],
+      [args: [text: "- one[]\n^", key: "Enter"], expected: ["- one\n- \nTP", "- one\nTP"]],
+      [args: [text: "- one\n- []\n^", key: "Enter"], expected: ["- one\n\nTP", "- one\n- \nTP"]],
+    ]
+  >;
+}
 
 declare namespace nextItem {
   export type AfterEnter = Table<
@@ -216,14 +274,16 @@ declare namespace nextItem {
   >;
 }
 
-declare namespace nestedItem {
+declare namespace nestItem {
+  /** `|` is the caret. */
   export type AfterTab = Table<
-    typeof nestedItem,
+    typeof nested,
     [
-      [args: [line: "- "], expected: "  - "],
-      [args: [line: "> * [ ] "], expected: ">   * [ ] "],
+      [args: [line: "- "], expected: "  - |"],
+      [args: [line: "> * [ ] "], expected: ">   * [ ] |"],
       /** a list under another begins at 1, or it isn't one */
-      [args: [line: "  3. "], expected: "     1. "],
+      [args: [line: "  3. "], expected: "     1. |"],
+      [args: [line: "12) "], expected: "    1) |"],
       [args: [line: "- one"], expected: undefined],
       [args: [line: "  "], expected: undefined],
     ]
