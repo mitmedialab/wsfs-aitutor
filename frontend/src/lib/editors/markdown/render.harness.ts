@@ -40,6 +40,7 @@ const FILES = {
   "a table filled up": `# Start\n\n${"|a".repeat(100)}|\n${"|-".repeat(100)}|\n${"|\n".repeat(5000)}`,
   "a title on every link": `# Start\n\n[a]: b.md "${"t".repeat(5000)}"\n\n${"[a]\n\n".repeat(5000)}`,
   "a formula of its own commands": `# Start\n\n$\\def\\a{${"x".repeat(400)}}${"\\a".repeat(250)}$\n\nThe end.`,
+  "an accent, and its own commands": `# Start\n\n$\u0301\\def\\a{${"x".repeat(100)}}${"\\a".repeat(250)}$\n\nThe end.`,
   "an argument over and over": `# Start\n\n$\\def\\a#1{${"#1".repeat(700)}}\\a{${"x".repeat(1500)}}$\n\nThe end.`,
   "60 uses of two commands": `# Start\n\n$$\n\\newcommand{\\RR}{\\mathbb{R}}\\newcommand{\\norm}[1]{\\left\\lVert #1\\right\\rVert}\n${"\\norm{x}+\\RR ".repeat(30)}\n$$\n\nThe end.`,
   "a formula too long": `# Start\n\n$${"x+".repeat(15_000)}x$\n\nThe end.`,

@@ -10,7 +10,8 @@ const answerTo = (source: string): Answered | undefined =>
 /**
  * `files` drawn one after another, by workers that take `loadsIn` ms to load,
  * with nothing to draw for `rests` ms after each, and the preview closed: what
- * each came to, and how many workers were started and ended.
+ * each came to and how long it is said to have taken, and how many workers
+ * were started and ended.
  */
 export const drawnInTurn = async (files: readonly string[], loadsIn = 0, rests = 0) => {
   let [workers, ended] = [0, 0];
@@ -36,18 +37,19 @@ export const drawnInTurn = async (files: readonly string[], loadsIn = 0, rests =
   vi.useFakeTimers();
   vi.stubGlobal("Worker", FakeWorker);
   try {
-    const { draw, end } = startDrawer();
-    const results: string[] = [];
+    const { draw, took: lastTook, end } = startDrawer();
+    const [results, took]: [string[], number[]] = [[], []];
     for (const [at, file] of files.entries()) {
       void draw(file).then(
         (blocks) => results.push(blocks.map(({ html }) => html).join()),
         (reason: Error) => results.push(reason.message),
       );
       for (let ms = 0; results.length === at && ms < 120_000; ms += 100) await vi.advanceTimersByTimeAsync(100);
+      took.push(lastTook());
       await vi.advanceTimersByTimeAsync(rests);
     }
     end();
-    return { results, workers, ended };
+    return { results, took, workers, ended };
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

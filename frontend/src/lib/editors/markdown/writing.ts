@@ -74,22 +74,45 @@ export const nestItem = (line: string): Change | undefined => {
   return { edits: [deeper, ...first], selected: [end, end] };
 };
 
-/** How many `*` there are at `at`, before it and after. */
-const starsAt = (text: string, at: number) => {
+/** How many `*` there are at `at`, before it and after, between `low` and `high`. */
+const starsAt = (text: string, at: number, low = 0, high = text.length) => {
   let [start, end] = [at, at];
-  while (text[start - 1] === "*") start -= 1;
-  while (text[end] === "*") end += 1;
+  while (start > low && text[start - 1] === "*") start -= 1;
+  while (end < high && text[end] === "*") end += 1;
   return end - start;
 };
 
-/** `mark` put around what is between `from` and `to` in `text`, or taken off if it is there, just outside or just inside. */
-export const toggleMark = (text: string, from: number, to: number, mark: string): Change => {
+/** How often `mark` is in so many `*` in a row: two are bold, and one left over is italic. */
+const marksIn = (stars: number, mark: string) => (mark === "*" ? stars % 2 : Math.floor(stars / 2));
+
+/** Whether a `mark` that began before `at` is still open there. In code, escaped, or with space on both sides, `*` is only itself. */
+const isOpenAt = (text: string, at: number, mark: string) => {
+  const paragraph = text.slice(0, at).split(/\n[ \t\r]*\n/).at(-1)!;
+  const runs = paragraph.replace(/\\[^]|`[^`]*`/g, "x").match(/(?<=[^\s*])\*+|\*+(?=[^\s*])/g) ?? [];
+  return runs.reduce((count, run) => count + marksIn(run.length, mark), 0) % 2 === 1;
+};
+
+/** What is selected, without the space at its ends: `**two **` marks nothing. */
+const withoutSpace = (text: string, from: number, to: number) => {
+  const words = text.slice(from, to);
+  return [to - words.trimStart().length, from + words.trimEnd().length] as const;
+};
+
+/**
+ * `mark` put around what is selected in `text`, or taken off if it is there,
+ * just outside or just inside. With nothing selected, two marks to type
+ * between; and at the end of what has them, on past the one that closes it.
+ */
+export const toggleMark = (text: string, first: number, last: number, mark: string): Change => {
   const size = mark.length;
+  const [from, to] = first < last ? withoutSpace(text, first, last) : [first, last];
+  if (from > to) return { edits: [], selected: [first, last] };
   const isAround = (start: number, end: number) =>
+    start >= size &&
     text.startsWith(mark, start - size) &&
     text.startsWith(mark, end) &&
-    // One of the two of `**bold**` is no `*`, unless there are three.
-    (mark !== "*" || (starsAt(text, start) % 2 === 1 && starsAt(text, end) % 2 === 1));
+    // One of the two of `**bold**` is no `*`, unless there are three. With nothing selected, each side is counted by itself.
+    (mark !== "*" || (marksIn(starsAt(text, start, 0, end), mark) === 1 && marksIn(starsAt(text, end, start), mark) === 1));
   const takeOff = (start: number, end: number): Change => ({
     edits: [
       { from: start - size, to: start, words: "" },
@@ -97,13 +120,22 @@ export const toggleMark = (text: string, from: number, to: number, mark: string)
     ],
     selected: [start - size, end - size],
   });
-  if (from >= size && isAround(from, to)) return takeOff(from, to);
+  if (isAround(from, to)) return takeOff(from, to);
   if (to - from > 2 * size && isAround(from + size, to - size)) return takeOff(from + size, to - size);
+  const isAtEnd = from === to && /\S/.test(text[to - 1] ?? "") && marksIn(starsAt(text, to, to), mark) > 0 && isOpenAt(text, to, mark);
+  if (isAtEnd) return { edits: [], selected: [to + size, to + size] };
   return { edits: [from, to].map((at) => ({ from: at, to: at, words: mark })), selected: [from + size, to + size] };
 };
 
-/** `change` made, as one command. */
-const make = (editor: TextEditor, selection: Selection, { edits, selected }: Change) =>
+/** `change` made, as one command, unless it is only of what is selected. */
+const make = (editor: TextEditor, selection: Selection, { edits, selected }: Change) => {
+  const after = (model: editor.ITextModel) => {
+    const [start, end] = selected.map((offset) => model.getPositionAt(offset)) as [Position, Position];
+    // From the top: an end put before the start would become the start. The direction stays.
+    return selection.setStartPosition(1, 1).setEndPosition(end.lineNumber, end.column).setStartPosition(start.lineNumber, start.column);
+  };
+  // Monaco passes over a command without edits, and what it selects.
+  if (edits.length === 0) return editor.setSelection(after(editor.getModel()!));
   editor.executeCommand("markdown", {
     getEditOperations: (model, builder) => {
       for (const { from, to, words } of edits) {
@@ -114,11 +146,9 @@ const make = (editor: TextEditor, selection: Selection, { edits, selected }: Cha
         );
       }
     },
-    computeCursorState: (model) => {
-      const [start, end] = selected.map((offset) => model.getPositionAt(offset)) as [Position, Position];
-      return selection.setEndPosition(end.lineNumber, end.column).setStartPosition(start.lineNumber, start.column);
-    },
+    computeCursorState: after,
   });
+};
 
 /** `**`, `*`, or nothing, for the key pressed with Ctrl, or Cmd on a Mac. */
 const markOf = (event: KeyboardEvent) =>
@@ -126,18 +156,6 @@ const markOf = (event: KeyboardEvent) =>
 
 const isPlain = ({ ctrlKey, metaKey, shiftKey, altKey, isComposing }: KeyboardEvent) =>
   !ctrlKey && !metaKey && !shiftKey && !altKey && !isComposing;
-
-/** `toggleMark` for what is selected; or, with the caret inside a word that has the marks, for the word. */
-const markedAt = (model: editor.ITextModel, selection: Selection, [from, to]: readonly [number, number], mark: string): Change => {
-  const text = model.getValue();
-  const word = selection.isEmpty() ? model.getWordAtPosition(selection.getStartPosition()) : null;
-  if (word && word.startColumn < selection.startColumn && selection.startColumn < word.endColumn) {
-    const start = from - selection.startColumn + word.startColumn;
-    const ofWord = toggleMark(text, start, start + word.word.length, mark);
-    if (ofWord.edits[0]!.words === "") return { ...ofWord, selected: [from - mark.length, from - mark.length] };
-  }
-  return toggleMark(text, from, to, mark);
-};
 
 /** `change`, of a line, for the text that has the line at `start`. */
 const moved = ({ edits, selected: [from, to] }: Change, start: number): Change => ({
@@ -149,7 +167,7 @@ const moved = ({ edits, selected: [from, to] }: Change, start: number): Change =
 const changeFor = (key: KeyboardEvent, model: editor.ITextModel, selection: Selection): Change | undefined => {
   const [from, to] = [selection.getStartPosition(), selection.getEndPosition()].map((at) => model.getOffsetAt(at)) as [number, number];
   const mark = markOf(key);
-  if (mark) return markedAt(model, selection, [from, to], mark);
+  if (mark) return toggleMark(model.getValue(), from, to, mark);
   if (!["Enter", "Tab"].includes(key.key) || !isPlain(key) || from !== to) return undefined;
   const { lineNumber, column } = selection.getStartPosition();
   const line = model.getLineContent(lineNumber);
@@ -220,9 +238,43 @@ export const helpWriting = (editor: TextEditor) => {
 // What needs an editor -- that it is stored, sent and undone -- is checked in
 // a browser: `e2e/browser/markdown.mjs`.
 import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { marked, nested, writeTogether } from "./writing.harness";
+import type { marked, nested, writeAlone, writeTogether } from "./writing.harness";
 
 declare namespace helpWriting {
+  /** Keys pressed and words typed, and what is there and selected then, from `[` to the caret at `]`. */
+  export type Alone = Table<
+    typeof writeAlone,
+    [
+      /** twice, and all is as it was */
+      [args: [text: "say [] here now", keys: ["Ctrl+B"]], expected: "say **[]** here now"],
+      [args: [text: "say [] here now", keys: ["Ctrl+B", "Ctrl+B"]], expected: "say [] here now"],
+      [args: [text: "say [] here now", keys: ["Ctrl+I", "Ctrl+I"]], expected: "say [] here now"],
+      [args: [text: "a w[]ord here", keys: ["Ctrl+B", "Ctrl+B", "x"]], expected: "a wx[]ord here"],
+      [args: [text: "a [w] b", keys: ["Ctrl+B", "Ctrl+B"]], expected: "a [w] b"],
+      [args: [text: "a word[]\nnext", keys: ["Ctrl+I", "Ctrl+I"]], expected: "a word[]\nnext"],
+      [args: [text: "**one**[]", keys: ["Ctrl+B", "Ctrl+B"]], expected: "**one**[]"],
+      [args: [text: "**a[]b**", keys: ["Ctrl+I", "Ctrl+I"]], expected: "**a[]b**"],
+      /** selected from its end to its start, and still so */
+      [args: [text: "a ]word[ here", keys: ["Ctrl+B"]], expected: "a **]word[** here"],
+      [args: [text: "a ]word[ here", keys: ["Ctrl+B", "Ctrl+B"]], expected: "a ]word[ here"],
+      /** on, words, off, and more words */
+      [args: [text: "say []", keys: ["Ctrl+B", "hello", "Ctrl+B", " next"]], expected: "say **hello** next[]"],
+      [args: [text: "* say []", keys: ["Ctrl+I", "hello", "Ctrl+I", " next"]], expected: "* say *hello* next[]"],
+      [args: [text: "[]", keys: ["Ctrl+B", "Ctrl+I", "both", "Ctrl+I", " bold", "Ctrl+B", "."]], expected: "***both* bold**.[]"],
+      [args: [text: "`*` or \\* or 2 * 3, *so[]*", keys: ["Ctrl+I"]], expected: "`*` or \\* or 2 * 3, *so*[]"],
+      /** a mark that opens something isn't passed, nor one of another kind */
+      [args: [text: "**one** and[]**two**", keys: ["Ctrl+B"]], expected: "**one** and**[]****two**"],
+      [args: [text: "*one\n\ntwo[]*", keys: ["Ctrl+I"]], expected: "*one\n\ntwo*[]**"],
+      [args: [text: "**one[]**", keys: ["Ctrl+I"]], expected: "**one*[]***"],
+      /** the space at the ends of what is selected stays outside */
+      [args: [text: "[A line.\n]Next", keys: ["Ctrl+B"]], expected: "**[A line.]**\nNext"],
+      [args: [text: "one [two ]three", keys: ["Ctrl+B"]], expected: "one **[two]** three"],
+      [args: [text: "[ word]", keys: ["Ctrl+I"]], expected: " *[word]*"],
+      [args: [text: "[**two** ]three", keys: ["Ctrl+B"]], expected: "[two] three"],
+      [args: [text: "one]  [two", keys: ["Ctrl+B"]], expected: "one]  [two"],
+    ]
+  >;
+
   /**
    * Ada presses a key in a text that Ben has open too. He types "TP" where his
    * caret is, `^`, once her edit has reached him, or before that. What they
@@ -236,8 +288,6 @@ declare namespace helpWriting {
       [args: [text: "**[The cell^ here.]**", key: "b"], expected: ["The cellTP here.", "**The cellTP here.**"]],
       [args: [text: "[**The cell^ here.**]", key: "b", isAtOnce: true], expected: ["The cellTP here.", "**The cellTP here.**"]],
       [args: [text: "a [wo^rd] here", key: "i"], expected: ["a *woTPrd* here", "a woTPrd here"]],
-      /** with only the caret in it, the word's marks */
-      [args: [text: "a **w[]o^rd** here", key: "b"], expected: ["a woTPrd here", "a **woTPrd** here"]],
       [args: [text: "- one\n- []^", key: "Tab"], expected: ["- one\n  - TP", "- one\n- TP"]],
       [args: [text: "1. one\n2. []^", key: "Tab", isAtOnce: true], expected: ["1. one\n   1. TP", "1. one\n2. TP"]],
       [args: [text: "- one[]\n^", key: "Enter"], expected: ["- one\n- \nTP", "- one\nTP"]],

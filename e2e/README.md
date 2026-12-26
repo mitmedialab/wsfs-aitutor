@@ -427,7 +427,8 @@ side, what a second tab types appearing in the preview without moving what is
 read there, the two scrolling together, and the caret, the place and Ctrl+Z
 living through a turn from one to the other, and the place through a look at
 another file's tab. It checks that Enter in a list
-and Ctrl+B are stored as typing is, that links open the workspace's files,
+and Ctrl+B are stored as typing is, that Ctrl+B again ends what is bold and
+takes no words with it, that links open the workspace's files,
 that a file written to do harm runs nothing and asks no other site for
 anything, that an old version is drawn, and that a key takes no longer in a
 file of 200 KB. `SHOTS=<folder>` keeps pictures, light and dark.

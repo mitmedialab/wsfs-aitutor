@@ -22,6 +22,8 @@ const whyOf = ({ message }: ErrorEvent) => new Error(message || "What draws Mark
 export type Drawer = {
   /** `source`, a Markdown file, as its blocks. Rejects when it can't be drawn, or not in time. */
   draw: (source: string) => Promise<Block[]>;
+  /** How many ms the last drawing took, or was given. Loading what draws is not the file's, and is left out. */
+  took: () => number;
   end: () => void;
 };
 
@@ -29,6 +31,7 @@ export const startDrawer = (): Drawer => {
   let worker: Worker | undefined;
   /** What ends the worker: the limit while it draws, and how long it may be idle after. */
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let [began, took] = [0, 0];
   const end = () => {
     clearTimeout(timer);
     worker?.terminate();
@@ -36,12 +39,17 @@ export const startDrawer = (): Drawer => {
   };
   const draw = (source: string) =>
     new Promise<Block[]>((resolve, reject) => {
+      took = 0;
       const giveUp = (why: Error) => {
         end();
         reject(why);
       };
       const ask = () => {
-        timer = setTimeout(giveUp, LIMIT_MS, new Error("It takes too long to draw"));
+        began = performance.now();
+        timer = setTimeout(() => {
+          took = LIMIT_MS;
+          giveUp(new Error("It takes too long to draw"));
+        }, LIMIT_MS);
         worker?.postMessage(source);
       };
       clearTimeout(timer);
@@ -53,12 +61,13 @@ export const startDrawer = (): Drawer => {
         if (data === "ready") return ask();
         clearTimeout(timer);
         timer = setTimeout(end, IDLE_MS);
+        took = performance.now() - began;
         if ("blocks" in data) resolve(data.blocks);
         else reject(new Error(data.failure));
       };
       if (isLoaded) ask();
     });
-  return { draw, end };
+  return { draw, took: () => took, end };
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -70,15 +79,15 @@ declare namespace startDrawer {
   export type Turns = Table<
     typeof drawnInTurn,
     [
-      [args: [files: ["one", "two"]], expected: { results: ["one", "two"]; workers: 1; ended: 1 }],
+      [args: [files: ["one", "two"]], expected: { results: ["one", "two"]; took: [10, 10]; workers: 1; ended: 1 }],
       /** the one that never ends is ended, and the next gets another worker */
-      [args: [files: ["endless", "two"]], expected: { results: ["It takes too long to draw", "two"]; workers: 2; ended: 2 }],
-      [args: [files: ["broken", "two"]], expected: { results: ["it is broken", "two"]; workers: 1; ended: 1 }],
+      [args: [files: ["endless", "two"]], expected: { results: ["It takes too long to draw", "two"]; took: [10_000, 10]; workers: 2; ended: 2 }],
+      [args: [files: ["broken", "two"]], expected: { results: ["it is broken", "two"]; took: [10, 10]; workers: 1; ended: 1 }],
       /** half a minute with nothing to draw is as long as one is kept */
-      [args: [files: ["one", "two"], loadsIn: 0, rests: 20_000], expected: { results: ["one", "two"]; workers: 1; ended: 1 }],
-      [args: [files: ["one", "two"], loadsIn: 0, rests: 40_000], expected: { results: ["one", "two"]; workers: 2; ended: 2 }],
+      [args: [files: ["one", "two"], loadsIn: 0, rests: 20_000], expected: { results: ["one", "two"]; took: [10, 10]; workers: 1; ended: 1 }],
+      [args: [files: ["one", "two"], loadsIn: 0, rests: 40_000], expected: { results: ["one", "two"]; took: [10, 10]; workers: 2; ended: 2 }],
       /** a minute to load is not the file's to answer for */
-      [args: [files: ["one"], loadsIn: 60_000], expected: { results: ["one"]; workers: 1; ended: 1 }],
+      [args: [files: ["one"], loadsIn: 60_000], expected: { results: ["one"]; took: [10]; workers: 1; ended: 1 }],
     ]
   >;
 }

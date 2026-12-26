@@ -73,13 +73,12 @@
   const redraw = async () => {
     if (!isBehind || isDrawing || isGone || !shown) return;
     [isBehind, isDrawing] = [false, true];
-    const began = performance.now();
     const result = await drawer.draw(text.toString()).then(
       (drawn) => ({ drawn }),
       (reason: unknown) => ({ reason: reason instanceof Error ? reason.message : String(reason) }),
     );
     isDrawing = false;
-    pause = Math.max(PAUSE_MS, performance.now() - began);
+    pause = Math.max(PAUSE_MS, drawer.took());
     if (isGone) return;
     const isNewer = isBehind;
     if ("drawn" in result) put(keep(blocks ?? [], result.drawn));

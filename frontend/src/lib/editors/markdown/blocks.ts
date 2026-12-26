@@ -10,10 +10,42 @@ export type Kept = Block & { key: number };
 
 let named = 0;
 
+/** Where in `places` the most of them are that go up, one after another. */
+const rising = (places: readonly (number | undefined)[]): Set<number> => {
+  /** Of the ways up of each length, where the one that has got least far ends. */
+  const ends: number[] = [];
+  const last: (number | undefined)[] = [];
+  places.forEach((place, at) => {
+    if (place === undefined) return;
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (places[ends[middle]!]! < place) low = middle + 1;
+      else high = middle;
+    }
+    last[at] = ends[low - 1];
+    ends[low] = at;
+  });
+  const found = new Set<number>();
+  for (let at = ends.at(-1); at !== undefined; at = last[at]) found.add(at);
+  return found;
+};
+
+/** For each of `next`, which of `before` says the same, so that they are in the same order. */
+const alike = (before: readonly Block[], next: readonly Block[]): (number | undefined)[] => {
+  const places = new Map<string, number[]>();
+  before.forEach(({ html }, at) => void (places.get(html)?.push(at) ?? places.set(html, [at])));
+  for (const all of places.values()) all.reverse();
+  const found = next.map(({ html }) => places.get(html)?.pop());
+  const kept = rising(found);
+  return found.map((place, at) => (kept.has(at) ? place : undefined));
+};
+
 /**
  * `next` with each block named as the one it was in `before`. What is alike
- * at the start and at the end is the same. In between, where the writing was,
- * the first is taken for the first and so on, so a paragraph typed in is
+ * at the start and at the end is the same, and so is what is alike in
+ * between, in order. Of the others, between two of those, where the writing
+ * was, the first is taken for the first and so on, so a paragraph typed in is
  * still that paragraph.
  */
 export const keep = (before: readonly Kept[], next: readonly Block[]): Kept[] => {
@@ -22,11 +54,19 @@ export const keep = (before: readonly Kept[], next: readonly Block[]): Kept[] =>
   while (start < shorter && before[start]!.html === next[start]!.html) start += 1;
   let end = 0;
   while (end < shorter - start && before.at(-1 - end)!.html === next.at(-1 - end)!.html) end += 1;
-  const isOver = before.length - end;
-  return next.map((block, at) => {
-    const was = at >= next.length - end ? at - next.length + before.length : at < isOver ? at : undefined;
-    return { ...block, key: was === undefined ? (named += 1) : before[was]!.key };
+  const [was, now] = [before.slice(start, before.length - end), next.slice(start, next.length - end)];
+  const places = alike(was, now);
+  /** Up to where the others may be: the next one that is alike. */
+  const limits: number[] = [];
+  for (let at = now.length - 1, limit = was.length; at >= 0; at -= 1) limits[at] = limit = places[at] ?? limit;
+  let free = 0;
+  const keys = now.map((_, at) => {
+    const place = places[at] ?? (free < limits[at]! ? free : undefined);
+    if (place !== undefined) free = place + 1;
+    return place === undefined ? (named += 1) : was[place]!.key;
   });
+  const all = [...before.slice(0, start).map(({ key }) => key), ...keys, ...before.slice(before.length - end).map(({ key }) => key)];
+  return next.map((block, at) => ({ ...block, key: all[at]! }));
 };
 
 /** A point where the two sides meet: a line of the text, and how far down the preview it is drawn. */
@@ -63,6 +103,12 @@ declare namespace keep {
       [args: [before: "a b c d", next: "a d"], expected: [0, 3]],
       /** one like its neighbor put in beside it */
       [args: [before: "a a b", next: "a a a b"], expected: [0, 1, null, 2]],
+      /** written in at both ends of what is read */
+      [args: [before: "a b c d e", next: "x a b c d ee"], expected: [null, 0, 1, 2, 3, 4]],
+      [args: [before: "a b c d e f", next: "aa c dd e"], expected: [0, 2, 3, 4]],
+      [args: [before: "a - b - c", next: "x a - b - y cc"], expected: [null, 0, 1, 2, 3, 4, null]],
+      /** one taken elsewhere is a new one there */
+      [args: [before: "a b c d", next: "c a b d"], expected: [null, 0, 1, 3]],
       [args: [before: "", next: "a b"], expected: [null, null]],
       [args: [before: "a b", next: ""], expected: []],
     ]

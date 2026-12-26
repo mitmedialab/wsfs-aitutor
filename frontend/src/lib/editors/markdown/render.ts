@@ -251,6 +251,7 @@ declare namespace render {
     typeof mistakesIn,
     [
       [args: [name: "a formula of its own commands"], expected: 1],
+      [args: [name: "an accent, and its own commands"], expected: 1],
       [args: [name: "an argument over and over"], expected: 1],
       [args: [name: "a formula too long"], expected: 1],
       [args: [name: "60 uses of two commands"], expected: 0],

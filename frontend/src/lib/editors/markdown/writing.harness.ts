@@ -41,13 +41,9 @@ const person = (text: Y.Text) => {
     ...pane.model,
     getLineContent: (line: number) => lines()[line - 1],
     getLinesContent: lines,
-    getWordAtPosition: ({ lineNumber, column }: { lineNumber: number; column: number }) => {
-      const words = [...lines()[lineNumber - 1]!.matchAll(/\w+/g)];
-      const word = words.find(({ index, 0: found }) => index < column && column <= index + found.length + 1);
-      return word ? { word: word[0], startColumn: word.index + 1, endColumn: word.index + 1 + word[0].length } : null;
-    },
   };
   type Command = { getEditOperations: (of: typeof model, builder: object) => void; computeCursorState: (of: typeof model) => Selection };
+  const take = (next: Selection) => pane.select(model.getOffsetAt(next.getSelectionStart()), model.getOffsetAt(next.getPosition()));
   let press: (event: object) => void = () => {};
   helpWriting({
     getModel: () => model,
@@ -64,6 +60,7 @@ const person = (text: Y.Text) => {
       press = listener;
       return nothing();
     },
+    setSelection: (next: Selection) => take(next),
     getSelections: () =>
       pane.editor
         .getSelections()
@@ -74,8 +71,7 @@ const person = (text: Y.Text) => {
       const edits: { range: unknown; text: string }[] = [];
       command.getEditOperations(model, { addEditOperation: (range: unknown, words: string) => edits.push({ range, text: words }) });
       model.applyEdits(edits);
-      const after = command.computeCursorState(model);
-      pane.select(model.getOffsetAt(after.getStartPosition()), model.getOffsetAt(after.getEndPosition()));
+      if (edits.length > 0) take(command.computeCursorState(model));
     },
   } as never);
   const history = new SharedUndo(text, pane.binding);
@@ -87,6 +83,27 @@ const person = (text: Y.Text) => {
   return { ...pane, history, press: (key: string) => press(pressed(key)) };
 };
 
+/** Where `mark` is in `text`, not counting the marks before it. */
+const placeOf = (text: string, mark: string) => without(text.slice(0, text.indexOf(mark))).length;
+const without = (text: string) => text.replace(/[[\]^]/g, "");
+
+/** Somebody with `text` open, selected from `[` to the caret at `]`, presses `keys`: `Ctrl+B`, say, or words to type. What it says then, with what is selected. */
+export const writeAlone = (text: string, keys: readonly string[]) => {
+  const shared = new Y.Doc().getText("content");
+  shared.insert(0, without(text));
+  const { select, press, type, places } = person(shared);
+  select(placeOf(text, "["), placeOf(text, "]"));
+  for (const key of keys) {
+    if (key.startsWith("Ctrl+")) press(key.at(-1)!.toLowerCase());
+    else type(key);
+  }
+  const [[start, caret]] = places() as [[number, number]];
+  const now = shared.toString();
+  const [low, high] = [Math.min(start, caret), Math.max(start, caret)];
+  const [one, other] = start <= caret ? "[]" : "][";
+  return `${now.slice(0, low)}${one}${now.slice(low, high)}${other}${now.slice(high)}`;
+};
+
 /**
  * Two people with `text` open: Ada, with what is between `[` and `]`
  * selected, and Ben, with his caret at `^`. Ada presses `key` (with Ctrl, if
@@ -94,7 +111,6 @@ const person = (text: Y.Text) => {
  * `isAtOnce`. What both have then, and once Ada has pressed Ctrl+Z.
  */
 export const writeTogether = (text: string, key: string, isAtOnce = false) => {
-  const placeOf = (mark: string) => text.slice(0, text.indexOf(mark)).replace(/[[\]^]/g, "").length;
   const [one, other] = [new Y.Doc(), new Y.Doc()];
   const send = (from: Y.Doc, to: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from, Y.encodeStateVector(to)), "remote");
   const meet = () => {
@@ -103,11 +119,11 @@ export const writeTogether = (text: string, key: string, isAtOnce = false) => {
     const [mine, theirs] = [one, other].map((doc) => doc.getText("content").toString());
     return mine === theirs ? mine : `${mine} is not ${theirs}`;
   };
-  one.getText("content").insert(0, text.replace(/[[\]^]/g, ""));
+  one.getText("content").insert(0, without(text));
   meet();
   const [ada, ben] = [person(one.getText("content")), person(other.getText("content"))];
-  ada.select(placeOf("["), placeOf("]"));
-  ben.select(placeOf("^"));
+  ada.select(placeOf(text, "["), placeOf(text, "]"));
+  ben.select(placeOf(text, "^"));
   ada.press(key);
   if (!isAtOnce) meet();
   ben.type("TP");

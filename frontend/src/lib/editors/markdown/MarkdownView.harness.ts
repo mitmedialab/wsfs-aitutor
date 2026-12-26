@@ -87,6 +87,7 @@ export const fixture = (source: string, drawsIn = 0) => {
           if (now.includes(UNDRAWABLE)) throw new Error("It takes too long to draw");
           return render(now);
         },
+        took: () => drawsIn,
         end: () => void (kept.ended += 1),
       },
     },

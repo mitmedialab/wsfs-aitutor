@@ -12,7 +12,8 @@
  *      Ctrl+Z takes back and what was typed a moment before are all kept, and
  *      the next Markdown file opens as this one was left
  *   5. Enter goes on with a list and Ctrl+B makes bold; the server stores it,
- *      the other tab sees it, and Ctrl+Z takes back that and nothing else
+ *      the other tab sees it, and Ctrl+Z takes back that and nothing else.
+ *      Ctrl+B begins and ends what is typed next, and twice does nothing
  *   6. a link to a file opens it here, one to a heading goes there, and one to
  *      nowhere says so; and both sides are where they were after another
  *      file's tab was in front
@@ -245,6 +246,19 @@ try {
   check(await until(b, async () => (await drawn(b, "strong").innerText()) === "strong", 30_000), "and the other tab");
   await a.keyboard.press("Control+z");
   check(await until(a, async () => (await stored(names.plan)).endsWith("\nstrong"), 20_000), "Ctrl+Z takes the marks off again, and only them");
+  await a.keyboard.press("End");
+  await a.keyboard.press("Enter");
+  await a.keyboard.type("say ");
+  await a.keyboard.press("Control+b");
+  await a.keyboard.type("hello");
+  await a.keyboard.press("Control+b");
+  await a.keyboard.type(" here now");
+  check(await until(a, async () => (await stored(names.plan)).endsWith("\nsay **hello** here now"), 20_000), "Ctrl+B begins what is bold, and ends it", JSON.stringify((await stored(names.plan)).slice(-40)));
+  for (let presses = 0; presses < " here now".length; presses += 1) await a.keyboard.press("ArrowLeft");
+  await a.keyboard.press("Control+b");
+  await a.keyboard.press("Control+b");
+  await a.keyboard.type("!");
+  check(await until(a, async () => (await stored(names.plan)).endsWith("\nsay **hello**! here now"), 20_000), "Ctrl+B twice leaves all as it was, and what is after it", JSON.stringify((await stored(names.plan)).slice(-40)));
 
   console.log("\nlinks");
   await open(a, names.notes);

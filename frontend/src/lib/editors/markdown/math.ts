@@ -181,7 +181,7 @@ const setMath = (tex: string, displayMode: boolean): string | undefined => {
   if (tex.length > MOST) return undefined;
   try {
     return katex
-      .renderToString(COUNTED + tex, {
+      .renderToString(COUNTED + APART + tex, {
         displayMode,
         throwOnError: false,
         errorColor: "var(--destructive)",
@@ -190,7 +190,7 @@ const setMath = (tex: string, displayMode: boolean): string | undefined => {
         maxSize: 20,
         macros: { [COUNTED]: count },
       })
-      .replaceAll(COUNTED, "");
+      .replaceAll(COUNTED + APART, "");
   } catch {
     /** Too long, or not a mistake KaTeX knows of: brackets so deep that it ran out of stack. */
     return undefined;
@@ -202,6 +202,8 @@ const MOST = 20_000;
 
 /** Seen nowhere. Put before each formula as a command of its own, which does nothing but `count`. */
 const COUNTED = "\u2060";
+/** KaTeX joins an accent to the character before it, but not to a space, which is nothing in a formula. */
+const APART = " ";
 
 /** What KaTeX gives a command that is a function: what every part of the formula is taken from, and put back into. */
 type Expander = { pushTokens: (parts: readonly unknown[]) => void };
