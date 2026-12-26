@@ -75,7 +75,8 @@ const SAVING: State = {
 const OPENING: State = {
   look: "working",
   label: "Syncing",
-  why: "Getting this file from the server. What is on screen is its text as this browser last had it, and it may change in a moment. You can type once it is here.",
+  advice: "you can type once the file is here",
+  why: "Getting this file from the server. What is on screen is its text as this browser last had it, and it may change in a moment.",
 };
 
 const CATCHING_UP: State = {
@@ -100,8 +101,8 @@ const SYNCED: State = {
 export const describe = (facts: Facts, now: number): State => {
   if (facts.replacedBy !== undefined) return describeReplacement(facts.replacedBy);
   const isLate = (since: number | undefined) => since !== undefined && now - since >= LATE_MS;
-  if (isLate(facts.unansweredSince)) return LATE;
   if (!facts.isOpen) return OPENING;
+  if (isLate(facts.unansweredSince)) return LATE;
   if (facts.unansweredSince !== undefined) return SAVING;
   if (!facts.isCaughtUp) return CATCHING_UP;
   if (isLate(facts.cutOffSince)) return CUT_OFF;
@@ -115,7 +116,7 @@ import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { label } from "./saved.harness";
 
 declare namespace describe {
-  /** Nothing outstanding is Synced; anything outstanding is not, and is Late after five seconds, room or no room. */
+  /** Nothing outstanding is Synced; anything outstanding is not, and is Late after five seconds. A file that can't be typed in yet says so first. */
   export type OneRule = Table<
     typeof label,
     [
@@ -125,7 +126,7 @@ declare namespace describe {
       [args: [{ unansweredFor: 5_000 }], result: "Not saved yet"],
       [args: [{ isOpen: false }], result: "Syncing"],
       [args: [{ isOpen: false; unansweredFor: 1_000 }], result: "Syncing"],
-      [args: [{ isOpen: false; unansweredFor: 5_000 }], result: "Not saved yet"],
+      [args: [{ isOpen: false; unansweredFor: 5_000 }], result: "Syncing"],
     ]
   >;
 

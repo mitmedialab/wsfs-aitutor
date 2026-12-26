@@ -403,6 +403,37 @@ export const submitNeverAnswered = async () => {
 };
 
 /**
+ * A file's document asked for over a line that goes quiet: before anything of
+ * the answer comes, after half of it, or not at all, only slowly (a piece
+ * every 25ms, and the whole in more than the 60ms a silence may last).
+ */
+export const openOnABadLine = async (line: "silent" | "silent halfway" | "slow") => {
+  const original = globalThis.fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  const pieces = ['{"version":', '"V-9",', '"state":"AA==",', '"update":', '"AAA="}'];
+  globalThis.fetch = ((_: string, { signal }: RequestInit = {}) =>
+    new Promise((answer, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+      if (line === "silent") return;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((wake) => setTimeout(wake, 25));
+          if (line === "silent halfway" && pieces.length === 3) return new Promise(() => {});
+          controller.enqueue(new TextEncoder().encode(pieces.shift()));
+          if (pieces.length === 0) controller.close();
+        },
+      });
+      answer(new Response(body, { status: 200 }));
+    })) as typeof fetch;
+  const wire = http("/wsfs", async () => ({}), undefined, { ...IMPATIENT, submitTimeoutMs: 60 });
+  const opening = wire.openDocument("WS-1", "E-1", "AA==").then(
+    ({ version }) => version as string,
+    (reason: Error) => reason.name,
+  );
+  return Promise.race([opening, new Promise<string>((wake) => setTimeout(() => wake("still waiting"), 1000))]);
+};
+
+/**
  * `submitNeverAnswered` on a browser without `AbortSignal.timeout`: taken
  * away for the one test, and whether it was put back afterwards.
  */

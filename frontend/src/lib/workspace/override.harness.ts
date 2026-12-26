@@ -8,7 +8,7 @@ import * as Y from "yjs";
 import { openFilesOverride } from "./override";
 
 /** A file open in a tab that says `source`, and what a program sees of it. */
-export const openInATab = (source: string) => {
+export const openInATab = (source: string, readonly = false) => {
   const text = new Y.Doc().getText("content");
   text.insert(0, source);
   let stores = 0;
@@ -21,7 +21,7 @@ export const openInATab = (source: string) => {
   };
   const override = openFilesOverride({
     mapping: { of: () => "FILE" } as never,
-    openFiles: new Map([["FILE", { sharedText }]]) as never,
+    openFiles: new Map([["FILE", { sharedText, readonly }]]) as never,
   });
   return { override, text, countStores: () => stores };
 };
@@ -34,4 +34,11 @@ export const writeFromAProgram = (source: string, values: string[]) => {
     return override.get("data.csv");
   });
   return { readBack, stores: countStores() };
+};
+
+/** The same in the tab of somebody who may only read it: whether the write is taken here, and what the file says after. */
+export const writeFromAReadersProgram = (source: string, value: string) => {
+  const { override, text, countStores } = openInATab(source, true);
+  const isTaken = override.put("data.csv", value);
+  return { isTaken, says: text.toString(), stores: countStores() };
 };

@@ -359,6 +359,38 @@ export const timeoutSignal = (ms: number): AbortSignal => {
 };
 
 /**
+ * The JSON of an answer, given up as a `TimeoutError` once nothing of it has
+ * come for `silentMs`: not its start, or no more of it. The whole has no
+ * limit, for the reason `submitDeadline` has none for a big body.
+ */
+const jsonWhileAlive = async <T>(ask: (signal?: AbortSignal) => Promise<Response_>, silentMs?: number) => {
+  if (silentMs === undefined) return json<T>(await ask());
+  const controller = new AbortController();
+  const guard = watchdog(silentMs);
+  const silence = guard.expiry.then((): never => {
+    const reason = new DOMException("signal timed out", "TimeoutError");
+    controller.abort(reason);
+    throw reason;
+  });
+  const readAll = async () => {
+    const { body } = await ask(controller.signal);
+    const decoder = new TextDecoder();
+    const reader = body!.getReader();
+    for (let text = ""; ; ) {
+      guard.reset();
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode()) as T;
+      text += decoder.decode(value, { stream: true });
+    }
+  };
+  try {
+    return await Promise.race([readAll(), silence]);
+  } finally {
+    guard.stop();
+  }
+};
+
+/**
  * Said at the call sites that mean it, so the reason is next to the request
  * rather than in a table somewhere else.
  */
@@ -666,8 +698,12 @@ export const http = (
       );
     },
 
-    openDocument: async (workspace, entry, state) =>
-      json<OpenedDocument>(await post(`${workspaces(workspace)}/documents/${entry}`, { state }, REPLAYABLE)),
+    /** Given up when the line goes quiet, as a save is: a file nobody answers for would never open, nor say why. */
+    openDocument: (workspace, entry, state) =>
+      jsonWhileAlive<OpenedDocument>(
+        (signal) => post(`${workspaces(workspace)}/documents/${entry}`, { state }, { ...REPLAYABLE, signal }),
+        submitDeadline(sizeOf({ state }), retryPolicy),
+      ),
 
     /**
      * REPLAYABLE, because the question carries its own id: the server has it
@@ -825,6 +861,7 @@ import type {
   initializeOnce,
   lapsedTokenThenBusy,
   onTheWire,
+  openOnABadLine,
   readRefusal,
   refusalsAreAnswers,
   runRetries,
@@ -1363,6 +1400,22 @@ declare namespace http {
        * authorization to ask for another with
        */
       [args: [call: "follow", script: [401], reauthorizes: true], expected: { requests: 1; result: { failure: "stream: 401" } }],
+    ]
+  >;
+}
+
+declare namespace http.openDocument {
+  /**
+   * A line that goes quiet ends the call, so that whoever wants the file can
+   * ask again. One that is only slow is waited for, however long the whole
+   * takes: cut off at a fixed time, a long document would never arrive.
+   */
+  export type OnABadLine = Table<
+    typeof openOnABadLine,
+    [
+      [args: ["silent"], result: "TimeoutError"],
+      [args: ["silent halfway"], result: "TimeoutError"],
+      [args: ["slow"], result: "V-9"],
     ]
   >;
 }

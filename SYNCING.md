@@ -195,18 +195,19 @@ can be relied on, IndexedDB included. So `Room.rescue` puts whatever the server
 has not answered for in `localStorage`, and sends the same in a request that
 outlives the page (`rescue` in
 [`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)). The next visit sends the note
-again (`recover`).
+again, until it is answered (`recover`).
 
 **Opening a file.** `Room.open` goes in this order:
 
 1. Read this computer's copy of the document (`persist`), which knows the
    document's name.
 2. `POST /documents/{entry}`: the name of the file's document, and all of it.
-   Asked until it is answered. If that is
-   another document, the copy is left alone, and this one is opened (rule 1). Two
-   files don't wait for the answer and go on to 4: one whose copy says what the
-   file does, and one that was made empty and is as it was made. The document of
-   that one is named after the file, so the browser knows it.
+   Asked until it is answered, and given up and asked again when the line goes
+   quiet for half a minute. If that is another document, the copy is left alone,
+   and this one is opened (rule 1). Two files don't wait for the answer and go on
+   to 4: one whose copy says what the file does, and one that was made empty and
+   is as it was made. The document of that one is named after the file, so the
+   browser knows it.
 3. `RoomStore.begin`: whatever this document has beyond the backend's is still to
    be saved. That is what an earlier page had not saved. Until then nobody knows
    that, and a file shut again sends nothing that is only from the copy.

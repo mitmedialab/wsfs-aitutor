@@ -239,7 +239,7 @@ export const connect = (options: Options): Workspace => {
     return transport.content(workspace, entry, version);
   };
 
-  const rescuer = rescueAndRecovery({ workspace, keptUnder, transport });
+  const rescuer = rescueAndRecovery({ workspace, keptUnder, transport, timing: options.timing });
 
   /**
    * One Initialize: gives the server what waits here, as much as fits in a
@@ -487,7 +487,7 @@ export const connect = (options: Options): Workspace => {
      * listeners, and a stopped workspace warming content nobody will read is
      * a request made on behalf of something that no longer exists.
      */
-    stop: () => (stopCounting(), warmer.stop(), mutator.stop(), sync.stop()),
+    stop: () => (stopCounting(), rescuer.stop(), warmer.stop(), mutator.stop(), sync.stop()),
     nudge: sync.nudge,
   };
 };

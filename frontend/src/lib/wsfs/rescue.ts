@@ -9,6 +9,7 @@
 import { toBase64 } from "./bytes";
 import { isUnread, type Id, type SubmittedRequest } from "./contract";
 import { mint, session } from "./identity";
+import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
 import { sizeInJson } from "./outbox";
 import { forget, listStashed, STALE_MS, stash, type StashedSave } from "./stash";
@@ -27,14 +28,25 @@ export const rescueAndRecovery = ({
   workspace,
   keptUnder,
   transport,
+  timing = DEFAULTS,
 }: {
   workspace: Id;
   /** See `Options.keptUnder`. */
   keptUnder: Id;
   transport: Transport;
-}): Pick<Workspace, "rescue" | "recover"> => {
+  /** How long to wait before a note with no answer is sent again: as the sync loop does. */
+  timing?: Timing;
+}): Pick<Workspace, "rescue" | "recover" | "stop"> => {
   const send = ({ entry, transaction, document, update }: StashedSave, options: { keepalive?: boolean } = {}) =>
     transport.submit(workspace, { op: "save", transaction, id: entry, document, update, offset: offset() } as SubmittedRequest, options);
+
+  let isStopped = false;
+  let wake = () => {};
+  const wait = (ms: number) =>
+    new Promise<void>((resume) => {
+      const timer = setTimeout(resume, ms);
+      wake = () => (clearTimeout(timer), resume());
+    });
 
   return {
     /** THE NOTE FIRST, THE REQUEST SECOND: the note can't fail, and the request may never be made. */
@@ -46,16 +58,28 @@ export const rescueAndRecovery = ({
 
     recover: async () => {
       const inHistory: Id[] = [];
-      for (const note of listStashed(keptUnder)) {
-        const answer = await send(note).catch(() => undefined);
-        if (answer === undefined) continue;
-        // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
-        if (answer.rejected && isUnread(answer.reason) && Date.now() - note.at < STALE_MS) continue;
-        if (answer.rejected) inHistory.push(note.entry);
-        forget(keptUnder, note);
+      let waiting = listStashed(keptUnder);
+      for (let delay = timing.minBackoffMs; ; delay = Math.min(delay * 2, timing.maxBackoffMs)) {
+        const unanswered: StashedSave[] = [];
+        for (const note of waiting) {
+          const answer = await send(note).catch(() => undefined);
+          if (answer === undefined) {
+            unanswered.push(note);
+            continue;
+          }
+          // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
+          if (answer.rejected && isUnread(answer.reason) && Date.now() - note.at < STALE_MS) continue;
+          if (answer.rejected) inHistory.push(note.entry);
+          forget(keptUnder, note);
+        }
+        waiting = unanswered;
+        if (waiting.length === 0 || isStopped) return { inHistory };
+        await wait(jitter(delay));
+        if (isStopped) return { inHistory };
       }
-      return { inHistory };
     },
+
+    stop: () => ((isStopped = true), wake()),
   };
 };
 
@@ -73,16 +97,18 @@ declare namespace connect.rescue {
    * request that outlives the page: a page being torn down runs no
    * continuation. The next page sends it again under the same name, so it is
    * taken once. The note goes when the server has it, in the file or in its
-   * author's history, and otherwise waits: for an answer, or for what it
-   * builds on.
+   * author's history. With no answer it is sent again, until there is one or
+   * the page goes, and with an answer that something it builds on is missing it
+   * waits for the visit after.
    */
   export type Again = Table<
     typeof leaveWithASave,
     [
-      [args: ["taken"], expected: { sent: Sent; isSentAgain: true; inHistory: 0; notesLeft: 0 }],
-      [args: ["refused"], expected: { sent: Sent; isSentAgain: true; inHistory: 1; notesLeft: 0 }],
-      [args: ["incomplete"], expected: { sent: Sent; isSentAgain: true; inHistory: 0; notesLeft: 1 }],
-      [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; inHistory: 0; notesLeft: 1 }],
+      [args: ["taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 1; notesLeft: 0 }],
+      [args: ["incomplete"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
+      [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; inHistory: 0; notesLeft: 0 }],
+      [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
     ]
   >;
   type Sent = { op: "save"; transaction: "T-1"; keepalive: true; notesWhenAsked: 1; beforeYielding: 1 };

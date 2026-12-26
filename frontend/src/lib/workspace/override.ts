@@ -32,7 +32,8 @@ export const openFilesOverride = ({
   put: (path, value) => {
     const id = mapping.of(path);
     if (!id) return false;
-    const sharedText = openFiles.get(id)?.sharedText;
+    const file = openFiles.get(id);
+    const sharedText = file?.sharedText;
     /**
      * The editor writing back what it is already showing.
      *
@@ -53,10 +54,12 @@ export const openFilesOverride = ({
       return true;
     /**
      * With no document yet there is nothing to put it in. It is written the
-     * ordinary way, and comes with the document.
+     * ordinary way, and comes with the document. So is what a program of
+     * somebody who may only read the file writes: the server refuses it, and
+     * in the room it would look written to them.
      */
     const room = sharedText?.room;
-    if (room === undefined) return false;
+    if (room === undefined || file?.readonly) return false;
 
     // Only if it actually said something new. The editor writes what it
     // is showing back through here as it opens a file, and storing that
@@ -72,7 +75,7 @@ export const openFilesOverride = ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `override.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { writeFromAProgram } from "./override.harness";
+import type { writeFromAProgram, writeFromAReadersProgram } from "./override.harness";
 
 declare namespace openFilesOverride {
   /**
@@ -84,5 +87,12 @@ declare namespace openFilesOverride {
     Invoke<typeof writeFromAProgram, ["x,y\n", ["x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n3,4\r\n"]]>,
     "=",
     { readBack: ["x,y\n1,2\n", "x,y\n1,2\n", "x,y\n1,2\n3,4\n"]; stores: 2 }
+  >;
+
+  /** A program run by somebody who may only read the file changes nothing on screen: its write goes to the server, which refuses it. */
+  export type FromAReader = Expect<
+    Invoke<typeof writeFromAReadersProgram, ["x,y\n", "x,y\n1,2\n"]>,
+    "=",
+    { isTaken: false; says: "x,y\n"; stores: 0 }
   >;
 }

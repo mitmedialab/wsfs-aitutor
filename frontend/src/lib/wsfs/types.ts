@@ -420,8 +420,9 @@ export type Workspace = {
   rescue: (entry: Id, document: Id, update: Uint8Array, transaction?: Transaction) => void;
 
   /**
-   * Send what pages that are gone had still to save. Answers which files'
-   * saves the server would not take, and kept in their author's history.
+   * Send what pages that are gone had still to save, again until each has an
+   * answer or this workspace is stopped. Answers which files' saves the server
+   * would not take, and kept in their author's history.
    */
   recover: () => Promise<{ inHistory: Id[] }>;
 

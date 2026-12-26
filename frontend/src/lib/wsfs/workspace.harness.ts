@@ -242,7 +242,7 @@ export const moveAndRefuse = async () => {
  * What a shared document held as the page went: what is sent, and noted, and
  * what the next page makes of the note, for a server that answers so.
  */
-export const leaveWithASave = async (answer: "taken" | "incomplete" | "refused" | "no answer") => {
+export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "refused" | "no answer")[]) => {
   noNotes();
   const page = await connectToFake({ answer: () => new Promise(() => {}) });
   const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
@@ -257,16 +257,23 @@ export const leaveWithASave = async (answer: "taken" | "incomplete" | "refused" 
   page.workspace.stop();
   const next = await connectToFake({
     answer: () => {
+      const answer = answers.length > 1 ? answers.shift() : answers[0];
       if (answer === "no answer") throw new Error("offline");
       if (answer === "taken") return { rejected: false };
       return { rejected: true, reason: answer === "incomplete" ? INCOMPLETE : "read-only" };
     },
   });
-  const { inHistory } = await next.workspace.recover();
+  const recovery = next.workspace.recover();
+  if (answers.length === 1 && answers[0] === "no answer") {
+    await tick(100);
+    next.workspace.stop();
+  }
+  const { inHistory } = await recovery;
   const again = next.requests.map((request) => ({ transaction: request.transaction, update: (request as Save).update }));
   return {
     sent: { op: sent.op, transaction: sent.transaction, ...asked.at(-1), beforeYielding },
-    isSentAgain: again.length === 1 && again[0]!.transaction === "T-1" && again[0]!.update === (sent as Save).update,
+    isSentAgain: again.every((one) => one.transaction === "T-1" && one.update === (sent as Save).update) && again.length > 0,
+    timesSent: again.length > 2 ? "until the page goes" : again.length,
     inHistory: inHistory.length,
     notesLeft: listStashed("WS-1").length,
   };
