@@ -33,7 +33,7 @@ const exchange = (docs: Y.Doc[]) => {
 /** An editor's binding, as its transactions carry it: the origin `SharedUndo` tracks. */
 const binding = (text: Y.Text) => ({ ytext: text, monacoModel: {} });
 
-/** A keystroke in the editor: what y-monaco makes of one, a delete and an insert in one transaction. */
+/** A keystroke in the editor: what the binding makes of one, a delete and an insert in one transaction. */
 const typeKeystroke = (text: Y.Text, by: unknown, at: number, removedCount: number, insertedText: string) =>
   text.doc!.transact(() => {
     text.delete(at, removedCount);

@@ -3,11 +3,10 @@
  * the characters they are by, whoever types around them.
  *
  * WHICH CHARACTER matters when somebody else types exactly where a caret is.
- * A Yjs position is by the character on its right unless told otherwise, and
- * y-monaco does not say otherwise. So two people typing at the end of one
- * file carried each other's caret along, a key at a time, and "total = 1"
- * beside "count = 2" was written "tcootuanlt  ==  12": nothing lost, and
- * both lines ruined. And a selection's end moved past whatever somebody
+ * A Yjs position is by the character on its right unless told otherwise. Kept
+ * so, two people typing at the end of one file carried each other's caret
+ * along, a key at a time, and "total = 1" beside "count = 2" was written
+ * "tcootuanlt  ==  12": nothing lost, and both lines ruined. And a selection's end moved past whatever somebody
  * typed there, so typing over the selection deleted their words with it.
  *
  * Here a caret stays by the character on its LEFT, the one this person has

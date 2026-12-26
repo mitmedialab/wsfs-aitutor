@@ -69,7 +69,7 @@ list everything.
 | Python language server | `browser-basedpyright` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
 | App framework | `svelte`, `@sveltejs/kit` | MIT |
 | Panels | `dockview` | MIT |
-| Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `y-monaco`, `@y-sweet/client` | MIT |
+| Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `@y-sweet/client` | MIT |
 | Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
 | Math | `katex` | MIT |
 | Markdown | `streamdown-svelte`, `@streamdown-svelte/math` | Apache-2.0 |

@@ -467,8 +467,8 @@ outside the room code:
   (`frontend/src/lib/editors/code/undo.ts`). Nobody else's edit, and no tidy or
   settle, is undone by it, and what a tidy took out never comes back by it.
 - **A caret stays by the letter its person has just typed.** Two people often
-  type at one spot, most of all at the end of a file. y-monaco keeps a caret
-  by the letter on its right, so there each person's typing pushed the other's
+  type at one spot, most of all at the end of a file. A Yjs position is
+  by the letter on its right unless told otherwise, so there each person's typing pushed the other's
   caret along, and "total = 1" beside "count = 2" was written
   "tcootuanlt  ==  12". Nothing was lost, and both lines were ruined.
   `EditorBinding` (`frontend/src/lib/editors/code/binding.ts`) keeps a caret by

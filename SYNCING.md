@@ -67,8 +67,8 @@ flowchart LR
 
 ### Into the document
 
-1. Monaco changes its model. `EditorBinding`, y-monaco's `MonacoBinding` with
-   its own rule for carets, made in
+1. Monaco changes its model. `EditorBinding`
+   ([`binding.ts`](frontend/src/lib/editors/code/binding.ts)), made in
    [`Editor.svelte`](frontend/src/lib/editors/code/Editor.svelte), puts the
    change into the room's `Y.Text`.
 2. The document's update goes to this computer's disk: `persist` in
@@ -515,6 +515,19 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     they may only read.
     *Tests:* `keepUnder.SharedComputer` (`kept.ts`),
     `keepCopiesOf.SharedComputer` (`collaborator.ts`).
+
+### The editor and the text
+
+28. **An editor says what its shared text says, after every change to either.**
+    `EditorBinding` in `binding.ts` looks, and puts right what differs. The two
+    are matched by offsets, so once they differ by one character, all that is
+    typed after it goes into the file beside where it was typed on the screen.
+    The list of changes that Yjs gives for an event isn't enough to go by. Code
+    that writes into the text as it hears of a change (`Moves`, when a card is
+    moved while somebody types in it) has its own writing in that list, and is
+    then reported a second time.
+    *Tests:* `EditorBinding.MovedCard` and `EditorBinding.AnsweredWhileTyping`
+    (`editors/code/binding.ts`).
 
 ## The six files
 

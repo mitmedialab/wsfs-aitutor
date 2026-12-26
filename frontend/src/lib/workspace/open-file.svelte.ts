@@ -242,7 +242,7 @@ export class SharedTextFile {
      *
      * `Rooms.open` does not resolve until the document has been RECEIVED and
      * reconciled against what the server holds. Binding before that is not a
-     * cosmetic race: `MonacoBinding` makes the model say whatever the
+     * cosmetic race: `EditorBinding` makes the model say whatever the
      * `Y.Text` says the moment it is constructed, so binding an
      * unsynchronized document does not show an empty file, it MAKES one --
      * and the next store writes that over the real content.
@@ -288,7 +288,7 @@ export class SharedTextFile {
    * Opening is two round trips and a socket, and a person who opens a file
    * and types straight away is typing into a model that is bound to nothing
    * yet -- for a second, or for as long as the collaboration service is away.
-   * `MonacoBinding` makes the model say whatever the `Y.Text` says the moment
+   * `EditorBinding` makes the model say whatever the `Y.Text` says the moment
    * it is constructed, so without this that typing is discarded on screen, at
    * the moment collaboration starts, in front of the person who typed it.
    *

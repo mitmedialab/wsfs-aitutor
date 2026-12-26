@@ -1,6 +1,6 @@
 /**
  * What `edits.ts`'s tests call: a `UserEdits` watching an editor stood in for
- * by what it reports, bound to a shared text the way y-monaco binds one. No
+ * by what it reports, bound to a shared text the way `EditorBinding` binds one. No
  * monaco. Imported by `edits.ts` as a type only.
  */
 import * as Y from "yjs";
@@ -12,7 +12,7 @@ type WatchedEditor = ConstructorParameters<typeof UserEdits>[0];
 
 /**
  * An editor and its binding, as `UserEdits` sees them. The binding does what
- * y-monaco's does: writes the model's changes into the text under its own
+ * the real one does: writes the model's changes into the text under its own
  * origin, and puts every other change to the text into the model from inside
  * the transaction's cleanup -- reading the event's `delta` first, which is a
  * transaction of its own.

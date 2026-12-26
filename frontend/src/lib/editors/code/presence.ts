@@ -10,12 +10,9 @@
  * and `user`, `{ name, color }`. Nothing of it is stored. Under
  * `COLLABORATION=none` a room has no awareness, and nobody is drawn.
  *
- * NOT y-monaco's OWN, though `MonacoBinding` takes an awareness. It takes one
- * when it is made, and a room's awareness is a new one after every
- * reconnect: following it would mean making the binding again, which sets
- * the editor's whole text and starts its undo history over. That binding
- * also leaves its listener on the editor when destroyed, and draws no names.
- * This follows the awareness instead, and leaves nothing behind.
+ * APART FROM THE BINDING (`binding.ts`), since a room's awareness is a new one
+ * after every reconnect. Following it there would mean making the binding
+ * again, which starts the editor's undo history over.
  */
 import * as Y from "yjs";
 import type { editor, IDisposable, IPosition } from "monaco-editor";

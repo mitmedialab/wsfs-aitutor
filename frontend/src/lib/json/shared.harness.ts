@@ -146,7 +146,7 @@ export const converges = (trials: number) => {
   return { diverged, hasActed: actions > trials * 10 };
 };
 
-/** Monaco-style typing: one character per transaction, as `y-monaco` sends keystrokes. */
+/** Monaco-style typing: one character per transaction, as an editor's binding sends keystrokes. */
 const type = (text: Y.Text, at: number, chars: string) => {
   for (let n = 0; n < chars.length; n++) text.insert(at + n, chars[n]);
 };

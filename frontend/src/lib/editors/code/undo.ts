@@ -3,7 +3,7 @@
  * edits, taken back where they are now.
  *
  * MONACO'S OWN UNDO CANNOT DO THIS. It keeps each edit as offsets into the
- * text as it was, and y-monaco puts everybody else's edits into the model
+ * text as it was, and the binding puts everybody else's edits into the model
  * off the undo stack (`applyEdits`), as it must, or Ctrl+Z would take back
  * other people's typing. So once anything lands above the caret -- a
  * collaborator's typing, a molecule's tidy, a JSON settle -- Ctrl+Z puts the
@@ -30,7 +30,7 @@ export class SharedUndo {
   readonly #manager: Y.UndoManager;
 
   /**
-   * `origin` is what the editor's own writes carry: the `MonacoBinding`.
+   * `origin` is what the editor's own writes carry: its `EditorBinding`.
    * Consecutive edits within half a second are one step, as `Y.UndoManager`
    * groups them; `stopCapturing` ends a step sooner.
    */

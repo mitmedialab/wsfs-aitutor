@@ -53,7 +53,7 @@ export const perform = (doc: Y.Doc, op: Op): boolean => {
   if (node === undefined) return false;
   if ("typedText" in op) {
     if (node.kind !== "string") return false;
-    // One character per transaction, as `y-monaco` sends keystrokes.
+    // One character per transaction, as an editor's binding sends keystrokes.
     let at = node.offset + 1 + Math.min(op.at, node.length - 2);
     // Not inside an escape: a person typing there breaks the file on their own.
     if (textOf(doc)[at - 1] === "\\" && at < node.offset + node.length - 1)

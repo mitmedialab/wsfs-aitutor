@@ -54,7 +54,7 @@ export class Room {
    * Whether an editor may bind to this room's text.
    *
    * FALSE UNTIL THE DOCUMENT HAS BEEN RECEIVED, and that is the whole reason
-   * it exists. `MonacoBinding` makes the editor say whatever the `Y.Text` says
+   * it exists. `EditorBinding` makes the editor say whatever the `Y.Text` says
    * the moment it is constructed -- so binding an empty document does not show
    * an empty file, it MAKES one, and the next store writes that over the real
    * thing.

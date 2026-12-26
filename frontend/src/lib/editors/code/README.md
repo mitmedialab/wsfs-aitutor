@@ -25,9 +25,10 @@ download at startup.
 ## A shared file, and the other people in it
 
 Set `file.sourceSync` to a `Y.Text`, and the editor shows and edits that
-(`binding.ts`, y-monaco's `MonacoBinding`, except that a caret stays by the
-letter just typed when somebody else types at the same spot: `places.ts`). Ctrl+Z then steps through the editor's own
-edits only (`undo.ts`). Set `file.presence` as well, to an awareness of the
+(`binding.ts`). Once a change to the text has been made, the editor says what
+the text says, whatever else was written meanwhile. A caret stays by the letter
+just typed when somebody else types at the same spot (`places.ts`). Ctrl+Z steps
+through the editor's own edits only (`undo.ts`). Set `file.presence` as well, to an awareness of the
 text's document and the name this person gave, and the editor draws everybody
 else's caret and selection in their color, with their name, and sends this
 person's (`presence.ts`). Both are read as they change: a workspace's file sets

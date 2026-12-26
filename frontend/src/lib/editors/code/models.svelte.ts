@@ -1,4 +1,6 @@
-import type { MonacoBinding } from "y-monaco";
+import type { Text } from "yjs";
+
+import type { EditorBinding } from "./binding";
 import type { SharedUndo } from "./undo";
 import type { Presence } from "./presence";
 
@@ -22,9 +24,9 @@ export class EditableFile {
    * A shared Y.Text to bind the editor to instead. While it is set, the
    * editor shows and edits that, and `source` is not read.
    */
-  sourceSync?: ConstructorParameters<typeof MonacoBinding>[0];
+  sourceSync?: Text;
   /** The binding between the editor and `sourceSync`, once one is made. */
-  syncBinding?: MonacoBinding;
+  syncBinding?: EditorBinding;
   /**
    * The bound editor's undo history, which Ctrl+Z steps through. Something
    * that edits through the editor and must be one step of its own calls

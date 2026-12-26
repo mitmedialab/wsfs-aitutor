@@ -102,7 +102,6 @@
     "vscode-languageclient": "~9.0.1",
     "vscode-languageserver-protocol": "~3.17.5",
     "y-indexeddb": "^9.0.12",
-    "y-monaco": "^0.1.6",
     "y-protocols": "^1.0.6",
     "yjs": "^13.6.27"
   }

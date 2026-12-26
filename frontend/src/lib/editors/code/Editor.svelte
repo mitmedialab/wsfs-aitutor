@@ -383,7 +383,7 @@
      * it drift until somebody who may write opens it.
      */
     if (!untrack(() => readonlyOverride || file.readonly)) stripCarriageReturns(sourceSync);
-    const binding = new EditorBinding(sourceSync, model, new Set([editor]));
+    const binding = new EditorBinding(sourceSync, model, editor);
     model.setEOL(monaco.editor.EndOfLineSequence.LF);
     const history = new SharedUndo(sourceSync, binding);
     const keys = undoThrough(editor, history);

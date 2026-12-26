@@ -2,7 +2,7 @@
  * What the person at this keyboard did to a Monaco editor.
  *
  * `onDidChangeModelContent` fires for everything: the user typing, a peer's
- * keystroke arriving through y-monaco, a formatter, a chat edit, the binding
+ * keystroke arriving through the binding, a formatter, a chat edit, the binding
  * seeding the model on attach. Focus is a poor way to tell those apart -- it
  * says where the caret is, not who caused the edit, so anything landing while
  * the caret sits here is attributed to this person whether they did it or not.
@@ -17,7 +17,7 @@
  *     fragile half: the field is on the runtime event but absent from the
  *     public typings, so it is read defensively and its absence is survivable.
  *
- *  2. The Yjs transaction origin -- y-monaco applies a peer's edit to the
+ *  2. The Yjs transaction origin -- the binding applies a peer's edit to the
  *     model from inside a Yjs transaction, so any model change occurring while
  *     a transaction that is NOT this editor's own binding is in flight did not
  *     come from this person. This half is public, stable Yjs API, and it
@@ -202,7 +202,7 @@ const gestureOf = (
     case "Chat.reset":
     case "inlineChat.applyEdits":
       return "assistant";
-    // The whole buffer swapped out -- most often `MonacoBinding` seeding the
+    // The whole buffer swapped out -- most often `EditorBinding` seeding the
     // model with the room's contents the moment it attaches.
     case "setValue":
       return "reset";
@@ -212,10 +212,10 @@ const gestureOf = (
 };
 
 /**
- * Whether a Yjs transaction origin is a `MonacoBinding` driving THIS model.
+ * Whether a Yjs transaction origin is an `EditorBinding` driving THIS model.
  *
  * Structural rather than `instanceof`, deliberately: it costs no runtime
- * import of y-monaco, and it keeps working if two copies of that module ever
+ * import of `binding.ts`, and it keeps working if two copies of that module ever
  * end up in the graph, where `instanceof` would quietly answer false and every
  * one of this person's own edits would be discarded as somebody else's.
  */
@@ -249,7 +249,7 @@ export class UserEdits extends WithEvents<Events> {
    * forward through their own edits (`did`) or somebody else's edit.
    *
    * A list rather than a flag because an observer may open a transaction of
-   * its own while one is being cleaned up -- and y-monaco does, every time:
+   * its own while one is being cleaned up -- and the binding does:
    * reading a `YTextEvent`'s `delta` is a transaction, empty and with no
    * origin. Yjs guarantees the pairing -- `afterTransaction` is called
    * through `callAll`, which runs the remaining callbacks even when one
@@ -473,7 +473,7 @@ export const watchEdits = (editor: CodeEditor, text?: Text) =>
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests. The editor is stood in for by what
-// it reports, and bound the way y-monaco binds one: see `edits.harness.ts`.
+// it reports, and bound the way `EditorBinding` binds one: see `edits.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { nameEachInTurn } from "./edits.harness";
 
