@@ -50,6 +50,39 @@ def test_a_line_typed_in_place_of_another_is_missed_whatever_letters_they_share(
     assert bring_forward(above + left + below, now, [above + old + below, "def area(r):\n" + old]) == now
 
 
+_MEAN = (
+    "def mean(values):\n    total = 0\n    for value in values:\n        total = total + value\n"
+    "    return total / len(values)\n\nprint(mean([1, 2, 3]))\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("typed", "at"),
+    [
+        ("print(1)\n", "above"),
+        ("print(1)\n", "below"),
+        ("total = 0\n", "above"),
+        ("for v in values:\n    print(v)\n", "below"),
+    ],
+)
+def test_what_somebody_typed_is_kept_though_its_letters_are_in_what_the_room_lacks(typed: str, at: str) -> None:
+    """The room lacks the function the file has just been stored with, and has a
+    line of somebody else's that no version says yet."""
+    starter = "import math\n\n"
+    said = typed + starter if at == "above" else starter + typed
+    brought = bring_forward(said, starter + _MEAN, [starter])
+    assert sorted(brought.splitlines()) == sorted((starter + _MEAN + typed).splitlines())
+
+
+def test_a_function_half_typed_or_half_deleted_is_not_said_beside_itself() -> None:
+    starter, rest = "import math\n\n", "area(2)\n"
+    whole = starter + _MEAN + rest
+    for n in range(len(_MEAN)):
+        for left in (_MEAN[:n], _MEAN[n:]):
+            assert bring_forward(starter + left + rest, starter + rest, [whole]) == starter + rest
+        assert bring_forward(starter + _MEAN[:n] + rest, whole, [starter + rest]) == whole
+
+
 def test_typing_read_back_at_any_moment_is_brought_to_the_file() -> None:
     """A person types at one place after another, and the file is stored every
     few keystrokes. Whichever moment the room comes back at, the file's own

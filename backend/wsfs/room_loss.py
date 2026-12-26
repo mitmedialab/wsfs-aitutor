@@ -266,12 +266,41 @@ def bring_forward(said: str, now: str, older: Iterable[str]) -> str:
 
 def _is_on_the_way(text: str, before: str, after: str) -> bool:
     """`text` holds every line that `before` and `after` share, and nothing
-    neither has: what a document says between the two."""
+    neither has: what a document says between the two.
+
+    The letters alone don't say so. Those of `print(1)` are all found in a
+    function somebody else has just stored, and the one who typed it saw it
+    taken off their screen. So a line that is in neither has to be one half
+    typed, or half deleted."""
     shared = _shared_lines(before, after)
     either = _union(before, after, twice=True)
     if not len(shared) <= len(text) <= len(either):
         return False
-    return is_within(shared, text) and is_within(text, either)
+    return is_within(shared, text) and is_within(text, either) and _are_half_done(text, before, after)
+
+
+_A_FEW = 40
+"""Characters. A change no longer than this hardly spells out what somebody else
+typed, and may have been typed at several places of one line."""
+
+
+def _are_half_done(text: str, before: str, after: str) -> bool:
+    """Whether each line of `text` that neither version has begins as a line
+    that changed does, and ends as some line does: the one it is, or the next,
+    which it runs into until its end is typed. One that begins as none does has
+    to end as an old one, which can be deleted from the front. A new one is
+    typed from there."""
+    if sum(len(piece) for op, piece in _pieces(before, after) if op != "=") <= _A_FEW:
+        return True
+    old, new = Counter(before.splitlines(True)), Counter(after.splitlines(True))
+    gone, come = list(old - new), list(new - old)
+    for line in Counter(text.splitlines(True)) - (old | new):
+        begins = max((_shared_length(line, one) for one in (*gone, *come)), default=0)
+        ends_as = (*old, *come) if begins else gone
+        ends = max((_shared_length(line[::-1], one[::-1]) for one in ends_as), default=0)
+        if begins + ends < len(line):
+            return False
+    return True
 
 
 def _shared_lines(before: str, after: str) -> str:

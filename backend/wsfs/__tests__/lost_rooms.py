@@ -810,6 +810,28 @@ async def test_a_line_missing_from_the_save_of_somebody_who_never_got_it_is_not_
     assert "# Ada's\n" in world.text()
 
 
+async def test_a_line_typed_as_somebody_opens_the_file_stays_on_its_author_s_screen(world: _World) -> None:
+    """Ada's save lands and the document it was made from never does: her laptop
+    is shut. Bo types a line, and before it is stored somebody opens the file.
+    Its letters could all be found in what Ada wrote, so the room was taken for
+    one on its way to that, and Bo's line was taken out of it."""
+    world.store("import math\n\n")
+    ada, bo = await _Browser(world).open(), await _Browser(world).open()
+    ada.type("# Ada\n", 0)
+    ada.save()
+    bo.sync()
+    await world.quiet()
+    ada.type("def mean(values):\n    return sum(values) / len(values)\n\nprint(mean([1, 2, 3]))\n")
+    ada.save(syncs=False)
+    await world.quiet()
+    bo.type("print(1)\n")
+    bo.sync()
+
+    _ = await _Browser(world).open()
+    bo.sync()
+    assert sorted(bo.text().splitlines()) == sorted([*ada.text().splitlines(), "print(1)"])
+
+
 async def test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted(world: _World) -> None:
     """Ada types and loses her connection. Bo adds two lines, and deletes one
     that no save says is gone. Ada's save then lands over Bo's, without his

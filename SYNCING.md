@@ -280,6 +280,13 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    rule 22 held sent such saves. Neither did
    one from a browser that the service had stopped reaching, which had been told
    of a version and not been brought its text (`Keeper._partial`).
+   A room is on its way from one version to the next only if each line that
+   neither has is one half typed or half deleted (`_are_half_done`). Otherwise
+   it has somebody else's typing in it, which is kept. When in doubt that says a
+   half typed line beside the whole one, which somebody can delete.
+   *Not covered:* a line typed just where the missing text belongs, and which is
+   the end of one of its lines (`total = 0` where `    total = 0` is missing), is
+   taken for that one half typed as the two are merged (`rooms.py`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
    `test_text_deleted_before_a_copy_was_taken_stays_deleted`,
    `test_a_line_deleted_as_a_program_writes_stays_deleted`,
@@ -291,6 +298,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
    `test_a_room_that_went_back_with_no_copy_is_judged_by_its_text`,
    `test_a_save_sent_late_is_no_word_that_what_it_lacks_was_deleted`,
+   `test_a_line_typed_as_somebody_opens_the_file_stays_on_its_author_s_screen`,
    `test_a_line_missing_from_the_save_of_somebody_who_never_got_it_is_not_deleted`.
 7. **A copy of a document is only read back into the rooms it came from.**
    `copyName` in `collaborator.ts` has the generation in it.
