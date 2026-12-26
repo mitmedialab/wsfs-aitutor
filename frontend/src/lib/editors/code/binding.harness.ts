@@ -66,20 +66,29 @@ export const createEditor = (source: string) => {
     };
   };
   let selection = at(0, 0);
+  let others: ISelection[] = [];
   const offsets = () => ({
     start: model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn }),
     caret: model.getOffsetAt({ lineNumber: selection.positionLineNumber, column: selection.positionColumn }),
   });
   const editor = {
     getModel: () => model,
-    getSelection: () => selection,
-    setSelection: (next: ISelection) => void (selection = next),
+    getSelections: () => [selection, ...others],
+    setSelections: ([first, ...rest]: ISelection[]) => void ([selection, others] = [first!, rest]),
   };
   return {
     model: model as typeof model & BoundModel,
     editor,
     /** Select what is between two offsets, or put the caret at one. */
     select: (from: number, to = from) => void (selection = at(from, to)),
+    /** Put one more caret at an offset. */
+    addCaret: (offset: number) => void others.push(at(offset, offset)),
+    /** Every caret and selection, as offsets: the first is the one that `type` types at. */
+    places: () =>
+      [selection, ...others].map((one) => [
+        model.getOffsetAt({ lineNumber: one.selectionStartLineNumber, column: one.selectionStartColumn }),
+        model.getOffsetAt({ lineNumber: one.positionLineNumber, column: one.positionColumn }),
+      ]),
     /** Press keys, one after another. */
     type: (keys: string) => {
       for (const key of keys) {
@@ -200,4 +209,26 @@ export const changeLineEnds = () => {
   text.observe(() => void (writes += 1));
   pane.model.setEOL(1);
   return { screen: pane.model.getValue(), file: text.toString(), writes };
+};
+
+/** Three carets, one after each "=", and a classmate who writes a line above: what follows each caret then. */
+export const hearWithManyCarets = () => {
+  const text = new Y.Doc().getText("content");
+  text.insert(0, "a=1\nb=2\nc=3\n");
+  const pane = bind(text);
+  pane.select(2);
+  pane.addCaret(6);
+  pane.addCaret(10);
+  text.insert(0, "# seen\n");
+  return pane.places().map(([, caret]) => pane.model.getValue()[caret!]);
+};
+
+/** A text that begins with a byte order mark, which Monaco leaves out of a model, and an "s" typed after "total". */
+export const typeAfterAMark = () => {
+  const text = new Y.Doc().getText("content");
+  text.insert(0, "\ufefftotal = 1\n");
+  const pane = bind(text, "");
+  pane.select(pane.model.getValue().indexOf("total") + "total".length);
+  pane.type("s");
+  return { file: text.toString(), isInStep: pane.model.getValue() === text.toString() };
 };

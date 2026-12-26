@@ -42,7 +42,7 @@
     startPersistence,
     anythingUnsaved,
   } from "$lib/wsfs";
-  import { authorizedHeaders, reauthorize, request, signedInAs } from "$lib/api";
+  import { authorizedHeaders, openAgainWith, reauthorize, request, signedInAs } from "$lib/api";
   import { setHeaders } from "$lib/workspace/headers";
   import { merge, type Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
@@ -191,7 +191,9 @@
       // Whichever service this deployment chose (`COLLABORATION`): its own
       // rooms under `none`, Y-Sweet or Liveblocks otherwise.
       enter = (await collaboration()).enter;
-      const transport = http(BACKEND, authorizedHeaders, reauthorize, undefined, reopener());
+      const openAgain = reopener();
+      openAgainWith(openAgain);
+      const transport = http(BACKEND, authorizedHeaders, reauthorize, undefined, openAgain);
       // Before `connect`, which sends the saves these rooms made.
       // Asked first: handing over looks for today's copies, and leaves empty ones behind.
       const restoredOutbox = await withOldRoomsSaves(persistence.database.restoredOutbox, wasInAnOldRoom);

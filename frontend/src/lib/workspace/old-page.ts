@@ -1,7 +1,9 @@
 /**
  * A page opened before the rooms were made anew (COLLABORATION.md, "Changing
  * service") is in rooms nobody else joins any more. The server does nothing it
- * asks (412, `backend/utils/old_pages.py`), so it opens again, by itself.
+ * asks (412, `backend/utils/old_pages.py`), so it opens again, by itself. So
+ * does the page of somebody after whom another person signed in in this browser
+ * (`makeWay` in `api.ts`): what waits is theirs, and is sent when they are back.
  *
  * WHAT WAS TYPED GOES FIRST TO THE DISK. Its saves are queued there
  * (`wsfs/indexed.ts`) and sent by the page that opens next. This machine's

@@ -31,7 +31,8 @@ export type Store = {
 };
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+/** Every character there is: a byte order mark, too, which `TextDecoder` leaves out unless told not to. */
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 const bytesOf = (content: Uint8Array | string) =>
   typeof content === "string" ? encoder.encode(content) : content;
@@ -149,6 +150,9 @@ declare namespace inMemory {
 }
 
 declare namespace asText {
+  /** a byte order mark is a character of the text: a save is a difference from it, counted in characters */
+  export type ByteOrderMark = Expect<Invoke<typeof asText, [bytes: Invoke<typeof asBytes, [text: "\ufeffada"]>]>, "=", "\ufeffada">;
+
   /** the two directions are each other's inverse, emoji included */
   export type Inverse = Expect<
     Invoke<typeof asText, [bytes: Invoke<typeof asBytes, [text: "héllo 👋"]>]>,

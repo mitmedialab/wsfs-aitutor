@@ -512,9 +512,13 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     copies of documents under the person (`keepCopiesOf` in `collaborator.ts`).
     What waits is sent when that person opens the workspace there again. The
     next student to open it would have sent it as their own, or lost it where
-    they may only read.
+    they may only read. A page that is still open when somebody else signs in in
+    that browser is offered their token. It doesn't take it: it puts what was
+    typed on the disk, under its own person, and opens again (`makeWay` in
+    `api.ts`, `reopener` in `old-page.ts`).
     *Tests:* `keepUnder.SharedComputer` (`kept.ts`),
-    `keepCopiesOf.SharedComputer` (`collaborator.ts`).
+    `keepCopiesOf.SharedComputer` (`collaborator.ts`), `authorize.SomebodyElse`
+    (`api.ts`).
 
 ### The editor and the text
 

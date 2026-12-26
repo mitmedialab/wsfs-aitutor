@@ -373,6 +373,25 @@ const toLogin = () => {
   );
 };
 
+let openAgain: () => void;
+
+/** What opens the page again once somebody else has signed in: `reopen`, or loading it anew. */
+export const openAgainWith = (reopen: () => void = () => window.location.reload()): void => void (openAgain = reopen);
+openAgainWith();
+
+/**
+ * Somebody else has signed in in this browser. What this page has open, and
+ * what waits in it, is the other person's (`wsfs/kept.ts`), so it takes no
+ * token of theirs.
+ */
+const makeWay = () => {
+  stopAutoRefresh = true;
+  clearTimeout(refreshTimer);
+  if (isLeaving) return;
+  isLeaving = true;
+  openAgain();
+};
+
 /**
  * The events that mean a timer was missed.
  *
@@ -401,7 +420,8 @@ const watchForMissedRefreshes = () => {
  *
  * True on success. False if the server refused (the session is over: a tab
  * that held a token is sent to `/login`) or could not be asked (retried
- * later, with backoff). Most callers want {@link fresh} instead, which
+ * later, with backoff), or answered for somebody else (the page is opened
+ * again: {@link makeWay}). Most callers want {@link fresh} instead, which
  * reuses a live token.
  */
 export const authorize = async (): Promise<boolean> => {
@@ -434,6 +454,13 @@ export const authorize = async (): Promise<boolean> => {
     wasRefused = refusal instanceof ApiError && refusal.status < 500 && refusal.status !== 429;
     if (refusal instanceof ApiError && refusal.status === 401) endSession();
     else retryLater();
+    return false;
+  }
+
+  const [before, now] = [signedInAs(), signedInAs(renewal.access_token)];
+  if (before !== undefined && now !== before) {
+    lastFailureMilliseconds = Date.now();
+    makeWay();
     return false;
   }
 
@@ -556,7 +583,7 @@ export const signedInAs = (token: unknown = OpenAPI.TOKEN): string | undefined =
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Table } from "../../suede.nests/dsl.import.meta.vitest.ts";
-import type { openThePage, whoSignedInWith } from "./api.harness";
+import type { openThePage, renewAs, whoSignedInWith } from "./api.harness";
 
 declare namespace authorizeOnceAnswered {
   /**
@@ -570,6 +597,21 @@ declare namespace authorizeOnceAnswered {
       [args: [{ answers: [401] }], expected: { said: false; asked: 1 }],
       [args: [{ answers: ["no answer", 502, 200] }], expected: { said: true; asked: 3 }],
       [args: [{ answers: [503, 401] }], expected: { said: false; asked: 2 }],
+    ]
+  >;
+}
+
+declare namespace authorize {
+  /**
+   * The refresh cookie is the browser's, not the page's: once somebody else
+   * has signed in there, a page is given their token. It doesn't send as them
+   * what the one before typed. It opens again, once.
+   */
+  export type SomebodyElse = Table<
+    typeof renewAs,
+    [
+      [args: [{ was: "ada"; is: "ada" }], expected: { isRenewed: true; opened: 0; sendsAs: "ada" }],
+      [args: [{ was: "ada"; is: "ben" }], expected: { isRenewed: false; opened: 1; sendsAs: "ada" }],
     ]
   >;
 }

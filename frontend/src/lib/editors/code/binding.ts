@@ -44,11 +44,11 @@ export type BoundModel = Pick<
 /** `EndOfLineSequence.LF`, without loading monaco to say it. */
 export const LINE_FEED = 0 as editor.EndOfLineSequence;
 
-/** The editor, as far as keeping its selection goes. */
+/** The editor, as far as keeping its selections goes: somebody can type in several places at once. */
 export type BoundEditor = {
   getModel(): unknown;
-  getSelection(): ISelection | null;
-  setSelection(selection: ISelection): void;
+  getSelections(): ISelection[] | null;
+  setSelections(selections: ISelection[]): void;
 };
 
 export class EditorBinding {
@@ -56,8 +56,8 @@ export class EditorBinding {
   readonly monacoModel: BoundModel;
   readonly #editor: BoundEditor;
   readonly #doc: Y.Doc;
-  /** The editor's selection as it was before the change being made. */
-  #selection: (Places & { isBackward: boolean }) | undefined;
+  /** The editor's selections as they were before the change being made. */
+  #selections: (Places & { isBackward: boolean })[] = [];
   /** What the text says, where that has other line ends than the editor. */
   #unlikeShown: string | undefined;
   /** One side is being brought to the other, which is not to be brought back. */
@@ -72,8 +72,10 @@ export class EditorBinding {
     this.#doc = text.doc;
     const now = this.#read();
     if (model.getValue() !== now) model.setValue(now);
+    // A model leaves out a byte order mark that it is given at the start.
+    if (!this.#says(now)) this.#correct(now);
     model.setEOL(LINE_FEED);
-    this.#doc.on("beforeAllTransactions", this.#noteSelection);
+    this.#doc.on("beforeAllTransactions", this.#noteSelections);
     text.observe(this.#show);
     this.#listeners = [model.onDidChangeContent(this.#share), model.onWillDispose(() => this.destroy())];
   }
@@ -81,7 +83,7 @@ export class EditorBinding {
   destroy() {
     for (const listener of this.#listeners) listener.dispose();
     this.ytext.unobserve(this.#show);
-    this.#doc.off("beforeAllTransactions", this.#noteSelection);
+    this.#doc.off("beforeAllTransactions", this.#noteSelections);
   }
 
   /** Do `pass`, unless this is the other side hearing of what it is doing. */
@@ -103,19 +105,19 @@ export class EditorBinding {
     return shown;
   }
 
-  #noteSelection = () =>
+  #noteSelections = () =>
     this.#passOn(() => {
       const { monacoModel: model } = this;
-      const selection = this.#editor.getModel() === model ? this.#editor.getSelection() : null;
-      this.#selection = undefined;
-      if (!selection) return;
+      const selections = this.#editor.getModel() === model ? this.#editor.getSelections() : null;
       const offsetIn = (lineNumber: number, column: number) => {
         const shown = model.getOffsetAt({ lineNumber, column });
         return this.#unlikeShown === undefined ? shown : fromShown(this.#unlikeShown, shown);
       };
-      const start = offsetIn(selection.selectionStartLineNumber, selection.selectionStartColumn);
-      const caret = offsetIn(selection.positionLineNumber, selection.positionColumn);
-      this.#selection = { ...placesOf(this.ytext, Math.min(start, caret), Math.max(start, caret)), isBackward: caret < start };
+      this.#selections = (selections ?? []).map((selection) => {
+        const start = offsetIn(selection.selectionStartLineNumber, selection.selectionStartColumn);
+        const caret = offsetIn(selection.positionLineNumber, selection.positionColumn);
+        return { ...placesOf(this.ytext, Math.min(start, caret), Math.max(start, caret)), isBackward: caret < start };
+      });
     });
 
   /** The text changed: the editor is to show it. */
@@ -129,7 +131,7 @@ export class EditorBinding {
         if (wasLikeShown && this.#unlikeShown === undefined) this.#follow(event.delta);
         if (!this.#says(now)) this.#correct(now);
       }
-      this.#putBackSelection();
+      this.#putBackSelections();
     });
 
   #says(text: string): boolean {
@@ -163,22 +165,27 @@ export class EditorBinding {
     model.applyEdits([{ range, text }]);
   }
 
-  #putBackSelection() {
-    if (!this.#selection || this.#editor.getModel() !== this.monacoModel) return;
-    const [start, end] = [this.#selection.start, this.#selection.end].map((place) => {
-      const found = Y.createAbsolutePositionFromRelativePosition(place, this.#doc);
-      if (found?.type !== this.ytext) return undefined;
-      const { index } = found;
-      return this.monacoModel.getPositionAt(this.#unlikeShown === undefined ? index : toShown(this.#unlikeShown, index));
+  #putBackSelections() {
+    if (this.#editor.getModel() !== this.monacoModel) return;
+    const found = this.#selections.flatMap(({ start, end, isBackward }) => {
+      const [first, last] = [this.#positionOf(start), this.#positionOf(end)];
+      if (!first || !last) return [];
+      const [from, caret] = isBackward ? [last, first] : [first, last];
+      return {
+        selectionStartLineNumber: from.lineNumber,
+        selectionStartColumn: from.column,
+        positionLineNumber: caret.lineNumber,
+        positionColumn: caret.column,
+      };
     });
-    if (!start || !end) return;
-    const [from, caret] = this.#selection.isBackward ? [end, start] : [start, end];
-    this.#editor.setSelection({
-      selectionStartLineNumber: from.lineNumber,
-      selectionStartColumn: from.column,
-      positionLineNumber: caret.lineNumber,
-      positionColumn: caret.column,
-    });
+    if (found.length > 0) this.#editor.setSelections(found);
+  }
+
+  /** Where a place in the text is on the screen now. */
+  #positionOf(place: Places["start"]) {
+    const found = Y.createAbsolutePositionFromRelativePosition(place, this.#doc);
+    if (found?.type !== this.ytext) return undefined;
+    return this.monacoModel.getPositionAt(this.#unlikeShown === undefined ? found.index : toShown(this.#unlikeShown, found.index));
   }
 
   /** The editor changed: the text is to say it. */
@@ -206,7 +213,7 @@ export class EditorBinding {
 // with every other type from a build. Monaco's own text buffer, with a
 // stand-in for the editor around it: see `binding.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { answerTyping, changeLineEnds, typeAmongOtherLineEnds, typeInAMovedCard } from "./binding.harness";
+import type { answerTyping, changeLineEnds, hearWithManyCarets, typeAfterAMark, typeAmongOtherLineEnds, typeInAMovedCard } from "./binding.harness";
 
 declare namespace EditorBinding {
   /**
@@ -246,6 +253,12 @@ declare namespace EditorBinding {
     thinned: { screen: "# zero\none\nthree!|\nfour\n"; isInStep: true };
     undone: { screen: "# zero\none\nthree|\nfour\n"; isInStep: true };
   };
+
+  /** Somebody who types in several places at once goes on in all of them when a classmate's key arrives. */
+  export type ManyCarets = Expect<Invoke<typeof hearWithManyCarets, []>, "=", ["1", "2", "3"]>;
+
+  /** A byte order mark counts as a character here as it does in the text: the first key went in one place too early. */
+  export type ByteOrderMark = Expect<Invoke<typeof typeAfterAMark, []>, "=", { file: "\ufefftotals = 1\n"; isInStep: true }>;
 
   /** An editor doesn't change its line ends, which would replace all of the text. */
   export type KeepsLineFeeds = Expect<Invoke<typeof changeLineEnds, []>, "=", { screen: "one\ntwo\n"; file: "one\ntwo\n"; writes: 0 }>;
