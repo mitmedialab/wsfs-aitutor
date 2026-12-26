@@ -85,10 +85,9 @@ and restart `./dev.sh`. Without one, the tutor panel answers that it isn't set
 up. With several, the first in `.env.example`'s order answers unless
 `TUTOR_MODEL` names another.
 
-**Collaboration** is `none` by default: the documents being edited are kept
-in the app's own database, and the backend tells the other tabs on the same
-file as soon as one changes. That is enough for development, and a deployment
-refuses it. For other people's carets and cursors, and for any deployment,
+**Collaboration** is `none` by default: the backend itself passes what somebody
+types to the other tabs on the same file. That is enough for development, and a
+deployment refuses it. For other people's carets and cursors, and for any deployment,
 run Y-Sweet beside the app:
 
 ```bash

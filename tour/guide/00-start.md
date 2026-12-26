@@ -11,7 +11,7 @@ tour/demo.sh state student       # a fresh student in the lab: prints a link tha
 
 Open the printed link and you are that student, in the lab the videos use. `tour/demo.sh state teacher` and `tour/demo.sh state admin` do the same for the other two people in this guide. Give each person their own private window, or the sign-ins replace each other. When you're done, `tour/demo.sh down` stops everything and keeps the data. A database kept from before the migrations were rewritten won't start: `TOUR_ID=another tour/demo.sh up` gives you a new, empty one.
 
-> **What `up` needs:** Docker, Node 20 or newer, and Python 3 (the stand-in uses the standard library only). For the backend's warm test server you also need the backend's venv, made once with `(cd backend && POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --with test)`.
+> **What `up` needs:** Docker, Node 24, and Python 3 (the stand-in uses the standard library only). For the backend's warm test server you also need the backend's venv, made once with `(cd backend && POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --with test)`.
 
 ## What `up` does
 
