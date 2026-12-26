@@ -433,9 +433,6 @@ class Rejection(BaseModel):
     version: UUID | None = None
     """The property's current token, when the refusal was a lost race: what a
     client rebases onto before retrying."""
-    state: str | None = None
-    """With `Refusal.INCOMPLETE`: what the server's document holds, as a Yjs
-    state vector in base64. The client sends all it has beyond that."""
 
 
 Response = Acknowledgment | Rejection
@@ -492,8 +489,8 @@ class Refusal:
 
     INCOMPLETE = "this save builds on characters the server doesn't have"
     """The one refusal that isn't an end: nothing of the save was taken or
-    kept, and the client sends again, with all it has since
-    `Rejection.state`."""
+    kept. The client asks what the document has (`OpenedDocument`), and sends
+    all it has beyond that."""
 
     OTHER_DOCUMENT = "the file has another document now"
     """What was typed is of a document that the file no longer has
@@ -828,8 +825,6 @@ class RejectedTransaction(BaseModel):
     transaction: UUID
     reason: str
     version: UUID | None = None
-    state: str | None = None
-    """See `Rejection.state`."""
 
 
 MOST_TRANSACTIONS_PER_INITIALIZE = 10_000

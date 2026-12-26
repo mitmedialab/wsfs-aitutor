@@ -195,11 +195,11 @@ class _History:
 
     async def crash(self) -> None:
         """A tab dies, and opens again on what its machine kept, whether or
-        not the service can be reached."""
+        not the service can be reached, or the backend answers."""
         at = self.random.randrange(len(self.tabs))
         self.tabs[at].close()
         self.world.away = self.random.random() < 0.3
-        self.tabs[at] = await Browser(self.world, self.disks[at]).open()
+        self.tabs[at] = await Browser(self.world, self.disks[at]).open(asks=self.random.random() < 0.6)
         self.world.away = False
 
     async def open_a_second_tab(self) -> None:
@@ -223,7 +223,7 @@ class _History:
     async def settle_down(self) -> None:
         self.world.away = self.random.random() < 0.5
         self.others += self.tabs
-        self.tabs = [await Browser(self.world, disk).open() for disk in self.disks]
+        self.tabs = [await Browser(self.world, disk).open(asks=self.random.random() < 0.6) for disk in self.disks]
         for _ in range(2):
             for tab in self.tabs:
                 await tab.save()

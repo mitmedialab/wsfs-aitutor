@@ -178,7 +178,6 @@ class Reconciliation:
                     transaction=transaction,
                     reason=answer.reason,
                     version=answer.version,
-                    state=answer.state,
                 )
             )
         else:

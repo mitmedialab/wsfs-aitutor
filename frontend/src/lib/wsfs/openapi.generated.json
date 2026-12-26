@@ -2443,17 +2443,6 @@
               }
             ],
             "title": "Version"
-          },
-          "state": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State"
           }
         },
         "type": "object",

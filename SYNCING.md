@@ -183,7 +183,7 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, connection or not, and sends the outbox, and what is in no save once the backend has answered (`RoomStore.begin`). |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty, gone, or one it can't read or has no space for. | The file, and each browser that has it open. | Becomes the file, as ever. | Each browser that joins brings the room what it lacks. If nobody can join, the file goes on without. |
-| **Backend set back** to a backup. | The browsers, for what was typed since. | Refused if it builds on what the backend lacks, and answered with what it has. | The browser sends all beyond that (`RoomStore.begin`). |
+| **Backend set back** to a backup. | The browsers, for what was typed since. | Refused if it builds on what the backend lacks. | The browser asks what it has, and saves all beyond that (`RoomStore.begin`). |
 | **The file has another document.** The first one was damaged, or a backup from before it was put back. | The file. What this browser had, and the file doesn't say, is kept as a draft. | Refused, and kept as a draft. | The page goes on in the new one, and says that something is in the file's history (`Rooms.goOnIn`). |
 | **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
 
@@ -278,9 +278,9 @@ backend in five ways and checks that it notices (`test_it_notices`).
    what typing and deleting make, and joins letters that were sent one by one,
    of which some tens of thousands in one update would take the backend's
    memory. One that builds on characters the document lacks, which Yjs would set
-   aside and say nothing, is refused too: the refusal has the state, and the
-   browser sends all it has beyond that (`Document.take_in`, `Incomplete`;
-   `RoomStore.begin`).
+   aside and say nothing, is refused too (`Document.take_in`, `Incomplete`). The
+   browser then asks what the document has (`Room.catchUp`), and saves all that its
+   own has beyond that.
    *Tests:* `updates.py`, `test_what_is_no_update_is_refused_and_changes_nothing`
    and `test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept`
    (`saves.py`), `Room.AfterTheServerWentBack` (`room.svelte.ts`).

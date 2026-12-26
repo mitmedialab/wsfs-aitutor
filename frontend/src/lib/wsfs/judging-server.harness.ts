@@ -92,7 +92,7 @@ export const judgingServer = (starters: Record<string, string>) => {
       Y.applyUpdate(next, Y.encodeStateAsUpdate(file.doc));
       Y.applyUpdate(next, fromBase64((request as unknown as Save).update));
       if (next.store.pendingStructs !== null || next.store.pendingDs !== null)
-        return { rejected: true, reason: INCOMPLETE, state: toBase64(Y.encodeStateVector(file.doc)) };
+        return { rejected: true, reason: INCOMPLETE };
       append(file, transaction, by, () => (file.doc = next));
       return { rejected: false };
     }

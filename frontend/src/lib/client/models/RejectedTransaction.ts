@@ -6,6 +6,5 @@ export type RejectedTransaction = {
     transaction: string;
     reason: string;
     version?: (string | null);
-    state?: (string | null);
 };
 

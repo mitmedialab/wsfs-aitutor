@@ -289,6 +289,7 @@ class Browser:
         self.told: list[StreamEvent] = []
         """What the event stream brought and this tab has yet to act on."""
         self._is_from_the_file = False
+        self.has_asked = False
         self._begin(self.disk.document)
 
     def _begin(self, document: UUID | None) -> None:
@@ -300,11 +301,15 @@ class Browser:
             self.disk.copies[document] = [self.doc.get_update()]
         _ = self.doc.observe(self._note)
 
-    async def open(self) -> "Browser":
+    async def open(self, *, asks: bool = True) -> "Browser":
         """Its own copy, then what the file's document has beyond it. The room
-        is joined if it can be, and nothing waits for that."""
+        is joined if it can be, and nothing waits for that. Unless it `asks`,
+        the backend is slow to answer, and any of the copy may be unsaved."""
         self.world.tabs.append(self)
-        await self.look()
+        if asks or self.document is None:
+            await self.look()
+        else:
+            self.unsaved = [self.doc.get_update()]
         await self.join()
         return self
 
@@ -329,6 +334,7 @@ class Browser:
     async def look(self) -> None:
         """Asks the backend for what the document has and this doesn't, and
         then knows what this has and the document doesn't."""
+        self.has_asked = True
         opened = await read_document(self.world.backend, self.world.workspace, self.world.entry, self.doc.get_state())
         assert opened is not None
         self.world.named = opened.document
@@ -354,7 +360,9 @@ class Browser:
         self.disk.queue = [one for one in self.disk.queue if one.document != given_up]
 
     async def follow(self) -> None:
-        """Acts on what the stream brought."""
+        """Acts on what the stream brought, and on the answer of a slow backend."""
+        if not self.has_asked:
+            await self.look()
         while self.told:
             event = self.told.pop(0)
             if event.type is not Event.WRITE:
@@ -432,9 +440,10 @@ class Browser:
                     await self.look()
                     self.disk.queue = [one for one in self.disk.queue if one is not first]
                     continue
-                assert answer.reason == Refusal.INCOMPLETE and answer.state is not None, answer
-                rest = b64encode(self.doc.get_update(b64decode(answer.state))).decode()
-                self.disk.queue = [self._save(first.document, rest)]
+                assert answer.reason == Refusal.INCOMPLETE, answer
+                await self.look()
+                self.disk.queue = []
+                self.capture()
                 continue
             _ = self.disk.queue.pop(0)
 

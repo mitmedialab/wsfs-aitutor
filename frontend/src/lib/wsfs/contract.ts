@@ -95,7 +95,7 @@ export type WatchedState = Schemas["WatchedState"];
  */
 export type Response =
   | { rejected: false; draft?: boolean; digest?: string | null }
-  | { rejected: true; reason: string; version?: Version | null; state?: string | null };
+  | { rejected: true; reason: string; version?: Version | null };
 
 /**
  * The one refusal that is not a conflict. A token the server never issued
@@ -106,8 +106,8 @@ export const UNSOUND = "the version presented was never issued";
 
 /**
  * What a save is answered that builds on characters the server never got. It
- * keeps nothing of it, and says what it has (`state`): it is to be sent all
- * the document holds beyond that.
+ * keeps nothing of it. It is asked what it has (`Workspace.openDocument`), and
+ * sent all that the document here holds beyond that.
  */
 export const INCOMPLETE = "this save builds on characters the server doesn't have";
 

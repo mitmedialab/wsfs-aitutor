@@ -126,9 +126,8 @@ def test_a_save_with_a_gap_is_told_from_one_without() -> None:
 
     assert holding(seed, first, second).text == "one\ntwo\nthree\nfour\n"
     assert holding(seed, merge_updates(first, second), first).text == "one\ntwo\nthree\nfour\n"
-    with pytest.raises(Incomplete) as missing:
+    with pytest.raises(Incomplete):
         holding(seed, second)
-    assert missing.value.state == holding(seed).state
 
     # A deletion of something that never arrived would be lost without a word.
     ada = open_document(merge_updates(seed, first))

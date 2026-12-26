@@ -77,11 +77,10 @@ def line_feeds(text: str) -> str:
 
 class Incomplete(Exception):
     """An update that builds on characters the document hasn't got. Nothing of
-    it is taken: whoever sent it is asked for all they have since `state`."""
+    it is taken."""
 
-    def __init__(self, state: bytes) -> None:
+    def __init__(self) -> None:
         super().__init__("an update builds on characters that are not there")
-        self.state = state
 
 
 def open_document(*updates: bytes) -> Doc[Any]:
@@ -165,11 +164,11 @@ class Document:
     def take_in(self, update: bytes) -> None:
         """Add all of `update`. Raises `NotAnUpdate`, and `Incomplete`; the
         document is then no good any more."""
-        before, read = self.state, read_update(update)
+        read = read_update(update)
         self._doc.apply_update(read.data)
         known = read_state(self.state)
         if any(end > known.get(client, 0) for client, end in read.ends.items()):
-            raise Incomplete(before)
+            raise Incomplete
 
     def edit(self, edits: Sequence[Edit]) -> None:
         """Make `edits` of its text, given in order and each placed in the text

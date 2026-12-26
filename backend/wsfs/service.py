@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from base64 import b64decode, b64encode
+from base64 import b64decode
 from dataclasses import dataclass, field, replace
 from itertools import count, islice
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
@@ -1208,10 +1208,9 @@ def _take_in(submission: Submission, document: Document, request: Save) -> Outco
         return Outcome(Rejection(reason=Refusal.OTHER_DOCUMENT))
     try:
         document.take_in(b64decode(request.update, validate=True))
-    except Incomplete as incomplete:
+    except Incomplete:
         submission.put_down(request.id)
-        state = b64encode(incomplete.state).decode()
-        return Outcome(Rejection(reason=Refusal.INCOMPLETE, state=state))
+        return Outcome(Rejection(reason=Refusal.INCOMPLETE))
     except ValueError:
         submission.put_down(request.id)
         return Outcome(Rejection(reason=Refusal.NOT_AN_UPDATE))

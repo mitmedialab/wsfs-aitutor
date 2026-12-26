@@ -304,10 +304,10 @@ export const connect = (options: Options): Workspace => {
       flight.settle(transaction, { rejected: false, draft });
     }
     ruled.forEach(recordAnswer);
-    for (const { transaction, reason, version, state } of snapshot.rejected_transactions) {
+    for (const { transaction, reason, version } of snapshot.rejected_transactions) {
       const item = queue.find(transaction);
       if (item !== undefined && isUnread(reason)) await mutator.keepTextOf(item);
-      flight.settle(transaction, { rejected: true, reason, version, state });
+      flight.settle(transaction, { rejected: true, reason, version });
     }
     bytes.forget(queue.evict(applied, { landed: true }));
     bytes.forget(queue.evict(ruled));

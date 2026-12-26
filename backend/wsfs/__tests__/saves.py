@@ -133,11 +133,13 @@ async def test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept
     save = {"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": update}
     _, answer = await me.submit(**save)
     assert answer["reason"] == "this save builds on characters the server doesn't have"
-    assert b64decode(answer["state"]) == state
     answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
-    assert [b64decode(one["state"]) for one in answer["rejected_transactions"]] == [state]
+    assert [one["reason"] for one in answer["rejected_transactions"]] == ["this save builds on characters the server doesn't have"]
     assert answer["entries"][0]["content_version"] == str(first)
 
+    # The browser asks what there is, and sends all it has beyond that.
+    _, has, _ = await _open(test_client, me, entry)
+    assert has == state
     version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert answer["rejected"] is False
     assert await me.text_of(entry, version) == "one\nnever arrived\ntwo\n"

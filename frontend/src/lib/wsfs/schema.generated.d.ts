@@ -1103,8 +1103,6 @@ export interface components {
             reason: string;
             /** Version */
             version?: string | null;
-            /** State */
-            state?: string | null;
         };
         /**
          * Rename
