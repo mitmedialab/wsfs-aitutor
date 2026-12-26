@@ -95,6 +95,12 @@ export const linesOf = (source: string): string[] => {
  * text editor or a merge left otherwise -- one not ending in its newline,
  * in the middle -- the change still touches only its own lines, rather
  * than joining the others and writing them again.
+ *
+ * A last line all of which is taken out stays as an empty one, `""`, where
+ * Jupyter keeps none: its quotes are what holds the words somebody else is
+ * typing in it. Without them those land bare in the list, or, in a cell that
+ * was added and whose neighbors have gone, look like what is left of a
+ * removed one.
  */
 export const linesAfter = (lines: string[], source: string): string[] => {
   const oldSource = lines.join("");
@@ -110,7 +116,9 @@ export const linesAfter = (lines: string[], source: string): string[] => {
   const sliceChangedSource = () => source.slice(start, source.length - (oldSource.length - stop));
   // A newline taken out joins the next line to these.
   while (last < lines.length - 1 && lines[last].endsWith("\n") && !sliceChangedSource().endsWith("\n")) stop += lines[++last].length;
-  return [...lines.slice(0, first), ...linesOf(sliceChangedSource()), ...lines.slice(last + 1)];
+  const changed = linesOf(sliceChangedSource());
+  if (changed.length === 0 && lines.length > 0 && last >= lines.length - 1) changed.push("");
+  return [...lines.slice(0, first), ...changed, ...lines.slice(last + 1)];
 };
 
 /**
@@ -352,7 +360,8 @@ declare namespace linesAfter {
       [[["a\n", "b\n", "c"], "a\nbX\nc"], ["a\n", "bX\n", "c"]],
       [[["a\n", "b\n", "c"], "a\nb\nX\nc"], ["a\n", "b\n", "X\n", "c"]],
       [[["a\n", "b"], "a\nb\n"], ["a\n", "b\n"]],
-      [[["a\n", "b\n"], ""], []],
+      [[["a\n", "b\n"], ""], [""]],
+      [[["a\n", "b"], "a\n"], ["a\n", ""]],
       [[[], "x\ny"], ["x\n", "y"]],
       [[["与", "丌不"], "与丌不世"], ["与", "丌不世"]],
       [[["a", "b", "c"], "ac"], ["a", "c"]],

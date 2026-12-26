@@ -288,6 +288,31 @@ export const addedBesideLeftovers = () => {
   return shapesIn(a.text);
 };
 
+/**
+ * Two people drag shape `a` at once, seeing each other's steps, which leaves
+ * the characters of the one that stayed between deleted ones. Later one of
+ * them drags the shape after it while the other removes that, so the board
+ * does not read until what is left of the drag is cleared up. What is on the
+ * board then, and whether `a` is where it was.
+ */
+export const draggedThenNeighborRemoved = (loser: 0 | 1) => {
+  const all = boards(2);
+  const move = (one: Replica, id: string, x: number) => one.records.write((records) => records.put({ ...one.records.get(id)!, x }));
+  for (const step of [1, 2]) {
+    move(all[loser], "shape:a", step * 22.8);
+    move(all[1 - loser], "shape:a", step * 37.6);
+    exchange(all[0].doc, all[1].doc);
+    exchange(all[1].doc, all[0].doc);
+  }
+  settle(all);
+  const { x } = all[0].records.get("shape:a")!;
+  move(all[0], "shape:m", 33.3);
+  all[1].records.write((records) => records.delete("shape:m"));
+  settle(all);
+  if (!scan(all[0].text.toString())?.clean) return "the board does not read";
+  return { shapes: shapesIn(all[0].text), isWhereItWas: all[0].records.get("shape:a")!.x === x };
+};
+
 /** What one person begins in the text beside a board, and leaves. */
 const HALF_DONE = {
   "a number to type again": [{ find: '"x":30', skip: 4, remove: 2 }],

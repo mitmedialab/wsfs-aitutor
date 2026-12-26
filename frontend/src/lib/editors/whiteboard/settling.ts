@@ -19,7 +19,7 @@ import { project, walk, type Span } from "../../json/parse";
 import { isTyping, numberRun, overlaps, settlement, within, worthShowing, type Policy } from "../../json/settle";
 import type { Crossings } from "../../json/crossings";
 import { conflictsIn, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict } from "../../json/shared";
-import { idsOfRecordsIn, parsesAs, recordsAnywhereIn, type Look } from "./board-file";
+import { idsOfRecordsIn, parsesAs, readableRecordsIn, recordsAnywhereIn, type Look } from "./board-file";
 import { isPlain } from "./edits";
 
 const end = (span: Span) => span.offset + span.length;
@@ -172,6 +172,7 @@ export const settle = (look: Look, board: Board): boolean => {
   // Between whole shapes a comma missing or a shape twice is nobody's edit to finish: it is mended whoever left it.
   if (!board.crossings.any && !board.crossings.isAsFound) return separate(look, board) || dropEarlierCopies(look, board);
   let all: Conflict[] | undefined;
+  let readable: Span[] | undefined;
   const edits = settlement(board.text, {
     matters: (conflict) => matters(look, conflict, (all ??= [...conflictsIn(board.text), ...forksIn(board.text)])),
     // Numbers glued across a deletion: only in records that just changed.
@@ -188,7 +189,7 @@ export const settle = (look: Look, board: Board): boolean => {
       }
       return numbers;
     },
-    shouldDrop: (stray) => shouldDrop(look, stray),
+    shouldDrop: (stray) => shouldDrop(look, stray, (readable ??= readableRecordsIn(look.text))),
     spared: (clearing) => recordsTaken(look.text, clearing),
     extra: () => unglue(look, board),
   }, board.crossings);
@@ -438,14 +439,15 @@ const withoutSeparators = (text: string, span: Span): Span => {
  * Whether an insertion stranded by deletions on both sides is the remains
  * of an edit to a removed record: outside every record there still is, and
  * either breaking the file or looking like a property.
+ *
+ * `readable` is the records that read, found by their own brackets. By the
+ * parse of the whole file they can't be: the remains themselves break it, and
+ * a record just before them then has no end. What was typed in THAT record
+ * long ago can look stranded too, and it is what the record says.
  */
-const shouldDrop = (look: Look, stray: Conflict): boolean => {
+const shouldDrop = (look: Look, stray: Conflict, readable: readonly Span[]): boolean => {
   const core = withoutSeparators(look.text, stray);
-  const inRecord = look.shape?.records?.entries.some((entry) => {
-    if (!within(core, entry.property)) return false;
-    return parsesAs(entry.key, look.text.slice(entry.value.offset, end(entry.value)));
-  });
-  if (inRecord) return false;
+  if (readable.some((record) => within(core, record))) return false;
   /**
    * NOT LOOKED FOR HERE: the remains of an edit to something removed from
    * INSIDE a record that stayed -- a step of worked steps, a paragraph of a
@@ -458,12 +460,7 @@ const shouldDrop = (look: Look, stray: Conflict): boolean => {
    * removed at the same moment, typed against that record's brace. It is a
    * new record, and it parses.
    */
-  const holdsRecords = look.shape?.records?.entries.some(
-    (entry) =>
-      within(entry.property, stray) &&
-      parsesAs(entry.key, look.text.slice(entry.value.offset, end(entry.value))),
-  );
-  if (holdsRecords) return false;
+  if (readable.some((record) => within(record, stray))) return false;
   /**
    * And a whole record VALUE for the key it sits under, where earlier rounds
    * left deleted text behind: Yjs types an insertion after deleted text, so its neighbors

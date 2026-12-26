@@ -3,13 +3,13 @@
  * (`notebookJudge`): the plain JSON rules with what a notebook calls text
  * (`NOTEBOOK`), and what a list of cells -- which nobody writes by hand --
  * can take that a hand-written list cannot: a cell there twice, a line of a
- * removed cell or its closing brackets left in the list, commas in the wrong
- * number. Deletions, read off the text, so the same on every client.
+ * removed cell left in the list, commas in the wrong number. Deletions,
+ * read off the text, so the same on every client.
  *
  * `repairs.ts`'s `settle` runs it, then the repairs a deletion cannot make.
  */
 import type { Edit } from "../../json/compile";
-import { project, type Node, type Projection, type Span } from "../../json/parse";
+import type { Node, Projection, Span } from "../../json/parse";
 import { blank, disjoint, documentJudge, overlaps, within, type Judge } from "../../json/settle";
 import type { Conflict } from "../../json/shared";
 import { spareWhole } from "../../json/whole-objects";
@@ -175,7 +175,7 @@ export const notebookJudge = (
       return true;
     },
     betweenItems: () => [...danglingIn(text, cells, spans), ...laterCopies(text, clean ? units : wholes)],
-    extra: () => (clean ? notCells(cells) : strayClosers(text, wholes)),
+    extra: () => (clean ? notCells(cells) : []),
   };
 };
 
@@ -210,32 +210,6 @@ const notCells = (cells: Node | undefined): Edit[] => {
     else edits.push({ offset: child.offset, length: child.length, content: "" });
   });
   return edits;
-};
-
-/**
- * The end of a removed cell, left between two whole ones: `]` and `}` that
- * close nothing (`{a},\n ]\n },\n {b}`), with commas and spaces. They go, but
- * for one comma. Only if the text then reads better than it did, since the
- * bracket that ends the list can stand before an item as well. Deletions, the
- * same on every client, and of nothing anybody would type there.
- */
-const strayClosers = (text: string, whole: readonly Span[]): Edit[] => {
-  const problemsIn = (one: string) => project(one, "json").problems.length;
-  const edits: Edit[] = [];
-  whole.slice(1).forEach((after, n) => {
-    const from = whole[n].offset + whole[n].length;
-    const gap = text.slice(from, after.offset);
-    if (!/^[\s,\]}]*[\]}][\s,\]}]*$/.test(gap)) return;
-    const comma = gap.indexOf(",");
-    if (problemsIn(`${text.slice(0, from)},${text.slice(after.offset)}`) >= problemsIn(text)) return;
-    if (comma < 0) edits.push({ offset: from, length: gap.length, content: "" });
-    else
-      edits.push(
-        { offset: from, length: comma, content: "" },
-        { offset: from + comma + 1, length: gap.length - comma - 1, content: "" },
-      );
-  });
-  return edits.filter((one) => one.length > 0);
 };
 
 /**

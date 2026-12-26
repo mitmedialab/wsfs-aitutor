@@ -574,6 +574,7 @@ import type { Configure,
 } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   beginTwice,
+  clearedWhileTyped,
   everyPair,
   fewLost,
   halfDone,
@@ -602,6 +603,17 @@ declare namespace NotebookText {
     Invoke<typeof removeToTheLast, []>,
     "=",
     { answers: [true, true, false]; cellsLeft: ["load"] }
+  >;
+
+  /** a cell one person clears while another types in it stays, with what was typed, also with both its neighbors removed since it was added */
+  export type ClearedWhileTyped = Table<
+    typeof clearedWhileTyped,
+    [
+      [args: ["b", 0], expected: { same: true; valid: true; source: "b" }],
+      [args: ["b", 1], expected: { same: true; valid: true; source: "b" }],
+      [args: ["[", 0], expected: { same: true; valid: true; source: "[" }],
+      [args: ["5", 1], expected: { same: true; valid: true; source: "5" }],
+    ]
   >;
 
   /** a cell made markdown loses its outputs and run count, and a run finishing afterwards writes none back */
@@ -672,9 +684,8 @@ declare namespace NotebookText {
    * what storms leave that no deletion puts right: a lone line in the list,
    * the file's own keys gone, the list's brackets gone, a cell after the
    * closing brace. The lone line is what somebody typed in a cell that was
-   * removed, and goes, as do the closing brackets of a removed cell; the keys
-   * are put back. The rest is a person's to put right: all that is there
-   * stays, and the cells are shown as they last read.
+   * removed, and goes; the keys are put back. The rest is a person's to put
+   * right: all that is there stays, and the cells are shown as they last read.
    */
   export type Leftovers = Expect<
     Invoke<typeof leftovers, []>,
@@ -683,7 +694,6 @@ declare namespace NotebookText {
       lonely: { opens: true; ids: ""; gone: ['    "x = 1\\n"'] };
       wiped: { opens: true; ids: "intro load plot"; gone: [] };
       unlisted: { opens: false; ids: "intro load plot"; gone: [] };
-      end: { opens: true; ids: "intro load plot"; gone: [] };
       after: { opens: false; ids: "intro load"; gone: [] };
     }
   >;

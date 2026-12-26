@@ -33,7 +33,7 @@ import * as Y from "yjs";
 import { compile, jsonTextEdit, type Action, type Edit } from "./compile";
 import { project, valueOf, walk, type Json, type Node, type Projection, type Segment } from "./parse";
 import { Settler, type Policy } from "./settle";
-import { undoerFor, write } from "./shared";
+import { asOneStep, undoerFor, write } from "./shared";
 import { Moves } from "./moves";
 import { StructuredEditor, type Outcome } from "./structured";
 import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type PinnedPath } from "./paths";
@@ -388,11 +388,13 @@ export class JsonDocument<T> {
     const value = valueOf(item);
     if (value === undefined) return { ok: false, why: "it is being written" };
     const old = this.#remember(path, list, from);
-    const removal = this.remove([...path, from]);
-    if (!removal.ok) return removal;
-    const insertion = this.insert(path, to, value);
-    if (insertion.ok && old) this.#moves?.watch(old);
-    return insertion;
+    // Two writes and one step: undoing the insertion alone would remove the item.
+    const moved = asOneStep(this.#origin === this.tutorOrigin ? this.#tutorUndo : this.structuredEditor.undoer, () => {
+      const removal = this.remove([...path, from]);
+      return removal.ok ? this.insert(path, to, value) : removal;
+    });
+    if (moved.ok && old) this.#moves?.watch(old);
+    return moved;
   }
 
   /**

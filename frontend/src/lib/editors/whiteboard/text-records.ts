@@ -553,6 +553,7 @@ import type {
   addsAndRemoves,
   addedAndMovedBetweenRemoved,
   addedBesideLeftovers,
+  draggedThenNeighborRemoved,
   bothAdds,
   comingBackSoak,
   dragIsTwoTokens,
@@ -653,6 +654,15 @@ declare namespace TextRecords {
 
   /** a shape added next to what is left of a removed one stays: only the leftovers go */
   export type AddedBesideLeftovers = Expect<Invoke<typeof addedBesideLeftovers, []>, "=", "a m2">;
+
+  /** a shape two people dragged at once keeps its place when the shape after it is dragged and removed at once */
+  export type DraggedThenNeighborRemoved = Table<
+    typeof draggedThenNeighborRemoved,
+    [
+      [args: [0], expected: { shapes: "a z"; isWhereItWas: true }],
+      [args: [1], expected: { shapes: "a z"; isWhereItWas: true }],
+    ]
+  >;
 
   /**
    * what one person begins in the text beside the board and leaves, just after

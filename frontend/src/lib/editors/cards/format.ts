@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo, undoMove } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -277,6 +277,15 @@ declare namespace DECK {
       before: { can: true; back: "Ribosomes, on the rough ER" };
       after: { can: false; back: "Ribosomes"; mine: "Mitochondria!!" };
     }
+  >;
+
+  /** a move is one step to take back, though it is written as a removal and an insertion */
+  export type UndoMove = Table<
+    typeof undoMove,
+    [
+      [args: ["tutor"], expected: { moved: "b c a"; undone: "a b c"; again: "a b c" }],
+      [args: ["person"], expected: { moved: "b c a"; undone: "a b c"; again: "a b c" }],
+    ]
   >;
 
   /**

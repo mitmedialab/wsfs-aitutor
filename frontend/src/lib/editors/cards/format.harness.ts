@@ -176,6 +176,19 @@ export const tutorUndo = () => {
   };
 };
 
+/** A card moved, and one press of undo, for the tutor and for a person: the card is back where it was, and there is nothing more to take back. */
+export const undoMove = (by: "tutor" | "person") => {
+  const [one] = people(1);
+  one.deck.edit([{ op: "move", path: "cards", from: 0, to: 2 }], by);
+  const order = () => now(one).cards.map((card) => card.id).join(" ");
+  const moved = order();
+  const undo = () => (by === "tutor" ? one.deck.undoTutor() : one.deck.undo());
+  undo();
+  const undone = order();
+  undo();
+  return { moved, undone, again: order() };
+};
+
 /** Things one person can do to `START`, covering each kind of act at either end. */
 const ACTS: Act[] = [
   { type: "xy", card: "a", field: "back", at: 0 },

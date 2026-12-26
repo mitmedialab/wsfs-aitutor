@@ -428,10 +428,13 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     just added, and make both unreadable. So whole items are found by their
     brackets, not by the parse (`whole-objects.ts`), and `settlement` in
     `settle.ts` leaves them alone (`Judge.spared`, and `recordsTaken` in the
-    whiteboard's `settling.ts`). Where only the comma between two is missing, or
-    one is there twice, whoever has the file open puts that right. In a notebook
-    they also take out the closing brackets a removed cell left, and write the
-    lines of a cell again where one lost its quotes: from the text, all of it. A
+    whiteboard's `settling.ts`). Nor does it take anything out of one that reads
+    (`shouldDrop` there): a value two people once set together can look like
+    what is left of the shape beside it. Where only the comma between two is
+    missing, or one is there twice, whoever has the file open puts that right.
+    In a notebook they also write the lines of a cell again where one lost its
+    quotes: from the text, all of it. Clearing a cell leaves its last line's
+    quotes, which hold what somebody else is typing there (`linesAfter`). A
     file that still doesn't read after that is left as it is. No browser writes
     a list, a cell or a shape again from what it last read, because what it
     can't recognize would be lost: a card whose `id` somebody is typing again
@@ -439,10 +442,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     doesn't read, and somebody puts it right there. One thing is filled in: a
     value that three people set at once, when settling has taken all three
     (`missingValue`).
-    *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack`,
+    *Tests:* `TextRecords.AddedBesideLeftovers`,
+    `TextRecords.DraggedThenNeighborRemoved`, `TextRecords.ComingBack`,
     `TextRecords.Soak`, `TextRecords.MissingCommas` and `TextRecords.SaidTwice`
-    (`editors/whiteboard/text-records.ts`), `DECK.Loss`
-    (`editors/cards/format.ts`) and `MATRIX.Crowd` (`editors/matrix/format.ts`).
+    (`editors/whiteboard/text-records.ts`), `NotebookText.ClearedWhileTyped`
+    (`editors/notebook/model.ts`), `DECK.Loss` (`editors/cards/format.ts`) and
+    `MATRIX.Crowd` (`editors/matrix/format.ts`).
     A test's items must be written as the editor writes them. The whiteboard's
     once had their `id` first, which real shapes don't, and the rule passed its
     tests and did nothing on a real board.

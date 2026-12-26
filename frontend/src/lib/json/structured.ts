@@ -97,20 +97,22 @@ export class StructuredEditor {
   /** This editor's own transactions: what its undo takes back, and nothing else. */
   readonly origin = { structuredEditor: Math.random().toString(36).slice(2) };
 
+  /** Its undo history. Use `undo` and `redo`, which mind a read-only file. */
+  readonly undoer: Y.UndoManager;
+
   #state: State;
   /** The text has changed since `#state` was computed. */
   #stale = false;
   #scheduled = false;
   #listeners = new Set<(state: State) => void>();
-  #undo: Y.UndoManager;
   #observe = () => this.#noteChange();
 
   constructor(text: Y.Text, options: Options) {
     this.text = text;
     this.options = options;
-    this.#undo = undoerFor(text, this.origin);
-    this.#undo.on("stack-item-added", this.#observe);
-    this.#undo.on("stack-item-popped", this.#observe);
+    this.undoer = undoerFor(text, this.origin);
+    this.undoer.on("stack-item-added", this.#observe);
+    this.undoer.on("stack-item-popped", this.#observe);
     this.#state = this.#compute(undefined);
     text.observe(this.#observe);
   }
@@ -196,22 +198,22 @@ export class StructuredEditor {
   }
 
   undo(): Outcome {
-    if (this.options.readonly || !this.#undo.canUndo()) return { ok: false, why: "nothing to undo" };
-    this.#undo.undo();
+    if (this.options.readonly || !this.undoer.canUndo()) return { ok: false, why: "nothing to undo" };
+    this.undoer.undo();
     this.options.onWrite?.();
     return { ok: true };
   }
 
   redo(): Outcome {
-    if (this.options.readonly || !this.#undo.canRedo()) return { ok: false, why: "nothing to redo" };
-    this.#undo.redo();
+    if (this.options.readonly || !this.undoer.canRedo()) return { ok: false, why: "nothing to redo" };
+    this.undoer.redo();
     this.options.onWrite?.();
     return { ok: true };
   }
 
   destroy() {
     this.text.unobserve(this.#observe);
-    this.#undo.destroy();
+    this.undoer.destroy();
     this.#listeners.clear();
   }
 
@@ -226,8 +228,8 @@ export class StructuredEditor {
       projection,
       lastGood,
       conflicts,
-      canUndo: this.#undo.canUndo(),
-      canRedo: this.#undo.canRedo(),
+      canUndo: this.undoer.canUndo(),
+      canRedo: this.undoer.canRedo(),
     };
   }
 

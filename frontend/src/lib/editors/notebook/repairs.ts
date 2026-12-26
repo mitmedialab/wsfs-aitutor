@@ -67,9 +67,9 @@ export const settle = (look: Look, context: RepairContext): void => {
 
 /**
  * A cell that doesn't read for its list of lines alone, though every line can
- * still be told (`sourceOf`): one person erased the last character of a line,
- * and its quotes, while another typed in it (`[bc]`), or two lines lost the
- * comma between them. The list is written again from what is in it, so nothing
+ * still be told (`sourceOf`): one person took a line out, and its quotes with
+ * it, while another typed in it (`[bc]`), or two lines lost the comma between
+ * them. The list is written again from what is in it, so nothing
  * goes. Every client writes the same list in the same place, and two at once
  * are one value written twice, settled on the next read. Only where people's
  * edits met: a cell that one person is typing by hand is theirs to finish.

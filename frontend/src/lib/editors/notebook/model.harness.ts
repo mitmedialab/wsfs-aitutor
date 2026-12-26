@@ -239,8 +239,6 @@ export const leftovers = () => {
     // both of the list's brackets taken
     unlisted: `{\n "cells": \n${plot}\n ,${tail}`,
     // a cell after the file's closing brace
-    // the end of a cell somebody removed, before the cells after it (a two-browser storm's stored file)
-    end: `{\n "cells": [${cells.slice(0, cells.lastIndexOf(",\n  {"))}\n   ]\n  },\n${plot}\n ],${tail}`,
     after: `{\n "cells": [${cells.slice(0, cells.lastIndexOf(",\n  {"))}\n ],${tail.trimEnd()},\n${plot}\n`,
   };
   return Object.fromEntries(
@@ -704,6 +702,26 @@ export const removeToTheLast = () => {
   const [one] = people(1);
   const answers = ["intro", "plot", "load"].map((id) => one.notebook.removeCell(id));
   return { answers, cellsLeft: one.notebook.cells.map((cell) => cell.id) };
+};
+
+/**
+ * A cell added between two others that are then removed, and cleared by one
+ * person as the other types in it: whether everybody has one valid notebook,
+ * and what is in the cell.
+ */
+export const clearedWhileTyped = (typed: string, clears: 0 | 1) => {
+  const all = people(2);
+  const id = all[0].notebook.addCell("load", "code", "x = 1")!;
+  settleAll(all);
+  for (const neighbor of ["load", "plot"]) {
+    perform(all[0], { remove: neighbor });
+    settleAll(all);
+  }
+  perform(all[clears], { erase: 5, cell: id, at: 0 });
+  perform(all[1 - clears], { type: typed, cell: id, at: 3 });
+  settleAll(all);
+  const texts = all.map((one) => one.text.toString());
+  return { same: texts[0] === texts[1], valid: valid(texts[0]) ?? true, source: all[0].notebook.cells.find((cell) => cell.id === id)?.source };
 };
 
 /**

@@ -383,6 +383,16 @@ export const idsOfRecordsIn = (text: string): string[] => [...text.matchAll(RECO
  */
 export const recordsAnywhereIn = (text: string): Span[] => wholeObjectsIn(text, RECORD_START);
 
+/** Those of them that read, however little the text around them does. */
+export const readableRecordsIn = (text: string): Span[] =>
+  recordsAnywhereIn(text).filter(({ offset, length }) => {
+    try {
+      return Object.entries(JSON.parse(`{${text.slice(offset, offset + length)}}`)).every(([id, record]) => isRecordFor(id, record));
+    } catch {
+      return false;
+    }
+  });
+
 /** What the text is now, computed once per change to it. */
 export type Look = {
   text: string;

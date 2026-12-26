@@ -71,6 +71,17 @@ export const undoerFor = (text: Y.Text, origin: unknown) =>
     captureTimeout: 0,
   });
 
+/** What `work` writes is one step for `undoer`, in however many writes. */
+export const asOneStep = <T>(undoer: Y.UndoManager, work: () => T): T => {
+  undoer.stopCapturing();
+  undoer.captureTimeout = Infinity;
+  try {
+    return work();
+  } finally {
+    undoer.captureTimeout = 0;
+  }
+};
+
 // -- conflicts ---------------------------------------------------------------------
 
 /** One person's characters, as they now sit in the merged text. */
