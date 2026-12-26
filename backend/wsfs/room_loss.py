@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from itertools import pairwise
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 from uuid import UUID
 
 from fast_diff_match_patch import diff
@@ -137,6 +137,50 @@ def put_back(live: bytes, kept: bytes) -> tuple[bytes, bytes | None]:
     if _clocks(doc.get_state()) == _clocks(state) and str(doc[CONTENT]) == text:
         return live, None
     return doc.get_update(), doc.get_update(state)
+
+
+@dataclass(frozen=True)
+class SentCarry:
+    """A write from outside a room, as it was last sent there, until the room's
+    standing says that it has it."""
+
+    since: str
+    """Where the room stood."""
+    version: str
+    """The stored version that the update brings it to."""
+    built_on: bytes
+    """The room's document that the update was worked out on."""
+    update: bytes
+
+
+def become_of(sent: SentCarry, live: bytes) -> Literal["there", "send again", "lost"]:
+    """What to do about `sent`, whose sending may have failed, now that the room
+    reads as `live`. A service can take an update and answer with an error.
+
+    - `there`: its characters are in the room, whatever was done to them since.
+    - `send again`: the same bytes do no harm, however often the room has had
+      them. They only delete, or the room says what it did, so that nobody has
+      brought the same text by another way.
+    - `lost`: the room has moved on without it, or lacks what it was worked out
+      on. The change has to be worked out again."""
+    held, built_on = _clocks(state_of(live)), _clocks(state_of(sent.built_on))
+    after = _clocks(state_of(put_back(sent.built_on, sent.update)[0]))
+    authors = after.keys() - built_on.keys()  # one that is new each time, or none if it only deletes
+    if any(client in held or _in_32_bits(client) in held for client in authors):
+        return "there"
+    if any(held.get(client, 0) < clock for client, clock in built_on.items()):
+        return "lost"
+    return "send again" if not authors or text_in(live) == text_in(sent.built_on) else "lost"
+
+
+def _in_32_bits(client: int) -> int:
+    """The Yjs client id that Y-Sweet reads `client` as (0.9.1, measured): the
+    bits past the first 32 or'ed over those. pycrdt makes ids of 53."""
+    short = shift = 0
+    while client:
+        short |= (client & 0x7F) << (shift % 32) & 0xFFFFFFFF
+        client, shift = client >> 7, shift + 7
+    return short
 
 
 def is_within(text: str, whole: str) -> bool:

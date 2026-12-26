@@ -33,7 +33,9 @@ from database.sqlmodel_utils.associations import get_id
 from .collaboration import ICollaboration, Local, UnreadableRoom
 from .room_loss import (
     Kept,
+    SentCarry,
     as_in_order,
+    become_of,
     bring_forward,
     build_first_update,
     clients_of,
@@ -203,6 +205,10 @@ class Keeper:
         of what the version before held (`_held_at`). The service had not
         brought its author's browser everything, and what such a version leaves
         out nobody need have deleted (`room_loss.as_in_order`)."""
+        self._carried: dict[str, SentCarry] = {}
+        """The write each room was last sent from outside, while its standing
+        doesn't say so (`_finish_carry`). In memory only: a restart in the
+        moment between the two still works it out a second time."""
         self._handed: dict[str, list[bytes]] = {}
         """What clients have handed over for each room (`hand_over`), until it is
         in it: behind a service that hangs, that can take minutes."""
@@ -338,6 +344,7 @@ class Keeper:
         if file is None:
             return True
         await self._create_once(entry)
+        base = await self._finish_carry(entry, base)
         if base is not None and await self._make_whole(entry, base, file, patient=patient, joining=joining) is None:
             return False
         if base != file.version:
@@ -704,11 +711,41 @@ class Keeper:
         self._room_states[entry] = (True, base)
         await self._standings.remember(entry, base)
 
+    async def _finish_carry(self, entry: str, base: str | None, *, last: bool = False) -> str | None:
+        """See what became of a write that was sent to this room and whose
+        sending, or noting, failed. Answers where the room stands, `base` until now.
+
+        A timeout, a 502 or a database that would not take the standing all
+        leave the room perhaps with the write, and the standing behind it. Worked
+        out again it is other characters, and only text that nobody touched
+        since is recognized: a line of the tutor's that somebody had changed was
+        there twice, and one they had deleted came back
+        (`test_a_write_that_was_sent_and_not_heard_of_is_carried_once`).
+
+        `last`: the room has all that can be put back in it (`_make_whole`), so
+        what is not to be finished now is worked out again."""
+        sent = self._carried.get(entry)
+        if sent is None:
+            return base
+        if base == sent.since:
+            fate = become_of(sent, await self._read(entry))
+            if fate == "lost" and not last:
+                return base
+            if fate == "send again":
+                await self._collaboration.send(entry, sent.update)
+            if fate != "lost" and await self._standing(entry) == base:
+                await self._move_base(entry, sent.version)
+                await self._note_carried(entry, sent.since, sent.version)
+        del self._carried[entry]
+        return await self._standing(entry)
+
     async def _settle(self, entry: str, file: StoredFile) -> None:
-        since = await self._standing(entry)
+        since = await self._finish_carry(entry, await self._standing(entry))
         live = None
         if since is not None and self._may_lose_rooms:
             live = await self._make_whole(entry, since, file, joining=False)
+        if entry in self._carried:
+            since, live = await self._finish_carry(entry, since, last=True), None
         if live is None:
             live = await self._read(entry)
         action = plan(standing_of(live, since), file)
@@ -717,6 +754,7 @@ class Keeper:
         # later of the two.
         if await self._standing(entry) == since:
             await self._move_base(entry, brought_to)
+            _ = self._carried.pop(entry, None)
             if (
                 isinstance(action, Carry)
                 and since is not None
@@ -773,11 +811,14 @@ class Keeper:
             return None  # a base nobody can read is not a change to carry
         _log.warning("room %s: carrying a write from %s to %s", entry, carry.since, now.version)
         live = await self._collaboration.document(entry)
-        await self._make(entry, live, Change(before=before, after=now.text))
+        await self._make(entry, live, Change(before=before, after=now.text), carries=(carry.since, now.version))
         return now.version
 
-    async def _make(self, entry: str, live: bytes, change: Change) -> None:
-        """`change`, made in the room, which was last read as `live`.
+    async def _make(
+        self, entry: str, live: bytes, change: Change, *, carries: tuple[str, str] | None = None
+    ) -> None:
+        """`change`, made in the room, which was last read as `live`. `carries`:
+        the two versions it is between, to be remembered as what was sent.
 
         WORKED OUT IN A THREAD, since a long file takes long enough that
         nobody else in the class would be answered meanwhile. So the room can
@@ -793,6 +834,9 @@ class Keeper:
                 return
             now = live if look == _TRIES else await self._collaboration.document(entry)
             if standing_of(now, None).text == standing_of(live, None).text:
+                if carries is not None:
+                    since, version = carries
+                    self._carried[entry] = SentCarry(since=since, version=version, built_on=live, update=update)
                 await self._collaboration.send(entry, update)
                 return
             live = now

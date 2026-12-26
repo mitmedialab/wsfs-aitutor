@@ -17,7 +17,6 @@ import asyncio
 import json
 import random
 import time
-from difflib import SequenceMatcher
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -29,7 +28,7 @@ from wsfs import keeper as keeper_module
 from wsfs.collaboration import InMemory, Liveblocks, YSweet
 from wsfs.keeper import Keeper
 from wsfs.main import RoomWrite, _commit
-from wsfs.room_loss import Kept, clients_of
+from wsfs.room_loss import Kept, _as_varint, clients_of, put_back  # pyright: ignore[reportPrivateUsage]
 from wsfs.rooms import CONTENT, Change, StoredFile, build_carry_update
 
 ENTRY = "entry"
@@ -167,7 +166,6 @@ class _StubbedYSweet:
         self.is_without_its_store = False
         """Then every room is, though it still answers that it is ready."""
         self.is_down = False
-
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if self.is_down:
@@ -194,32 +192,20 @@ def _with_short_ids(live: bytes, update: bytes) -> bytes:
     """`update` to the room `live`, as Y-Sweet takes it in: a client id is read
     into 32 bits, those past them or'ed over the first. pycrdt's are 53 bits
     long, so what this backend writes is under another id once it is there
-    (measured against 0.9.1: 45 ids of 45). A browser's are 32 bits, and stay."""
+    (measured against 0.9.1: 45 ids of 45). A browser's are 32 bits, and stay.
 
-    def opened(update: bytes, client_id: int | None = None) -> Doc[Any]:
-        doc: Doc[Any] = Doc(client_id=client_id)
-        doc[CONTENT] = Text()
-        doc.apply_update(update)
-        return doc
-
-    sent = opened(live)
-    sent.apply_update(update)
-    long_ids = [one for one in clients_of(sent.get_update()) if one >= 2**32]
-    if not long_ids:
-        return update
-    [rest], shift, short_id = long_ids, 0, 0
-    while rest:
-        short_id |= (rest & 0x7F) << (shift % 32) & 0xFFFFFFFF
-        rest, shift = rest >> 7, shift + 7
-    doc = opened(live, short_id)
-    was, before, after = doc.get_state(), str(doc[CONTENT]), str(sent[CONTENT])
-    changes = SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
-    for op, start, end, after_start, after_end in reversed(changes):
-        if op != "equal":
-            at = len(before[:start].encode())
-            del doc[CONTENT][at : at + len(before[start:end].encode())]
-            doc[CONTENT].insert(at, after[after_start:after_end])
-    return doc.get_update(was)
+    Changed where it is written, since everything else is taken as it is: an
+    update made again by comparing texts was sometimes other characters, and
+    not the same ones when it was sent twice."""
+    for long_id in clients_of(put_back(live, update)[0]):
+        if long_id < 2**32:
+            continue
+        rest, shift, short_id = long_id, 0, 0
+        while rest:
+            short_id |= (rest & 0x7F) << (shift % 32) & 0xFFFFFFFF
+            rest, shift = rest >> 7, shift + 7
+        update = update.replace(_as_varint(long_id), _as_varint(short_id))
+    return update
 
 
 class _StubbedLiveblocks:

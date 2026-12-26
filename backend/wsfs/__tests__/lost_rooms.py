@@ -13,8 +13,9 @@ Every test runs against each service.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import random
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,7 +24,7 @@ import pytest
 from pycrdt import Doc, Text
 
 from wsfs import keeper as keeping
-from wsfs.collaboration import InMemory, Liveblocks, YSweet
+from wsfs.collaboration import InMemory, Liveblocks, ServiceAway, YSweet
 from wsfs.keeper import Keeper
 from wsfs.minted import mint
 from wsfs.room_loss import text_in
@@ -61,6 +62,7 @@ class _World:
         self.rooms = rooms
         self.file, self.standings, self.service = _File(), _Standings(), service
         self.keeper = Keeper(collaboration=service, files=self.file, standings=self.standings)
+        self._late: list[Callable[[], Awaitable[None]]] = []
 
     def text(self) -> str:
         return text_in(self.rooms[self.room].get_update()) if self.room in self.rooms else ""
@@ -76,6 +78,29 @@ class _World:
         await asyncio.sleep(QUIET * 1.5)
         while self.keeper._copying:
             await asyncio.sleep(QUIET / 5)
+
+    def fails(self, call: str, *, when: str, times: int = 1) -> None:
+        """The next `times` the service is sent an update, or the table a
+        standing (`call`), it is an error, though it is done all the same
+        (`when` is "after") or later on ("late", which `catch_up` does)."""
+        part = self.service if call == "send" else self.standings
+        real, left = getattr(part, call), [times]
+
+        async def failing(*given: Any) -> None:
+            if not left[0]:
+                return await real(*given)
+            left[0] -= 1
+            if when == "after":
+                await real(*given)
+            elif when == "late":
+                self._late.append(lambda: real(*given))
+            raise ServiceAway("ReadTimeout") if call == "send" else ConnectionError("the database is away")
+
+        setattr(part, call, failing)
+
+    async def catch_up(self) -> None:
+        while self._late:
+            await self._late.pop()()
 
     def restart_backend(self) -> None:
         self.keeper = Keeper(collaboration=self.service, files=self.file, standings=self.standings)
@@ -124,6 +149,11 @@ class _Browser:
 
     def text(self) -> str:
         return str(self.doc[CONTENT])
+
+    def replace(self, old: str, new: str) -> None:
+        at = len(self.text()[: self.text().index(old)].encode())
+        del self.doc[CONTENT][at : at + len(old.encode())]
+        self.type(new, at)
 
     def save(self, *, syncs: bool = True, version: str | None = None, text: str | None = None) -> None:
         """The room's own store, as `apply_within` lands it: of what the browser
@@ -478,6 +508,77 @@ async def test_a_program_s_write_that_the_service_lost_is_put_back(world: _World
     assert (await _Browser(world).open()).text() == "# by a program\n" + DONE + "# one more\n"
 
 
+@pytest.mark.parametrize("fails", ["the answer", "the standing"])
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param("for item in items", "for one in items", id="changed"),
+        pytest.param("for item in items:\n    print(item)\n", "", id="deleted"),
+        pytest.param("print(item)\n", "print(item)\n    print(one, two)\n", id="added to"),
+    ],
+)
+async def test_a_write_that_was_sent_and_not_heard_of_is_carried_once(
+    world: _World, fails: str, old: str, new: str
+) -> None:
+    """The service takes the tutor's write in and the request times out, or the
+    database won't take the room's new standing. Somebody has changed what the
+    tutor wrote by the time the write is seen to again: worked out anew, it
+    was there twice, or back after they had deleted it."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    if fails == "the answer":
+        world.fails("send", when="after")
+    else:
+        world.fails("remember", when="never")
+    version = world.store(DONE + "for item in items:\n    print(item)\n")
+    with pytest.raises((ServiceAway, ConnectionError)):
+        await world.keeper.ensure(ENTRY)
+    student.sync()
+    student.replace(old, new)
+    student.sync()
+
+    for ask in (world.keeper.ensure, world.keeper.check):
+        assert await ask(ENTRY) == version == world.standings.base
+        assert world.text() == student.text()
+    assert not world.keeper._carried
+
+
+@pytest.mark.parametrize("room", ["as it was", "typed in", "gone back"])
+async def test_a_write_the_service_takes_in_late_is_carried_once(world: _World, room: str) -> None:
+    """Given up on, and carried again before the service gets to the first."""
+    student, on_disk = await _a_session(world)
+    await world.quiet()
+    world.fails("send", when="late")
+    version = world.store(DONE + "print(f())\n")
+    with pytest.raises(ServiceAway):
+        await world.keeper.ensure(ENTRY)
+    if room == "typed in":  # then it is late no more: the retry is minutes behind it
+        await world.catch_up()
+        student.type("# typed\n", 0)
+        student.sync()
+    if room == "gone back":
+        world.go_back(on_disk)
+    assert await world.keeper.ensure(ENTRY) == version
+    await world.catch_up()
+    student.sync()
+    assert world.text() == student.text() == "# typed\n" * (room == "typed in") + DONE + "print(f())\n"
+
+
+async def test_a_write_the_service_never_took_in_is_not_said_beside_the_same_text(world: _World) -> None:
+    """What was worked out before is not sent blindly: a browser has brought
+    the same line meanwhile."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    world.fails("send", when="never")
+    version = world.store(DONE + "# from a page that closed\n")
+    with pytest.raises(ServiceAway):
+        await world.keeper.ensure(ENTRY)
+    student.type("# from a page that closed\n")
+    student.sync()
+    assert await world.keeper.ensure(ENTRY) == version
+    assert world.text() == DONE + "# from a page that closed\n"
+
+
 async def test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back(world: _World) -> None:
     """The room as it was between the two said what no version of the file
     did. Kept as the copy, it took the old line out of a room that had gone
@@ -711,8 +812,32 @@ async def test_whatever_is_deleted_as_programs_write_stays_deleted(world: _World
         await _delete_at_random(_World(world.service, world.rooms), seed)
 
 
-async def _delete_at_random(here: _World, seed: int) -> None:
+async def test_whatever_the_service_does_and_calls_an_error_is_done_once(world: _World) -> None:
+    """The same, with a service that fails every third time it is sent something,
+    whether it has taken it in or not."""
+    for seed in range(8):
+        world.rooms.clear()
+        await _delete_at_random(_World(world.service, world.rooms), seed, is_failing=True)
+
+
+async def _delete_at_random(here: _World, seed: int, *, is_failing: bool = False) -> None:
     rng = random.Random(seed)
+    send = here.service.send
+    if is_failing:
+
+        async def sometimes(room: str, update: bytes) -> None:
+            does, says = rng.choice([(True, True), (True, True), (True, True), (True, True), (True, False), (False, False)])
+            if does:
+                await send(room, update)
+            if not says:
+                raise ServiceAway("ReadTimeout")
+
+        here.service.send = sometimes
+
+    async def settle() -> None:
+        with contextlib.suppress(ServiceAway):
+            _ = await here.keeper.ensure(ENTRY)
+
     alive, made = set[str](), 0
 
     def new_line() -> str:
@@ -723,6 +848,8 @@ async def _delete_at_random(here: _World, seed: int) -> None:
         return line
 
     here.store(new_line() + new_line())
+    while here.standings.base != here.file.head:
+        await settle()
     people = [await _Browser(here).open() for _ in range(3)]
     for _ in range(40):
         person = rng.choice(people)
@@ -737,14 +864,15 @@ async def _delete_at_random(here: _World, seed: int) -> None:
                     del person.doc[CONTENT][at : at + len(said[n])]
                     alive.discard(said[n])
             case 3:  # a save, whose document comes later than it does
-                _ = await here.keeper.ensure(ENTRY)
+                while here.standings.base != here.file.head:  # until then it would be refused
+                    await settle()
                 person.sync()
                 person.type(new_line())
                 person.save(syncs=False)
             case 4:
                 assert here.file.head is not None
                 here.store(here.file.versions[here.file.head] + new_line())
-                _ = await here.keeper.ensure(ENTRY)
+                await settle()
             case _:
                 person.sync()
                 await here.quiet()
@@ -752,6 +880,9 @@ async def _delete_at_random(here: _World, seed: int) -> None:
         for person in people:
             person.sync()
     await here.quiet()
+    while here.standings.base != here.file.head:
+        await settle()
+    here.service.send = send
     assert sorted(here.text().splitlines(True)) == sorted(alive), seed
 
 

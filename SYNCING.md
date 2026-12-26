@@ -240,11 +240,24 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    holds the old word's `ass`, and lost it when the tutor replaced that line.
    What the room holds already isn't put in again, even half typed. A line that
    is only spelled across two others is not held already (`_is_line_taken_apart`).
+   The service can take a write in and answer with an error, and the database can
+   refuse the room's new standing. So what was sent is remembered until the
+   standing says so. The next look at the room finds its characters there, or
+   sends the same bytes again (`Keeper._finish_carry`, `become_of` in
+   `room_loss.py`).
    *Tests:* `test_nothing_anybody_typed_is_ever_lost`,
    `test_two_people_who_write_over_the_same_lines_have_each_line_whole` and
    `test_a_line_spelled_across_two_of_the_room_s_is_still_carried` (`rooms.py`),
    `test_the_same_text_typed_while_a_change_is_worked_out_is_said_once`
-   (`keeper.py`).
+   (`keeper.py`),
+   `test_a_write_that_was_sent_and_not_heard_of_is_carried_once`,
+   `test_a_write_the_service_takes_in_late_is_carried_once` and
+   `test_whatever_the_service_does_and_calls_an_error_is_done_once`
+   (`lost_rooms.py`).
+   *Not covered:* what was sent is remembered in memory only. If the backend
+   stops after the service took the write in and before the standing is
+   written down, the write is carried again. Text of it that somebody changed in
+   the meantime is then there twice, and text that they deleted is back.
 6. **What the service lost comes back as the characters it was, and what somebody
    deleted stays deleted.** `Keeper._make_whole`, from the backend's copy, which
    is made of what was read from the room (`_bring_forward`, `_keep`). Before
@@ -626,6 +639,8 @@ lose or double text.
 - **Seeding with an ordinary new document.** The seed's client id comes from the
   file and version (`seeding_client`), so a seed sent twice is the same
   characters. With Yjs's random id it is the text twice.
+- **Working a write out again when sending it failed.** The service may have it.
+  Made again it is other characters, beside text that somebody has gone on with.
 - **Diffing the room to the file's text** instead of merging by the three texts.
   Whatever was typed since the last save would be the difference, and be removed.
 - **Merging a hand-over by applying it to a document.** Yjs sets aside an update
