@@ -28,7 +28,7 @@ import {
   type Reclamation,
   type Sweepable,
 } from "./reclaim";
-import type { Entry } from "./outbox";
+import { queue, type Entry } from "./outbox";
 import { hold, release } from "./unsaved";
 
 const DATABASE = "wsfs";
@@ -407,7 +407,7 @@ export const persistenceMechanism = async (
    * went in between left a row naming nothing, and its next visit was told
    * that a change could not be sent when it had been.
    */
-  type Debt = { store: string; key: string; value?: QueuedRow | Answer | Bytes };
+  type Debt = { store: string; key: string; value?: QueuedRow | Answer | Bytes; landed?: boolean };
   const toDebtId = ({ store, key }: Debt) => `${store}|${key}`;
   const debts = new Map<string, Debt>();
 
@@ -420,6 +420,33 @@ export const persistenceMechanism = async (
   const heldBytes = (digest: Digest) =>
     held.get(toDebtId({ store: BYTES, key: toKey(workspace, digest) }))?.value as Bytes | undefined;
 
+  /**
+   * The rows another tab wrote that a removal in `batch` changes, as they are then.
+   *
+   * A tab amends what is behind a write it takes out, in its own queue. The one
+   * behind may be another tab's, made since this one read the disk: kept as its
+   * difference from bytes this tab is about to let go of. That tab amends it
+   * when it hears, and one that was closed first never does: its save came back
+   * unreadable. In the transaction that removes the row, so that no tab can find
+   * one without the other.
+   */
+  const amendOtherTabs = async (store: IDBObjectStore, batch: Debt[]): Promise<QueuedRow[]> => {
+    const removed = batch.filter((one) => one.store === QUEUED_STORE && one.value === undefined);
+    if (removed.length === 0) return [];
+    const rows = (await promisify(store.index(WORKSPACE).getAll(IDBKeyRange.only(workspace)))) as QueuedRow[];
+    const isOurs = new Set(batch.map(({ key }) => key));
+    const amended = new Map<string, QueuedRow>();
+    const all = queue(rows.map(({ entry }) => entry), {
+      recordChange: ({ entries = [] }) => entries.forEach((entry) => amended.set(row(entry).key, row(entry))),
+      recordAnswers: () => {},
+    });
+    for (const landed of [true, false]) {
+      const keys = new Set(removed.filter((one) => (one.landed ?? false) === landed).map(({ key }) => key));
+      all.evict(rows.filter(({ key }) => keys.has(key)).map(({ transaction }) => transaction), { landed });
+    }
+    return [...amended.values()].filter(({ key }) => !isOurs.has(key));
+  };
+
   const repay = async () => {
     // With trouble to take back, the disk is asked even though nothing is owed.
     if (debts.size === 0 && currentTrouble === undefined) return;
@@ -428,6 +455,8 @@ export const persistenceMechanism = async (
       const transaction = database.transaction([QUEUED_STORE, ANSWERS, BYTES], "readwrite");
       const commit = awaitCommit(transaction);
       try {
+        for (const value of await amendOtherTabs(transaction.objectStore(QUEUED_STORE), batch.map(([, debt]) => debt)))
+          transaction.objectStore(QUEUED_STORE).put(value);
         for (const [, { store, key, value }] of batch) {
           const into = transaction.objectStore(store);
           if (value === undefined) into.delete(key);
@@ -513,13 +542,13 @@ export const persistenceMechanism = async (
      * standing between that write and bytes it can no longer name, so it must
      * not be possible to observe the removal without it.
      */
-    recordChange: ({ entries = [], removals = [] }) =>
+    recordChange: ({ entries = [], removals = [], landed }) =>
       owe([
         ...entries.map((entry) => {
           const value = row(entry);
           return { store: QUEUED_STORE, key: value.key, value };
         }),
-        ...removals.map((one) => ({ store: QUEUED_STORE, key: toKey(workspace, one) })),
+        ...removals.map((one) => ({ store: QUEUED_STORE, key: toKey(workspace, one), landed })),
       ]),
     recordAnswers: (transactions) => {
       for (const transaction of transactions)
@@ -820,6 +849,7 @@ import type {
   upgradeDatabase,
   readWhileStoring,
   forgetRacingAnotherTab,
+  letGoOfWhatAnotherTabNeeds,
   clearUnderThePage,
   openLate,
 } from "./indexed.harness";
@@ -1164,6 +1194,12 @@ declare namespace startPersistence {
 declare namespace bytesWhileStoring {
   /** bytes read while they are still being stored are there, not "lost" -- a room asked for a just-queued version's text, and the write was dropped */
   export type ReadWhileStoring = Expect<Invoke<typeof readWhileStoring, []>, "=", { read: "x = 1\n" }>;
+  /** a save another tab keeps as its difference from one this tab takes out can still be read, and says what it follows, on a visit after both */
+  export type BehindAnotherTabs = Expect<
+    Invoke<typeof letGoOfWhatAnotherTabNeeds, []>,
+    "=",
+    { text: "start\n1\n2\n"; follows: "TX-1"; after: undefined }
+  >;
   /** bytes another tab stored after a forget was asked are kept: collaborating tabs hold the same text, so the same digest */
   export type ForgetRacingAnotherTab = Expect<Invoke<typeof forgetRacingAnotherTab, []>, "=", { stillThere: true }>;
 }

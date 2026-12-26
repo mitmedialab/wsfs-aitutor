@@ -17,7 +17,8 @@ import {
   requestPersistence,
   startPersistence,
 } from "./indexed";
-import type { Entry } from "./outbox";
+import type { Write } from "./contract";
+import { encodeDelta, queue, textOf, type Entry } from "./outbox";
 import { anythingUnsaved } from "./unsaved";
 
 type Says = "yes" | "no" | "nothing" | "throws";
@@ -148,6 +149,35 @@ export const twoTabs = async () => {
   left.outboxStore.recordChange({ entries: [makeEntry("TX-3")] });
   await Promise.all([left.flush(), right.flush()]);
   return transactions((await persistenceMechanism("W-1")).restoredOutbox.entries);
+};
+
+/**
+ * One tab lands and takes out a save that another tab has made a second one
+ * after, kept as its difference. The other tab hears nothing of it, and both
+ * are closed: what the next visit reads of the second.
+ */
+export const letGoOfWhatAnotherTabNeeds = async () => {
+  disk();
+  const writing = await persistenceMechanism("W-1");
+  const made = queue([], writing.outboxStore);
+  const save = (transaction: string) =>
+    ({ op: "write", id: "E-1", transaction, content_version: "V-1", content: { type: "text", content: "" }, draft: false }) as never;
+  made.capture(save("TX-1"), await writing.bytes.put("start\n1\n"));
+  await writing.flush();
+  const landing = await persistenceMechanism("W-1");
+  const picked = queue(landing.restoredOutbox.entries, landing.outboxStore);
+  made.begin(save("TX-2"), made.makingOn("E-1", "V-1"));
+  made.capture(save("TX-2"), await writing.bytes.put(encodeDelta("start\n1\n", "start\n1\n2\n")), "TX-1");
+  await writing.flush();
+  await landing.bytes.forget(picked.evict(["TX-1"], { landed: true }));
+  const next = await persistenceMechanism("W-1");
+  const left = queue(next.restoredOutbox.entries);
+  const item = left.find("TX-2")!;
+  return {
+    text: await textOf(item, left, next.bytes).catch((reason: Error) => reason.message),
+    follows: (item.request as Write).content_version,
+    after: item.after,
+  };
 };
 
 /** Text and binary payloads, stored under their sha256, read back by the next page load. */
