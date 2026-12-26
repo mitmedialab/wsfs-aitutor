@@ -2,7 +2,9 @@
 
 Every WRITE -- transactional requests and Initialize alike -- flows through the
 workspace's controller: serialized per workspace, fanned out after commit.
-READS (Content, blobs) bypass it; MVCC handles them.
+READS (content, blobs, documents) bypass it; MVCC handles them. The first time
+anybody opens a file its document is made, which changes nothing anybody can
+see: under the workspace's lock, and in no controller.
 
 Nothing here decides who anybody is. Which user may reach a workspace is the
 app's own `authorize_workspace_access`: given the request, the user, and
@@ -267,7 +269,7 @@ async def reconcile(
 
 
 async def mint_token(
-    backend: Backend, session: AsyncSession, submission: service.Submission
+    session: AsyncSession, submission: service.Submission
 ) -> str:
     """Bound to the position this snapshot was taken at, so the stream that
     claims it replays exactly the changes the snapshot does not show.
@@ -298,7 +300,7 @@ async def mint_token(
 
 
 async def claim_token(
-    backend: Backend, session: AsyncSession, workspace_id: UUID, token: str
+    session: AsyncSession, workspace_id: UUID, token: str
 ) -> tuple[int, UUID]:
     """The position the token was bound to, and whose it was.
 
@@ -416,7 +418,7 @@ async def _snapshot_and_token(
     session = submission.session
     await session.flush()
     return InitializeResponse(
-        token=await mint_token(backend, session, submission),
+        token=await mint_token(session, submission),
         entries=await service.snapshot(backend.schema, session, submission.workspace),
         applied_transactions=reconciliation.applied_transactions,
         rejected_transactions=reconciliation.rejected_transactions,
@@ -1028,7 +1030,6 @@ async def add_files(
     workspace_id: Annotated[UUID, APIPath()],
     body: Annotated[PlacementRequest, Body()],
     user: UUID = Depends(authorize_workspace_write),
-    backend: Backend = Depends(backend_dependency),
 ) -> PlacementResult:
     """Add these files, at these paths, with this text.
 
@@ -1369,7 +1370,7 @@ async def stream_events(
     # heartbeat, and the stream ends when they may not (`follow`). Said here
     # rather than above, which the generated client carries.
     async with backend.database.session() as session:
-        after, user_id = await claim_token(backend, session, workspace_id, token)
+        after, user_id = await claim_token(session, workspace_id, token)
     queue: asyncio.Queue[StreamItem] = asyncio.Queue()
 
     async def is_allowed() -> bool:

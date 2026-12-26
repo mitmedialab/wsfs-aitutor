@@ -203,16 +203,12 @@ export const quietWhenTakingTurns = (turns: number, seed = 23) => {
   return { rare: falseAlarms <= turns / 200, hasStructuredEdits: structuredEdits > turns / 10 };
 };
 
-/** The same run, with the first few false alarms described -- for finding out why one happened. */
-export const alarmsWhenTakingTurns = (turns: number, seed = 23) => takeTurns(turns, seed).alarms;
-
 const takeTurns = (turns: number, seed: number) => {
   const next = random(seed);
   const [one, two] = replicas(SEED_DOC, 2);
   const docs = [one, two];
   let falseAlarms = 0;
   let structuredEdits = 0;
-  const alarms: string[] = [];
   for (let turn = 0; turn < turns; turn++) {
     const doc = docs[turn % 2];
     const text = doc.getText("content");
@@ -224,12 +220,11 @@ const takeTurns = (turns: number, seed: number) => {
     const conflicts = new StructuredEditor(text, { dialect: "json" }).state.conflicts;
     if (conflicts.length > 0) {
       falseAlarms++;
-      if (alarms.length < 6) alarms.push(`${conflicts[0].kind} ${JSON.stringify(conflicts[0].runs.map((run) => run.text))} in ${JSON.stringify(text.toString())}`);
       /** Start clean, so one false alarm is counted once rather than every turn after. */
       text.delete(0, text.length);
       text.insert(0, SEED_DOC);
       syncAll(docs);
     }
   }
-  return { falseAlarms, structuredEdits, alarms };
+  return { falseAlarms, structuredEdits };
 };

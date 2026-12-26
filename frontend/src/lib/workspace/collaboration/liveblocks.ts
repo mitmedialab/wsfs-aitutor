@@ -10,8 +10,8 @@
  * `index.ts` picks one, as the backend's `COLLABORATION` says. See
  * `COLLABORATION.md`.
  *
- * The backend's half is `backend/wsfs/collaboration/` -- create a room, read
- * its document, send it an update -- and is just as replaceable.
+ * The backend's half is `backend/wsfs/collaboration/` -- let a browser into a
+ * room, say what the room holds -- and is just as replaceable.
  */
 import { createClient } from "@liveblocks/client";
 import { LiveblocksYjsProvider } from "@liveblocks/yjs";
@@ -23,10 +23,8 @@ import type { Enter } from "../room.svelte";
  * Puts the provider down, and leaves the document as it is.
  *
  * Liveblocks' own `destroy` destroys the document too, and with it everything
- * that listens to it. But the document is the room's (`Room.doc`), which joins
- * again with the same one when a first try fails or a write lands while the
- * file opens. From then on nothing typed was kept on this computer's disk, nor
- * checked against the file.
+ * that listens to it. But the document is the room's (`Room.doc`), which is
+ * still writing it to this computer's disk when it leaves (`Room.dispose`).
  */
 const destroyOnly = (provider: LiveblocksYjsProvider, doc: Y.Doc) => {
   doc.destroy = () => {};

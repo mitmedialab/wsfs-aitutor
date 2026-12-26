@@ -27,7 +27,7 @@
     path: string;
     /** The file's shared text: what the board reads and writes. */
     text: Y.Text;
-    /** The room's awareness, for cursors; undefined while it reaches nobody. */
+    /** The room's awareness, for cursors; undefined where the service carries none. */
     awareness?: Awareness;
     /** Called after every write, so the file gets stored. */
     onWrite?: () => void;
@@ -48,7 +48,6 @@
   let host: HTMLDivElement;
   let failure = $state<string>();
   let reading = $state<Reading>();
-  let mountedBoard: { update: (changes: { awareness?: Awareness }) => void; unmount: () => void } | undefined;
 
   onMount(() => {
     let gone = false;
@@ -67,9 +66,9 @@
           schedule: (callback) => requestAnimationFrame(callback),
         });
         const unwatch = records.watch((now) => (reading = now));
-        mountedBoard = mountBoard(host, {
+        const unmount = mountBoard(host, {
           records,
-          awareness: untrack(() => awareness),
+          awareness,
           readonly,
           assets,
           user: user ?? { id: String(text.doc?.clientID ?? ""), name: "" },
@@ -88,8 +87,7 @@
           },
         });
         stop = () => {
-          mountedBoard?.unmount();
-          mountedBoard = undefined;
+          unmount();
           unwatch();
           records.destroy();
         };
@@ -102,12 +100,6 @@
       if (!preview) documents.unregister(entry);
       stop?.();
     };
-  });
-
-  // A reconnect is a new provider, and a new awareness: cursors follow it.
-  $effect(() => {
-    const now = awareness;
-    untrack(() => mountedBoard?.update({ awareness: now }));
   });
 
   const first = $derived(reading?.problems[0]);

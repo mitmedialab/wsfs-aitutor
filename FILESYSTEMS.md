@@ -82,7 +82,7 @@ refused every change, at every door:
 - a transaction is answered `409` with `this workspace is read-only for you`
   (`Refusal.READ_ONLY`), and recorded like any refusal;
 - an outbox replayed on `initialize` is refused the same way;
-- the files upload and a room's stored text and updates answer `403`;
+- the files upload and an update sent to a room answer `403`;
 - a room token is read-only: Liveblocks `room:read` with presence, Y-Sweet
   `read-only`.
 

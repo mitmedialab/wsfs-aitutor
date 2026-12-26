@@ -41,10 +41,6 @@ export type EntrySnapshot = {
   visible: boolean;
   /** What the user is looking at is not any of the versions above yet. Never in a snapshot taken with `resolveDirty`. */
   dirty: boolean;
-  /** How far opening this file's room has got. Diagnostic. */
-  stage: string;
-  /** Whether this file's editor is being watched for the user's own edits. */
-  editsWatched: boolean;
   /**
    * How many runs of this file go with it.
    *
@@ -149,8 +145,6 @@ export const createSnapshotTaker = ({
         open: open !== undefined,
         visible: visibleIds.has(entry.id),
         dirty: open?.sharedText?.dirty === true,
-        stage: open?.sharedText?.rooms?.get(entry.id)?.openStage ?? "no room",
-        editsWatched: open?.sharedText?.userEdits !== undefined,
         /** What the panel is SHOWING, not what the file has run. A student
          *  who has asked for the latest run only is telling the tutor which
          *  runs they mean, and the count beside the attachment has to be the

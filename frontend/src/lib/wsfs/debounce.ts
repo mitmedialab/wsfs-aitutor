@@ -4,19 +4,6 @@
  */
 export type Config = { idleMs: number; maxWaitMs: number };
 
-export type Options = Partial<Config> & {
-  /**
-   * Whether pending work is flushed when the page is hidden or unloaded.
-   *
-   * True is right for anything that is somebody's WORK -- a save held back a
-   * few seconds must not be lost to a closing tab. It is backwards for work
-   * that only exists to be fast, where flushing on hide fires a burst of
-   * requests for results nobody is now going to read, at the moment the user
-   * has left. See `warming.ts`.
-   */
-  flushWhenHidden?: boolean;
-};
-
 type Timer = ReturnType<typeof setTimeout>;
 
 type Entry = {
@@ -32,8 +19,8 @@ const DEFAULTS: Config = { idleMs: 5_000, maxWaitMs: 20_000 };
  *
  * A key's callback fires after `idleMs` with no further `enqueue` calls for
  * that key, but no later than `maxWaitMs` after the *first* `enqueue` of the
- * current burst. Pending work is also flushed when the page is hidden or
- * unloaded, unless `flushWhenHidden` is false.
+ * current burst. A page that is hidden or goes changes nothing here: whoever
+ * has work that must not be lost with it sees to that (`workspace/leaving.ts`).
  *
  * @example
  * const saves = new MappedDebouncer<string>({ idleMs: 1_000 });
@@ -41,13 +28,11 @@ const DEFAULTS: Config = { idleMs: 5_000, maxWaitMs: 20_000 };
  */
 export class MappedDebouncer<T> {
   readonly #entries = new Map<T, Entry>();
-  #detach: () => void;
   #disposed = false;
   readonly #opts: Config;
 
-  constructor({ flushWhenHidden = true, ...opts }: Options = {}) {
+  constructor(opts: Partial<Config> = {}) {
     this.#opts = MappedDebouncer.validateConfig({ ...DEFAULTS, ...opts });
-    this.#detach = flushWhenHidden ? this.#attachTeardownListeners() : () => {};
   }
 
   /** How many keys have a callback waiting. */
@@ -62,26 +47,19 @@ export class MappedDebouncer<T> {
 
   /**
    * Run `callback` for `key` once `key` goes quiet, replacing any callback
-   * already waiting for it: only the last one of a burst runs.
-   *
-   * @param config Overrides for this burst, checked merged with the
-   *   debouncer's own. Read only by the enqueue that starts a burst.
-   * @throws RangeError for a config that could never fire sensibly, and
-   *   Error after `dispose`.
+   * already waiting for it: only the last one of a burst runs. Throws after
+   * `dispose`.
    */
-  enqueue(key: T, callback: () => void, config?: Partial<Config>): void {
+  enqueue(key: T, callback: () => void): void {
     if (this.#disposed)
       throw new Error("MappedDebouncer: enqueue after dispose()");
 
-    // See `MappedDebouncer.MergedOverride`.
-    const { idleMs, maxWaitMs } = config
-      ? MappedDebouncer.validateConfig({ ...this.#opts, ...config })
-      : this.#opts;
+    const { idleMs, maxWaitMs } = this.#opts;
 
     const existing = this.#entries.get(key);
     if (existing) {
       // Only the idle timer resets, so a steady stream of enqueues cannot
-      // starve the callback. See `MappedDebouncer.MaxWaitIsTheBursts`.
+      // starve the callback.
       clearTimeout(existing.idleTimer);
       existing.callback = callback;
       existing.idleTimer = setTimeout(() => this.flush(key), idleMs);
@@ -136,15 +114,10 @@ export class MappedDebouncer<T> {
     }
   }
 
-  /**
-   * Detach listeners and release pending work. Pass `{ flush: true }` to run
-   * pending callbacks first; the default drops them.
-   */
+  /** Take no more. Pending callbacks are dropped, or run first with `{ flush: true }`. */
   dispose({ flush = false }: { flush?: boolean } = {}): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#detach();
-    this.#detach = () => {};
     if (flush) this.flushAll();
     else for (const key of [...this.#entries.keys()]) this.clear(key);
   }
@@ -152,30 +125,6 @@ export class MappedDebouncer<T> {
   /** Enables `using d = new MappedDebouncer()` where supported. */
   [Symbol.dispose](): void {
     this.dispose();
-  }
-
-  #attachTeardownListeners(): () => void {
-    // No-op under SSR / workers, where there is no document.
-    if (typeof document === "undefined" || typeof window === "undefined")
-      return () => {};
-
-    const onVisibilityChange = () => {
-      // Only on hide — flushing on the visible transition too would defeat
-      // the debounce for anyone tabbing back and forth.
-      if (document.visibilityState === "hidden") this.flushAll();
-    };
-    const onPageHide = () => this.flushAll();
-
-    // `beforeunload` is deliberately omitted: registering it disqualifies the
-    // page from the back/forward cache in several browsers, and `pagehide`
-    // already covers teardown.
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
-    };
   }
 
   /** `config`, if both waits are finite and non-negative and `maxWaitMs >= idleMs`; else a RangeError. */
@@ -213,12 +162,9 @@ import type {
   burst,
   disposeDebouncers,
   flushes,
-  changeVisibility,
   oneThrowsTheRestRun,
   validate,
   reentrant,
-  shorterMaxWaitMidBurst,
-  overrideAgainstItsOwn,
 } from "./debounce.harness";
 
 declare namespace MappedDebouncer {
@@ -236,28 +182,6 @@ declare namespace MappedDebouncer {
     Invoke<typeof burst, [every: 50, count: 30]>,
     "=",
     { firedCalls: ["call 20 at 1000", "call 30 at 1550"]; pending: 0 }
-  >;
-
-  /**
-   * A burst's deadline is set by the enqueue that STARTS it. A `maxWaitMs`
-   * passed to a later enqueue in the same burst is ignored; only the idle
-   * timer is reset. Here the first burst keeps its own 1s, and every burst
-   * after it, started by an enqueue asking for 200ms, gets 200ms.
-   */
-  export type MaxWaitIsTheBursts = Expect<
-    Invoke<typeof shorterMaxWaitMidBurst, []>,
-    "=",
-    [1_000, 1_200, 1_400, 1_600]
-  >;
-
-  /**
-   * An `enqueue` override is checked merged with the debouncer's own config,
-   * so a `maxWaitMs` shorter than the inherited `idleMs` is refused.
-   */
-  export type MergedOverride = Expect<
-    Invoke<typeof overrideAgainstItsOwn, []>,
-    "=",
-    "MappedDebouncer: maxWaitMs must be greater than or equal to idleMs"
   >;
 
   /** flush runs now; clear drops without running; has and size follow along */
@@ -284,26 +208,11 @@ declare namespace MappedDebouncer {
     { runs: ["a", "c"]; surfacedErrors: ["b broke"] }
   >;
 
-  /**
-   * Pending work is flushed when the page is hidden or unloaded -- a save held
-   * back a few seconds must not be lost to a closing tab -- but not on the
-   * way back to visible, and not at all for work that only exists to be fast.
-   */
-  export type HiddenPage = Table<
-    typeof changeVisibility,
-    [
-      [args: [how: "pagehide", flushWhenHidden: true], expected: ["saved"]],
-      [args: [how: "hidden", flushWhenHidden: true], expected: ["saved"]],
-      [args: [how: "visible", flushWhenHidden: true], expected: []],
-      [args: [how: "pagehide", flushWhenHidden: false], expected: []],
-    ]
-  >;
-
-  /** disposed: pending dropped (or run, if asked), listeners gone, and enqueue refused */
+  /** disposed: pending dropped (or run, if asked), and enqueue refused */
   export type Disposal = Expect<
     Invoke<typeof disposeDebouncers, []>,
     "=",
-    { droppedRuns: []; flushedRuns: ["kept"]; afterPagehide: []; enqueue: "MappedDebouncer: enqueue after dispose()" }
+    { droppedRuns: []; flushedRuns: ["kept"]; enqueue: "MappedDebouncer: enqueue after dispose()" }
   >;
 
   /** a config that could never fire sensibly is refused where it is made */

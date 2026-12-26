@@ -83,7 +83,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is the record: it has each file's document, which is what an editor opens and saves to, through the same outbox as always. A write that came from elsewhere (a script, a restore, a tutor's applied change) goes into the document too, and every browser is told what it added. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists six rules that are easy to break from outside the room code. The first two:
+When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is the record: it has each file's document, which is what an editor opens and saves to, through the same outbox as always. A write that came from elsewhere (a script, a restore, a tutor's applied change) goes into the document too, and every browser is told what it added. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists five rules that are easy to break from outside the room code. The first two:
 
 ```snippet
 file: COLLABORATION.md
@@ -100,7 +100,7 @@ The database has every file's document; the service only carries it. Files open,
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
 from: async #open(): Promise<void> {
-to: this.attach();
+to: this.#leave = leave;
 mark: await this.catchUp();
 ```
 

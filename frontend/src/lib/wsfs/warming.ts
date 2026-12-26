@@ -109,12 +109,7 @@ export const createWarmer = ({
   settleDelays = SETTLE_DELAYS,
   atOnce = AT_ONCE,
 }: WarmerOptions): Warmer => {
-  /**
-   * `flushWhenHidden: false`, unlike everything else that debounces here.
-   * Warming is work nobody asked for, so firing it as the tab goes away
-   * spends a burst of requests on content that will never be read.
-   */
-  const soon = new MappedDebouncer<Id>({ ...settleDelays, flushWhenHidden: false });
+  const soon = new MappedDebouncer<Id>(settleDelays);
   let stopped = false;
   const oneAtATime = inTurn(atOnce);
 

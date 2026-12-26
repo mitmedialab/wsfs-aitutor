@@ -228,16 +228,9 @@ export class RoomStore {
     return this.room.rooms.workspace.keep(this.room.entry, this.room.text.toString());
   }
 
-  /**
-   * What `Room.standDown` keeps before the room goes quiet: the text it was
-   * showing, as a draft, or `null` when it was showing nothing.
-   */
-  async keepWhatWasShowing(): Promise<contract.Transaction | null> {
-    const shownText = this.room.text.toString();
-    if (!this.room.ready || shownText.length === 0) return null;
-    const { transaction, settled } = this.#keepAsDraft();
-    await settled;
-    return transaction;
+  /** What `Room.standDown` keeps before the room goes quiet: the text it was showing, as a draft, if it was showing any. */
+  async keepWhatWasShowing(): Promise<void> {
+    if (this.room.ready && this.room.text.length > 0) await this.#keepAsDraft().settled;
   }
 }
 

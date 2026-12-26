@@ -6,8 +6,6 @@
  */
 import type * as Y from "yjs";
 
-import type { contract } from "../wsfs";
-
 /**
  * What a room needs of the service that carries typing between browsers: that
  * it connects by itself, whenever it can, and then sees to it that the document
@@ -29,9 +27,9 @@ export type Provider = {
  * Joining the shared document for one entry.
  *
  * The DOCUMENT IS THE ROOM'S, and is handed in rather than taken from the
- * provider. A room outlives its providers -- that is what makes a network
- * lapse survivable -- so a document owned by the provider would be thrown away
- * with it, taking everything typed during the lapse.
+ * provider: a file is open, and typed in, whether or not it can be joined, and
+ * what was typed is still being kept on this machine as the provider goes. A room
+ * joins once, and the provider makes a connection that was lost again by itself.
  *
  * `readonly`: this person may not change the file, and the service takes
  * nothing from them.
@@ -58,10 +56,6 @@ export type Persist = (
 
 /** What ended a room that was showing text. */
 export type Replacement = {
-  entry: string;
-  at: contract.Version;
   /** The mime the file became, or `null` when it was deleted instead. */
   mime: string | null;
-  /** Where the text it was showing went, so that it is not lost with the room. */
-  keptTransaction: contract.Transaction | null;
 };

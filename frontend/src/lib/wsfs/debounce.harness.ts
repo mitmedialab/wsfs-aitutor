@@ -4,14 +4,14 @@
  * only.
  */
 import { onTestFinished, vi } from "vitest";
-import { MappedDebouncer, type Config, type Options } from "./debounce";
+import { MappedDebouncer, type Config } from "./debounce";
 
 const fakeTimers = () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
 };
 
-const makeDebouncer = (options?: Options) => {
+const makeDebouncer = (options?: Partial<Config>) => {
   const debouncer = new MappedDebouncer<string>(options);
   onTestFinished(() => debouncer.dispose());
   return debouncer;
@@ -96,19 +96,6 @@ export const oneThrowsTheRestRun = async () => {
   return { runs, surfacedErrors };
 };
 
-export const changeVisibility = (how: "pagehide" | "hidden" | "visible", flushWhenHidden: boolean) => {
-  const debouncer = makeDebouncer({ idleMs: 10_000, maxWaitMs: 20_000, flushWhenHidden });
-  const runs: string[] = [];
-  debouncer.enqueue("k", () => void runs.push("saved"));
-  if (how === "pagehide") window.dispatchEvent(new Event("pagehide"));
-  else {
-    Object.defineProperty(document, "visibilityState", { configurable: true, value: how });
-    onTestFinished(() => void delete (document as { visibilityState?: string }).visibilityState);
-    document.dispatchEvent(new Event("visibilitychange"));
-  }
-  return runs;
-};
-
 export const disposeDebouncers = () => {
   const runs: string[] = [];
   const droppingDebouncer = makeDebouncer({ idleMs: 10_000, maxWaitMs: 20_000 });
@@ -119,51 +106,19 @@ export const disposeDebouncers = () => {
   flushingDebouncer.enqueue("k", () => void runs.push("kept"));
   flushingDebouncer.dispose({ flush: true });
   const flushedRuns = [...runs];
-  window.dispatchEvent(new Event("pagehide"));
   let enqueue = "accepted";
   try {
     droppingDebouncer.enqueue("k", () => {});
   } catch (error) {
     enqueue = (error as Error).message;
   }
-  return { droppedRuns, flushedRuns, afterPagehide: runs.slice(flushedRuns.length), enqueue };
+  return { droppedRuns, flushedRuns, enqueue };
 };
 
 export const validate = (config: Config) => {
   try {
     MappedDebouncer.validateConfig(config);
     return "ok";
-  } catch (error) {
-    return (error as Error).message;
-  }
-};
-
-/**
- * Enqueues 50ms apart for 1.5s, the first with the debouncer's own 1s
- * `maxWaitMs` and every later one asking for 200ms: when it fired, measured
- * from the first enqueue.
- */
-export const shorterMaxWaitMidBurst = () => {
-  fakeTimers();
-  const debouncer = makeDebouncer({ idleMs: 100, maxWaitMs: 1_000 });
-  const startTime = Date.now();
-  const fireTimes: number[] = [];
-  const fire = () => void fireTimes.push(Date.now() - startTime);
-  debouncer.enqueue("k", fire);
-  for (let n = 0; n < 30; n += 1) {
-    vi.advanceTimersByTime(50);
-    debouncer.enqueue("k", fire, { maxWaitMs: 200 });
-  }
-  vi.runAllTimers();
-  return fireTimes;
-};
-
-/** An `enqueue` override that is fine alone and not beside the debouncer's own. */
-export const overrideAgainstItsOwn = () => {
-  const debouncer = makeDebouncer({ idleMs: 5_000, maxWaitMs: 20_000 });
-  try {
-    debouncer.enqueue("k", () => {}, { maxWaitMs: 3_000 });
-    return "accepted";
   } catch (error) {
     return (error as Error).message;
   }

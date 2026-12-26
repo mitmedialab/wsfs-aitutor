@@ -1,5 +1,5 @@
 /** What `delta.ts`'s tests call. Imported by `delta.ts` as a type only. */
-import { applyDelta, deltaBetween, invertDelta } from "./delta";
+import { applyDelta, deltaBetween } from "./delta";
 
 const PAIRS: [string, string][] = [
   ["", ""],
@@ -12,12 +12,8 @@ const PAIRS: [string, string][] = [
   ["same start, different end", "same start, other ending entirely"],
 ];
 
-export const roundTrips = () => ({
-  forward: PAIRS.every(([before, after]) => applyDelta(before, deltaBetween(before, after)) === after),
-  back: PAIRS.every(
-    ([before, after]) => applyDelta(after, invertDelta(deltaBetween(before, after))) === before,
-  ),
-});
+export const roundTrips = () =>
+  PAIRS.every(([before, after]) => applyDelta(before, deltaBetween(before, after)) === after);
 
 /**
  * A file of `length` lines with one line changed near its top and one added

@@ -7,8 +7,8 @@
  * and is not queued.
  *
  * `connect` (`workspace.ts`) lends these its state as `Wiring`, hands the
- * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
- * and `flight` itself.
+ * operations out on the `Workspace` it returns, and uses `submit` and `flight`
+ * itself.
  */
 import { digestOf, toBase64, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
@@ -92,16 +92,6 @@ export type Mutations = Pick<
     payload?: string | Uint8Array,
     mime?: string,
   ) => Promise<Response>;
-  /**
-   * A write to an entry's content, sent through `flight`. `draft` records it
-   * without making it the content (`keep`).
-   */
-  writeEntry: (
-    entry: Metadata,
-    payload: string | Uint8Array,
-    mime: string,
-    draft?: boolean,
-  ) => Submission;
   /**
    * The last text this page gave an entry and has not heard back about, from
    * the moment it is minted. Reaching the queue takes a few awaits, and until
@@ -234,16 +224,6 @@ export const mutations = (wiring: Wiring): Mutations => {
     return { type: "binary", hash, size: payload.byteLength, mime };
   };
 
-  /**
-   * Every mutation is minted, then sent. The two halves are separate because
-   * the caller needs the first before the second has happened: `submit`
-   * announces the change it makes before the request leaves.
-   */
-  /**
-   * Content writes go through here rather than straight to `submit`, because
-   * they are the one op whose token can be invalidated by this client's OWN
-   * work in flight. See `writes.ts`.
-   */
   /**
    * Creates this page made, from the moment each is minted until it is
    * answered.
@@ -385,7 +365,6 @@ export const mutations = (wiring: Wiring): Mutations => {
 
   return {
     submit,
-    writeEntry,
     save,
     keepTextOf,
     unheard: (entry) => [...unheardWrites].findLast(([, one]) => one.entry === entry)?.[0],

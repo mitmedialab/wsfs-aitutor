@@ -480,7 +480,7 @@
     if (layout.kind === "chat" && assistant) dock.panel.api.setVisible(false);
 
     /** Reads and writes of a file somebody has open go through its room. See `override.ts`. */
-    const override = openFilesOverride({ workspace, mapping: tree.mapping, openFiles });
+    const override = openFilesOverride({ mapping: tree.mapping, openFiles });
 
     Editor.provideFiles(provider(workspace, override), { searchRoot: "" });
     /** The packages the kernel installs, typed for the editor from the same index. See `packages.ts`. */

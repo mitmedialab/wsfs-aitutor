@@ -138,7 +138,7 @@ app's host.
    ```
 
 5. **Tell the backend,** in its `.env`. A database that has had files open under
-   another service needs [the steps above](#the-steps) as well.
+   another service needs [the steps above](#changing-service) as well.
 
    ```sh
    COLLABORATION=y-sweet
@@ -359,10 +359,8 @@ everybody in the room, a guest included, whom the owner's email is kept from
 (see [FILESYSTEMS.md](FILESYSTEMS.md)). It would also pass through the
 collaboration service, which is told nothing about who anybody is.
 
-A reconnect brings a new awareness, and the editor follows it without binding
-its text again. Somebody who closes the file, or whose tab closes, is gone
-from everybody's editor at once, under either service. A tab that crashes
-instead is gone once the service notices: under Y-Sweet, within the thirty
+Somebody who closes the file, or whose tab closes, is gone from everybody's
+editor at once, under either service. A tab that crashes instead is gone once the service notices: under Y-Sweet, within the thirty
 seconds an awareness waits. `e2e/browser/code-cursors.mjs` checks this
 in two tabs, and the tests in `presence.ts` the rest.
 
@@ -406,7 +404,7 @@ which one is in use. The pieces:
 - **Backend:** a class with `token(room, user=, writable=)` and
   `document(room) -> bytes`, the `ICollaboration` protocol in
   `backend/wsfs/collaboration/protocol.py`: letting a browser into a room, and
-  saying what the room holds. `liveblocks.py`, the shortest, is about 110 lines.
+  saying what the room holds. `liveblocks.py` is the shortest.
 - **Browser:** an `Enter`: a function that joins a document to one room with a
   Yjs provider, sending nothing for somebody who may only read, and says whether
   it is synced. `ysweet.ts` is the shortest.

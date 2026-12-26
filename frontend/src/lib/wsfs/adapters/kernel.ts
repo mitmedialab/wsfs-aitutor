@@ -17,13 +17,6 @@ import type { FileOverride } from ".";
 
 const DIRECTORY = { directory: true } as const;
 
-/**
- * What bytes from the kernel are called. Python hands `put` a path and a
- * value and says nothing about type, so guessing a better one here would be
- * inventing a fact rather than carrying one.
- */
-const OPAQUE = "application/octet-stream";
-
 const measureSize = (contents: Contents) =>
   typeof contents === "string"
     ? new TextEncoder().encode(contents).byteLength
@@ -98,16 +91,12 @@ export const filesystem = (
         return;
       }
       /**
-       * Through the door first, both ways. A script writing a file somebody
-       * has open is the commonest way a shared document gets left describing
-       * a file that has moved on, and it is the one case a client can fix at
-       * the source rather than repair afterwards.
+       * Through the door first. A script writing a file somebody has open is the
+       * commonest way a shared document gets left describing a file that has
+       * moved on, and it is the one case a client can fix at the source rather
+       * than repair afterwards.
        */
-      const isTaken =
-        typeof value === "string"
-          ? await fileOverride?.put(path, value)
-          : await fileOverride?.replace?.(path, value, OPAQUE);
-      if (isTaken) return;
+      if (typeof value === "string" && (await fileOverride?.put(path, value))) return;
       await workspace.write(path, value).settled;
     },
 

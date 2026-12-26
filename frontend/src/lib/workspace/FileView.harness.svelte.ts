@@ -57,10 +57,9 @@ const SOURCE = [
 
 /**
  * What `FileView` reads out of an open file. Shaped rather than constructed,
- * because the real `SharedTextFile` opens a Liveblocks room in its constructor
- * and there is no room here to open -- `room` staying undefined is exactly
- * the state of a file whose room has not answered, and everything this tests
- * is drawn in it.
+ * because the real `SharedTextFile` opens the file's room in its constructor
+ * and there is no backend here to open it from. `room` staying undefined is
+ * the state of a file whose document is not here yet.
  */
 class StandInSharedText {
   readonly props = {};
@@ -74,7 +73,7 @@ class StandInSharedText {
    * `source` as its text. A structured editor draws only from a room.
    */
   readonly room:
-    | { ready: true; attached: true; isLive: true; isCaughtUp: true; text: ReturnType<typeof textOf> }
+    | { ready: true; isLive: true; isCaughtUp: true; text: ReturnType<typeof textOf> }
     | undefined;
   constructor(name: string, source = SOURCE, room = false) {
     this.source = source;
@@ -83,7 +82,7 @@ class StandInSharedText {
       parent: { path: "/home/pyodide" },
       source,
     });
-    this.room = room ? { ready: true, attached: true, isLive: true, isCaughtUp: true, text: textOf(source) } : undefined;
+    this.room = room ? { ready: true, isLive: true, isCaughtUp: true, text: textOf(source) } : undefined;
   }
   reportWrite() {}
   readonly dirty = false;

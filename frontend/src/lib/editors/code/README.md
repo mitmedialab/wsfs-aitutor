@@ -31,15 +31,13 @@ just typed when somebody else types at the same spot (`places.ts`). Ctrl+Z steps
 through the editor's own edits only (`undo.ts`). Set `file.presence` as well, to an awareness of the
 text's document and the name this person gave, and the editor draws everybody
 else's caret and selection in their color, with their name, and sends this
-person's (`presence.ts`). Both are read as they change: a workspace's file sets
-them from its room, whose awareness is a new one after every reconnect.
+person's (`presence.ts`). The name is read as it changes. A workspace's file sets
+both from its room, which has one awareness for as long as it is open.
 
 ```ts
 file.sourceSync = room.text;
 file.presence = {
-  get awareness() {
-    return room.awareness;
-  },
+  awareness: room.awareness,
   name: "Ada",
 };
 ```
@@ -172,38 +170,6 @@ notebook — cell ordering, markdown, outputs, execution against a kernel, and
 optional collaborative editing — is
 [python-notebook-suede](https://github.com/pmalacho-mit/python-notebook-suede),
 which builds its cell chain out of the API above.
-
-### With a python web kernel
-
-The python web kernel (`$lib/kernels/python`, upstream
-[python-web-kernel-suede](https://github.com/pmalacho-mit/python-web-kernel-suede))
-runs pyodide in a worker and mounts a filesystem you supply on the main thread,
-reaching it synchronously from inside the worker. That filesystem is the same
-idea as a `FileProvider`, so one definition can serve both:
-
-```ts
-import Kernel from "$lib/kernels/python";
-import { Editor, WebKernel } from "$lib/editors/code";
-
-const files = {
-  get: (path) => myVfs.read(path),
-  listDirectory: (path) => myVfs.entries(path),
-  put: (path, value) => myVfs.write(path, value),
-};
-
-const kernel = new Kernel(
-  Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(files) }),
-);
-
-await Editor.provideFiles(WebKernel.provider(files));
-```
-
-`WebKernel.filesystem` goes the other way, for a `FileProvider` you already
-have. It reads synchronously, because the kernel blocks the worker waiting for
-an answer and cannot await one.
-
-The result is one copy of a file: the editor and the interpreter read the same
-bytes, and running the code cannot disagree with the intellisense describing it.
 
 ### Packages the kernel installs
 

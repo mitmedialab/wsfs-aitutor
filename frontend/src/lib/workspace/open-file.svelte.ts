@@ -41,14 +41,11 @@ export type EditorHooks = NonModelEditorProps & {
 
 /**
  * Typing is stored once it has been quiet for half a second, and at least every
- * two seconds while it goes on. A page that is hidden or goes is `leaving.ts`'s:
- * an ordinary store, flushed as the page went, was never sent, and left nothing
- * for what does get out to see.
+ * two seconds while it goes on. A page that is hidden or goes is `leaving.ts`'s.
  */
 const typingDebouncer = new MappedDebouncer({
   idleMs: 500,
   maxWaitMs: 2000,
-  flushWhenHidden: false,
 });
 
 /**
@@ -259,11 +256,9 @@ export class SharedTextFile {
     if (this.#disposed) return;
     this.room = room;
     this.file.sourceSync = room.text;
-    // Getters, so the editor follows a reconnect's new awareness, and a name given later.
     this.file.presence = {
-      get awareness() {
-        return room.awareness as Awareness | undefined;
-      },
+      awareness: room.awareness as Awareness | undefined,
+      // A getter, so the editor follows a name given later.
       get name() {
         return chosenName.value;
       },

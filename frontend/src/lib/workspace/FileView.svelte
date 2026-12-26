@@ -221,10 +221,8 @@
   /**
    * A file that was text can stop being text.
    *
-   * It used to say "shared text can't become binary" here and stop watching,
-   * which is the assumption a two-browser test disproved: somebody with the
-   * file closed -- another client, a script, a kernel writing an image where
-   * a `.py` used to be -- can write bytes over it, and the write lands. The
+   * Somebody with the file closed -- another client, a script, a kernel
+   * writing an image where a `.py` used to be -- can write bytes over it. The
    * room finds out and records it as `replacement`; this is what turns that into
    * something the person looking at the editor can see.
    */
@@ -681,14 +679,6 @@
       </p>
     {/if}
 </div>
-
-<!--
-  Both notices are SAID rather than hidden. Typing into a document that is
-  reaching nobody is safe -- it is kept, and it goes when the room comes back
-  -- but a person who is not told assumes their work is where everybody
-  else's is. Amber for that, and destructive for a file that stopped being
-  the text on screen, because only one of the two has already cost something.
--->
 
 <!--
   The two halves of the splitter, as snippets rather than components.

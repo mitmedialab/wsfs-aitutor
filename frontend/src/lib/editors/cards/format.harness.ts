@@ -308,9 +308,6 @@ export const holdsUp = (seeds: number, rounds: number, hear: number, most: numbe
   };
 };
 
-/** A soak's invalid endings, for looking at. */
-export const soakBad = (seeds: number, rounds: number, hear: number, crowd: number) => soak(seeds, rounds, hear, crowd);
-
 /**
  * For finding out why a soak ends badly: the first round after which
  * everybody, hearing everything and settling, ends invalid -- with the

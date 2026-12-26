@@ -10,9 +10,9 @@
  * and `user`, `{ name, color }`. Nothing of it is stored. Under
  * `COLLABORATION=none` a room has no awareness, and nobody is drawn.
  *
- * APART FROM THE BINDING (`binding.ts`), since a room's awareness is a new one
- * after every reconnect. Following it there would mean making the binding
- * again, which starts the editor's undo history over.
+ * APART FROM THE BINDING (`binding.ts`), since this person may give a new name
+ * at any time. Following it there would mean making the binding again, which
+ * starts the editor's undo history over.
  */
 import * as Y from "yjs";
 import type { editor, IDisposable, IPosition } from "monaco-editor";
@@ -35,9 +35,8 @@ export type Awareness = {
 
 /**
  * Who else is in a file and who this person is to them, as an editor reads
- * it: getters, so that reading them where Svelte watches follows them. A
- * room's awareness is a new one after every reconnect, and undefined while
- * it reaches nobody.
+ * it. The name is a getter, so that reading it where Svelte watches follows
+ * it. The awareness is undefined where the service carries none.
  */
 export type Presence = {
   readonly awareness?: Awareness;

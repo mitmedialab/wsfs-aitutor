@@ -33,7 +33,7 @@ to: export type Chain = Expect<
 cd frontend && npx vitest run src/lib/wsfs/outbox.ts
 ```
 
-The transport sends one write per file at a time. A save that is never answered is given up after a deadline and tried again. So is making a file, and what is written to a new file waits until the server has answered for the file itself. **Sending twice is safe**: the server records each transaction id once and answers a repeat with the first answer.
+The pump ([`writes.ts`](frontend/src/lib/wsfs/writes.ts)) has one write per file on its way at a time. A request that is never answered is given up after a deadline, and sent again. So is making a file, and what is written to a new file waits until the server has answered for the file itself. **Sending twice is safe**: the server records each transaction id once and answers a repeat with the first answer.
 
 ```snippet
 file: frontend/src/lib/wsfs/transport.ts
@@ -49,7 +49,7 @@ from: const TRANSIENT = new Set(
 lines: 1
 ```
 
-The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. If the next visit finds text the file has moved on from, the server keeps it in the file's history as "not accepted", and a toast says to look there.
+The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. The next visit from that browser sends whatever got no answer. What others wrote in the file meanwhile doesn't matter: a save says what was typed, and where, and goes in beside theirs. It is refused only if the file was deleted or isn't text any more, or if the person may no longer write there. The server keeps the text in the file's history then, as "not accepted", and a toast says to look there.
 
 ```snippet
 file: frontend/src/lib/workspace/saved.ts
@@ -203,7 +203,7 @@ cd frontend && npx vitest run src/lib/workspace/rooms.ts      # the same, from t
 
 ## History and restore
 
-The history route lists a file's versions, newest first. Drafts (work that never reached anybody) are shown to their author only. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
+The history route lists a file's versions, newest first. What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
 
 ```snippet
 file: backend/wsfs/main.py

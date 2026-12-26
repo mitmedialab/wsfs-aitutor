@@ -301,12 +301,6 @@ export const soak = (
   return bad;
 };
 
-/** How many of `seeds` soaks end clean, for measuring rather than asserting. */
-export const soakRate = (seeds: number, rounds: number, hear?: number) => {
-  const bad = soak(seeds, rounds, hear);
-  return { seeds, bad: bad.length, first: bad.slice(0, 5) };
-};
-
 const PAIR_DOC = JSON.stringify(
   {
     title: "notes",

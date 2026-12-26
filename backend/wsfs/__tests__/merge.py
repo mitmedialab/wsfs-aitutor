@@ -29,7 +29,7 @@ def _after(live: str, change: Change) -> str:
 
 def test_a_carried_change_keeps_another_member_s_unsaved_typing():
     """Only the writer's change is carried, worked out between two stored
-    versions. Worked out against the room instead, another member's typing
+    versions. Worked out against the document instead, another member's typing
     that was never saved would read as text the writer deleted."""
     live = "a = 1\nb = 2\ntyped = 3\n"  # `typed` was never saved
     change = Change(before="a = 1\nb = 2\n", after="a = 1\nb = 20\n")
@@ -45,9 +45,9 @@ def test_a_deletion_spares_what_somebody_typed_just_after_it():
     assert _after(live, change) == "one\nnew\nthree\n"
 
 
-def test_a_deletion_never_reaches_past_a_room_that_has_shrunk():
-    """Both ends of a deleted span are placed in the room. Its start plus its
-    length in the writer's text can run past the end of a room that has lost
+def test_a_deletion_never_reaches_past_a_document_that_has_shrunk():
+    """Both ends of a deleted span are placed in the document. Its start plus its
+    length in the writer's text can run past the end of a document that has lost
     text since, and pycrdt panics rather than raising when it does."""
     live = "abc"  # somebody deleted "defgh" and never saved
     change = Change(before="abcdefgh", after="a")
@@ -60,7 +60,7 @@ def test_a_change_after_a_non_ascii_character_is_carried_where_it_was_made() -> 
     or any accented name in a comment) landed early: `x = 1` -> `x =21`."""
     before = "# café\nx = 1\n"
     assert _after(before, Change(before=before, after="# café\nx = 2\n")) == "# café\nx = 2\n"
-    live = "# café 😀\nx = 1\ny = 0\n"  # the room moved on with a line the change never saw
+    live = "# café 😀\nx = 1\ny = 0\n"  # the document moved on with a line the change never saw
     assert (
         _after(live, Change(before="# café 😀\nx = 1\n", after="# café 😀\nx = 10\n"))
         == "# café 😀\nx = 10\ny = 0\n"
@@ -92,14 +92,14 @@ def test_a_file_that_is_one_long_line_is_carried_by_its_characters() -> None:
 
 def test_a_line_added_among_others_like_it_is_carried() -> None:
     """Nobody was typing. The blank line the writer added was taken for one
-    the room already had, because what follows it reads the same, and the
-    room's next store took it out of the file again."""
+    the document already had, because what follows it reads the same, and the
+    next save took it out of the file again."""
     before, after = "\nx\n\n", "\n\nx\n    return a\n\n"
     assert _after(before, Change(before=before, after=after)) == after
 
 
-def test_a_line_spelled_across_two_of_the_room_s_is_still_carried() -> None:
-    """The file is behind its room, which has two lines much like the one a
+def test_a_line_spelled_across_two_of_the_document_s_is_still_carried() -> None:
+    """The file is behind its document, which has two lines much like the one a
     program adds: `add row 113` can be read from the start of one and the end
     of the other, and is in neither."""
     theirs = "# add row 140 by hand\n# add row 213 by hand\n"
@@ -109,15 +109,15 @@ def test_a_line_spelled_across_two_of_the_room_s_is_still_carried() -> None:
         assert sorted(said) == sorted([*(before + theirs + end).splitlines(), "# add row 113 by hand"])
 
 
-def test_a_line_typed_in_the_room_is_not_taken_apart_for_two_like_it() -> None:
-    """The other way about: the room has the one, and the file comes with the two."""
+def test_a_line_typed_in_the_document_is_not_taken_apart_for_two_like_it() -> None:
+    """The other way about: the document has the one, and the file comes with the two."""
     two = "# add row 140 by hand\n# add row 213 by hand\n"
     said = _after("# add row 113 by hand\n", Change(before="", after=two)).splitlines()
     assert sorted(said) == sorted([*two.splitlines(), "# add row 113 by hand"])
 
 
 def test_two_people_s_lines_that_begin_alike_are_both_whole() -> None:
-    """The `    x = ` they share was taken as typed once, and the room said
+    """The `    x = ` they share was taken as typed once, and the document said
     `    x = 1` and then a line `2`."""
     before = "def f():\n"
     live = before + "    x = 2\n"  # typed, never saved
@@ -218,7 +218,7 @@ def test_lines_added_all_over_by_both_are_each_there_once() -> None:
 
 
 @with_and_without_time
-def test_a_room_nobody_typed_in_says_the_file(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+def test_a_document_nobody_typed_in_says_the_file(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
     monkeypatch.setattr(merging, "MERGE_SECONDS", seconds)
     chance = random.Random(3)
     for _ in range(300):
@@ -246,8 +246,8 @@ def test_edits_apart_from_each_other_are_both_made(monkeypatch: pytest.MonkeyPat
 def test_one_person_s_typing_seen_at_two_moments_is_said_once(
     monkeypatch: pytest.MonkeyPatch, seconds: float
 ) -> None:
-    """The room behind what was stored (a page saved as it closed) is caught
-    up, and the room ahead of it is left alone."""
+    """The document behind what was stored (a page saved as it closed) is caught
+    up, and the document ahead of it is left alone."""
     monkeypatch.setattr(merging, "MERGE_SECONDS", seconds)
     chance = random.Random(5)
     for _ in range(300):
@@ -288,7 +288,7 @@ def _rework(chance: random.Random, text: str) -> str:
 @pytest.mark.parametrize(
     ("work", "most_wrong"), [(_type, 0.01), (_rework, 0.04)], ids=["typed in one place", "reworked"]
 )
-def test_a_room_that_holds_the_change_already_is_left_alone(
+def test_a_document_that_holds_the_change_already_is_left_alone(
     work: Callable[[random.Random, str], str], most_wrong: float
 ) -> None:
     """A page saved as it closed, or a store that raced its own note. Held as

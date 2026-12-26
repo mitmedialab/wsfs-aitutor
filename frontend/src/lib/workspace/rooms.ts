@@ -36,7 +36,7 @@ export class Rooms {
 
   /** A file that is deleted has no text any more. What is written in one comes as its document. */
   #tell(change: Change) {
-    if (change.kind === "removal") void this.byEntry.get(change.entry)?.standDown(change.by, null);
+    if (change.kind === "removal") void this.byEntry.get(change.entry)?.standDown(null);
   }
 
   /** The version the workspace believes this entry's content is at. */

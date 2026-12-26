@@ -78,24 +78,6 @@ export const untidy = (text: string, knownIds: ReadonlySet<string>): Node[] => {
   return out;
 };
 
-/** Counted in a file, for checks: bonds to nothing, and pairs bonded twice -- whether or not anybody saw the atoms. */
-export const untidyCount = (text: string) => {
-  try {
-    const value = JSON.parse(text) as { atoms?: { id?: unknown }[]; bonds?: { a?: unknown; b?: unknown }[] };
-    const ids = new Set((value.atoms ?? []).map((atom) => atom?.id));
-    const pairs = new Set<string>();
-    let bad = 0;
-    for (const bond of value.bonds ?? []) {
-      if (!ids.has(bond?.a) || !ids.has(bond?.b)) bad++;
-      else if (pairs.has(pairOf(String(bond.a), String(bond.b)))) bad++;
-      else pairs.add(pairOf(String(bond.a), String(bond.b)));
-    }
-    return bad;
-  } catch {
-    return 0;
-  }
-};
-
 /** How a {@link Tidier} waits, and whom it tells. */
 export type TidyOptions = {
   /** How long the text must be left alone first, in ms; this client waits up to as long again. Default 2000. False: only when `tidy()` is called. */

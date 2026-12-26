@@ -112,7 +112,6 @@ const createService = () => {
 
 /** What one computer keeps: the outbox, the bytes, and a copy of each document. */
 export const createMachine = () => ({ disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, Y.Doc>() });
-export type Machine = ReturnType<typeof createMachine>;
 
 export const createWorld = (starters: Record<string, string>) => {
   takeTheClock();

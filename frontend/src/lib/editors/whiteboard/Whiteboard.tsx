@@ -269,11 +269,7 @@ function Toolbar() {
 export type BoardOptions = {
   /** The board's records, read from and written to the file's shared text. */
   records: TextRecords<TLRecord>;
-  /**
-   * The file room's awareness, for cursors -- undefined while the room is
-   * reaching nobody. It changes when the connection is made again, and the
-   * board follows it (`mountBoard`'s `update`).
-   */
+  /** The file room's awareness, for cursors; undefined where the service carries none. */
   awareness?: Awareness;
   /** Show the board without letting anybody change it. */
   readonly?: boolean;
@@ -469,22 +465,15 @@ function BoardOnText({
 
 /**
  * Draw a board into `element`, with React, recovering by itself from
- * tldraw's disposed-editor crash (`crash-recovery.tsx`). Returns how to
- * change its options and how to take it down.
+ * tldraw's disposed-editor crash (`crash-recovery.tsx`). Returns how to take
+ * it down.
  */
 export function mountBoard(element: HTMLElement, options: BoardOptions) {
   const root = createRoot(element);
-  const render = (now: BoardOptions) =>
-    root.render(
-      <CrashRecovery onRecover={() => now.onEditor(undefined)}>
-        <BoardOnText {...now} />
-      </CrashRecovery>,
-    );
-  render(options);
-  return {
-    /** Render again with some options changed -- the awareness, after a reconnect. */
-    update: (changes: Partial<BoardOptions>) =>
-      render((options = { ...options, ...changes })),
-    unmount: () => root.unmount(),
-  };
+  root.render(
+    <CrashRecovery onRecover={() => options.onEditor(undefined)}>
+      <BoardOnText {...options} />
+    </CrashRecovery>,
+  );
+  return () => root.unmount();
 }

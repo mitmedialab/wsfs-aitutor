@@ -203,7 +203,7 @@ again (`recover`).
 3. `RoomStore.begin`: whatever this document has beyond the backend's is still to
    be saved. That is what an earlier page had not saved.
 4. Now it is `ready`, and an editor is bound to it.
-5. `Room.attach` joins the service's room, for as long as the file is open. The
+5. `Room.#letIn` joins the service's room, for as long as the file is open. The
    provider connects when it can. What was in the room and in no save is saved
    by the next look (rule 9).
 
@@ -270,7 +270,7 @@ backend in four ways and checks that it notices (`test_it_notices`).
    What the room holds already isn't put in again, even half typed.
    *Tests:* `test_nothing_anybody_typed_is_ever_lost`,
    `test_two_people_who_write_over_the_same_lines_have_each_line_whole` and
-   `test_a_line_spelled_across_two_of_the_room_s_is_still_carried` (`merge.py`),
+   `test_a_line_spelled_across_two_of_the_document_s_is_still_carried` (`merge.py`),
    `test_what_the_writer_wrote_and_what_others_typed_are_two_versions`
    (`outside_writes.py`).
    *Not covered:* a line that somebody is typing in as a program writes the same
@@ -329,10 +329,10 @@ backend in four ways and checks that it notices (`test_it_notices`).
    backend. `RoomStore` keeps every other update, its own and others', until a
    save carries it, and what a save carried until the server has answered. What
    became of a save may stay unknown. Then the backend is asked for what it has,
-   and all beyond that is unsaved (`RoomStore.begin`). Whoever made an edit saves it, and that alone can
-   leave the file short: a page may die with its typing in the room and in no
-   save. So whoever has the room open compares it with the file once both are
-   still, and saves what is missing (`RoomStore.noteChange`).
+   and all beyond that is unsaved (`RoomStore.begin`). Whoever made an edit saves
+   it, and that alone can leave the file short: a page may die with its typing in
+   the room and in no save. So whoever has the room open compares it with the
+   file once both are still, and saves what is missing (`RoomStore.noteChange`).
    *Tests:* `Room.AnotherPagesTyping`, `Room.TypedWithNoService`, `Room.NoService` and
    `Room.HeardAfterAnOutage` (`room.svelte.ts`),
    `Rooms.ClosedWithSomethingUnsaved`, `Rooms.OpenWhatNobodySaved` and

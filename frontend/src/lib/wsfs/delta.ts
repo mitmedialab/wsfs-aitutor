@@ -214,16 +214,6 @@ export const applyDelta = (base: string, delta: Delta): string => {
   return out + base.slice(at);
 };
 
-/** The delta undoing `delta` -- inserts become deletes, and the other way. */
-export const invertDelta = (delta: Delta): Delta =>
-  delta.map((operation) =>
-    "retain" in operation
-      ? { retain: operation.retain }
-      : "insert" in operation
-        ? { delete: operation.insert }
-        : { insert: operation.delete },
-  );
-
 /** What a Y.Text needs doing to it, in the order it has to be done. */
 export type Edit =
   | { at: number; insert: string }
@@ -322,13 +312,13 @@ declare namespace deltaBetween {
 
 declare namespace applyDelta {
   /**
-   * The delta between any two texts takes one to the other, and its inverse
-   * takes it back -- lines, words, emoji (UTF-16, as Yjs counts) and empties.
+   * The delta between any two texts takes one to the other -- lines, words,
+   * emoji (UTF-16, as Yjs counts) and empties.
    */
   export type RoundTrips = Expect<
     Invoke<typeof roundTrips, []>,
     "=",
-    { forward: true; back: true }
+    true
   >;
 
   /** base the delta does not reach is kept */
@@ -342,14 +332,6 @@ declare namespace applyDelta {
   export type Mismatch = Throws<
     Invoke<typeof applyDelta, [base: "hello", delta: [{ delete: "jello" }]]>,
     "delete mismatch"
-  >;
-}
-
-declare namespace invertDelta {
-  export type Inverts = Expect<
-    Invoke<typeof invertDelta, [delta: [{ retain: 2 }, { insert: "ab" }, { delete: "cd" }]]>,
-    "=",
-    [{ retain: 2 }, { delete: "ab" }, { insert: "cd" }]
   >;
 }
 

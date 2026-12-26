@@ -12,7 +12,7 @@
  *   - what is typed here is saved (`room-store.ts`).
  *
  * That is all a file needs. The collaboration service is joined besides
- * (`attach`), whenever it can be, and brings what others type as they type it.
+ * (`#letIn`), whenever it can be, and brings what others type as they type it.
  * Nothing waits for it. It may lose what it holds, too: every browser that joins
  * brings it what it lacks, under the same ids, so nothing is said twice.
  *
@@ -74,12 +74,6 @@ export class Room {
    */
   replacement = $state<Replacement | undefined>(undefined);
 
-  /** The provider's awareness while there is a provider. Whatever shows other people's cursors follows it. */
-  awareness = $state.raw<unknown>();
-
-  /** How far opening this room has got, for whoever looks into a file that does not open (`snapshot.ts`). */
-  openStage: "not started" | "recalling" | "asking" | "open" = "not started";
-
   /** The writes heard of that this document may lack, and how many of them were asked after. */
   #missed = 0;
   #asked = 0;
@@ -131,11 +125,9 @@ export class Room {
   }
 
   async #open(): Promise<void> {
-    this.openStage = "recalling";
     const { whenLoaded, stop } = this.rooms.persist(this.entry, this.doc);
     this.#stopKeeping = stop;
     await whenLoaded;
-    this.openStage = "asking";
     if (this.#saysWhatTheFileDoes()) this.#letIn();
     else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
     await this.catchUp();
@@ -149,11 +141,19 @@ export class Room {
     return file?.kind === "text" && lineFeeds(file.text) === this.text.toString();
   }
 
+  /**
+   * An editor may be bound, and the collaboration service is joined, for as
+   * long as the room lasts: the provider connects whenever it can. Never for a
+   * room put down meanwhile, as when its file is closed while it opens: nothing
+   * would put it down again, and its person would be seen in the file for as
+   * long as the page is open.
+   */
   #letIn(): void {
     if (this.ready || this.isClosing || this.replacement !== undefined) return;
     this.ready = true;
-    this.openStage = "open";
-    this.attach();
+    const { provider, leave } = this.rooms.enter(this.entry, this.doc, this.rooms.readonly);
+    this.#provider = provider;
+    this.#leave = leave;
     this.#roomStore.look();
     this.#endOpening?.();
   }
@@ -213,7 +213,7 @@ export class Room {
       const version = this.rooms.token(this.entry);
       const payload = version === null ? undefined : await this.#payloadAt(version);
       if (version === null || payload?.kind !== "binary") throw reason;
-      await this.standDown(version, payload.mime);
+      await this.standDown(payload.mime);
     }
   }
 
@@ -248,6 +248,11 @@ export class Room {
     return this.#provider?.synced ?? false;
   }
 
+  /** Who else is here, for whatever draws carets and cursors: there from the moment the room is `ready`, if the service carries it. */
+  get awareness(): unknown {
+    return this.#provider?.awareness;
+  }
+
   /** Save what the document took in since it was last saved, as a version. */
   send(): Submission {
     return this.#roomStore.send();
@@ -259,17 +264,6 @@ export class Room {
   }
 
   /**
-   * Bytes landing over this file from somewhere local -- a kernel, a tool.
-   *
-   * The remote case arrives through `hear` and is found out by asking for the
-   * document. This is the same conclusion reached one step earlier, by a caller
-   * that already has the bytes in its hand and knows they are not text.
-   */
-  yieldToBytes(at: contract.Version, mime: string): Promise<void> {
-    return this.standDown(at, mime);
-  }
-
-  /**
    * The file stopped being this room's text, and the room goes quiet.
    *
    * WHAT WAS ON SCREEN IS PUT SOMEWHERE FIRST. A room holding a `Y.Text` has
@@ -278,38 +272,11 @@ export class Room {
    * deletion or a kernel's output silently taking work its author never
    * stored. Nobody chose that; it just happened to them.
    */
-  async standDown(at: contract.Version, mime: string | null): Promise<void> {
+  async standDown(mime: string | null): Promise<void> {
     if (this.replacement !== undefined) return;
-    const keptTransaction = await this.#roomStore.keepWhatWasShowing();
-    this.replacement = { entry: this.entry, at, mime, keptTransaction };
+    await this.#roomStore.keepWhatWasShowing();
+    this.replacement = { mime };
     this.#endOpening?.();
-  }
-
-  /**
-   * Join the collaboration service, from now until `detach`: the provider
-   * connects whenever it can. Never for a room put down meanwhile, as when its
-   * file is closed while it opens: nothing would put it down again, and its
-   * person would be seen in the file for as long as the page is open.
-   */
-  attach(): void {
-    if (this.#provider !== undefined || this.isClosing) return;
-    const { provider, leave } = this.rooms.enter(this.entry, this.doc, this.rooms.readonly);
-    this.#provider = provider;
-    this.#leave = leave;
-    this.awareness = provider.awareness;
-  }
-
-  /**
-   * Leave the collaboration service, and keep the document, which goes on
-   * taking edits and saving them. What the room lacks is sent on attaching
-   * again.
-   */
-  detach(): void {
-    this.#provider?.destroy();
-    this.#leave?.();
-    this.#provider = undefined;
-    this.awareness = undefined;
-    this.#leave = undefined;
   }
 
   /**
@@ -335,7 +302,9 @@ export class Room {
     this.#endOpening?.();
     this.#roomStore.stopLooking();
     this.#roomStore.sendWhatIsLeft();
-    this.detach();
+    this.#provider?.destroy();
+    this.#leave?.();
+    this.#provider = this.#leave = undefined;
     await this.#stopKeeping?.();
     this.#stopKeeping = undefined;
     this.doc.destroy();

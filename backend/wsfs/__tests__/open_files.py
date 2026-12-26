@@ -27,7 +27,6 @@ from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
 from sqlmodel import col, select
 from wsfs import models as wsfs
-from wsfs import service as wsfs_service
 from wsfs.backend import get_backend
 from wsfs.collaboration import Liveblocks, Local, ServiceAway, YSweet
 from wsfs.contract import (
@@ -47,7 +46,6 @@ from wsfs.main import apply_within, read_document
 from wsfs.minted import mint
 from wsfs.models import Type
 from wsfs.service import Workspaces
-from wsfs.updates import read_state
 
 
 def text_in(*updates: bytes) -> str:

@@ -131,14 +131,6 @@ export type Pump = {
    */
   resume: () => void;
   /**
-   * The version that a request which skips the queue should follow, for text
-   * made from `made`: the last of this client's own writes in it that the
-   * server has, or is being told now, and otherwise the version under them.
-   * Writes still waiting are passed over: the server has not heard of them, and
-   * refuses what follows them.
-   */
-  toFollow: (made: Made) => Version | null;
-  /**
    * Tell whoever waits for a write what the server said of it, when that came
    * by Initialize or by the stream. It leaves the queue then, and nothing is sent
    * from here that would be answered.
@@ -585,13 +577,6 @@ export const pump = (wiring: Wiring): Pump => {
     },
 
     awaits: (transaction) => inFlight.has(transaction) && !acceptedTransactions.has(transaction),
-
-    toFollow: (made) => {
-      let one = made;
-      while (one.after !== undefined && !inFlight.has(one.after) && !acceptedTransactions.has(one.after))
-        one = queue.madeOn(one.after) ?? { version: one.version };
-      return one.after ?? one.version;
-    },
 
     stop: () => {
       stopped = true;

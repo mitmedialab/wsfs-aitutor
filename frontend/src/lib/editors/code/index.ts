@@ -14,7 +14,6 @@ import {
   trailingExpression,
   undefinedNames,
 } from "./language/diagnostics";
-import { asFilesystem, asProvider } from "./kernel/filesystem";
 import { uri, workspace } from "./workspace";
 import { SITE_PACKAGES } from "./language/packages";
 import { languageFeatures } from "./features.svelte";
@@ -36,7 +35,6 @@ export const DiagnosticFilter = {
   missingImports,
   missingStubs,
 };
-export type { KernelFilesystem, SyncFileProvider } from "./kernel/filesystem";
 
 type Registration = Pick<EditableFile, "path" | "source">;
 
@@ -151,10 +149,4 @@ export const Chains = {
    */
   resyncAfter: async (chain: Chain, file: ChainedFile) =>
     workspace.chains.resyncAfter(chain, file, await workspace.client),
-};
-
-/** One filesystem, read by both the editor and the kernel that runs the code. */
-export const WebKernel = {
-  provider: asProvider,
-  filesystem: asFilesystem,
 };

@@ -5,10 +5,8 @@
  */
 import {
   changesNothing,
-  isCreate,
   isFolder,
   isLive,
-  isWrite,
   THINKING_LEVEL_LABELS,
   THINKING_LEVELS,
   type Metadata,
@@ -17,11 +15,6 @@ import {
 
 export const opChangesNothing = (op: SubmittedRequest["op"]) =>
   changesNothing({ op } as SubmittedRequest);
-
-export const opIs = (op: SubmittedRequest["op"]) => ({
-  create: isCreate({ op } as SubmittedRequest),
-  write: isWrite({ op } as SubmittedRequest),
-});
 
 export const entryIs = (type: Metadata["type"], deleted: boolean | undefined) => {
   const entry = { type, ...(deleted === undefined ? {} : { deleted }) } as Metadata;

@@ -4,13 +4,13 @@
  *
  * A file open in a tab is the shared text in its room, not what the server
  * last stored. So a read answers from the room, a write goes into it (and is
- * stored from there), and bytes replacing an open text file tell the room
- * the text has gone. Anything not open falls through to the workspace.
+ * stored from there). Anything not open falls through to the workspace, and so
+ * do bytes: no text can take them, and the room hears of them as it does of
+ * anybody's (`Room.hear`).
  * `Workspace.svelte` hands the one it builds to the editor (`provider`) and
  * to both kernels (`kernels.ts`).
  */
 import { lineFeeds } from "../line-ends";
-import type { Workspace } from "../wsfs";
 import type { FileOverride } from "../wsfs/adapters";
 import { become } from "./room-text";
 import type { Id, Model as FileTreeModel } from "./tree-model";
@@ -18,11 +18,9 @@ import type { OpenFile } from "./open-file.svelte";
 
 /** The override for one workspace's open files, looked up by path through the tree's mapping. */
 export const openFilesOverride = ({
-  workspace,
   mapping,
   openFiles,
 }: {
-  workspace: Pick<Workspace, "write">;
   mapping: Pick<FileTreeModel["mapping"], "of">;
   /** The files open in the dock, by entry. */
   openFiles: ReadonlyMap<Id, OpenFile>;
@@ -66,38 +64,6 @@ export const openFilesOverride = ({
     // at best, and at worst a second write racing the first with the same
     // token to present.
     if (become(room.text, value)) void sharedText?.store().catch(() => undefined);
-    return true;
-  },
-  /**
-   * Bytes replacing a file somebody has open as text.
-   *
-   * The remote case reaches the same conclusion by a different route: a
-   * write from another client arrives over the stream and the room finds
-   * out by READING the file, because nothing in a token says whether it
-   * names text or bytes. This is that conclusion reached one step
-   * earlier, by a caller already holding the bytes.
-   */
-  replace: async (path, bytes, mime) => {
-    const id = mapping.of(path);
-    if (!id) return false;
-    const room = openFiles.get(id)?.sharedText?.room;
-    if (room === undefined) return false;
-
-    /**
-     * TAKEN, and that is the only reason to be here at all.
-     *
-     * Nothing is merged -- there is nothing to merge bytes into -- so the
-     * write itself would be identical down the ordinary path. What taking
-     * it buys is the TOKEN: the room has to be told which version ended
-     * it, and the only way to know that before the round trip is to be
-     * the one who sent it.
-     *
-     * Awaited because the kernel's caller is: a script that writes a file
-     * and reads it back expects to have been told.
-     */
-    const { transaction, settled } = workspace.write(path, bytes, mime);
-    const answer = await settled;
-    if (!answer.rejected) room.yieldToBytes(transaction, mime);
     return true;
   },
 });

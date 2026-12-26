@@ -203,7 +203,7 @@ export const connect = (options: Options): Workspace => {
     nudge: () => sync.nudge(),
     warm: (entry) => warmEntry(map.get(entry)),
   });
-  const { submit, writeEntry, unheard, flight } = mutator;
+  const { submit, unheard, flight } = mutator;
 
   const recorder = createRecorder({
     confirmedView: () => map,

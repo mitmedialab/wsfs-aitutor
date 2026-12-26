@@ -132,10 +132,6 @@ export const isFolder = (entry: Metadata) => entry.type === "folder";
 
 export const isLive = (entry: Metadata) => !entry.deleted;
 
-/** A create is the only request that carries no token to compare against. */
-export const isCreate = (request: SubmittedRequest): request is Create =>
-  request.op === "create";
-
 export const isWrite = (request: SubmittedRequest): request is Write =>
   request.op === "write";
 
@@ -205,7 +201,7 @@ import type {
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { entryIs, labelsOf, opChangesNothing, opIs } from "./contract.harness";
+import type { entryIs, labelsOf, opChangesNothing } from "./contract.harness";
 
 declare namespace isRefused {
   export type Cases = Table<
@@ -255,15 +251,6 @@ declare namespace changesNothing {
       [args: [op: "move"], expected: false],
     ]
   >;
-}
-
-declare namespace isCreate {
-  /** a create is the only request that carries no token, and `isWrite` is its counterpart */
-  export type Ops = [
-    Expect<Invoke<typeof opIs, [op: "create"]>, "=", { create: true; write: false }>,
-    Expect<Invoke<typeof opIs, [op: "write"]>, "=", { create: false; write: true }>,
-    Expect<Invoke<typeof opIs, [op: "rename"]>, "=", { create: false; write: false }>,
-  ];
 }
 
 declare namespace isLive {

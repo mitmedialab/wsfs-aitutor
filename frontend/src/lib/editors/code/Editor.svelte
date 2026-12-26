@@ -369,10 +369,9 @@
 
   /**
    * OTHER PEOPLE'S CARETS, and this person's sent to them, while the editor
-   * is on the shared text and its room reaches anybody (`presence.ts`).
+   * is on the shared text and its room carries them (`presence.ts`).
    *
-   * Made again for a new awareness, which every reconnect brings, and for a
-   * new name; the binding is left as it is. Somebody who may only read is
+   * Made again for a new name; the binding is left as it is. Somebody who may only read is
    * drawn too, where their caret is: they are in the file as much as anyone.
    */
   $effect(() => {

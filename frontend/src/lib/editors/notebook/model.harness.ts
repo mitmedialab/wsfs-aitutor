@@ -481,39 +481,6 @@ export const explain = async (a: Act, b: Act) => {
   return { mergedText, findings: stateVector, settledText: one.text.toString() };
 };
 
-/**
- * What a soak loses: sessions where a cell's text vanished that nobody
- * removed -- measured as the final notebook holding less source text than
- * a quarter of what was typed into cells that still exist. For finding
- * cascades, not for asserting.
- */
-export const wipes = (
-  seeds: number,
-  rounds: number,
-  hear: number,
-  crowd = 2,
-) => {
-  const failures: string[] = [];
-  for (let seed = 1; seed <= seeds; seed++) {
-    const next = random(seed * 7727);
-    const all = people(crowd);
-    for (let round = 0; round < rounds; round++) {
-      for (const person of all) {
-        const act = randomAct(person, next);
-        if (act !== undefined) perform(person, act);
-      }
-      hearSome(all, next, hear, (to) => to.notebook.flush());
-    }
-    settleAll(all);
-    const cells = all[0].notebook.cells;
-    if (valid(all[0].text.toString()) !== undefined)
-      failures.push(
-        `seed ${seed}: ${cells.length} cells, ${valid(all[0].text.toString()) ?? "valid"}`,
-      );
-  }
-  return failures;
-};
-
 /** The first settling round in a session that took cells away or broke a valid file, with what it saw. */
 export const firstLoss = async (
   seed: number,
@@ -570,68 +537,6 @@ export const firstLoss = async (
       }
   }
   return undefined;
-};
-
-/**
- * One soak session replayed, saying the first round after which a client's
- * notebook has a cell with no id: the acts of that round, and the cell. For
- * looking into the soak's "cell id missing" endings.
- */
-export const firstIdless = (
-  seed: number,
-  rounds: number,
-  hear: number,
-  crowd: number,
-  /** What to look for instead of an id-less cell: anything truthy is found. */
-  look?: (text: string) => unknown,
-) => {
-  const next = random(seed * 104729);
-  const all = people(crowd);
-  const idless = (text: string) => {
-    try {
-      return (JSON.parse(text).cells as Record<string, unknown>[]).find((cell) => typeof cell.id !== "string");
-    } catch {
-      return undefined;
-    }
-  };
-  for (let round = 0; round < rounds; round++) {
-    const acts: string[] = [];
-    const before = all.map((one) => one.text.toString());
-    for (const [n, person] of all.entries()) {
-      if (next() < 0.3) continue;
-      const act = randomAct(person, next);
-      if (act !== undefined) {
-        perform(person, act);
-        acts.push(`${n}: ${JSON.stringify(act)}`);
-      }
-    }
-    hearSome(all, next, hear, (to) => to.notebook.flush());
-    const match = all.map((one) => (look ?? idless)(one.text.toString())).find(Boolean);
-    if (match) return { round, acts, cell: match, before, after: all.map((one) => one.text.toString()) };
-  }
-  return undefined;
-};
-
-/** `crowd` people each add a cell at the top at once, and hear each other: what the notebook is then. */
-export const topTogether = (crowd: number, then?: Act) => {
-  const all = people(crowd);
-  for (const person of all) perform(person, { add: null } as Act);
-  if (then) perform(all[0], then);
-  for (let round = 0; round < 3; round++)
-    for (const from of all)
-      for (const to of all) {
-        if (from === to) continue;
-        exchange(from.doc, to.doc);
-        to.notebook.flush();
-      }
-  const text = all[0].text.toString();
-  const same = all.every((one) => one.text.toString() === text);
-  try {
-    const cells = JSON.parse(text).cells as Record<string, unknown>[];
-    return { same, cells: cells.length, idless: cells.filter((cell) => typeof cell.id !== "string").length, text: "" };
-  } catch (error) {
-    return { same, cells: -1, idless: -1, text: `${String(error)}\n${text.slice(0, 600)}` };
-  }
 };
 
 /**

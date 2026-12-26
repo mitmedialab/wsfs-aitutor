@@ -22,7 +22,8 @@ export type FileOverride = {
   get: (path: string) => string | undefined;
 
   /**
-   * Text becoming the file's content.
+   * Text becoming the file's content. Bytes don't come here: they can't become
+   * edits, and are written the ordinary way.
    *
    * May be awaited. Turning a write into edits on a shared document can mean
    * waiting for that document to sync first -- and it MUST wait, because
@@ -30,21 +31,4 @@ export type FileOverride = {
    * two rather than replacing one with the other.
    */
   put: (path: string, value: string) => boolean | Promise<boolean>;
-
-  /**
-   * Bytes replacing a file, when a caller has them.
-   *
-   * Separate from `put` because it is not the same act. Text can become edits
-   * on a document; bytes cannot, so a door taking this is not merging
-   * anything -- it is saying the file has stopped being the text somebody had
-   * open, and taking responsibility for telling them.
-   *
-   * Optional. Without it, binary writes go the ordinary way, and a shared
-   * document left open over one is stale until something notices.
-   */
-  replace?: (
-    path: string,
-    value: Uint8Array,
-    mime: string,
-  ) => boolean | Promise<boolean>;
 };

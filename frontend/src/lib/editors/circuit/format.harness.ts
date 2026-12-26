@@ -416,7 +416,7 @@ export const everyPair = () =>
   });
 
 /** A random act on whatever the circuit says now. Typed letters are each new, for the ledger. */
-const randomAct = (person: Person, next: () => number, makeId: () => string, letter: () => string, reorder = false): Act => {
+const randomAct = (person: Person, next: () => number, makeId: () => string, letter: () => string): Act => {
   const parts = now(person).parts;
   const point = (): Point => [Math.floor(next() * 12), Math.floor(next() * 8)];
   if (parts.length === 0 || next() < 0.06) {
@@ -438,13 +438,11 @@ const randomAct = (person: Person, next: () => number, makeId: () => string, let
   if (roll < 0.72) return { flip: part.id };
   if (roll < 0.78) return { remove: part.id };
   /*
-   * Reordering the list is not something the lab does -- where a part is in
-   * the list means nothing on a breadboard -- so only the tutor's own `move`
-   * could; it is in `everyPair`. In a soak it costs typing by design (a move
-   * is a removal and an insertion) and is reported apart: `soakReport(...,
-   * true)`.
+   * Nobody reorders the list here. The lab doesn't -- where a part is in the list
+   * means nothing on a breadboard -- so only the tutor's own `move` could; it is
+   * in `everyPair`. It costs typing by design: a move is a removal and an insertion.
    */
-  if (roll < 0.84) return reorder ? { order: part.id, by: next() < 0.5 ? -1 : 1 } : { flip: part.id };
+  if (roll < 0.84) return { flip: part.id };
   if (roll < 0.92) {
     // The tutor reads the file's text, as it is.
     const at = person.circuit.placeOf("parts", part.id)!;
@@ -462,7 +460,7 @@ type Ending = { seed: number; hasDiverged: boolean; why?: string; text: string }
  * everybody holds the same text, and it is a circuit. And what everybody
  * typed is still there -- unless somebody erased it or removed its part.
  */
-export const soak = (seeds: number, rounds: number, hear: number, crowd: number, reorder = false) => {
+export const soak = (seeds: number, rounds: number, hear: number, crowd: number) => {
   const endings: Ending[] = [];
   const account = { typed: 0, kept: 0, erased: 0, removed: 0, moved: 0, unexplained: 0, misplaced: 0 };
   for (let seed = 1; seed <= seeds; seed++) {
@@ -474,7 +472,7 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
     for (let round = 0; round < rounds; round++) {
       for (const person of all) {
         if (next() < 0.3) continue;
-        perform(person, randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++), reorder), ledger);
+        perform(person, randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++)), ledger);
       }
       hearSome(all, next, hear, (to) => to.circuit.flush());
     }
@@ -511,113 +509,4 @@ export const holdsUp = (seeds: number, rounds: number, hear: number, most: numbe
     /** How many characters went with no reason. */
     unexplained: account.unexplained + account.misplaced,
   };
-};
-
-/** A soak's account, for looking at: its invalid endings and its ledger totals. */
-export const soakReport = (seeds: number, rounds: number, hear: number, crowd: number, reorder = false) => {
-  const { endings, account } = soak(seeds, rounds, hear, crowd, reorder);
-  return {
-    divergedSeeds: endings.filter((one) => one.hasDiverged).map((one) => one.seed),
-    invalid: endings.filter((one) => one.why !== undefined).map((one) => `seed ${one.seed}: ${one.why}`),
-    account,
-  };
-};
-
-/**
- * For finding out where typing went: one soak session, watched step by
- * step, with the step at which each character nobody erased left EVERY
- * copy of the document -- what was being done, and the text around it before.
- */
-export const traceLoss = (seed: number, rounds: number, hear: number, crowd: number, reorder = false) => {
-  const next = random(seed * 7919);
-  let nextId = 0;
-  let letters = 0x4e00 + seed * 1000;
-  const ledger: Ledger = { typed: new Map(), erased: new Set(), removed: new Set(), moved: new Set(), moves: [] };
-  const all = people(crowd);
-  const lossSteps = new Map<string, string>();
-  const log: string[] = [];
-  const mergeAll = () => {
-    const doc = new Y.Doc();
-    for (const one of all) Y.applyUpdate(doc, Y.encodeStateAsUpdate(one.doc));
-    return doc.getText("content").toString();
-  };
-  let before = mergeAll();
-  const check = (step: string) => {
-    const after = mergeAll();
-    for (const char of ledger.typed.keys())
-      if (!lossSteps.has(char) && before.includes(char) && !after.includes(char)) {
-        const at = before.indexOf(char);
-        lossSteps.set(char, `${step}\n    before: ${JSON.stringify(before.slice(Math.max(0, at - 160), at + 60))}`);
-      }
-    before = after;
-  };
-  for (let round = 0; round < rounds; round++) {
-    for (const [n, person] of all.entries()) {
-      if (next() < 0.3) continue;
-      const act = randomAct(person, next, () => `p${seed}-${nextId++}`, () => String.fromCharCode(letters++), reorder);
-      const ok = perform(person, act, ledger);
-      log.push(`round ${round}: ${n + 1} ${JSON.stringify(act)}${ok ? "" : " (refused)"}`);
-      check(`round ${round}: ${n + 1} ${JSON.stringify(act)}`);
-    }
-    hearSome(all, next, hear, (to, from) => {
-      to.circuit.flush();
-      check(`round ${round}: ${to.doc.clientID} settles on hearing ${from.doc.clientID}`);
-    });
-  }
-  settleAll(all);
-  check("the end: everybody settles");
-  const final = now(all[0]);
-  const out: string[] = [];
-  for (const [char, where] of ledger.typed) {
-    const kept = where.part === undefined ? final[where.field as TextField].includes(char) : (final.parts.find((one) => one.id === where.part)?.label.includes(char) ?? false);
-    if (kept || ledger.erased.has(char) || (where.part && ledger.removed.has(where.part)) || ledger.moved.has(char)) continue;
-    out.push(`${char} (${where.part ?? where.field}): ${lossSteps.get(char) ?? "still in the text, elsewhere"}`);
-    if (where.part) out.push(...log.filter((line) => line.includes(`"${where.part}"`) || line.includes(char)).map((line) => `      ${line}`));
-  }
-  return out;
-};
-
-/**
- * Phases of things done at once: in each phase person n does `phase[n]`
- * (or nothing, for null), then everybody hears everybody and settles.
- * What it ends as.
- */
-export const phases = (crowd: number, ...steps: (Act | null)[][]) => {
-  const all = people(crowd);
-  for (const step of steps) {
-    step.forEach((act, n) => act && perform(all[n], act));
-    settleAll(all);
-  }
-  const texts = all.map((one) => one.text.toString());
-  const why = valid(texts[0]);
-  return { same: new Set(texts).size === 1, valid: why ?? true, ...(why === undefined ? summary(now(all[0])) : { text: texts[0] }) };
-};
-
-/** Like `phases`, but the last phase's merged text before anybody settles, for looking at. */
-export const mergeLastPhase = (crowd: number, ...steps: (Act | null)[][]) => {
-  const all = people(crowd);
-  steps.forEach((step, k) => {
-    step.forEach((act, n) => act && perform(all[n], act));
-    if (k < steps.length - 1) settleAll(all);
-  });
-  const mergedDoc = new Y.Doc();
-  for (const one of all) Y.applyUpdate(mergedDoc, Y.encodeStateAsUpdate(one.doc));
-  return [...all.map((one) => one.text.toString()), mergedDoc.getText("content").toString()];
-};
-
-/** `phases`, telling each client's text after every settling step of the last phase: for looking at. */
-export const tracePhases = (crowd: number, ...steps: (Act | null)[][]) => {
-  const all = people(crowd);
-  const lines: string[] = [];
-  steps.forEach((step, k) => {
-    step.forEach((act, n) => act && perform(all[n], act));
-    if (k < steps.length - 1) return settleAll(all);
-    for (let round = 0; round < 4; round++) {
-      for (const a of all) for (const b of all) if (a !== b) exchange(a.doc, b.doc);
-      lines.push(`round ${round} heard: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
-      for (const one of all) one.circuit.flush();
-      lines.push(`round ${round} settled: ${all.map((one) => one.text.toString().match(/"id": "n"[\s\S]*?"to": [^\n]*/)?.[0].replace(/\s+/g, " ")).join(" | ")}`);
-    }
-  });
-  return lines;
 };

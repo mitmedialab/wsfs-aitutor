@@ -9,7 +9,7 @@ import { formula, recognize } from "./chemistry";
 import { bondAtoms, changeCharge, cycleBond, fillHydrogens, moveAtom, placeAtom, removeAtom, setElement, unbond } from "./actions";
 import { MOLECULE, describe, newAtom, newBond, pairOf, starter, type Molecule, type WrittenMolecule } from "./format";
 import { textAt } from "../../documents/text-fields";
-import { Tidier, untidyCount } from "./tidy";
+import { Tidier } from "./tidy";
 
 export const START = `${layout(starter() as unknown as Json)}\n`;
 
@@ -178,6 +178,24 @@ export const perform = (person: Person, act: Act, book?: Ledger): boolean => {
   for (let n = 0; n < act.raw.length; n++) text.insert(offset + act.at.length + n, act.raw[n]);
   if (act.at === '"name": "') for (const char of act.raw) if (isTracked(char)) book?.typed.add(char);
   return true;
+};
+
+/** Bonds that should not be in a file: bonds to nothing, and pairs bonded twice -- whether or not anybody saw the atoms. */
+const untidyCount = (text: string) => {
+  try {
+    const value = JSON.parse(text) as { atoms?: { id?: unknown }[]; bonds?: { a?: unknown; b?: unknown }[] };
+    const ids = new Set((value.atoms ?? []).map((atom) => atom?.id));
+    const pairs = new Set<string>();
+    let bad = 0;
+    for (const bond of value.bonds ?? []) {
+      if (!ids.has(bond?.a) || !ids.has(bond?.b)) bad++;
+      else if (pairs.has(pairOf(String(bond.a), String(bond.b)))) bad++;
+      else pairs.add(pairOf(String(bond.a), String(bond.b)));
+    }
+    return bad;
+  } catch {
+    return 0;
+  }
 };
 
 /** Why a text is not a molecule anybody can read as one, or undefined if it is. */
@@ -438,8 +456,6 @@ export const firstLoss = (
 };
 
 export type SoakResult = {
-  /** Every session's final text, when asked for. */
-  endings?: string[];
   bad: string[];
   /** Over the sessions that ended valid: bonds to nothing or second bonds left in the file. */
   untidy: number;
@@ -449,8 +465,6 @@ export type SoakResult = {
   lostAtoms: number;
   pairs: number;
   lostBonds: number;
-  /** Which sessions lost what, for looking at. */
-  losses: string[];
 };
 
 /**
@@ -463,9 +477,9 @@ export type SoakResult = {
  * there unless erased, every atom unless removed, every bonded pair unless
  * unbonded or one of its atoms removed.
  */
-export const soak = (seeds: number, rounds: number, hear: number, crowd: number, first = 1, keep = false): SoakResult => {
-  const out: SoakResult = { ...(keep ? { endings: [] } : {}), bad: [], untidy: 0, typed: 0, lostTyping: 0, atoms: 0, lostAtoms: 0, pairs: 0, lostBonds: 0, losses: [] };
-  for (let seed = first; seed < first + seeds; seed++) {
+export const soak = (seeds: number, rounds: number, hear: number, crowd: number): SoakResult => {
+  const out: SoakResult = { bad: [], untidy: 0, typed: 0, lostTyping: 0, atoms: 0, lostAtoms: 0, pairs: 0, lostBonds: 0 };
+  for (let seed = 1; seed <= seeds; seed++) {
     const next = random(seed * 7919);
     let nextId = 0;
     let char = 0;
@@ -482,7 +496,6 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
     }
     settleAll(all);
     const texts = all.map((one) => one.text.toString());
-    out.endings?.push(texts[0]);
     if (new Set(texts).size !== 1) {
       out.bad.push(`seed ${seed}: diverged`);
       continue;
@@ -500,17 +513,9 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
     out.lostAtoms += lostAtoms.length;
     out.pairs += book.pairs.size;
     out.lostBonds += lostPairs.length;
-    if (lostChars.length || lostAtoms.length || lostPairs.length)
-      out.losses.push(`seed ${seed}: typing ${lostChars.join("")} atoms ${lostAtoms.join(",")} pairs ${lostPairs.map((one) => one.replace("\u0000", "-")).join(",")}`);
   }
   return out;
 };
-
-/** One session of a soak, for looking at. */
-export const soakOne = (seed: number, rounds: number, hear: number, crowd: number) => soak(1, rounds, hear, crowd, seed);
-
-/** One session's final text, for looking at. */
-export const soakEnding = (seed: number, rounds: number, hear: number, crowd: number) => soak(1, rounds, hear, crowd, seed, true).endings![0];
 
 /** How a soak ends, for the tests. */
 export const holdsUp = (seeds: number, rounds: number, hear: number, most: number, crowd: number) => {

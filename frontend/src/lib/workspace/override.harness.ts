@@ -20,7 +20,6 @@ export const openInATab = (source: string) => {
     store: async () => void (stores += 1),
   };
   const override = openFilesOverride({
-    workspace: { write: () => { throw new Error("written around the room") } } as never,
     mapping: { of: () => "FILE" } as never,
     openFiles: new Map([["FILE", { sharedText }]]) as never,
   });
