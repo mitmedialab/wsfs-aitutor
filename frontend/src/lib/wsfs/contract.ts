@@ -114,8 +114,11 @@ export const INCOMPLETE = "this save builds on characters the server doesn't hav
 /** What a save is answered that was typed in a document the file no longer has (`Save.document`): another was made of its text. */
 export const OTHER_DOCUMENT = "the file has another document now";
 
+/** What a save is answered that says what no editor's document would. */
+export const NOT_AN_UPDATE = "this save can't be read";
+
 /** Whether a save so refused is kept nowhere: the server can't read it by itself, so its text is kept from here. */
-export const isUnread = (reason: string) => reason === INCOMPLETE || reason === OTHER_DOCUMENT;
+export const isUnread = (reason: string) => reason === INCOMPLETE || reason === OTHER_DOCUMENT || reason === NOT_AN_UPDATE;
 
 /** Whether the server refused the transaction. */
 export const isRefused = (response: Response): response is Extract<Response, { rejected: true }> =>

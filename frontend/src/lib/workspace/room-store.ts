@@ -261,8 +261,8 @@ export class RoomStore {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { unsavedThrough } from "./room.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { typeBesideSomethingElse, unsavedThrough } from "./room.harness";
 
 declare namespace RoomStore {
   /** What is typed is unsaved until the backend has it, whoever's save that was; refused, it still is. */
@@ -271,4 +271,18 @@ declare namespace RoomStore {
     Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "wait"]]>, "=", [true, true, true]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "a classmate saves it"]]>, "=", [true, false]>,
   ];
+
+  /**
+   * Anybody can put into a room what is no text, and it is in everybody's
+   * document from then on. Nobody's typing is held up by it, and it is gone with
+   * the first save. If a save can't be read all the same, its text is kept in
+   * its author's history, and the page says that it is unsaved.
+   */
+  export type SomethingElseInTheRoom = Table<
+    typeof typeBesideSomethingElse,
+    [
+      [args: [{}], expected: { file: "a\nmine\ntheirs\n"; isAllText: true; unsaved: [false, false]; kept: undefined }],
+      [args: [{ isRefused: true }], expected: { file: "a\n"; isAllText: false; unsaved: [true, true]; kept: "a\nmine\ntheirs\n" }],
+    ]
+  >;
 }

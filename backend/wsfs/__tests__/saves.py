@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from pycrdt import Doc
+from pycrdt import Doc, Map
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
@@ -155,6 +155,27 @@ async def test_what_is_no_update_is_refused_and_changes_nothing(test_client: Tes
     doc[CONTENT] += "two\n"
     version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert await me.text_of(entry, version) == "one\ntwo\n"
+
+
+async def test_something_else_in_the_room_stops_nobody_s_typing(test_client: TestClient, me: _Client):
+    """It is in the document of everybody there, and so in every save from then on."""
+    entry, _ = await me.create("main.py", "one\n")
+    doc, state, name = await _open(test_client, me, entry)
+    doc[CONTENT].insert_embed(1, {"image": "x"})
+    doc["x"] = Map({"k": 1})
+    doc[CONTENT] += "two\n"
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
+    assert answer["rejected"] is False and await me.text_of(entry, version) == "one\ntwo\n"
+
+    # A write from outside is placed where it belongs, and whoever asks is told that the picture is gone.
+    version, answer = await me.write(entry, version, "one\nwritten\ntwo\n")
+    assert answer["rejected"] is False and await me.text_of(entry, version) == "one\nwritten\ntwo\n"
+    there, _, _ = await _open(test_client, me, entry)
+    doc.apply_update(there.get_update(doc.get_state()))
+    doc[CONTENT] += "three\n"
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
+    assert answer["rejected"] is False
+    assert await me.text_of(entry, version) == str(doc[CONTENT]) == "one\nwritten\ntwo\nthree\n"
 
 
 async def test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_history(test_client: TestClient, me: _Client):

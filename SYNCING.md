@@ -274,16 +274,21 @@ backend in five ways and checks that it notices (`test_it_notices`).
    all.** Anybody who may type can send any bytes. Half a letter in a string
    ends the backend's process, and a picture or a list in the text, which its
    string doesn't show, has every later edit land beside its place. So
-   `read_update` in [`updates.py`](backend/wsfs/updates.py) lets through only
-   what typing and deleting make, and joins letters that were sent one by one,
-   of which some tens of thousands in one update would take the backend's
-   memory. One that builds on characters the document lacks, which Yjs would set
+   `read_update` in [`updates.py`](backend/wsfs/updates.py) reads it first. It
+   takes whatever isn't typing as deleted already. It can't refuse it: the
+   services take anything, and what is in a room once is in every save that
+   anybody there makes. The pages delete it too, when they hear of the save.
+   Letters that were sent one by one are joined, of which some tens of thousands
+   in one update would take the backend's memory. What is no update at all is
+   refused. One that builds on characters the document lacks, which Yjs would set
    aside and say nothing, is refused too (`Document.take_in`, `Incomplete`). The
    browser then asks what the document has (`Room.catchUp`), and saves all that its
    own has beyond that.
-   *Tests:* `updates.py`, `test_what_is_no_update_is_refused_and_changes_nothing`
+   *Tests:* `updates.py`, `test_what_is_no_update_is_refused_and_changes_nothing`,
+   `test_something_else_in_the_room_stops_nobody_s_typing`
    and `test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept`
-   (`saves.py`), `Room.AfterTheServerWentBack` (`room.svelte.ts`).
+   (`saves.py`), `Room.AfterTheServerWentBack` (`room.svelte.ts`),
+   `RoomStore.SomethingElseInTheRoom` (`room-store.ts`).
    *Not covered:* somebody who may write to a file and makes their own updates
    can use another person's client id ahead of them. What that person types next
    is then acknowledged and not kept. A save can't be held to its sender's ids,
@@ -486,8 +491,9 @@ backend in five ways and checks that it notices (`test_it_notices`).
     *Test:* `test_a_write_whose_commit_got_no_answer_is_told_to_everybody`
     (`saves.py`).
 16. **What is refused is kept,** in its author's history, as text. `decline` in
-    `service.py`. A save with a gap, or of another document than the file has,
-    can't be read by the server, so the browser sends its text (`isUnread` in
+    `service.py`. A save with a gap, one of another document than the file has,
+    and one that is no update can't be read by the server, so the browser sends
+    its text (`isUnread` in
     `contract.ts`, `keepTextOf` in `mutations.ts`).
     *Tests:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
     (`refused.py`),

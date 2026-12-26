@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import * as Y from "yjs";
 import { toBase64 } from "../wsfs/bytes";
 import type { Transport } from "../wsfs";
+import { NOT_AN_UPDATE } from "../wsfs/contract";
 import { listStashed } from "../wsfs/stash";
 import { Room } from "./room.svelte";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
@@ -306,6 +307,35 @@ export const outliveAClassmate = async ({ readonly = false, isRefused = false }:
   const saidMeanwhile = mine.room()!.unsavedSince() !== undefined;
   await pass(120_000);
   return { file: file(), saves, saidMeanwhile, saidAtTheEnd: mine.room()!.unsavedSince() !== undefined };
+};
+
+/**
+ * Somebody's own program puts a picture in the text and a map beside it, in a
+ * room with two people in it. Then both type, and close the file. `isRefused`:
+ * the server can't read any save it is in.
+ */
+export const typeBesideSomethingElse = async ({ isRefused = false }: { isRefused?: boolean }) => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const pages = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  for (const page of pages) await page.open();
+  for (const { client } of pages) {
+    const { submit } = client.transport;
+    client.transport.submit = async (...given) => (isRefused && given[1].op === "save" ? { rejected: true, reason: NOT_AN_UPDATE } : submit(...given));
+  }
+  const shared = service.room("E-f");
+  shared.getText("content").insertEmbed(0, { image: "x" });
+  shared.getMap("x").set("k", 1);
+  await pass(10_000);
+  pages[0]!.type("mine\n");
+  await pass(20_000);
+  pages[1]!.type("theirs\n");
+  await pass(60_000);
+  const rooms = pages.map((page) => page.room()!);
+  const isAllText = rooms.every(({ text }) => text.length === text.toString().length);
+  const unsaved = rooms.map((room) => room.unsavedSince() !== undefined);
+  for (const page of pages) await page.rooms.close("E-f");
+  await pass(5_000);
+  return { file: file(), isAllText, unsaved, kept: server.refused.at(-1) };
 };
 
 /** Whether the page says that something is unsaved, after each step. */

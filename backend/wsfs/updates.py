@@ -9,7 +9,10 @@ mark, a text in the text), after which every edit placed by counting characters
 lands beside where it was meant.
 
 A file's document is one text, `content`, and all anybody does to it is type
-and delete. So that is all an update may say here.
+and delete. ANYTHING ELSE IS READ AS DELETED ALREADY. It can't be refused: once
+somebody has put it in a room it is in every page's document, and so in all that
+any of them saves. Deleted, it still has its numbers, which what was typed
+beside it builds on, and the pages delete it too when they are told.
 
 The format is Yjs's first (`encodeStateAsUpdate`): for each client its structs,
 then what was deleted.
@@ -26,15 +29,20 @@ CONTENT = "content"
 MOST_CLIENT = 2**32 - 1
 """The greatest client id: Yjs makes them of 32 bits, and Y-Sweet reads no more."""
 
-_GONE, _DELETED, _TEXT, _SKIPPED = 0, 1, 4, 10
+_GONE, _DELETED, _JSON, _BYTES, _TEXT, _EMBED, _FORMAT, _TYPE, _ANY, _DOCUMENT, _SKIPPED = range(11)
 _KIND, _HAS_ORIGIN, _HAS_RIGHT_ORIGIN, _HAS_KEY = 0x1F, 0x80, 0x40, 0x20
+_XML_ELEMENT, _XML_HOOK, _LAST_TYPE = 3, 5, 6
+
+_ELSEWHERE = b"\x01\x09elsewhere"
+"""In a shared type that nobody reads: where all is said to be that was not in the
+text. What was in a list, say, can't stay there, since the list is deleted."""
 
 _Place = tuple[int, int]
 """A character: whose it is, and its number."""
 
 
 class NotAnUpdate(ValueError):
-    """Bytes that aren't an update of a text, or say more than typing does."""
+    """Bytes that no editor's document would be sent as."""
 
 
 @final
@@ -78,11 +86,68 @@ class _Reader:
         return self.client(), self.number()
 
     def string(self) -> bytes:
-        size = self.number()
+        return self.bytes(self.number())
+
+    def bytes(self, size: int) -> bytes:
         self.at += size
         if self.at > len(self._data):
             raise NotAnUpdate("it ends too early")
         return self._data[self.at - size : self.at]
+
+    def pass_values(self, count: int) -> None:
+        """Go past `count` values of a list or a map, however deep they are in
+        each other."""
+        open_ones = [(count, False)]
+        while open_ones:
+            left, is_named = open_ones.pop()
+            if not left:
+                continue
+            open_ones.append((left - 1, is_named))
+            if is_named:
+                _ = self.string()
+            match self.byte():
+                case 127 | 126 | 121 | 120:  # undefined, null, false, true
+                    pass
+                case 125:  # a whole number
+                    _ = self.number()
+                case 124:  # a number of 32 bits
+                    _ = self.bytes(4)
+                case 123 | 122:  # one of 64
+                    _ = self.bytes(8)
+                case 119 | 116:  # a string, bytes
+                    _ = self.string()
+                case (118 | 117) as kind:  # a map, a list
+                    open_ones.append((self.number(), kind == 118))
+                case _:
+                    raise NotAnUpdate("a value is of no kind")
+
+    def count_content(self, kind: int) -> int:
+        """Go past what a struct holds that is no text; answers how many
+        characters it counts for."""
+        if kind == _DELETED:
+            return self.count()
+        if kind in (_JSON, _ANY):
+            count = self.count()
+            if kind == _ANY:
+                self.pass_values(count)
+            else:
+                for _ in range(count):
+                    _ = self.string()
+            return count
+        if kind == _TYPE:
+            if (made := self.number()) > _LAST_TYPE:
+                raise NotAnUpdate("a shared type is of no kind")
+            if made in (_XML_ELEMENT, _XML_HOOK):
+                _ = self.string()
+        elif kind in (_BYTES, _EMBED, _FORMAT, _DOCUMENT):
+            _ = self.string()
+            if kind == _FORMAT:
+                _ = self.string()
+            elif kind == _DOCUMENT:
+                self.pass_values(1)
+        else:
+            raise NotAnUpdate("a struct is of no kind")
+        return 1
 
     def since(self, began: int) -> bytes:
         """What was read since it was at `began`."""
@@ -143,27 +208,28 @@ def _read_struct(reader: _Reader, client: int, clock: int, writer: _Writer) -> i
         length = reader.count()
         writer.add(reader.since(began))
         return length
-    if kind not in (_DELETED, _TEXT):
-        raise NotAnUpdate("it does more than type and delete")
     left = reader.place() if info & _HAS_ORIGIN else None
     right = reader.place() if info & _HAS_RIGHT_ORIGIN else None
+    head = reader.since(began)[1:]
+    is_typed = kind == _TEXT
     if left is None and right is None:
         # Only then does it say what it is in: otherwise it is in what those are.
-        if reader.number() != 1 or reader.string() != CONTENT.encode() or info & _HAS_KEY:
-            raise NotAnUpdate("it is of something else than the text")
-    head = reader.since(began)
-    if kind == _DELETED:
-        length = reader.count()
-        writer.add(reader.since(began))
-        return length
-    string = reader.string()
+        named = reader.at
+        is_ours = (reader.string() if reader.number() == 1 else reader.place()) == CONTENT.encode()
+        if info & _HAS_KEY:
+            is_ours, _ = False, reader.string()
+        head += reader.since(named) if is_ours else _ELSEWHERE
+        is_typed = is_typed and is_ours
+    string = reader.string() if kind == _TEXT else b""
     try:
-        length = len(string.decode().encode("utf-16-le")) // 2
+        length = len(string.decode().encode("utf-16-le")) // 2 if string else reader.count_content(kind)
     except UnicodeDecodeError as error:
         raise NotAnUpdate("a string is not text") from error
-    if not length:
-        raise NotAnUpdate("a length is nothing")
-    writer.type(head, string, right, goes_on=left == (client, clock - 1))
+    places = info & (_HAS_ORIGIN | _HAS_RIGHT_ORIGIN)
+    if is_typed:
+        writer.type(bytes((places | _TEXT,)) + head, string, right, goes_on=left == (client, clock - 1))
+    else:
+        writer.add(bytes((places | _DELETED,)) + head + _write_number(length))
     return length
 
 

@@ -35,6 +35,13 @@ const say = (doc: Y.Doc, text: string) =>
       else textOf(doc).delete(edit.at, edit.remove);
   });
 
+/** What is no letter is deleted from it, as `read_update` (`backend/wsfs/updates.py`) takes it. */
+const keepOnlyText = (doc: Y.Doc) =>
+  doc.transact((transaction) => {
+    for (const structs of [...doc.store.clients.values()])
+      for (const one of [...structs]) if (one instanceof Y.Item && !(one.content instanceof Y.ContentString)) one.delete(transaction);
+  });
+
 /** A workspace with these files. Each one's id is its name after `E-`. */
 export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
@@ -93,6 +100,7 @@ export const judgingServer = (starters: Record<string, string>) => {
       Y.applyUpdate(next, fromBase64((request as unknown as Save).update));
       if (next.store.pendingStructs !== null || next.store.pendingDs !== null)
         return { rejected: true, reason: INCOMPLETE };
+      keepOnlyText(next);
       append(file, transaction, by, () => (file.doc = next));
       return { rejected: false };
     }
