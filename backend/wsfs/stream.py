@@ -305,6 +305,11 @@ class Stream:
         )
         return await self._between(session, workspace_id, after=position, through=None)
 
+    async def at(self, session: AsyncSession, workspace_id: UUID, position: int) -> list[CommittedEvent]:
+        """What was committed at this one position. For a unit of work that has
+        the workspace locked, so that nothing is seen half written."""
+        return await self._between(session, workspace_id, after=position - 1, through=position)
+
     async def high_water(self, session: AsyncSession, workspace_id: UUID) -> int:
         """The last position this workspace used, read out of the logs.
 

@@ -179,9 +179,12 @@ class Reconciliation:
     """Each room's own write this outbox landed, in order:
     remembered with the commit and told to the keeper after it, as
     `apply_within` does for a single write, so no client has to send `/rooms/{entry}/stored` afterwards."""
+    has_replays: bool = False
+    """Some of it had been applied before (`Outcome.is_replay`)."""
 
     def record(self, transaction: UUID, outcome: service.Outcome) -> None:
         self.events.extend(outcome.events)
+        self.has_replays |= outcome.is_replay
         answer = outcome.response
         if isinstance(answer, Rejection):
             self.rejected_transactions.append(
@@ -415,8 +418,11 @@ async def initialize_within(
         # Before the snapshot, so it shows the names that settled.
         reconciliation.events.extend(await service.settle(submission))
         response = await _snapshot_and_token(backend, submission, reconciliation)
+        events = reconciliation.events
+        if reconciliation.has_replays and not events:
+            events = await _tell_again(backend, submission)
         await _commit(backend, submission, reconciliation.stored)
-        return response, reconciliation.events
+        return response, events
 
 
 async def _snapshot_and_token(
@@ -444,9 +450,24 @@ async def apply_within(
     ) as submission:
         outcome = await judge(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
+        if outcome.is_replay and not events:
+            events = await _tell_again(backend, submission)
         written = _room_write(request, outcome)
         await _commit(backend, submission, [written] if written else [])
         return outcome, events
+
+
+async def _tell_again(backend: Backend, submission: service.Submission) -> list[CommittedEvent]:
+    """The last thing committed in this workspace, for its streams and its
+    watcher, after a request that turned out to have been applied before.
+
+    That is the request again of a client that got no answer. The commit may
+    have landed and its own answer been lost, as when the connection to the
+    database drops: then nobody was told of it, and a classmate went on with the
+    old file. A stream that has it drops it by its position. One that hasn't
+    reads everything between from the logs (`follow`), which is why the last one
+    does for all of them."""
+    return await backend.schema.stream.at(submission.session, submission.workspace, submission.positions.at)
 
 
 async def _commit(
@@ -821,6 +842,10 @@ async def follow(
     has the stream ended at the next heartbeat, whether it was idle or busy.
 
     The first heartbeat after anything said comes at once (`RELEASE_SECONDS`).
+
+    A POSITION THAT WAS SKIPPED IS READ FROM THE LOGS. Positions are dense, so
+    one is missing when its commit landed and nobody was told (`_tell_again`),
+    or was another process's.
     """
     cursor = after
     async with backend.database.session() as session:
@@ -848,10 +873,14 @@ async def follow(
         if isinstance(emission, Notice):
             yield format_notice(emission)
             continue
-        if emission.position <= cursor:
-            continue
-        cursor = emission.position
-        yield format_event(emission.event.payload())
+        missed: Sequence[CommittedEvent] = []
+        if emission.position > cursor + 1:
+            async with backend.database.session() as session:
+                missed = await backend.schema.stream.since(session, workspace_id, cursor)
+        for told in (*missed, emission):
+            if told.position > cursor:
+                cursor = told.position
+                yield format_event(told.event.payload())
 
 
 # -- the router, and the work behind it ------------------------------------------------

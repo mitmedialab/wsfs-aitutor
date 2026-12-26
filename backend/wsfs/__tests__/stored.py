@@ -8,6 +8,7 @@ client sends it; the standing is read from the keeper's table.
 """
 
 import asyncio
+import json
 from base64 import b64encode
 from typing import Any
 from uuid import UUID
@@ -290,6 +291,110 @@ async def test_a_room_s_own_write_and_its_standing_land_together_or_not_at_all(
     heard = [queue.get_nowait() for _ in range(queue.qsize())]
     assert [str(one.event.transaction) for one in heard if isinstance(one, CommittedEvent)] == [write["transaction"]]
     await registry.release_stream(workspace, queue)
+
+
+@pytest.mark.parametrize("comes_back_by", ["the write again", "initialize", "a classmate's write"])
+async def test_a_write_whose_commit_got_no_answer_is_told_to_everybody(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    monkeypatch: pytest.MonkeyPatch,
+    comes_back_by: str,
+):
+    """The connection to the database drops with the commit made and its answer
+    on the way. The browser's second request was recognized and told nobody: a
+    classmate's page stayed at the version before, and its own saves were
+    refused, until somebody else changed something. And that told them of the
+    later change only."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(
+        test_session, test_client, test_student, test_student_header, test_workspace.id
+    )
+    entry, first_version = await me.create("main.py", "one\n")
+    workspace, queue, backend = test_workspace.id, asyncio.Queue[StreamItem](), get_backend()
+    async with backend.database.session() as session:
+        after = (await backend.schema.stream.since(session, workspace, 0))[-1].position
+    _ = await backend.registry.acquire_stream(workspace, queue)
+    commits = list[UUID]()
+    monkeypatch.setattr(
+        backend.registry.live(workspace), "_commit_listener", lambda workspace, _: commits.append(workspace)
+    )
+
+    async def may_stay() -> bool:
+        return True
+
+    async def hear() -> list[str]:
+        """What a classmate's page is told, up to the next heartbeat."""
+        heard = list[str]()
+        async for chunk in main.follow(backend, workspace, after, queue, may_stay):
+            if chunk == main.HEARTBEAT:
+                return heard
+            heard.append(json.loads(chunk.removeprefix("data: "))["transaction"])
+        return heard
+
+    async def follow_live() -> list[str]:
+        """As `hear`, by a stream that was open before any of it."""
+        since = type(backend.schema.stream).since
+        looks = 0
+
+        async def nothing_yet(stream: Any, *asked: Any) -> list[CommittedEvent]:
+            nonlocal looks
+            looks += 1
+            return [] if looks == 1 else await since(stream, *asked)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(type(backend.schema.stream), "since", nothing_yet)
+            return await hear()
+
+    remember_base = main.remember_base
+
+    async def lose_the_answer(session: AsyncSession, entry: UUID, base: UUID | None) -> None:
+        await remember_base(session, entry, base)
+        commit = session.commit
+
+        async def commit_unheard() -> None:
+            await commit()
+            raise limits.WorkspaceBusy("the connection was closed")
+
+        monkeypatch.setattr(session, "commit", commit_unheard)
+
+    write = {
+        "op": "write",
+        "transaction": str(mint()),
+        "id": str(entry),
+        "content_version": str(first_version),
+        "content": {"type": "text", "content": "one\ntwo\n"},
+        "shared": True,
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(main, "remember_base", lose_the_answer)
+        _ = await me.submit(**write)
+    assert await _base(test_session, entry) == UUID(write["transaction"]), "it is stored"
+    assert queue.empty() and not commits
+
+    told = [write["transaction"]]
+    if comes_back_by == "the write again":
+        _, answer = await me.submit(**write)
+        assert answer["rejected"] is False, answer
+    elif comes_back_by == "initialize":
+        response = await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [write]})
+        assert response.json()["applied_transactions"] == told
+    else:
+        later, answer = await me.write(entry, UUID(write["transaction"]), "one\ntwo\nthree\n")
+        assert answer["rejected"] is False, answer
+        told.append(str(later))
+    assert commits == [workspace]
+    assert await follow_live() == told
+
+    # Asked once more, those who have it are told nothing.
+    async with backend.database.session() as session:
+        after = (await backend.schema.stream.since(session, workspace, 0))[-1].position
+    _, answer = await me.submit(**write)
+    assert answer["rejected"] is False, answer
+    assert await hear() == []
+    await backend.registry.release_stream(workspace, queue)
 
 
 async def test_a_settle_between_a_room_s_write_and_its_answer_carries_nothing(

@@ -100,6 +100,9 @@ class Outcome:
 
     response: Response
     events: list[stream.CommittedEvent] = field(default_factory=list)
+    is_replay: bool = False
+    """It was applied before, and nothing is applied now. Whether anybody heard
+    of it then isn't known (`main._tell_again`)."""
 
 
 class Deferrals:
@@ -1199,7 +1202,9 @@ async def _find_earlier_outcome(
         # The two write the same log, and say opposite things in it.
         row = await submission.session.get(Deletion, request.transaction)
         is_reused = row is None or row.deleted is not isinstance(request, Delete)
-    return Outcome(Rejection(reason=Refusal.ID_TAKEN) if is_reused else Acknowledgment())
+    if is_reused:
+        return Outcome(Rejection(reason=Refusal.ID_TAKEN))
+    return Outcome(Acknowledgment(), is_replay=True)
 
 
 async def _is_minted_elsewhere(submission: Submission, request: Create) -> bool:

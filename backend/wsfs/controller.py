@@ -16,7 +16,8 @@ work locks the workspace's `WorkspaceHead` row before it reads anything and
 takes its positions from that row (`stream.Positions`), so two processes'
 writes to one workspace queue on the row and are judged one after the other.
 What a second process does NOT get is the other's events: a stream hears the
-commits of the process it is connected to. Routing a workspace's streams and
+commits of the process it is connected to, and the other's only with the next
+of those (`main.follow`). Routing a workspace's streams and
 writes to one process is therefore still how live updates reach everybody --
 but a routing mistake, a deploy's overlap or a script now costs freshness,
 not history.

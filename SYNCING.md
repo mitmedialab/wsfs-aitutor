@@ -427,6 +427,12 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     `service.py` looks for its transaction first.
     *Test:* `test_a_room_s_own_write_sent_again_leaves_the_room_where_it_stands`
     (`stored.py`).
+    **Everybody hears of it, though its author got no answer.** A commit can land
+    and its answer be lost. When the write is sent again, the streams are given
+    the workspace's last change (`_tell_again` in `main.py`), and a stream that
+    is behind it reads what it missed from the logs (`follow`).
+    *Test:* `test_a_write_whose_commit_got_no_answer_is_told_to_everybody`
+    (`stored.py`).
 21. **A write that is refused is kept,** in its author's history. `decline` in
     `service.py`.
     *Test:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
