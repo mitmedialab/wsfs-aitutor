@@ -525,6 +525,7 @@ export const storeWhatTheFileLacks = async ({
     at: async () => ({ kind: "text", text }),
     read: async () => ({ kind: "text", text }),
     readCached: () => ({ kind: "text", text }),
+    readConfirmed: () => ({ kind: "text", text }),
     answered: async () => {},
     unansweredSince: () => undefined,
     writeShared: (_: string, next: string) => {

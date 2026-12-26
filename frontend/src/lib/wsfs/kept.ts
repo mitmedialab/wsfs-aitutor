@@ -70,8 +70,11 @@ export const nothing: RestoredOutbox = { entries: [], answeredTransactions: [] }
  * killed between the two. What comes back then is a delta against a
  * predecessor that is gone and bytes it can no longer name: work that was on
  * disk, and is now unreadable. It happened, in both browsers.
+ *
+ * `landed`, as `Queue.evict` was told: a store that other tabs write to has
+ * rows of theirs to amend as well, which this tab has never seen.
  */
-export type Change = { entries?: Entry[]; removals?: Transaction[] };
+export type Change = { entries?: Entry[]; removals?: Transaction[]; landed?: boolean };
 
 /**
  * Where the queue is written down.

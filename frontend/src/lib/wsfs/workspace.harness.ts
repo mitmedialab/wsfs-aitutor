@@ -586,12 +586,13 @@ export const keepThenShare = async () => {
   await tick();
   const queueAfterDraft = memory.restoreOutbox().entries.length;
   const isRecorded = memory.restoreOutbox().answeredTransactions.includes(draft.transaction);
+  const read = body(await workspace.read("main.py"));
   await workspace.write("main.py", "reached everybody").settled;
   return {
     answer,
     queueAfterDraft,
     isRecorded,
-    read: body(await workspace.read("main.py")),
+    read,
     wire: requests.map(wire),
   };
 };
@@ -614,9 +615,11 @@ export const keepADeletedFile = async () => {
 export const readAcrossWrites = async () => {
   const { workspace, contentReads, push } = await connectToFake({ files: { "MAIN@THEIRS": text("their text") } });
   const countReads = () => contentReads.filter((id) => id === "MAIN").length;
+  await workspace.read("main.py");
   const submission = workspace.write("main.py", "new text");
   await submission.settled;
   const whileQueued = body(await workspace.read("main.py"));
+  const confirmedMeanwhile = body(workspace.readConfirmed("main.py"));
   const before = countReads();
   push({ type: "write", id: "MAIN", transaction: submission.transaction });
   await tick();
@@ -626,6 +629,7 @@ export const readAcrossWrites = async () => {
   await tick();
   return {
     whileQueued,
+    confirmedMeanwhile,
     onceOwnConfirmed,
     readsForOwn,
     afterTheirs: body(await workspace.read("main.py")),

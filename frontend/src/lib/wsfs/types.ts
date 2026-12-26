@@ -196,8 +196,9 @@ export type Workspace = {
   /**
    * What the file at `path` holds now, from the cache or the server.
    *
-   * Undefined for a folder. Throws if nothing is at `path`. Content from a
-   * queued write is read back before the server has heard of it.
+   * Undefined for a folder. Throws if nothing is at `path`. A write of this
+   * client's own is read back from the moment it is made, unless somebody else
+   * has written since: it will be refused then, and this answers with theirs.
    */
   read: (path: paths.Path) => Promise<Payload | undefined>;
   /**
@@ -206,6 +207,8 @@ export type Workspace = {
    * `path`.
    */
   readCached: (path: paths.Path) => Payload | undefined;
+  /** What the server last said the file at `path` holds, without this client's own waiting writes, if it is already in hand. */
+  readConfirmed: (path: paths.Path) => Payload | undefined;
   /**
    * What one file held at one version.
    *

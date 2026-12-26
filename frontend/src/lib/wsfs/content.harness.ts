@@ -54,20 +54,25 @@ export const rememberWrite = async () => {
     fetches += 1;
     return text("from the server");
   });
-  content.remember("TX-MINE", text("typed offline"));
+  content.remember("E-1", "TX-MINE", text("typed offline"));
   return { fetches, read: await content.read(entry("TX-MINE")) };
 };
 
-export const forgetEntry = async () => {
+/** A thousand saves of one file, each letting go of all but it and the one before. */
+export const keepTheNewest = async () => {
   let fetches = 0;
   const content = cache(async () => {
     fetches += 1;
     return text("again");
   });
+  const versions = Array.from({ length: 1000 }, (_, n) => `V-${n}`);
+  versions.forEach((version, n) => {
+    content.remember("E-1", version, text(version));
+    content.keepOnly("E-1", [version, versions[n - 1] ?? null]);
+  });
+  const held = versions.filter((version) => content.peek(entry(version)) !== undefined);
   await content.read(entry("V-1"));
-  content.forget("E-1");
-  await content.read(entry("V-1"));
-  return { fetches };
+  return { held, fetchedAgain: fetches === 1 };
 };
 
 export const prefetchSwallows = async () => {

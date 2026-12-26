@@ -158,13 +158,13 @@ DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10
 
 A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. The waiting save was typed before theirs and doesn't have their lines, but the room does (the live document people type in together, in the [Sharing](#sharing) chapter). Simulated classes showed three things going wrong from there, and each now has its own piece of code.
 
-**The save must not replace what others stored.** Several saves typed with no connection used to go out one after another, each saying it followed the newest version. The file then lost whatever a classmate had stored in between, for about five minutes in one class. Now a waiting save follows the newest version only if everything since the one it was made on came from this computer. Otherwise the server refuses it, and keeps it in the history:
+**The save must not replace what others stored.** Several saves typed with no connection used to go out one after another, each saying it followed the newest version. The file then lost whatever a classmate had stored in between, for about five minutes in one class. Now each save writes down, the moment it is made, what its text was made from: a version the server gave out, or an earlier save of this browser's own that is still waiting. It is sent as following that and nothing newer. If a classmate has saved since, the server refuses it and keeps it in the history:
 
 ```snippet
 file: frontend/src/lib/wsfs/writes.ts
-from: const versionFor = (write: Write
-to: return newest !== null
-mark: followed.has(version)
+from: * What its text was made from
+to: item.after : (item.request
+mark: acceptedTransactions.has(item.after)
 ```
 
 **The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. A refused save leaves the file without this person's lines, too. So the page that sent it opens the file's room for a moment, which stores the whole. It does the same for a file that has only a draft from this person, which no save would put there:

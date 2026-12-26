@@ -13,13 +13,15 @@
  * one answer:
  *
  *   - what token invalidates my cached bytes?   the confirmed one, still
- *   - what token do I write against?            the one in front of me
+ *   - what token do I write against?            the one my text was made from
  *
- * The second question is this file's. Writes to one entry queue in order, one
- * goes out at a time, and the next presents the transaction of the one before
- * it once that one has been accepted. A chain of a client's own writes lands
- * as a chain. A write from somebody ELSE landing in the middle still refuses
- * everything behind it, because their token is one nobody here can name --
+ * The second is written down with each write as it is made (`Made` in
+ * `outbox.ts`): a version the server issued, or a write of this client's own
+ * that is still in front of it. Writes to one entry queue in order, one goes
+ * out at a time, and a write made after another presents that one's
+ * transaction once it has been accepted. A chain of a client's own writes
+ * lands as a chain. A write from somebody ELSE landing in the middle still
+ * refuses everything behind it, because none of that was made from theirs --
  * which is the protection the swap exists to give, kept intact.
  *
  * Waiting for the answer, rather than the stream event, is what makes the
@@ -47,6 +49,7 @@ import {
   LostBytes,
   textOf,
   type Entry,
+  type Made,
   type Queue,
   type Unreadable,
 } from "./outbox";
@@ -58,8 +61,6 @@ export type Wiring = {
   send: (request: SubmittedRequest) => Promise<Response>;
   /** Recompute and announce -- the same door every other state change uses. */
   announce: () => void;
-  /** Hold what a queued write says the file contains, under its own token. */
-  remember: (version: Transaction, payload: Payload) => void;
   /** The server answered this write, on whichever attempt. Told before its caller is, who may have given up. */
   answered?: (transaction: Transaction) => void;
   /** The confirmed content token for an entry: what the stream last said. */
@@ -105,7 +106,6 @@ export type Pump = {
     entry: Id,
     request: Write,
     payload: string | Uint8Array,
-    mime: string,
   ) => Promise<Response>;
   /**
    * Start the queue moving again for every entry holding one. Called after a
@@ -114,13 +114,13 @@ export type Pump = {
    */
   resume: () => void;
   /**
-   * The version a write to this entry that skips the queue should follow: the
-   * last of this client's own that the server has, or is being told now, and
-   * otherwise what it last confirmed. Writes still waiting are passed over:
-   * the server has not heard of them, and refuses what follows them. Given
-   * `write`, one of this client's own, only what was made before it counts.
+   * The version that a request which skips the queue should follow, for text
+   * made from `made`: the last of this client's own writes in it that the
+   * server has, or is being told now, and otherwise the version under them.
+   * Writes still waiting are passed over: the server has not heard of them, and
+   * refuses what follows them.
    */
-  toFollow: (entry: Id, write?: Transaction) => Version | null;
+  toFollow: (made: Made) => Version | null;
   /**
    * Tell whoever waits for a write what the server said of it, when that came
    * by Initialize or by the stream. It leaves the queue then, and nothing is sent
@@ -146,15 +146,10 @@ export const pump = (wiring: Wiring): Pump => {
   const resolvers = new Map<Transaction, (answer: Response) => void>();
   const rejecters = new Map<Transaction, (error: unknown) => void>();
   const settle = (transaction: Transaction, answer: Response) => {
-    // Sent by another page, or by Initialize: as it was made. See `versionFor`.
-    const row = queue.find(transaction)?.request as Write | undefined;
-    if (row !== undefined && !followed.has(transaction)) followed.set(transaction, row.content_version);
     resolvers.get(transaction)?.(answer);
     resolvers.delete(transaction);
     rejecters.delete(transaction);
   };
-  /** The version each write from this machine was sent after. Kept once they have left the queue. */
-  const followed = new Map<Transaction, Version | null>();
   /** Sent and still unanswered, or answered and not yet off the queue. */
   const inFlight = new Set<Transaction>();
   /**
@@ -363,22 +358,6 @@ export const pump = (wiring: Wiring): Pump => {
   };
 
   /**
-   * The version `write` goes after: the newest, while all that the file was
-   * given since the write was made is this machine's own, and so in its text.
-   *
-   * WITH SOMEBODY ELSE'S AMONG IT, the version the write was made on, and the
-   * server refuses it. Sent after the newest, it said that what a classmate
-   * had stored meanwhile was taken out: several saves typed with no
-   * connection did that, all but the first, which Initialize presents as made.
-   */
-  const versionFor = (write: Write, newest: Version | null): Version | null => {
-    let version = newest;
-    while (version !== null && version !== write.content_version && followed.has(version))
-      version = followed.get(version) ?? null;
-    return newest !== null && version === write.content_version ? newest : write.content_version;
-  };
-
-  /**
    * The request as it goes out: body filled back in, token chosen now rather
    * than when it was queued.
    *
@@ -419,25 +398,13 @@ export const pump = (wiring: Wiring): Pump => {
     }
 
     /**
-     * The token in front, but only while it is still in the queue: once the
-     * stream has carried it the confirmed answer is the same one, and it is
-     * the one that stays right if this chain is picked up after a reload.
-     *
-     * With nothing in front, the confirmed token -- and where there is no
-     * confirmed token at all, the one the request was minted with. That is a
-     * file whose CREATE is itself still queued: the entry exists nowhere but
-     * this outbox, and the only name its content has is the transaction that
-     * is bringing it into existence.
-     *
-     * Either only as far as nobody else has written since: `versionFor`.
+     * What its text was made from: a write of this client's own, once the
+     * server has accepted it and while it is still in the queue, and otherwise a
+     * version the server issued. For a file whose CREATE is itself still queued
+     * that is the create, whose transaction is the only name its content has.
      */
-    const against = versionFor(
-      request,
-      ahead !== undefined && acceptedTransactions.has(ahead.request.transaction)
-        ? ahead.request.transaction
-        : wiring.token(request.id),
-    );
-    followed.set(request.transaction, against);
+    const against =
+      item.after !== undefined && acceptedTransactions.has(item.after) ? item.after : (item.request as Write).content_version;
 
     /**
      * What the server diffs this against if it has to keep it. Only ever the
@@ -572,7 +539,7 @@ export const pump = (wiring: Wiring): Pump => {
          */
         const isBehind = answer.version != null && answer.version === wiring.token(entry);
         const passed = isBehind ? chain.slice(0, at).map(({ request }) => request.transaction) : [];
-        release(queue.evict([...passed, transaction]));
+        release([...queue.evict(passed, { landed: true }), ...queue.evict([transaction])]);
         wiring.announce();
       }
     } finally {
@@ -590,16 +557,11 @@ export const pump = (wiring: Wiring): Pump => {
       for (const entry of entries) void drain(entry);
     },
 
-    toFollow: (entry, write) => {
-      const chain = queue.chain(entry);
-      const at = chain.findIndex(({ request }) => request.transaction === write);
-      const heard = (at < 0 ? chain : chain.slice(0, at))
-        .filter(({ request }) => !(request as Write).draft)
-        .findLast(
-          ({ request: { transaction } }) =>
-            inFlight.has(transaction) || acceptedTransactions.has(transaction),
-        );
-      return heard?.request.transaction ?? wiring.token(entry);
+    toFollow: (made) => {
+      let one = made;
+      while (one.after !== undefined && !inFlight.has(one.after) && !acceptedTransactions.has(one.after))
+        one = queue.madeOn(one.after) ?? { version: one.version };
+      return one.after ?? one.version;
     },
 
     stop: () => {
@@ -608,7 +570,7 @@ export const pump = (wiring: Wiring): Pump => {
       retries.clear();
     },
 
-    write: (entry, request, payload, mime) => {
+    write: (entry, request, payload) => {
       const answer = new Promise<Response>((settle, reject) => {
         resolvers.set(request.transaction, settle);
         rejecters.set(request.transaction, reject);
@@ -621,15 +583,15 @@ export const pump = (wiring: Wiring): Pump => {
       void inOrder(entry, async () => {
         try {
           await captureWrite(entry, request, payload);
-          wiring.remember(request.transaction, toPayload(payload, mime));
           wiring.announce();
           void drain(entry);
         } catch (error) {
           /**
            * Nothing is queued. Either the capture never happened, or the
            * bytes it named could not be stored and `captureWrite` took the row
-           * back with them -- so there is nothing here to undo, only to say.
+           * back with them. What was made after it was made without it.
            */
+          queue.drop(request.transaction);
           rejecters.get(request.transaction)?.(error);
           resolvers.delete(request.transaction);
           rejecters.delete(request.transaction);
@@ -741,7 +703,6 @@ declare namespace pump {
         },
       ];
       storedAsDelta: true;
-      rememberedVersions: ["TX-1", "TX-2"];
     }
   >;
 
@@ -761,7 +722,7 @@ declare namespace pump {
     Expect<
       Invoke<typeof followAcrossTheirs, [stored: "after the first"]>,
       "=",
-      { followed: ["TX-1 after V-1", "TX-2 after V-1"]; file: "V-THEIRS" }
+      { followed: ["TX-1 after V-1", "TX-2 after TX-1"]; file: "V-THEIRS" }
     >,
     Expect<
       Invoke<typeof followAcrossTheirs, [stored: "between a send and its retry"]>,

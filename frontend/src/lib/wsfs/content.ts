@@ -43,19 +43,21 @@ export type Content = {
    * until it is confirmed, which is the one thing an offline client cannot
    * wait for.
    */
-  remember: (version: Version, content: Payload) => void;
-  forget: (entry: Id) => void;
+  remember: (entry: Id, version: Version, content: Payload) => void;
+  /** Let go of what `entry` held at any other version: each is a whole text, and a save makes one. */
+  keepOnly: (entry: Id, versions: (Version | null)[]) => void;
 };
 
 const toKey = (entry: Metadata) => entry.content_version ?? undefined;
 
 export const cache = (fetch: Fetch): Content => {
-  const payloads = new Map<Version, Payload>();
-  const byEntry = new Map<Id, Version>();
+  const payloads = new Map<Id, Map<Version, Payload>>();
   const arrivals = new Map<Version, Promise<Payload>>();
 
-  const lookUp = (version: Version | undefined) =>
-    version === undefined ? undefined : payloads.get(version);
+  const remember = (entry: Id, version: Version, content: Payload) => {
+    const versions = payloads.get(entry) ?? new Map<Version, Payload>();
+    payloads.set(entry, versions.set(version, content));
+  };
 
   /**
    * One request per version, however many callers want it -- and the entry in
@@ -78,8 +80,7 @@ export const cache = (fetch: Fetch): Content => {
     if (already) return already;
     const request = fetch(entry.id, version)
       .then((content) => {
-        payloads.set(version, content);
-        byEntry.set(entry.id, version);
+        remember(entry.id, version, content);
         return content;
       })
       .finally(() => arrivals.delete(version));
@@ -87,17 +88,18 @@ export const cache = (fetch: Fetch): Content => {
     return request;
   };
 
-  const peek = (entry: Metadata) => lookUp(toKey(entry));
+  const peek = (entry: Metadata) => {
+    const version = toKey(entry);
+    return version === undefined ? undefined : payloads.get(entry.id)?.get(version);
+  };
 
   return {
     peek,
-    remember: (version, content) => {
-      payloads.set(version, content);
-    },
-    forget: (entry) => {
-      const version = byEntry.get(entry);
-      if (version !== undefined) payloads.delete(version);
-      byEntry.delete(entry);
+    remember,
+    keepOnly: (entry, versions) => {
+      const held = payloads.get(entry);
+      for (const version of held?.keys() ?? []) if (!versions.includes(version)) held?.delete(version);
+      if (held?.size === 0) payloads.delete(entry);
     },
     read: async (entry) => {
       const inHand = peek(entry);
@@ -124,7 +126,7 @@ export const textOf = (content: Payload) =>
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   forgetsFailures,
-  forgetEntry,
+  keepTheNewest,
   noVersionNoRead,
   prefetchSwallows,
   rememberWrite,
@@ -177,8 +179,8 @@ declare namespace cache {
     { fetches: 0; read: { kind: "text"; text: "typed offline" } }
   >;
 
-  /** forgetting an entry drops what it held, so the next read asks again */
-  export type ForgottenEntry = Expect<Invoke<typeof forgetEntry, []>, "=", { fetches: 2 }>;
+  /** What a file held at any version but those named is let go: a day of saves of one large file was kept whole. */
+  export type KeptOnly = Expect<Invoke<typeof keepTheNewest, []>, "=", { held: ["V-998", "V-999"]; fetchedAgain: true }>;
 
   /** a prefetch is an optimization: a failure is swallowed, and a second one still asks */
   export type Prefetch = Expect<

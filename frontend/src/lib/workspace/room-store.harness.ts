@@ -23,7 +23,7 @@ export const unstoredThrough = async (steps: Step[]) => {
     rooms: {
       path: () => "main.py",
       workspace: {
-        readCached: () => ({ kind: "text", text: file }),
+        readConfirmed: () => ({ kind: "text", text: file }),
         keep: () => ({ transaction: "TX", settled: Promise.resolve() }),
         writeShared: (_: string, sent: string) => ({
           transaction: "TX",

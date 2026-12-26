@@ -81,9 +81,25 @@ export const connect = (options: Options): Workspace => {
   const answers = createAnswers(store, restoredOutbox.answeredTransactions);
   const { answeredTransactions, recordAnswer, awaitAnswer } = answers;
 
-  const content: Content = cache((entry, version) =>
-    transport.content(workspace, entry, version),
-  );
+  const content: Content = cache((entry, version) => readAt(entry, version));
+
+  /**
+   * An entry at the version a reader is shown: this client's own newest write,
+   * from the moment it is made, and otherwise what the server last said.
+   *
+   * WHAT IS READ IS WHAT IS WRITTEN BACK. A program appending to a file, or a
+   * person who closed one and opened it again, was given the text from before
+   * their own waiting save, and what they made of it took that save out.
+   */
+  const asShown = (entry: Metadata): Metadata => {
+    const { version, after } = queue.makingOn(entry.id, entry.content_version ?? null);
+    return { ...entry, content_version: after ?? version };
+  };
+  /** What nobody is shown any more is let go. */
+  const letGoOfOthers = (entry: Metadata | undefined) => {
+    if (entry !== undefined)
+      content.keepOnly(entry.id, [entry.content_version ?? null, asShown(entry).content_version ?? null]);
+  };
 
   /** Queued changes to files the server has yet to answer for, oldest first. */
   const unanswered = () =>
@@ -120,7 +136,9 @@ export const connect = (options: Options): Workspace => {
    */
   const warmer = createWarmer({
     current: (id) => map.get(id),
-    fetch: (entry) => content.prefetch(entry),
+    fetch: async (entry) => {
+      await Promise.all([content.prefetch(entry), content.prefetch(asShown(entry))]);
+    },
   });
 
   const warmEntry = (entry: Metadata | undefined) => warmer.request(entry);
@@ -129,12 +147,12 @@ export const connect = (options: Options): Workspace => {
 
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
-    if (event.type === "write") content.forget(event.id);
     // One of this client's own, whose answer was lost on the way: this is it.
     if (queue.find(event.transaction) !== undefined) recordAnswer(event.transaction);
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
-    bytes.forget(queue.evict([event.transaction]));
+    bytes.forget(queue.evict([event.transaction], { landed: true }));
+    letGoOfOthers(map.get(event.id));
     recompute();
     arrivals();
     warmEntry(map.get(event.id));
@@ -200,7 +218,7 @@ export const connect = (options: Options): Workspace => {
    */
   const readAt: Workspace["at"] = async (entry, version) => {
     const queuedItem = queue.find(version);
-    if (queuedItem !== undefined) {
+    if (queuedItem?.content !== undefined) {
       const text = await outbox.textOf(queuedItem, queue, bytes);
       return { kind: "text", text };
     }
@@ -213,6 +231,7 @@ export const connect = (options: Options): Workspace => {
     content,
     readAt,
     view: () => effectiveView.view,
+    queue,
     toFollow: flight.toFollow,
     unheard,
     merge: options.merge,
@@ -277,8 +296,10 @@ export const connect = (options: Options): Workspace => {
         }
         for (const { transaction, reason, version } of snapshot.rejected_transactions)
           flight.settle(transaction, { rejected: true, reason, version });
+        bytes.forget(queue.evict(applied, { landed: true }));
         bytes.forget(queue.evict(ruled));
         map = confirmed.snapshot(snapshot.entries);
+        map.forEach(letGoOfOthers);
         recompute();
         // The other door `map` changes by, so anybody waiting to hear that
         // their entry exists has to be let go here as well as in `applyEvent` --
@@ -324,8 +345,9 @@ export const connect = (options: Options): Workspace => {
      * moment its upload appeared in the tree -- would otherwise never see the
      * error, and never try again.
      */
-    read: async (path) => content.read(entryAt(path)),
-    readCached: (path) => content.peek(entryAt(path)),
+    read: async (path) => content.read(asShown(entryAt(path))),
+    readCached: (path) => content.peek(asShown(entryAt(path))),
+    readConfirmed: (path) => content.peek(entryAt(path)),
     /**
      * Straight to the transport, past the cache. The cache is keyed by the
      * token an entry is CURRENTLY at, which is exactly the version this is
@@ -462,7 +484,8 @@ export const connect = (options: Options): Workspace => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { appendTwice, badAfternoons, cutBetweenSaves, reopenWithASaveWaiting } from "./own-saves.harness";
 import type {
   saveAfterAnOutage,
   savesTypedWhileAClassmateStored,
@@ -488,6 +511,48 @@ import type {
   hearWatchedFromTheStream,
   writeBytes,
 } from "./workspace.harness";
+
+/**
+ * A person's own saves, each made on top of the last. Every save says what its
+ * text was made from (`Made` in `outbox.ts`), and a reader is shown the newest.
+ */
+declare namespace connect.ownSaves {
+  /**
+   * A FILE CLOSED WITH ITS SAVE WAITING AND OPENED AGAIN shows that save. It
+   * showed the file from before it, and closing it again took the save's
+   * lines out of the file, under a save that said it came after.
+   */
+  export type Reopened = Table<
+    typeof reopenWithASaveWaiting,
+    [
+      [args: ["no connection"], expected: { shown: "title\nfirst\n"; file: "title\nfirst\nsecond\n" }],
+      [args: ["saves turned away"], expected: { shown: "title\nfirst\n"; file: "title\nfirst\nsecond\n" }],
+    ]
+  >;
+
+  /** A program reads back what it wrote, so that adding a line to a file twice adds two. */
+  export type AppendTwice = Expect<
+    Invoke<typeof appendTwice, []>,
+    "=",
+    { file: "run 1\nrun 2\n"; readBack: "run 1\nrun 2\n" }
+  >;
+
+  /** The first of three lands before a reconnect or a reload: the other two go after it, and neither is refused. */
+  export type CutBetween = Table<
+    typeof cutBetweenSaves,
+    [
+      [args: ["the connection"], expected: { file: "1\n2\n3\n"; refused: 0 }],
+      [args: ["the page"], expected: { file: "1\n2\n3\n"; refused: 0 }],
+    ]
+  >;
+
+  /**
+   * Whatever the order of saves, a classmate's, lost answers, cuts and
+   * reloads: no version lacks a line of the one before it, every save is a
+   * version or kept as one that was refused, and none is there twice.
+   */
+  export type BadAfternoons = Configure<{ timeout: 40_000 }, Expect<Invoke<typeof badAfternoons, []>, "=", []>>;
+}
 
 declare namespace connect {
   /** a fresh client reconciles, and sees the server's tree and its files */
@@ -590,19 +655,18 @@ declare namespace connect.content {
   >;
 
   /**
-   * Content across writes. While this client's write is queued, the file
-   * still reads as the server last said -- the token is the server's, and
-   * the cache must not be told a write landed before it did (an editor
-   * holding the buffer knows better, and is the consumer's to prefer). Once
-   * the stream carries it, it is in hand at once and nobody is asked: the
-   * cache remembered it under the transaction it would be recorded as.
-   * Somebody else's write is a token nobody here holds, and is asked for.
+   * Content across writes. From the moment this client writes, the file reads
+   * as it was written, while `readConfirmed` still says what the server last
+   * did. Once the stream carries it, both do, and nobody is asked: the cache
+   * remembered it under the transaction it would be recorded as. Somebody
+   * else's write is a token nobody here holds, and is asked for.
    */
   export type AcrossWrites = Expect<
     Invoke<typeof readAcrossWrites, []>,
     "=",
     {
-      whileQueued: "server's MAIN";
+      whileQueued: "new text";
+      confirmedMeanwhile: "server's MAIN";
       onceOwnConfirmed: "new text";
       readsForOwn: 0;
       afterTheirs: "their text";

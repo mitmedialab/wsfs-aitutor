@@ -28,7 +28,6 @@ const rigPump = (more: Partial<Wiring> & { answer?: (request: SubmittedRequest) 
   const queue = makeQueue();
   const wire: SubmittedRequest[] = [];
   const counts = { announcements: 0, unsound: 0 };
-  const rememberedVersions: string[] = [];
   const lostTransactions: string[] = [];
   const flight = pump({
     queue,
@@ -38,18 +37,21 @@ const rigPump = (more: Partial<Wiring> & { answer?: (request: SubmittedRequest) 
       return more.answer ? more.answer(request) : APPLIED;
     },
     announce: () => void (counts.announcements += 1),
-    remember: (version) => void rememberedVersions.push(version),
     token: () => "V-1",
     unsound: () => void (counts.unsound += 1),
     onLoss: (entries) => void lostTransactions.push(...entries.map((one) => one.transaction)),
     ...more,
   });
   const listQueued = () => queue.entries().map((item) => item.request.transaction);
-  return { queue, wire, flight, counts, rememberedVersions, lostTransactions, listQueued };
+  return { queue, wire, flight, counts, lostTransactions, listQueued };
 };
 
-const write = (rig: ReturnType<typeof rigPump>, transaction: string, content: string) =>
-  rig.flight.write(ENTRY, makeWrite(transaction, content), content, "text/plain");
+/** Made from what the file is shown to say, as `writeEntry` makes one. */
+const write = (rig: ReturnType<typeof rigPump>, transaction: string, content: string) => {
+  const request = makeWrite(transaction, content);
+  rig.queue.begin(request, rig.queue.makingOn(ENTRY, "V-1"));
+  return rig.flight.write(ENTRY, request, content);
+};
 
 export const waitsForCreate = async () => {
   let finishCreate: () => void = () => {};
@@ -118,7 +120,6 @@ export const chainOfTwo = async () => {
       };
     }),
     storedAsDelta,
-    rememberedVersions: rig.rememberedVersions,
   };
 };
 
@@ -146,14 +147,14 @@ export const followAcrossTheirs = async (stored: "before the first" | "after the
       head = transaction;
       // The stream brings both before the second leaves.
       if (stored === "after the first") {
-        rig.queue.evict([transaction]);
+        rig.queue.evict([transaction], { landed: true });
         theirs();
       }
       return APPLIED;
     },
   });
   const saves = [["TX-1", "a"], ["TX-2", "ab"]].map(([transaction, text]) =>
-    rig.flight.write(ENTRY, makeWrite(transaction!, text!, "V-1"), text!, "text/plain").catch(() => undefined),
+    write(rig, transaction!, text!).catch(() => undefined),
   );
   await Promise.all(saves);
   await settle(120);
@@ -318,13 +319,12 @@ export const adoptedTailIsNotChained = async () => {
     bytes,
     send: () => new Promise<Response>(() => {}), // the wire never answers: everything stays queued
     announce: () => {},
-    remember: () => {},
     token: () => "V-1",
     unsound: () => {},
     onLoss: () => {},
   });
-  void flight.write(ENTRY, makeWrite("OURS-1", `${FIRST}print(1)\n`), `${FIRST}print(1)\n`, "text/plain");
-  void flight.write(ENTRY, makeWrite("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`, "text/plain");
+  void flight.write(ENTRY, makeWrite("OURS-1", `${FIRST}print(1)\n`), `${FIRST}print(1)\n`);
+  void flight.write(ENTRY, makeWrite("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`);
   await vi.waitFor(() => expect(queue.find("OURS-2")).toBeDefined());
   flight.stop();
   return {

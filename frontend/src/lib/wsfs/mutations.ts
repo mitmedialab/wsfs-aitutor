@@ -165,7 +165,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     queue.capture(request, digest);
     if (payload !== undefined) await bytes.put(payload, digest);
     if (payload !== undefined)
-      content.remember(request.transaction, toPayload(payload, mime));
+      content.remember(request.id, request.transaction, toPayload(payload, mime));
     recompute();
     try {
       return await sendInTurn(request);
@@ -264,7 +264,6 @@ export const mutations = (wiring: Wiring): Mutations => {
     bytes,
     send: (request) => transport.submit(workspace, request),
     announce: recompute,
-    remember: content.remember,
     answered: recordAnswer,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
@@ -290,11 +289,17 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
     /**
-     * The token here is the one the CACHE knows, and says what this was made
-     * on. `flight` chooses what actually goes on the wire, because by the
-     * time this leaves there may be a write of this client's own in front of
-     * it that the confirmed view has not heard about yet (`versionFor`).
+     * Whoever wrote this had read the file (`Workspace.read`), so it was made
+     * from what a reader is shown at this moment, and said to be, before
+     * anything is awaited. The text is remembered at once for the same reason:
+     * the next reader is shown this.
      */
+    const made = queue.makingOn(entry.id, version);
+    queue.begin({ transaction, id: entry.id, draft }, made);
+    if (!draft) {
+      content.remember(entry.id, transaction, toPayload(payload, mime));
+      content.keepOnly(entry.id, [version, transaction]);
+    }
     const outcome = (async () => {
       const answer = await flight.write(
         entry.id,
@@ -309,10 +314,11 @@ export const mutations = (wiring: Wiring): Mutations => {
           room_state: roomState,
         } as Write,
         payload,
-        mime,
       );
       return answer;
     })();
+    // Never queued: its bytes could not be put on the server first.
+    void outcome.catch(() => queue.drop(transaction));
     if (isText(payload) && !draft) {
       unheardWrites.set(transaction, { entry: entry.id, text: payload, shared });
       const forget = () => void unheardWrites.delete(transaction);

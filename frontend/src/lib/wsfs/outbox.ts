@@ -31,6 +31,7 @@ import {
   type Id,
   type SubmittedRequest,
   type Transaction,
+  type Version,
   type Write,
 } from "./contract";
 import { session } from "./identity";
@@ -56,6 +57,21 @@ export type HeldRequest = Exclude<SubmittedRequest, Write> | ElidedWrite;
  */
 export type Basis = { after: Transaction; content?: Digest };
 
+/**
+ * What a write's text was made from: a version the server issued, and on top
+ * of that, writes of this client's own that were still in the queue.
+ *
+ * WRITTEN DOWN AS THE WRITE IS MADE, because nothing can tell afterwards. A
+ * write sent after a version its text was not made from says that all that is
+ * new in that version was taken out, whoever wrote it.
+ */
+export type Made = {
+  /** The newest version in it that the server issued. */
+  version: Version | null;
+  /** The newest of this client's own writes in it, while that one is in the queue. */
+  after?: Transaction;
+};
+
 export type Entry = {
   /** Which page load queued this. An older one never reached the screen. */
   session: string;
@@ -75,12 +91,30 @@ export type Entry = {
   content?: Digest;
   /** Set when those bytes are a delta rather than the payload itself. */
   basis?: Basis;
+  /** `Made.after`, for a write. Its `Made.version` is the request's `content_version`. */
+  after?: Transaction;
 };
 
 export type Queue = {
   entries: () => Entry[];
+  /**
+   * Take note of a write as it is made. Its text has to be hashed before it can
+   * be captured, and until then this is all that knows of it. `made` as it was
+   * then, whatever is heard meanwhile. {@link Queue.drop} it if it never is captured.
+   */
+  begin: (write: Pick<Write, "transaction" | "id" | "draft">, made: Made) => void;
+  drop: (transaction: Transaction) => void;
+  /** What text made now, from what this client shows the file to say, is made from. `confirmed`: the version the server's word for the file is at. */
+  makingOn: (entry: Id, confirmed: Version | null) => Made;
+  /** What a write that is begun or queued was made from. */
+  madeOn: (transaction: Transaction) => Made | undefined;
   capture: (request: SubmittedRequest, content?: Digest, basis?: Transaction) => Entry;
-  evict: (transactions: Iterable<Transaction>) => Digest[];
+  /**
+   * Take these out. `landed`: the server has them, each as a version of its file,
+   * so what was made after one is made from that version. What was made after one
+   * that did not land has all that one was made from, and its text besides.
+   */
+  evict: (transactions: Iterable<Transaction>, options?: { landed?: boolean }) => Digest[];
   /** Every queued write for one entry, oldest first. */
   chain: (entry: Id) => Entry[];
   find: (transaction: Transaction) => Entry | undefined;
@@ -128,6 +162,42 @@ export const isElided = (request: HeldRequest): request is ElidedWrite =>
  */
 export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere): Queue => {
   const items = [...initialEntries];
+  /** Made, and not captured yet. */
+  const begun = new Map<Transaction, { entry: Id; draft: boolean; made: Made }>();
+
+  const madeOn = (transaction: Transaction): Made | undefined => {
+    const item = items.find(({ request }) => request.transaction === transaction);
+    if (item === undefined) return begun.get(transaction)?.made;
+    return isWrite(item.request as SubmittedRequest)
+      ? { version: (item.request as Write).content_version, after: item.after }
+      : undefined;
+  };
+
+  /** Point what was made after `gone`, itself made from `made`, past it. Answers the items that changed. */
+  const pointPast = (gone: Transaction, made: Made | undefined, landed: boolean): Entry[] => {
+    const past = (one: Made): Made => {
+      if (!landed) return one.after === gone ? { ...one, after: made?.after } : one;
+      return { version: gone, after: one.after === gone ? undefined : one.after };
+    };
+    /** Oldest first, so whatever was made after one of these comes after it. */
+    const onTop = new Set([gone]);
+    const changed: Entry[] = [];
+    for (const item of items) {
+      if (item.after === undefined || !onTop.has(item.after)) continue;
+      onTop.add(item.request.transaction);
+      const { version, after } = past(madeOn(item.request.transaction)!);
+      item.request = { ...(item.request as ElidedWrite), content_version: version! };
+      if (after === undefined) delete item.after;
+      else item.after = after;
+      changed.push(item);
+    }
+    for (const [transaction, one] of begun) {
+      if (one.made.after === undefined || !onTop.has(one.made.after)) continue;
+      onTop.add(transaction);
+      one.made = past(one.made);
+    }
+    return changed;
+  };
 
   /**
    * Two items can name one digest -- the store is content-addressed, so
@@ -157,8 +227,32 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
         (item) => isWrite(item.request as SubmittedRequest) && item.request.id === entry,
       ),
 
+    begin: ({ transaction, id, draft = false }, made) => void begun.set(transaction, { entry: id, draft, made }),
+    drop: (transaction) => {
+      const made = madeOn(transaction);
+      if (!begun.delete(transaction)) return;
+      pointPast(transaction, made, false);
+    },
+    madeOn,
+    makingOn: (entry, confirmed) => {
+      const queued = items.filter(({ request }) => isWrite(request as SubmittedRequest) && (request as Write).id === entry);
+      const last =
+        [...begun].findLast(([, one]) => one.entry === entry && !one.draft)?.[0] ??
+        queued.findLast(({ request }) => !(request as Write).draft)?.request.transaction;
+      const version = last === undefined ? undefined : madeOn(last)!.version;
+      // Made on something older, it will be refused: the file is shown without it.
+      return last !== undefined && version === confirmed ? { version, after: last } : { version: confirmed };
+    },
+
     capture: (request, content, basis) => {
-      const item = stampEntry(elide(request), content, basis);
+      const made = begun.get(request.transaction)?.made;
+      begun.delete(request.transaction);
+      const item = stampEntry(
+        elide(made === undefined ? request : ({ ...request, content_version: made.version } as SubmittedRequest)),
+        content,
+        basis,
+      );
+      if (made?.after !== undefined) item.after = made.after;
       items.push(item);
       store.recordChange({ entries: [item] });
       return item;
@@ -176,15 +270,19 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
       return findReleasable(stale);
     },
 
-    evict: (transactions) => {
+    evict: (transactions, { landed = false } = {}) => {
       const answeredTransactions = new Set(transactions);
       const stale: (Digest | undefined)[] = [];
       const evictions: Transaction[] = [];
-      const amendments: Entry[] = [];
+      const amendments = new Set<Entry>();
       for (let at = items.length - 1; at >= 0; at -= 1) {
         const item = items[at]!;
         if (!answeredTransactions.has(item.request.transaction)) continue;
+        const made = madeOn(item.request.transaction);
         items.splice(at, 1);
+        amendments.delete(item);
+        if (made !== undefined)
+          for (const one of pointPast(item.request.transaction, made, landed)) amendments.add(one);
         evictions.push(item.request.transaction);
         /**
          * A chained write behind this one is a delta against bytes that are
@@ -204,7 +302,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
          */
         if (behind?.basis !== undefined && item.content !== undefined && item.basis === undefined) {
           behind.basis.content = item.content;
-          amendments.push(behind);
+          amendments.add(behind);
         }
         stale.push(item.content, item.basis?.content);
       }
@@ -213,7 +311,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
        * amend those could be killed between the two, and what came back would
        * be a delta against a predecessor that is gone.
        */
-      if (evictions.length > 0) store.recordChange({ entries: amendments, removals: evictions });
+      if (evictions.length > 0) store.recordChange({ entries: [...amendments], removals: evictions, landed });
       return findReleasable(stale);
     },
   };

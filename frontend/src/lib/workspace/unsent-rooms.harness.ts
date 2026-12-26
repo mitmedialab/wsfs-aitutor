@@ -69,6 +69,7 @@ export const comeBackToOthersWork = async (files: Record<string, { file: string;
     index: () => ({ paths: () => Object.keys(files), at: (path: string) => ({ id: path }) }),
     read: async (path: string) => ({ kind: "text", text: said[path] }),
     readCached: (path: string) => ({ kind: "text", text: said[path] }),
+    readConfirmed: (path: string) => ({ kind: "text", text: said[path] }),
     answered: async () => {},
     unansweredSince: () => undefined,
     writeShared: (entry: string, text: string) => {

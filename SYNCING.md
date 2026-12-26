@@ -117,7 +117,7 @@ Meanwhile, in the browser that was typed in:
 7. `captureWrite` puts it in the outbox. `drain` sends one write per file at a
    time, and `materialize` decides which version it says it follows: the write
    in front of it, or the last version the stream confirmed, unless somebody
-   else wrote since it was made (`versionFor`, rule 22).
+   else wrote since it was made (rule 22).
 8. `POST /transactions` reaches `apply_within` in
    [`main.py`](backend/wsfs/main.py). `open_submission` locks the workspace's
    row. `adjudicate` in [`service.py`](backend/wsfs/service.py) answers a write
@@ -260,7 +260,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    hangs, goes in first (`_handed`). With neither, as
    after a restart, the file's history says. There, a save older than the one
    it was stored over took nothing out (`as_in_order`): pages opened before
-   `versionFor` (rule 22) sent such saves. Neither did
+   rule 22 held sent such saves. Neither did
    one from a browser that the service had stopped reaching, which had been told
    of a version and not been brought its text (`Keeper._partial`).
    *Tests* (`lost_rooms.py`): `test_text_somebody_deleted_stays_deleted`,
@@ -416,21 +416,30 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     (`refused.py`).
 22. **One write per file is on its way at a time, in the order they were made.**
     `drain` and `materialize` in `writes.ts`. The first waits for its file's
-    creation. Each follows the newest version only while everything since it was
-    made is this computer's own (`versionFor`). Otherwise it follows the version
-    it was made on, and is refused: sent after a classmate's save it had never
-    seen, it would take their lines out of the file.
+    creation. Each says what its text was made from (`Made` in `outbox.ts`),
+    written down the moment it is made: a version the server gave out, or a save
+    of this browser's own that is still in front of it. It follows that and
+    nothing newer. Sent after a classmate's save it had never seen, it would take
+    their lines out of the file.
+    For that to be true, whoever reads the file is shown the newest save made
+    here from the moment it is made (`asShown` in `workspace.ts`). A file closed
+    with its save waiting, and opened again, was shown without it, and the next
+    save took it out. `readConfirmed` is what the server says.
     *Tests:* `pump.ChainOfTwo`, `pump.WaitsForCreate`, `pump.AcrossTheirs`
-    (`writes.ts`), `connect.reconnect.TypedWhileAClassmateStored` (`workspace.ts`).
+    (`writes.ts`), `connect.reconnect.TypedWhileAClassmateStored`,
+    `connect.ownSaves.Reopened`, `connect.ownSaves.CutBetween` and
+    `connect.ownSaves.BadAfternoons` (`workspace.ts`), `connect.rescue.AfterTheirs` (`rescue.ts`).
 23. **A write that got no answer is sent again until it gets one.** `retryLater`
     in `writes.ts`.
     *Test:* `RetryAlone` (`writes.ts`).
 24. **Whatever is in the queue can be read again.** A write is stored as a
     difference only behind one that this page queued. One whose bytes couldn't be
     stored is taken out. One that is about to lose the write in front of it is
-    stored whole first.
-    *Tests* (`writes.ts`): `pump.AdoptedTailIsNotChained`, `pump.StoreRefuses`,
-    `pump.DiskFullOnTheWayOut`.
+    stored whole first. A tab that takes a write out keeps the bytes that another
+    tab's is a difference from (`amendOtherTabs` in `indexed.ts`).
+    *Tests:* `pump.AdoptedTailIsNotChained`, `pump.StoreRefuses` and
+    `pump.DiskFullOnTheWayOut` (`writes.ts`), `bytesWhileStoring.BehindAnotherTabs`
+    (`indexed.ts`).
 
 ### The page goes
 
@@ -544,7 +553,7 @@ A `reason` of "the client had not shared this" is a draft.
 | What you find | What it means | Look at |
 |---|---|---|
 | A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who wrote the later one: a tab that joined an older room, a program, the tutor |
-| The same, and the later one was `typed` well before it was stored | A page from before rule 22's `versionFor` sent a save that had waited after a version it had never seen. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
+| The same, and the later one was `typed` well before it was stored | A page from before rule 22 held sent a save that had waited after a version it had never seen. Nobody deleted anything. The room has it all, and opening the file stores the whole. | `storeWhatRoomsHold`, `as_in_order` |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rule 18 |
 | No version has it, a refused row does | The write came after another. The tab should have stored again. | `#retryAfterRefusal`, `#storeWhatTheFileLacks` |
 | Only a draft has it | The room was not open, or out of touch, when it was typed, and that browser has not been back in the workspace since. When it is, the file gets it. | `Room.#withheld`, `EarlyTyping`, `lastUnsentTyping` |

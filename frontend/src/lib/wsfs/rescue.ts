@@ -18,6 +18,7 @@ import { offset } from "./minted";
 import type { Mutations } from "./mutations";
 import { forget, stash, listStashed, STALE_MS, type StashedNote } from "./stash";
 import type { Transport } from "./transport";
+import type { Queue } from "./outbox";
 import type { Options, Recovery, Workspace } from "./types";
 
 /** What rescue and recovery read and write through, lent by `connect`. */
@@ -29,6 +30,7 @@ export type Wiring = {
   readAt: Workspace["at"];
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
+  queue: Pick<Queue, "makingOn" | "madeOn">;
   /** The version a write that skips the pump should follow: `Pump.toFollow`. */
   toFollow: Mutations["flight"]["toFollow"];
   /** What this page wrote last and has not heard back about: `Mutations.unheard`. */
@@ -73,7 +75,7 @@ type Fate = "replayed" | "landed" | "refused" | "contested" | "dropped" | "later
 export const rescueAndRecovery = (
   wiring: Wiring,
 ): Pick<Workspace, "rescue" | "setAside" | "takeBack" | "recover"> => {
-  const { workspace, transport, content, readAt, view, toFollow, unheard, merge } = wiring;
+  const { workspace, transport, content, readAt, view, queue, toFollow, unheard, merge } = wiring;
 
   /**
    * `text` as the file should have it: with `base` known, the typing alone,
@@ -199,7 +201,8 @@ export const rescueAndRecovery = (
       // no time here to go and find out what it should have been. (A file whose
       // create is not answered has no version but the one it shows.)
       if (metadata?.content_version == null) return;
-      const version = toFollow(entry) ?? metadata.content_version;
+      const making = queue.makingOn(entry, metadata.content_version);
+      const version = toFollow(making) ?? metadata.content_version;
       if (inRoom) {
         /**
          * The last write may say the same already, and its own request, if it
@@ -212,12 +215,13 @@ export const rescueAndRecovery = (
         // An older version put back a moment ago: the room does not have it yet, and has nothing the file did not.
         if (last?.shared === false && textIn(content.peek(metadata)) === text) return;
         const one = isLast
-          ? { entry, text, basis: toFollow(entry, last.transaction) ?? version, transaction: last.transaction }
+          ? { entry, text, basis: toFollow(queue.madeOn(last.transaction) ?? making) ?? version, transaction: last.transaction }
           : { entry, text, basis: version, transaction: mint() };
         void sendRescue(one, { shared: true, keepalive: fitsKeepalive(text) }).catch(() => undefined);
         return;
       }
-      const theirs = base === undefined ? undefined : textIn(content.peek(metadata));
+      const theirs =
+        base === undefined ? undefined : textIn(content.peek({ ...metadata, content_version: making.after ?? making.version }));
       const next = onTopOf(theirs, text, base);
       const note: StashedNote = {
         entry,
@@ -278,6 +282,7 @@ export const rescueAndRecovery = (
 // a build, or a plain-Node import of `workspace.ts` (`e2e/clients/run.mts`).
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { leaveAfterTheirs, leaveOverASaveOnItsWay } from "./own-saves.harness";
 import type {
   recoverNotes,
   recoverOneOfTwo,
@@ -310,6 +315,20 @@ declare namespace connect.rescue {
       request: { op: "write"; id: "MAIN"; against: "V-1"; text: "the last few seconds"; draft: false };
       note: { entry: "MAIN"; basis: "V-1"; text: "the last few seconds" };
     }
+  >;
+
+  /** The last save, sent again after a classmate's landed, still says that it was made before theirs. */
+  export type AfterTheirs = Expect<
+    Invoke<typeof leaveAfterTheirs, []>,
+    "=",
+    { file: "start\ntheirs\n"; refused: ["start\nmine\n"] }
+  >;
+
+  /** Typing that no room holds goes on top of a save still on its way, not in place of it. */
+  export type OverASaveOnItsWay = Expect<
+    Invoke<typeof leaveOverASaveOnItsWay, []>,
+    "=",
+    "title\nfirst\nsecond\n"
   >;
 
   /**

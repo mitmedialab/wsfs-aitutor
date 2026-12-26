@@ -98,7 +98,7 @@ export class RoomStore {
    */
   unstoredSince({ own = false }: { own?: boolean } = {}): number | undefined {
     const path = this.room.rooms.path(this.room.entry);
-    const file = path === undefined ? undefined : this.room.rooms.workspace.readCached(path);
+    const file = path === undefined ? undefined : this.room.rooms.workspace.readConfirmed(path);
     const isStored = file?.kind === "text" ? isStoredAs(this.room.text.toString(), file.text) : undefined;
     if (isStored) this.#unstored = undefined;
     if (own || this.#unstored !== undefined) return this.#unstored?.at;
