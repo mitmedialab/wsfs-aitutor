@@ -166,6 +166,9 @@ class _StubbedYSweet:
         self.is_without_its_store = False
         """Then every room is, though it still answers that it is ready."""
         self.is_down = False
+        self.most_bytes: int | None = None
+        """The longest update it takes (`--max-body-size`); a longer one is a 413."""
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if self.is_down:
@@ -183,6 +186,8 @@ class _StubbedYSweet:
         if request.method == "GET" and path.endswith("/as-update"):
             return httpx.Response(200, content=doc.get_update())
         if request.method == "POST" and path.endswith("/update"):
+            if self.most_bytes is not None and len(request.content) > self.most_bytes:
+                return httpx.Response(413, text="length limit exceeded")
             doc.apply_update(_with_short_ids(doc.get_update(), request.content))
             return httpx.Response(200)
         return httpx.Response(404)

@@ -30,7 +30,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from database.root import Database
 from database.sqlmodel_utils.associations import get_id
 
-from .collaboration import ICollaboration, Local, UnreadableRoom
+from .collaboration import ICollaboration, Local, RefusedUpdate, UnreadableRoom
 from .room_loss import (
     Kept,
     SentCarry,
@@ -380,10 +380,20 @@ class Keeper:
             if kept is None and text:
                 kept = Kept(version=base, document=build_first_update(text, entry=entry, version=base))
         if kept is not None:
-            live, lost = put_back(live, kept.document)
+            found = live
+            live, lost = put_back(found, kept.document)
             if lost is not None:
                 _log.warning("room %s: the service had lost some of what it held; put back", entry)
-                await self._collaboration.send(entry, lost)
+                try:
+                    await self._collaboration.send(entry, lost)
+                except RefusedUpdate as refused:
+                    if text is None or not is_within(text, text_in(found)):
+                        raise
+                    # A room that says all its file does is no reason to keep
+                    # anybody out. The copy stays as it is, with the rest.
+                    _log.error("room %s: the service won't take what its copy has beside it: %r", entry, refused)
+                    self._note_whole(entry, base, found)
+                    return found
         if text is None:
             return live  # a base nobody can read says nothing about the room
         if not is_within(text, text_in(live)) and (handed := self._handed.get(entry)):
@@ -630,6 +640,10 @@ class Keeper:
         by -- including the client's own connection when that returns. The
         room is created first if it has to be
         (`test_a_hand_over_to_a_room_nobody_opened_creates_it_first`).
+
+        `RefusedUpdate` when the service will never take it. That is not kept:
+        in the copy it would be sent, and refused, each time anybody opened the
+        file (`test_an_update_the_service_refuses_shuts_nobody_out`).
         """
         waiting = self._handed.setdefault(entry, [])
         waiting.append(update)
@@ -639,9 +653,13 @@ class Keeper:
                 try:
                     try:
                         await self._collaboration.send(entry, update)
-                    except RuntimeError:  # refused: the service may have lost the room
+                    except RefusedUpdate:
+                        raise
+                    except RuntimeError:  # the service may have lost the room
                         await self._collaboration.create(entry)
                         await self._collaboration.send(entry, update)
+                except RefusedUpdate:
+                    raise
                 except Exception as problem:
                     if not await self._keep_for_later(entry, update):
                         raise
@@ -732,7 +750,11 @@ class Keeper:
             if fate == "lost" and not last:
                 return base
             if fate == "send again":
-                await self._collaboration.send(entry, sent.update)
+                try:
+                    await self._collaboration.send(entry, sent.update)
+                except RefusedUpdate:
+                    del self._carried[entry]
+                    raise
             if fate != "lost" and await self._standing(entry) == base:
                 await self._move_base(entry, sent.version)
                 await self._note_carried(entry, sent.since, sent.version)
@@ -837,7 +859,11 @@ class Keeper:
                 if carries is not None:
                     since, version = carries
                     self._carried[entry] = SentCarry(since=since, version=version, built_on=live, update=update)
-                await self._collaboration.send(entry, update)
+                try:
+                    await self._collaboration.send(entry, update)
+                except RefusedUpdate:  # so it isn't there, and the next version may be shorter
+                    _ = self._carried.pop(entry, None)
+                    raise
                 return
             live = now
 

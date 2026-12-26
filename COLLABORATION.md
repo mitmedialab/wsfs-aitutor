@@ -249,7 +249,9 @@ other way (checked with 0.9.1):
   written. That is put back ([below](#when-the-service-loses-something)), but
   is better not lost.
 - **`--max-body-size 100000000`**. It otherwise refuses any update over 2 MB, and
-  a larger file (the app takes 64 MB) can't be opened.
+  a larger file (the app takes 64 MB) can't be opened. What a browser hands over
+  that is longer than the limit is refused, and reaches the room only by that
+  browser's own connection.
 
 These files have been tried with the app's backend and browsers on one machine,
 over TLS with a certificate of Caddy's own: every browser check that concerns

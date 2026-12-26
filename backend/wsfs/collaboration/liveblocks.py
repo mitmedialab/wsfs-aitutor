@@ -14,7 +14,8 @@ from typing import final
 
 import httpx
 
-from .asking import ask
+from .asking import REFUSED, ask
+from .protocol import RefusedUpdate
 
 API = "https://api.liveblocks.io"
 
@@ -31,7 +32,8 @@ class Liveblocks:
     sending anything, which rules out a proxy's secret. `transport` replaces
     the network, for tests. Every method raises `ServiceAway` when Liveblocks
     can't be reached, and `RuntimeError` when it answers any other 4xx or 5xx,
-    but for `document`, which reads a 404 as an empty room.
+    but for `document`, which reads a 404 as an empty room, and `send`, which
+    raises `RefusedUpdate` for an update it won't take.
 
     ONE CLIENT, KEPT, rather than one per call. A fresh `httpx.AsyncClient`
     builds an SSL context (~20 ms of CPU, on the event loop) and opens a new
@@ -97,12 +99,12 @@ class Liveblocks:
         return answer.content
 
     async def send(self, room: str, update: bytes) -> None:
-        await self._send(
-            "PUT",
-            f"/v2/rooms/{room}/ydoc",
-            content=update,
-            headers={"content-type": "application/octet-stream"},
-        )
+        path = f"/v2/rooms/{room}/ydoc"
+        headers = {"content-type": "application/octet-stream"}
+        answer = await self._ask("PUT", path, content=update, headers=headers)
+        if answer.status_code in REFUSED:
+            raise RefusedUpdate(f"liveblocks {path}: {answer.status_code} {answer.text[:200]} ({len(update)} bytes)")
+        self._raise_unless_done(answer)
 
     async def token(self, user: str, room: str, *, writable: bool = True) -> str:
         """A token for one person in one room, for the browser's provider.
@@ -126,8 +128,10 @@ class Liveblocks:
         return await ask(self._connection(), method, path, headers=headers, **carrying)
 
     async def _send(self, method: str, path: str, **carrying) -> None:
-        answer = await self._ask(method, path, **carrying)
+        self._raise_unless_done(await self._ask(method, path, **carrying))
+
+    @staticmethod
+    def _raise_unless_done(answer: httpx.Response) -> None:
         if answer.status_code >= 400:
-            raise RuntimeError(
-                f"liveblocks {method} {path}: {answer.status_code} {answer.text}"
-            )
+            request = answer.request
+            raise RuntimeError(f"liveblocks {request.method} {request.url.path}: {answer.status_code} {answer.text}")

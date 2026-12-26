@@ -76,7 +76,7 @@ from . import reconstruct, refusals, service
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
-from .collaboration import ServiceAway
+from .collaboration import RefusedUpdate, ServiceAway
 from .keeper import Keeper, remember_base
 from .place import PlacementResult
 from .warming import WarmingQueue
@@ -1767,5 +1767,11 @@ async def hand_over(
     size = declared_size(request)
     if size is None or size > backend.max_blob_bytes:
         return JSONResponse({"rejected": True, "reason": "too large"}, 413)
-    await backend.keeper.hand_over(str(entry_id), await request.body())
+    try:
+        await backend.keeper.hand_over(str(entry_id), await request.body())
+    except RefusedUpdate as refused:
+        # That server may allow less than this one. The same answer, so that the
+        # client keeps its draft and doesn't ask again.
+        _log.warning("room %s: %s", entry_id, refused)
+        return JSONResponse({"rejected": True, "reason": "refused by the collaboration service"}, 413)
     return Response(status_code=204)

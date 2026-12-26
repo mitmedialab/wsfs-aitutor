@@ -5,6 +5,9 @@ answers 500 for that room, whatever it is asked, until somebody deletes the
 file, and its student could never open theirs. It goes on in a new room,
 with everything this host kept of the old one (`YSweet.begin_anew`).
 
+Nor may one update that Y-Sweet refuses for its length keep anybody out of the
+file (`test_an_update_the_service_refuses_shuts_nobody_out`).
+
 A Y-Sweet that is down, starting, or without its disk answers in much the same
 way for every room, and will have all of them again. There a new room would be
 a mistake (`test_a_service_that_reads_no_room_is_waited_for`).
@@ -19,7 +22,7 @@ import httpx
 import pytest
 from pycrdt import Text
 
-from wsfs.collaboration import ServiceAway, YSweet
+from wsfs.collaboration import RefusedUpdate, ServiceAway, YSweet
 from wsfs.collaboration import ysweet
 from wsfs.collaboration.generation import find_unsaved_rooms
 from wsfs.rooms import CONTENT
@@ -221,6 +224,88 @@ async def test_a_reset_is_told_of_a_room_nobody_can_read(world: _SweetWorld) -> 
     assert world.standings.base is not None
     assert await find_unsaved_rooms(world.service, world.file, [(ENTRY, world.standings.base)]) == [ENTRY]
     assert world.names.kept == {}
+
+
+LONG = "x" * 5_000 + "\n"
+
+
+async def test_an_update_the_service_refuses_shuts_nobody_out(world: _SweetWorld) -> None:
+    """A long paste, handed over while its author's own connection was down.
+    Kept as if the service were away, it was sent and refused again each time
+    anybody opened the file, and nobody could."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    world.stub.most_bytes = 4_000
+    student.type(LONG)
+    with pytest.raises(RefusedUpdate):
+        await world.keeper.hand_over(ENTRY, student.doc.get_update())
+    for restarts in (False, True):
+        if restarts:
+            world.restart_backend()
+        assert (await _Browser(world).open()).text() == WHOLE
+
+    # What is short enough still goes that way, and the rest by their own connection.
+    teacher = await _Browser(world).open()
+    teacher.type("# short\n", at=0)
+    await world.keeper.hand_over(ENTRY, teacher.doc.get_update())
+    student.sync()
+    assert student.text() == world.text() == "# short\n" + WHOLE + LONG
+
+
+async def test_a_copy_the_service_refuses_shuts_nobody_out(world: _SweetWorld) -> None:
+    """Handed over in pieces while the service was away, each of which it would
+    have taken. The file opens without them, and they stay in the copy."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    world.stub.most_bytes = 4_000
+    world.stub.is_down = True
+    for _ in range(3):
+        before = student.doc.get_state()
+        student.type("y" * 2_000 + "\n")
+        await world.keeper.hand_over(ENTRY, student.doc.get_update(before))
+    world.stub.is_down = False
+
+    teacher = await _Browser(world).open()
+    assert teacher.text() == WHOLE
+    teacher.type("# more\n", at=0)
+    teacher.save()
+    await world.quiet()
+    world.stub.most_bytes = None  # and started again with a longer limit
+    whole = "# more\n" + WHOLE + ("y" * 2_000 + "\n") * 3
+    assert (await _Browser(world).open()).text() == whole
+    student.sync()
+    assert world.text() == whole
+
+
+async def test_a_file_that_lost_its_text_to_a_refusal_is_not_opened_without_it(world: _SweetWorld) -> None:
+    """There the room lacks what the file says, and whoever joined it would
+    store the file without that."""
+    student, _ = await _a_session(world)
+    student.type(LONG)
+    student.save()
+    await world.quiet()
+    world.damage_the_room()
+    world.stub.most_bytes = 4_000
+    with pytest.raises(RefusedUpdate):
+        _ = await _Browser(world).open()
+    world.stub.most_bytes = None
+    assert (await _Browser(world).open()).text() == WHOLE + LONG
+
+
+async def test_a_write_the_service_refuses_gives_way_to_a_shorter_one(world: _SweetWorld) -> None:
+    """What was sent is remembered until it is there (`Keeper._finish_carry`).
+    One that never will be isn't, or the next version would never be sent."""
+    student, _ = await _a_session(world)
+    await world.quiet()
+    world.stub.most_bytes = 4_000
+    _ = world.store(WHOLE + LONG)
+    for _ in range(2):
+        with pytest.raises(RefusedUpdate):
+            _ = await world.keeper.ensure(ENTRY)
+    _ = world.store(WHOLE + "# short\n")
+    _ = await world.keeper.ensure(ENTRY)
+    student.sync()
+    assert student.text() == WHOLE + "# short\n"
 
 
 async def test_a_room_that_works_is_asked_for_by_its_file_s_id(world: _SweetWorld) -> None:

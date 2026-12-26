@@ -356,12 +356,16 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 15. **What the service hasn't confirmed goes to the backend with the save, and is
     sent until it is taken.** `RoomStore.#carryThroughHost` and
     `handOverWhatMayBeLost`. The backend keeps it if the service is away
-    (`Keeper._keep_for_later`).
+    (`Keeper._keep_for_later`). One that the service will never take, for its
+    length as a rule, isn't kept: it would be sent and refused again whenever
+    anybody opened the file. The browser is told so (413) and has its draft.
     *Tests:* `RoomStore.HandsOver` (`room-store.ts`), `Room.LosingTheService`
     (`room.svelte.ts`),
     `test_typing_while_the_service_is_away_is_there_next_time_once` and
     `test_the_rest_of_the_typing_is_kept_though_the_copy_is_older`
-    (`lost_rooms.py`).
+    (`lost_rooms.py`),
+    `test_an_update_the_service_refuses_shuts_nobody_out`
+    (`unreadable_rooms.py`).
 16. **Typing done before the room opened is merged into it, not put over it,**
     in whole lines, and once though it comes twice: saved as the page went, and
     from the note that the page left. Two edits go into one line only where they
@@ -600,6 +604,7 @@ it puts text of its own into a room, other than to fill it. Each begins
 | `the service had lost some of what it held; put back` | From the copy, as the same characters. |
 | `went back behind …; brought forward by its text` | There was no copy new enough, and the room lacked something the last save held. These are new characters, which a browser's old ones can stand beside. A structured file is mended by whoever has it open: a missing comma goes in, and an item that is there twice becomes one. |
 | `the service is away …; a client's update is kept for it` | A hand-over went into the copy. |
+| `the service won't take what its copy has beside it` | The service allows shorter updates than the copy needs (Y-Sweet: `--max-body-size`). The file opens, without what only the copy has. |
 | `no copy could be taken` | Usually the service is away. The next save tries again. |
 | `held text this host never put there` | The service still had a room from an earlier time. |
 

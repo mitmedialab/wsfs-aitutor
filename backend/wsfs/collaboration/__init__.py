@@ -22,7 +22,7 @@ from .liveblocks import Liveblocks
 from .local import Local, RoomNotFound
 from .memory import InMemory
 from .names import RoomNames
-from .protocol import ICollaboration, UnreadableRoom
+from .protocol import ICollaboration, RefusedUpdate, UnreadableRoom
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
@@ -80,6 +80,7 @@ __all__ = [
     "Kind",
     "Liveblocks",
     "Local",
+    "RefusedUpdate",
     "RoomNotFound",
     "ServiceAway",
     "UnreadableRoom",

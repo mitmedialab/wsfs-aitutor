@@ -41,6 +41,12 @@ class UnreadableRoom(RuntimeError):
         self.begin_anew = begin_anew
 
 
+class RefusedUpdate(RuntimeError):
+    """The service has the room and won't take this update, now or later: it is
+    longer than the service allows, or not an update. Sent again it is refused
+    again."""
+
+
 class ICollaboration(Protocol):
     """The server-side half of a collaboration service.
 
@@ -94,5 +100,7 @@ class ICollaboration(Protocol):
         That is also the reason nothing here reads back what it just wrote to
         confirm it: an update either merged or is still on its way, and both
         of those converge to the same document.
+
+        `RefusedUpdate` when the service will never take this one.
         """
         ...

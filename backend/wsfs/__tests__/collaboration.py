@@ -25,6 +25,7 @@ from wsfs.collaboration import (
     InMemory,
     Liveblocks,
     Local,
+    RefusedUpdate,
     RoomNotFound,
     ServiceAway,
     YSweet,
@@ -276,6 +277,18 @@ async def test_a_service_that_was_asked_too_much_is_asked_again_later(service: s
     for asked in (client.document("r1"), client.create("r1"), client.send("r1", b"\0\0")):
         with pytest.raises(ServiceAway, match=str(status)):
             await asked
+    await client.aclose()
+
+
+@pytest.mark.parametrize(("status", "for_good"), [(400, True), (413, True), (422, True), (401, False), (404, False), (500, False)])
+@pytest.mark.parametrize("service", ["y-sweet", "liveblocks"])
+async def test_only_an_update_it_will_never_take_is_refused_for_good(service: str, status: int, for_good: bool):
+    """A wrong key or a room that is gone can be put right, and the update is
+    kept until then (`Keeper.hand_over`)."""
+    client = _services(status)[service]
+    with pytest.raises(RuntimeError, match=str(status)) as raised:
+        await client.send("r1", b"\0\0")
+    assert isinstance(raised.value, RefusedUpdate) == for_good
     await client.aclose()
 
 

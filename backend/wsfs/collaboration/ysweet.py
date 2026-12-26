@@ -35,8 +35,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 
-from .asking import ServiceAway, ask
-from .protocol import UnreadableRoom
+from .asking import REFUSED, ServiceAway, ask
+from .protocol import RefusedUpdate, UnreadableRoom
 
 _log = logging.getLogger(__name__)
 
@@ -83,7 +83,8 @@ class YSweet:
     without it, only for as long as this object is. `transport` replaces the
     network, for tests. Every method raises `ServiceAway` when Y-Sweet can't be
     reached, `UnreadableRoom` when it answers 500, and `RuntimeError` at any
-    other 4xx or 5xx, but for `document`, which reads a 404 as an empty room.
+    other 4xx or 5xx, but for `document`, which reads a 404 as an empty room,
+    and `send`, which raises `RefusedUpdate` for an update it won't take.
     """
 
     def __init__(
@@ -172,13 +173,12 @@ class YSweet:
         return await ask(self._connection(), "GET", f"/doc/{name}/as-update")
 
     async def send(self, room: str, update: bytes) -> None:
-        await self._send(
-            room,
-            "POST",
-            f"/doc/{await self._name(room)}/update",
-            content=update,
-            headers={"content-type": "application/octet-stream"},
-        )
+        path = f"/doc/{await self._name(room)}/update"
+        headers = {"content-type": "application/octet-stream"}
+        answer = await ask(self._connection(), "POST", path, content=update, headers=headers)
+        if answer.status_code in REFUSED:
+            raise RefusedUpdate(f"y-sweet {path}: {answer.status_code} {answer.text[:200]} ({len(update)} bytes)")
+        self._raise_unless_done(room, answer)
 
     async def token(self, room: str, *, writable: bool = True) -> dict[str, Any]:
         """A client token for this one room, for the browser's provider.
