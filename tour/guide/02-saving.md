@@ -156,9 +156,18 @@ DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10
 
 ## A save that lands late
 
-A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. When the waiting save lands, it becomes the newest version, though it was typed before theirs and doesn't have their lines. The room does (the live document people type in together, in the [Sharing](#sharing) chapter), so nothing is gone. But a simulated class showed two things going wrong from there, and each now has its own piece of code.
+A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. The waiting save was typed before theirs and doesn't have their lines, but the room does (the live document people type in together, in the [Sharing](#sharing) chapter). Simulated classes showed three things going wrong from there, and each now has its own piece of code.
 
-**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. So the page that sent such a save opens the file's room for a moment, which stores the whole. It does the same for a file that has only a draft from this person, which no save would put there:
+**The save must not replace what others stored.** Several saves typed with no connection used to go out one after another, each saying it followed the newest version. The file then lost whatever a classmate had stored in between, for about five minutes in one class. Now a waiting save follows the newest version only if everything since the one it was made on came from this computer. Otherwise the server refuses it, and keeps it in the history:
+
+```snippet
+file: frontend/src/lib/wsfs/writes.ts
+from: const versionFor = (write: Write
+to: return newest !== null
+mark: followed.has(version)
+```
+
+**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. A refused save leaves the file without this person's lines, too. So the page that sent it opens the file's room for a moment, which stores the whole. It does the same for a file that has only a draft from this person, which no save would put there:
 
 ```snippet
 file: frontend/src/lib/workspace/unsent-rooms.ts
@@ -168,7 +177,7 @@ mark: rooms.workspace.answered(
 mark: rooms.openWhenItCan(
 ```
 
-**The save must not be read as a deletion.** If the service loses a room just after the backend restarted, the file's history is all there is to judge the room by. Read in the order it was stored, a late save looks like somebody deleting everybody else's lines. But a transaction id carries the time it was made, so a save made before one the file already had gives itself away:
+**The save must not be read as a deletion.** If the service loses a room just after the backend restarted, the file's history is all there is to judge the room by. A history can hold late saves from before that rule. Read in the order it was stored, such a save looks like somebody deleting everybody else's lines. But a transaction id carries the time it was made, so a save made before one the file already had gives itself away:
 
 ```snippet
 file: backend/wsfs/room_loss.py
@@ -178,7 +187,7 @@ mark: minted < newest
 ```
 
 ```run
-cd frontend && npx vitest run src/lib/workspace/unsent-rooms.ts
+cd frontend && npx vitest run src/lib/wsfs/writes.ts src/lib/workspace/unsent-rooms.ts
 DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/room_loss.py
 ```
 
