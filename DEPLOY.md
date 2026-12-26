@@ -401,8 +401,9 @@ are newer than the backup. As a file is opened, what was typed in it since
 comes back from its room, or from the browser it was typed in, so less is lost
 than the backup lacks. That can't be turned off: to be rid of
 something that was typed, restore an earlier version from the file's History.
-A file that nobody had opened yet when the backup was made, and that was written
-after it and then opened, can say its text twice: delete one of the two.
+A file that nobody had opened yet when the backup was made has another document
+from then on, and none of that comes back into it by itself. What a browser has of
+it is in the History of whoever opens the file there, marked “kept here”.
 The dump the restore made has everything that was stored.
 
 **Practice it** before the term, on another machine: a backup is only known to

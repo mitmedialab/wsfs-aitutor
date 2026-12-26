@@ -108,7 +108,6 @@ TABLES_LEFT_OUT = {
     "wsfs_text_cache": "the newest text of each file, which its history ends in",
     "wsfs_refused_text_cache": "texts that kept-aside.jsonl holds",
     "wsfs_document_pieces": "the file's text again, as live typing is merged, whose history has it",
-    "wsfs_room_names": "what a collaboration service calls a file's live session",
     "wsfs_chat_said_so_far": "an answer still being given; it is a chat once it ends",
     "wsfs_stream_tokens": "secrets that last a minute",
     "agent_tokens": "keys an admin made, not that person's work",

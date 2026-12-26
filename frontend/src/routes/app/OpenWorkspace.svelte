@@ -47,6 +47,7 @@
   import type { Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
   import { reopener } from "$lib/workspace/old-page";
+  import { standingLabels } from "$lib/workspace/versions";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import { allowEditors } from "$lib/documents/views";
   import type { WorkspaceAddOn } from "$lib/addons";
@@ -228,17 +229,17 @@
       stop();
       void client
         .recover()
-        .then(({ inHistory }) => void (inHistory.length && wentToHistory(inHistory.length)))
+        .then(({ inHistory }) => void (inHistory.length && wentToHistory(inHistory.length, standingLabels.refused)))
         .catch(() => undefined);
       void recoverRuns(client).catch(() => undefined);
     });
   };
 
-  /** The person may only read by now, or the file was deleted: the server kept the text in their history of the file. */
-  const wentToHistory = (count: number) =>
+  /** The person may only read by now, or the file was deleted, or its document was made again: the text is in their history of the file. */
+  const wentToHistory = (count: number, markedAs: string) =>
     toast.warning(count === 1 ? "Some unsaved work is in its file's history" : `Unsaved work is in the history of ${count} files`, {
       description:
-        "What you typed last time could not be saved to the file. Open the file's history to read it: it is marked “not accepted”.",
+        `What you typed could not be saved to the file. Open the file's history to read it: it is marked “${markedAs}”.`,
       duration: Number.POSITIVE_INFINITY,
     });
 
@@ -290,6 +291,7 @@
     {readonly}
     addons={attachedAddons}
     onFileDeleted={wasDeleted}
+    onKeptInHistory={() => wentToHistory(1, standingLabels.draft)}
   />
 {:else}
   <!-- Covered by the loading screen in `app.html` until this resolves,

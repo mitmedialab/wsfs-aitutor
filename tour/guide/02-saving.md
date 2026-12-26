@@ -245,7 +245,7 @@ An open file doesn't listen for changes to the file tree, for that reason. The w
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
-from: hear(version: contract.Version, update?: string): void {
+from: hear(version: contract.Version, document?: string, update?: string): void {
 to: void this.catchUp();
 mark: Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
 ```

@@ -3,29 +3,28 @@
 A power cut or a full disk leaves the file of one room cut short. Y-Sweet then
 answers 500 for that room, whatever it is asked, until somebody deletes the
 file. People in it could not hear each other type, ever again, so it goes on
-in a new room, which whoever joins it brings the document
-(`YSweet._begin_anew`).
+in another room, which whoever joins it brings the document
+(`collaboration.ysweet._names`).
 
 A Y-Sweet that is down, starting, or without its disk answers in much the same
-way for every room, and will have all of them again. There a new room would be
-a mistake (`test_a_service_that_reads_no_room_is_waited_for`).
+way for every room, and will have all of them again. There no other room would do
+(`test_a_service_that_reads_no_room_is_waited_for`).
 
 In either case the file is opened, typed in and saved as always.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
+from uuid import UUID
 
 import httpx
 import pytest
 
 from conftest import TestSession, TestStudent, TestWorkspace
-from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs import models as wsfs
-from wsfs.collaboration import RoomNames, YSweet, ysweet
+from wsfs.collaboration import YSweet, name_room
 
 from .lost_rooms import DONE, _a_session, _opened
 from .open_files import Browser, StubbedYSweet, World
@@ -37,13 +36,12 @@ class _SweetWorld(World):
         super().__init__(workspace.id, student.id, self._connect(), self.stub.rooms)
 
     def _connect(self) -> YSweet:
-        return YSweet("ys://127.0.0.1:8080", names=RoomNames(db), transport=httpx.MockTransport(self.stub))
+        return YSweet("ys://127.0.0.1:8080", transport=httpx.MockTransport(self.stub))
 
-    @property
-    def room(self) -> str:
+    def room_of(self, document: UUID) -> str:
         """The name Y-Sweet knows it by."""
-        others = self.service._other_names or {}
-        return others.get(str(self.entry), str(self.entry))
+        name = super().room_of(document)
+        return next(one for one in (name, f"{name}-1", f"{name}-2") if one not in self.stub.damaged)
 
     def restart_backend(self) -> None:
         self.service = self._connect()
@@ -55,16 +53,15 @@ class _SweetWorld(World):
 
 @pytest.fixture
 async def world(
-    test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace, monkeypatch: pytest.MonkeyPatch
+    test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace
 ) -> _SweetWorld:
     await create_tables_for_models(test_session, *wsfs.TABLES)
-    monkeypatch.setattr(ysweet, "_BETWEEN_LOOKS", 0)
     return _SweetWorld(test_workspace, test_student)
 
 
 @pytest.mark.parametrize("restarted", [False, True])
 async def test_a_room_that_can_t_be_read_goes_on_in_a_new_one(
-    world: _SweetWorld, restarted: bool, caplog: pytest.LogCaptureFixture
+    world: _SweetWorld, restarted: bool
 ) -> None:
     student, _ = await _a_session(world)
     student.type("# unsaved\n")  # in their browser, and nowhere else
@@ -73,12 +70,10 @@ async def test_a_room_that_can_t_be_read_goes_on_in_a_new_one(
     if restarted:
         world.restart_backend()
 
-    with caplog.at_level(logging.WARNING):
-        teacher = await Browser(world).open()
+    teacher = await Browser(world).open()
     assert teacher.text() == DONE
     assert world.room != old
     assert world.rooms[old].get_update() == before, "what can't be read is left as it is"
-    assert f"y-sweet can't read what it stored of {old}" in caplog.text
 
     student.sync()  # their browser is let back in, to the new room
     teacher.sync()
@@ -94,11 +89,9 @@ async def test_everybody_after_goes_to_the_same_new_room(world: _SweetWorld) -> 
     await first.save()
 
     world.restart_backend()
-    # Whatever becomes of the old one: put back by hand, it is behind this one.
-    world.stub.damaged.clear()
     assert await _opened(world) == DONE + "# more\n"
     assert world.room == room
-    assert (await world.service.token(str(world.entry), user="somebody"))["client_token"]["docId"] == room
+    assert (await world.service.token(name_room(world.entry, world.named), user="somebody"))["client_token"]["docId"] == room
 
 
 async def test_the_new_room_may_be_damaged_too(world: _SweetWorld) -> None:
@@ -158,32 +151,22 @@ async def test_a_service_that_reads_no_room_is_waited_for(
     student.sync()
     assert student.text() == world.room_text() == DONE + "# meanwhile\n"
     assert world.room == room
-    assert await RoomNames(db).read() == {}
 
 
-async def test_a_room_that_is_read_again_a_moment_later_is_kept(
-    world: _SweetWorld, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A store that is slow to come up fails one read and answers the next."""
+async def test_a_room_that_is_read_again_later_has_everybody_back(world: _SweetWorld) -> None:
+    """Somebody put its file right by hand. What was typed meanwhile is in the
+    file's document, and whoever comes back brings it."""
     _ = await _a_session(world)
     world.damage_the_room()
-    looks = 0
-
-    async def pass_the_time(_: float) -> None:
-        nonlocal looks
-        looks += 1
-        if looks == 2:
-            world.stub.damaged.clear()
-
-    monkeypatch.setattr(ysweet.asyncio, "sleep", pass_the_time)
-    assert await _opened(world) == DONE
-    monkeypatch.undo()
-    assert world.room == str(world.entry)
-    assert await RoomNames(db).read() == {}
+    student = await Browser(world).open()
+    student.type("# meanwhile\n")
+    await student.save()
+    world.stub.damaged.clear()
+    assert await _opened(world) == DONE + "# meanwhile\n" == world.room_text()
 
 
-async def test_a_room_that_works_is_asked_for_by_its_file_s_id(world: _SweetWorld) -> None:
+async def test_a_room_that_works_is_asked_for_by_its_own_name(world: _SweetWorld) -> None:
     _ = await world.create_file("x = 1\n")
     _ = await Browser(world).open()
-    assert set(world.rooms) == {str(world.entry)}
+    assert set(world.rooms) == {name_room(world.entry, world.named)}
     assert world.room_text() == "x = 1\n"

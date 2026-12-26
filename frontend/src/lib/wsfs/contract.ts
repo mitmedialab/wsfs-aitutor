@@ -111,6 +111,12 @@ export const UNSOUND = "the version presented was never issued";
  */
 export const INCOMPLETE = "this save builds on characters the server doesn't have";
 
+/** What a save is answered that was typed in a document the file no longer has (`Save.document`): another was made of its text. */
+export const OTHER_DOCUMENT = "the file has another document now";
+
+/** Whether a save so refused is kept nowhere: the server can't read it by itself, so its text is kept from here. */
+export const isUnread = (reason: string) => reason === INCOMPLETE || reason === OTHER_DOCUMENT;
+
 /** Whether the server refused the transaction. */
 export const isRefused = (response: Response): response is Extract<Response, { rejected: true }> =>
   response.rejected;

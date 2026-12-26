@@ -355,6 +355,9 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
     or a restored version wrote, and this is the same with what people who had
     the file open had typed meanwhile. Both are stored in one transaction."""
 
+    document: ID | None = Field(default=None, nullable=True)
+    """The document that `update` is of (`DocumentPiece.document`)."""
+
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         *build_log_constraints("text_content"),
         build_time_range_index("text_content"),
@@ -630,21 +633,17 @@ class DocumentPiece(name_table("document_pieces"), table=True):
     versions after the last one (`TextContent.update`).
     """
 
+    document: ID = Field(nullable=False)
+    """The document's name: another each time a document is made for the file,
+    so that the characters of two of them never meet
+    (`documents.Documents.begin`)."""
+
     entry_id: ID = Field(primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
     position: int = Field(primary_key=True, nullable=False)
     """The text version up to which it says what the file did."""
     update: bytes = Field(sa_type=LargeBinary, nullable=False)
     """The first one is the document's seed: the text of the version at
     `position` (`documents.build_seed`)."""
-
-
-class RoomName(name_table("room_names"), table=True):
-    """A room that the collaboration service knows by another name than its
-    entry's id: Y-Sweet could not read what it had stored of it, and it went on
-    in a new room (`collaboration.ysweet`)."""
-
-    entry_id: ID = Field(primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
-    name: str = Field(nullable=False)
 
 
 class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
@@ -965,7 +964,6 @@ TABLES: tuple[type[SQLModel], ...] = (
     RefusedTextCache,
     StreamToken,
     DocumentPiece,
-    RoomName,
     WorkspaceSnapshot,
     SnapshotDifference,
     Execution,

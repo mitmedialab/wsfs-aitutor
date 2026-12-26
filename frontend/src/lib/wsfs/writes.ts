@@ -34,9 +34,9 @@
 import { digestOf, type Digest, type Store } from "./bytes";
 import type { Payload } from "./content";
 import {
-  INCOMPLETE,
   isKept,
   isSave,
+  isUnread,
   UNSOUND,
   type Body,
   type Id,
@@ -77,8 +77,8 @@ export type Wiring = {
    * its author's document did, or may: others had typed too.
    */
   saysMore?: (entry: Id, transaction: Transaction) => void;
-  /** The server can't read this save (`INCOMPLETE`), so it kept nothing of it. Awaited before its text is let go. */
-  incomplete?: (item: Entry) => Promise<void>;
+  /** The server can't read this save (`isUnread`), so it kept nothing of it. Awaited before its text is let go. */
+  unread?: (item: Entry) => Promise<void>;
   /** The confirmed content token for an entry: what the stream last said. */
   token: (entry: Id) => Version | null;
   /** This client's state cannot be reconciled by rebasing; start over. */
@@ -549,7 +549,7 @@ export const pump = (wiring: Wiring): Pump => {
         }
 
         if (answer.reason === UNSOUND) wiring.unsound();
-        if (answer.reason === INCOMPLETE) await wiring.incomplete?.(item);
+        if (isUnread(answer.reason)) await wiring.unread?.(item);
         /**
          * Refused at the very version this client was told of, so those in
          * front of it, which the server took, are behind that version, and

@@ -11,6 +11,7 @@ import random
 import re
 import time
 from collections.abc import Callable, Sequence
+from uuid import UUID
 
 import pytest
 
@@ -21,7 +22,7 @@ from wsfs.merge import Change, Edit, join_nearest, merge
 
 def _after(live: str, change: Change) -> str:
     """What a document that says `live` says once `change` is made in it."""
-    document = Document()
+    document = Document(UUID(int=1))
     document.edit([Edit(at=0, insert=live)])
     document.edit(merge(document.text, change))
     return document.text

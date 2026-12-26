@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import random
 from base64 import b64decode
+from uuid import UUID
 
 import pytest
 from pycrdt import Array, Doc, Map, Text, merge_updates
@@ -16,7 +17,7 @@ from wsfs.updates import NotAnUpdate, read_state, read_update
 def test_all_that_people_type_and_delete_is_read_as_far_as_it_goes() -> None:
     chance = random.Random(7)
     for _ in range(40):
-        docs = [open_document(client=client) for client in (1, 200, 2**32 - 1)]
+        docs = [Doc({CONTENT: Text()}, client_id=client) for client in (1, 200, 2**32 - 1)]
         changes: list[bytes] = []
         for doc in docs:
             _ = doc.observe(lambda event: changes.append(event.update))
@@ -33,7 +34,7 @@ def test_all_that_people_type_and_delete_is_read_as_far_as_it_goes() -> None:
                 text.insert(at, chance.choice(["a", "é", "😀", "two\nlines", "👨‍👩‍👧"]))
             if chance.random() < 0.2:
                 doc.apply_update(chance.choice(docs).get_update())
-        whole = Document()
+        whole = Document(UUID(int=1))
         whole.take_in(merge_updates(*(doc.get_update() for doc in docs)))
         assert read_update(whole.encode()).ends == read_state(whole.state)
         # Joined into fewer, they say the same, in any order.
@@ -45,7 +46,7 @@ def test_all_that_people_type_and_delete_is_read_as_far_as_it_goes() -> None:
 
 def test_letters_sent_one_by_one_are_given_to_the_library_as_one_string() -> None:
     """Thirty thousand of them took half a gigabyte, and a hundred thousand the process."""
-    doc, changes = open_document(client=5), list[bytes]()
+    doc, changes = open_document(), list[bytes]()
     doc[CONTENT] += "ab"
     seed = doc.get_update()
     _ = doc.observe(lambda event: changes.append(event.update))

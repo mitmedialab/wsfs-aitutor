@@ -339,6 +339,11 @@ class Save(TransactionRequest):
     """
 
     op: Literal[Operation.SAVE] = Operation.SAVE
+    document: UUID
+    """Which document it was typed in (`OpenedDocument.document`). The file may
+    have another by now, with other characters though its text is the same. Then
+    this is refused (`Refusal.OTHER_DOCUMENT`), or all of the text would be in
+    the file twice."""
     update: str
     """A Yjs update, in base64: everything the document took in since the last
     save the server acknowledged, whoever typed it. More than that does no
@@ -490,6 +495,12 @@ class Refusal:
     kept, and the client sends again, with all it has since
     `Rejection.state`."""
 
+    OTHER_DOCUMENT = "the file has another document now"
+    """What was typed is of a document that the file no longer has
+    (`Save.document`). Nothing of it is kept here, since it can't be read
+    without that document. The client has it: it keeps the text as a draft, and
+    opens the document that the file has."""
+
     NOT_TEXT = "the file no longer holds text"
     """A save from a file that bytes were written over meanwhile."""
 
@@ -628,6 +639,13 @@ class OpenedDocument(BaseModel):
     """A file's Yjs document (`documents.py`), for a browser to open or to be
     brought up to date."""
 
+    document: UUID
+    """The document's name. A browser that has a copy of a document of another
+    name merges nothing of the two (`Save.document`). The document's room is
+    named by it too (`collaboration.name_room`).
+
+    A document that began with its file, empty, has the file's own id for a
+    name, so whoever sees such a file needn't wait to be told."""
     version: UUID
     """The version the document says."""
     state: str
@@ -786,6 +804,9 @@ class StreamEvent(BaseModel):
     """What a write changed in the file's document, as a Yjs update in base64:
     whoever has the file open has the write with it. Absent for bytes, and for
     a change too long to send everybody: the document is asked for instead."""
+    document: UUID | None = None
+    """With `update`: the document it is of. Whoever has another one learns from
+    this only that the file was written."""
     user: UUID | None = None
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries

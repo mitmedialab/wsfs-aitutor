@@ -12,9 +12,9 @@ request held open for all of a tab's rooms, answered as soon as one of them
 changes. Updates travel as base64 in JSON, like everything else the generated
 client sends.
 
-A ROOM IS AN ENTRY, and only somebody who may open that entry's workspace
-(`filesystems.access`) may have a token for it or read it -- the same gate as
-every other workspace route.
+A ROOM IS AN ENTRY'S (`wsfs.collaboration.name_room`), and only somebody who may
+open that entry's workspace (`filesystems.access`) may have a token for it or
+read it -- the same gate as every other workspace route.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from database.root import db
 from routes import filesystems
 from routes.dependencies import READ_ONLY, UserIDDependency
 from wsfs.backend import get_backend
-from wsfs.collaboration import Kind, Local, read_collaboration_kind
+from wsfs.collaboration import Kind, Local, read_collaboration_kind, read_entry
 from wsfs.models import Entry
 from wsfs.updates import NotAnUpdate
 
@@ -63,7 +63,7 @@ class RoomDifference(RoomUpdate):
 
 
 async def may_enter(user_id: UUID, room: str, *, to_write: bool = False) -> bool:
-    """Refuse unless the room is an entry in a workspace this user may read
+    """Refuse unless the room is of an entry in a workspace this user may read
     (or, `to_write`, change); answer whether they may change it."""
     return await may_enter_all(user_id, [room], to_write=to_write)
 
@@ -71,14 +71,14 @@ async def may_enter(user_id: UUID, room: str, *, to_write: bool = False) -> bool
 async def may_enter_all(
     user_id: UUID, rooms: Collection[str], *, to_write: bool = False
 ) -> bool:
-    """`may_enter`, for several rooms: refuse unless every one of them is an
+    """`may_enter`, for several rooms: refuse unless every one of them is of an
     entry in a workspace this user may read (`routes/filesystems.access`),
     and, `to_write`, change. Answers whether they may change every one.
 
     One query for the rooms' workspaces, then one decision per workspace
     rather than per room: a tab's rooms are nearly always all in one."""
     try:
-        entries = {UUID(room) for room in rooms}
+        entries = {read_entry(room) for room in rooms}
     except ValueError:
         entries = None
     levels: list[filesystems.Access | None] = []
@@ -108,9 +108,9 @@ async def may_enter_all(
 async def get_collaboration_token(
     user_id: UserIDDependency, room: str | None = None
 ) -> CollaborationToken:
-    """Which service this deployment uses and, with `room` (an entry's id),
-    what the browser needs to join that room. 403 unless the room is an
-    entry in a workspace the caller may read; somebody who may only read it
+    """Which service this deployment uses and, with `room`
+    (`wsfs.collaboration.name_room`), what the browser needs to join that room.
+    403 unless the room is of an entry in a workspace the caller may read; somebody who may only read it
     gets a token that can't change the room."""
     kind = read_collaboration_kind()
     if room is None:
@@ -160,7 +160,7 @@ async def read_room(
 
 class RoomUpdateRequest(RoomUpdate):
     room: str
-    """The room: an entry's id."""
+    """The room's name (`wsfs.collaboration.name_room`)."""
 
 
 @router.post("/rooms", operation_id="collaboration.room.send")

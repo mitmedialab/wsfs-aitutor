@@ -13,6 +13,13 @@ then stored again as one piece (`models.DocumentPiece`), so that a file saved
 ten thousand times is not read back in ten thousand steps. The first piece is
 the document's seed: the text of the version it began at.
 
+IT HAS A NAME (`Document.name`), and whatever holds characters of it says which
+it has: a browser's copy, a save, a room, what the stream says of a version.
+Nearly every file has one document for good. But one may be made again: its
+pieces were damaged, or the database went back to before anybody had opened the
+file. Those are other characters, though the text is the same, and whoever
+merged them with the first ones would have everything twice.
+
 IN MEMORY, the documents last used are kept open (`Documents`). A unit of work
 TAKES the document out, and only a commit puts it back: after anything else the
 one in memory may hold what the database doesn't, and it is read again.
@@ -25,10 +32,9 @@ import logging
 import re
 from collections import OrderedDict
 from collections.abc import Sequence
-from hashlib import sha256
 from secrets import randbits
 from typing import Any, final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pycrdt import Doc, TransactionEvent, merge_updates
 from pycrdt import Text as SharedText
@@ -37,8 +43,8 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from utils.storable import REPLACEMENT
 
-from .merge import Change, Edit, in_bytes, join_nearest, merge
-from .models import DocumentPiece, TextContent
+from .merge import Edit, in_bytes, join_nearest
+from .models import Deletion, DocumentPiece, TextContent
 from .text import DamagedText, Text
 from .updates import CONTENT, read_state, read_update
 
@@ -78,29 +84,25 @@ class Incomplete(Exception):
         self.state = state
 
 
-def open_document(*updates: bytes, client: int | None = None) -> Doc[Any]:
+def open_document(*updates: bytes) -> Doc[Any]:
     """The document that `updates` make, to be read or typed in.
 
     Under a client id of 32 bits, as browsers' are. pycrdt's own have 53, and
     Y-Sweet (0.9.1) reads only 32 of them: what was typed here would come back
     as other characters, and be said twice."""
-    doc: Doc[Any] = Doc(client_id=randbits(32) if client is None else client)
+    doc: Doc[Any] = Doc(client_id=randbits(32))
     doc[CONTENT] = SharedText()
     for update in filter(None, updates):
         doc.apply_update(update)
     return doc
 
 
-def build_seed(text: str, *, entry: UUID, version: UUID) -> bytes:
-    """A new document saying `text`, which is what the file `entry` says at
-    `version`: the same bytes every time, so that no accident can leave one
-    file with two sets of characters for one text.
-
-    WITH LINE FEEDS, whatever the text has. An editor ends every line one way, so
-    with a "\\r" in the document all that is typed below it goes in a character
-    too early. The file itself stays as it is until somebody writes it."""
-    client = int.from_bytes(sha256(f"{entry}@{version}".encode()).digest()[:4])
-    doc = open_document(client=client)
+def build_seed(text: str) -> bytes:
+    """A new document saying `text`, WITH LINE FEEDS, whatever the text has. An
+    editor ends every line one way, so with a "\\r" in the document all that is
+    typed below it goes in a character too early. The file itself stays as it is
+    until somebody writes it."""
+    doc = open_document()
     doc[CONTENT] += line_feeds(text)
     return doc.get_update()
 
@@ -109,7 +111,9 @@ def build_seed(text: str, *, entry: UUID, version: UUID) -> bytes:
 class Document:
     """One file's document, open, and the stored version it says."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: UUID) -> None:
+        self.name = name
+        """No two documents have the same, of one file or of two."""
         self._doc = open_document()
         _ = self._doc.observe(self._note)
         self._news: list[bytes] = []
@@ -228,18 +232,31 @@ class Documents:
         document = self._open.pop(entry, None)
         if document is None or document.version != standing[0]:
             document = await self._load(session, entry, *standing)
+            if document is not None and not await self._says_what_the_file_does(session, entry, document):
+                _log.error("entry %s: its document did not say what the file does; made again from its text", entry)
+                document = await self.begin(session, entry)
         return document
 
     async def begin(self, session: AsyncSession, entry: UUID) -> Document:
-        """The first document of a file nobody had opened."""
+        """A new document that says what the file does: for a file nobody had
+        opened, or one whose document was damaged.
+
+        A file that was made empty, and is as it was made, has a document named
+        after the file: nobody had typed anything, so there are no other
+        characters to take for these. A browser that has just made a file can so
+        name its document without asking (`Rooms.documentOf` in the frontend)."""
         standing = await self._find_text(session, entry)
         assert standing is not None, "only a file that holds text has a document"
         version, position = standing
-        seed = build_seed(await self._text.at(session, entry, position), entry=entry, version=version)
-        session.add(DocumentPiece(entry_id=entry, position=position, update=seed))
+        text = await self._text.at(session, entry, position)
+        is_as_made = not text and await session.get(Deletion, version) is not None
+        name = entry if is_as_made else uuid4()
+        await session.exec(delete(DocumentPiece).where(col(DocumentPiece.entry_id) == entry))
+        session.add(DocumentPiece(entry_id=entry, document=name, position=position, update=build_seed(text)))
         await session.flush()
         document = await self._load(session, entry, version, position)
         assert document is not None
+        document.unlike = text if "\r" in text else None
         return document
 
     def keep(self, entry: UUID, document: Document) -> None:
@@ -260,7 +277,8 @@ class Documents:
 
     async def _make_piece(self, session: AsyncSession, document: Document, entry: UUID) -> None:
         updates = await self._read_loose(session, entry)
-        session.add(DocumentPiece(entry_id=entry, position=document.position, update=merge_updates(*updates)))
+        update = merge_updates(*updates)
+        session.add(DocumentPiece(entry_id=entry, document=document.name, position=document.position, update=update))
         await session.flush()
         document.loose = 0
 
@@ -298,19 +316,19 @@ class Documents:
     async def _load(self, session: AsyncSession, entry: UUID, version: UUID, position: int) -> Document | None:
         pieces = (
             await session.exec(
-                select(DocumentPiece.update)
+                select(DocumentPiece.document, DocumentPiece.update)
                 .where(col(DocumentPiece.entry_id) == entry)
                 .order_by(col(DocumentPiece.position))
             )
         ).all()
         if not pieces:
             return None
-        document = Document()
+        document = Document(pieces[0][0])
         document.version, document.position = version, position
         loose = await self._read_loose(session, entry)
         document.loose = len(loose)
         try:
-            for update in pieces:
+            for _, update in pieces:
                 document.take_in(update)
                 # In steps, with the event loop let go between them: a thread
                 # wouldn't, since pycrdt holds on to the interpreter.
@@ -320,28 +338,16 @@ class Documents:
         except (Incomplete, ValueError) as damage:
             _log.error("entry %s: its document can't be read back whole: %r", entry, damage)
         _ = document.collect()
-        await self._mend(session, entry, document)
         return document
 
-    async def _mend(self, session: AsyncSession, entry: UUID, document: Document) -> None:
-        """Hold the document to what the file says. They are written together,
-        so but for the line ends of a file that was only opened they differ only
-        if one of them was damaged: the file's text wins, and the characters
-        both have stay the ones they are."""
+    async def _says_what_the_file_does(self, session: AsyncSession, entry: UUID, document: Document) -> bool:
+        """They are written together, so but for the line ends of a file that was
+        only opened they differ only if one of them was damaged. A text that
+        can't be read at all is said by its document."""
         try:
             text = await self._text.at(session, entry, document.position)
         except DamagedText as damage:
             _log.error("entry %s: %s; its document says what the file does", entry, damage)
-            return
+            return True
         document.unlike = text if "\r" in text else None
-        text = line_feeds(text)
-        if text == document.text:
-            return
-        _log.error("entry %s: its document did not say what the file does; put right by its text", entry)
-        document.edit(await asyncio.to_thread(merge, document.text, Change(before=document.text, after=text)))
-        _ = document.collect()
-        await session.exec(delete(DocumentPiece).where(col(DocumentPiece.entry_id) == entry))
-        session.add(DocumentPiece(entry_id=entry, position=document.position, update=document.encode()))
-        await session.flush()
-        document.loose = 0
-
+        return line_feeds(text) == document.text

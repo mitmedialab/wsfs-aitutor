@@ -12,7 +12,7 @@ quiet, the file, its document as read back from the database, the room and
 every browser say the same, those that were open all along too, which hear of
 the last saves by the event stream alone; each word nobody deleted is in it once, and each
 that somebody deleted is in it no more. Nor did a stored document ever have to
-be put right by its file's text (`Documents._mend`), which would hide the rest.
+be made again (`Documents.take`), which would hide the rest.
 
 A history that fails names its seed. `BREAKS` are the faults the test has to
 catch: each takes one guarantee out of the backend (`python -m pytest ... -k
@@ -33,10 +33,11 @@ import pytest
 from conftest import TestSession, TestStudent, TestWorkspace
 from wsfs import documents, service, stream
 from wsfs.documents import Documents
+from wsfs.merge import Change
 from wsfs.text import DamagedText
 from wsfs.updates import Update
 
-from .open_files import SERVICES, Browser, Disk, Lost, World, make_world
+from .open_files import SERVICES, Browser, Disk, Lost, World, make_world, text_in
 
 STEPS = 40
 FIRST, LAST = map(int, os.environ.get("PROTOCOL_SEEDS", "0-7").split("-"))
@@ -48,7 +49,8 @@ class Aborted(Exception):
 
 
 class _History:
-    def __init__(self, world: World, seed: int, aborts: "_Aborts") -> None:
+    def __init__(self, world: World, seed: int, aborts: "_Aborts", *, makes_it_again: bool = False) -> None:
+        self.makes_it_again = makes_it_again
         self.world, self.random, self.aborts = world, random.Random(seed), aborts
         self.number = 0
         self.alive: set[str] = set()
@@ -61,7 +63,8 @@ class _History:
         self.disks = [Disk() for _ in range(3)]
         self.others: list[Browser] = []
         """Second tabs, and somebody who may only read."""
-        self.saved_rooms: list[bytes] = [b""]
+        self.saved_rooms: dict[str, list[bytes]] = {}
+        """What each room held at times."""
         self.did: list[str] = []
 
     async def run(self) -> None:
@@ -75,8 +78,9 @@ class _History:
                     self.type, self.delete, self.save, self.hear, self.follow, self.write,
                     self.write_with_a_stale_room, self.set_the_room_back, self.note_the_room, self.crash,
                     self.lose_the_stream, self.open_a_second_tab, self.restart, self.lose_the_queue,
+                    self.world.make_the_document_again,
                 ],
-                weights=[10, 3, 6, 6, 6, 3, 1, 2, 2, 2, 1, 1, 1, 1],
+                weights=[10, 3, 6, 6, 6, 3, 1, 2, 2, 2, 1, 1, 1, 1, 2 if self.makes_it_again else 0],
             )[0]
             self.did.append(step.__name__)
             await step()
@@ -123,8 +127,20 @@ class _History:
             return
         finally:
             self.aborts.next = None
-        missing = (self.typed.get(tab, set()) & self.alive) - {*WORD.findall(await self.world.text())}
+        missing = (self.typed.get(tab, set()) & self.alive) - {*WORD.findall(await self.world.text())} - self.kept()
         assert not missing, f"answered for, and not in the file: {missing}"
+
+    def kept(self) -> set[str]:
+        """What was typed in a document that the file no longer has: in its
+        author's history, or at least on the machine it was typed on."""
+        texts = [text for tab in [*self.tabs, *self.others] for text in tab.disk.drafts]
+        copies = [
+            text_in(*copy)
+            for tab in [*self.tabs, *self.others]
+            for name, copy in tab.disk.copies.items()
+            if name != self.world.named
+        ]
+        return {*WORD.findall("".join([*texts, *copies]))}
 
     async def hear(self) -> None:
         """The service carries typing to and from one tab."""
@@ -172,10 +188,10 @@ class _History:
         self.world.away = False
 
     async def set_the_room_back(self) -> None:
-        self.world.go_back(self.random.choice(self.saved_rooms))
+        self.world.go_back(self.random.choice([b"", *self.saved_rooms.get(self.world.room, [])]))
 
     async def note_the_room(self) -> None:
-        self.saved_rooms.append(self.world.on_disk())
+        self.saved_rooms.setdefault(self.world.room, []).append(self.world.on_disk())
 
     async def crash(self) -> None:
         """A tab dies, and opens again on what its machine kept, whether or
@@ -214,7 +230,8 @@ class _History:
                 tab.sync()
         text = await self.world.text()
         for tab in [*self.tabs, *self.others]:
-            await tab.follow()
+            # Each backend that was started again to find the document damaged cut every stream.
+            await (tab.reconnect() if self.makes_it_again else tab.follow())
         self.world.restart_backend()
         newcomer = await Browser(self.world).open()
         assert newcomer.text() == text, "the document isn't what the file says"
@@ -222,9 +239,11 @@ class _History:
         for tab in [*self.tabs, *self.others]:
             assert tab.text() == text, "a browser isn't what the file says"
         found = WORD.findall(text)
-        assert not (lost := self.alive - {*found}), f"lost: {lost}"
+        assert not (lost := self.alive - {*found} - self.kept()), f"lost: {lost}"
         assert len({*found}) == len(found), f"said twice: {found}"
-        assert not (back := self.gone & {*found}), f"back: {back}"
+        # A deletion nobody had saved goes with the document it was made in.
+        if not self.makes_it_again:
+            assert not (back := self.gone & {*found}), f"back: {back}"
 
 
 class _Aborts:
@@ -240,7 +259,7 @@ async def run_history(
     test_workspace: TestWorkspace,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-) -> Callable[[int], Awaitable[None]]:
+) -> Callable[..., Awaitable[None]]:
     aborts = _Aborts()
 
     def may_abort(owner: type, name: str, where: str) -> None:
@@ -257,14 +276,14 @@ async def run_history(
     may_abort(Documents, "note_version", "applied")
     may_abort(service.Submission, "commit", "commit")
 
-    async def run(seed: int) -> None:
+    async def run(seed: int, *, makes_it_again: bool = False) -> None:
         world = await make_world(test_session, test_student, test_workspace, SERVICES[seed % len(SERVICES)])
-        history = _History(world, seed, aborts)
+        history = _History(world, seed, aborts, makes_it_again=makes_it_again)
         caplog.clear()
         try:
             await history.run()
-            mended = [record.getMessage() for record in caplog.records if record.name == documents.__name__]
-            assert not mended, "a stored document had to be put right"
+            damaged = [record.getMessage() for record in caplog.records if record.name == documents.__name__]
+            assert makes_it_again or not damaged, "a stored document had to be made again"
         except AssertionError as failure:
             raise AssertionError(f"seed {seed}: {failure}\n{' '.join(history.did)}") from failure
 
@@ -273,12 +292,22 @@ async def run_history(
 
 @pytest.mark.parametrize("first", range(FIRST, LAST + 1, 4))
 async def test_whatever_goes_wrong_every_word_is_there_once(
-    run_history: Callable[[int], Awaitable[None]], monkeypatch: pytest.MonkeyPatch, first: int
+    run_history: Callable[..., Awaitable[None]], monkeypatch: pytest.MonkeyPatch, first: int
 ) -> None:
     monkeypatch.setattr(documents, "PIECE", 5)  # so that pieces are made and read
     monkeypatch.setattr(stream, "MOST_UPDATE", 60)  # and some writes have to be asked for
     for seed in range(first, min(first + 4, LAST + 1)):
         await run_history(seed)
+
+
+async def test_a_document_made_again_and_again_says_nothing_twice(
+    run_history: Callable[..., Awaitable[None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """...while all the rest goes wrong. What was typed in the last one and not
+    saved is in its author's history."""
+    monkeypatch.setattr(documents, "PIECE", 5)
+    for seed in range(FIRST, LAST + 1):
+        await run_history(seed, makes_it_again=True)
 
 
 def _keep_after_a_failure(patch: pytest.MonkeyPatch) -> None:
@@ -302,7 +331,7 @@ def _forget_what_was_typed_when_a_program_writes(patch: pytest.MonkeyPatch) -> N
     """The program's whole text, instead of the change it made."""
 
     def replaced(live: str, change: Any) -> Any:
-        return merge(live, documents.Change(before=live, after=change.after))
+        return merge(live, Change(before=live, after=change.after))
 
     merge = service.merge
     patch.setattr(service, "merge", replaced)
@@ -310,7 +339,16 @@ def _forget_what_was_typed_when_a_program_writes(patch: pytest.MonkeyPatch) -> N
 
 def _tell_nobody_what_was_written(patch: pytest.MonkeyPatch) -> None:
     """Only that something was."""
-    patch.setattr(stream, "_update_in", lambda rows: "AAA=")
+    patch.setattr(stream, "_change_in", lambda rows: ("AAA=", rows[0].document))
+
+
+def _take_saves_of_another_document(patch: pytest.MonkeyPatch) -> None:
+    take_in = service._take_in  # pyright: ignore[reportPrivateUsage]
+
+    def take_in_anyway(submission: Any, document: Any, request: Any) -> Any:
+        return take_in(submission, document, request.model_copy(update={"document": document.name}))
+
+    patch.setattr(service, "_take_in", take_in_anyway)
 
 
 BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
@@ -318,17 +356,18 @@ BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
     _take_what_has_a_gap,
     _forget_what_was_typed_when_a_program_writes,
     _tell_nobody_what_was_written,
+    _take_saves_of_another_document,
 ]
 
 
 @pytest.mark.parametrize("broken", BREAKS, ids=lambda broken: broken.__name__.strip("_"))
 async def test_it_notices(
-    run_history: Callable[[int], Awaitable[None]],
+    run_history: Callable[..., Awaitable[None]],
     monkeypatch: pytest.MonkeyPatch,
     broken: Callable[[pytest.MonkeyPatch], None],
 ) -> None:
     broken(monkeypatch)
     with pytest.raises((AssertionError, DamagedText)) as noticed:
         for seed in range(40):
-            await run_history(seed)
+            await run_history(seed, makes_it_again=broken is _take_saves_of_another_document)
     print(noticed.value)

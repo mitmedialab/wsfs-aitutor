@@ -1,8 +1,9 @@
 """What this package needs of a collaboration service, and nothing more.
 
-A room is one entry's shared Yjs document, addressed by the entry's id and
-nothing else: it outlives every rename, every move and every close, because
-none of those change what a room is about.
+A room is one entry's shared Yjs document, and is named for both (`name_room`):
+it outlives every rename, every move and every close, because none of those
+change what a room is about, and ends when the file gets another document,
+whose characters must not meet those of the first (`documents.py`).
 
 THE SERVICE CARRIES what people type from one browser to another, and may lose
 any of it. The file's document is in the database (`documents.py`). Browsers get
@@ -17,6 +18,21 @@ decide (`routes/collaboration.py`).
 from __future__ import annotations
 
 from typing import Any, Protocol
+from uuid import UUID
+
+
+def name_room(entry: UUID, document: UUID) -> str:
+    """The room of the file `entry` while its document is `document`."""
+    return f"{entry}-{document}"
+
+
+def read_entry(room: str) -> UUID:
+    """The file whose room this is. Raises `ValueError` for what `name_room`
+    doesn't make."""
+    entry, dash, document = room[:36], room[36:37], room[37:]
+    if dash != "-" or name_room(UUID(entry), UUID(document)) != room:
+        raise ValueError("not a room's name")
+    return UUID(entry)
 
 
 class ICollaboration(Protocol):

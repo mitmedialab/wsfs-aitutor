@@ -20,8 +20,10 @@ export const keepCopiesFor = (who?: string) => {
   person = who ?? "";
 };
 
-/** The name of this machine's copy of one file's document. */
-export const copyName = (entry: string) => `document:${person}:${entry}`;
+/** Where it is written which document of this file is kept here. */
+const pointerTo = (entry: string) => `document:${person}:${entry}`;
+/** The name of this machine's copy of one of a file's documents. Two of them never meet: see `Room.document`. */
+export const copyName = (entry: string, document: string) => `${pointerTo(entry)}:${document}`;
 
 /** How long a room waits for its copy before opening without it. */
 const PATIENCE_MS = 5_000;
@@ -29,9 +31,9 @@ const PATIENCE_MS = 5_000;
 const RETRY_MS = 5_000;
 
 /**
- * This machine's own copy, kept under the entry's id (and the person's).
+ * This machine's own copy, kept under the document's name (and the person's).
  *
- * Keyed by entry rather than by session so that the next tab to open the same
+ * Keyed so, rather than by session, so that the next tab to open the same
  * file finds it -- which is the whole point: work reaches here the moment it
  * is typed, and outlives the tab that typed it.
  *
@@ -42,7 +44,12 @@ const RETRY_MS = 5_000;
  * among them. What was typed from then on went nowhere. So a store that
  * throws is let go of here, and a new one begins with all the document says.
  */
-export const persist: Persist = (entry, doc) => {
+const keep: Persist["keep"] = (entry, document, doc) => {
+  try {
+    localStorage.setItem(pointerTo(entry), document);
+  } catch {
+    // Full, or not to be had: then the copy is found once the backend says which document it is.
+  }
   let persistence: IndexeddbPersistence | undefined;
   let refusedAt = -Infinity;
 
@@ -57,7 +64,7 @@ export const persist: Persist = (entry, doc) => {
   const begin = (): Promise<void> =>
     new Promise((resolve) => {
       if (typeof indexedDB === "undefined") return resolve();
-      const opening = new IndexeddbPersistence(copyName(entry), doc);
+      const opening = new IndexeddbPersistence(copyName(entry, document), doc);
       persistence = opening;
       doc.off("update", opening._storeUpdate);
       opening.once("synced", () => resolve());
@@ -68,7 +75,7 @@ export const persist: Persist = (entry, doc) => {
       });
     });
 
-  const keep = (update: Uint8Array, origin: unknown) => {
+  const store = (update: Uint8Array, origin: unknown) => {
     try {
       persistence?._storeUpdate(update, origin);
     } catch {
@@ -77,12 +84,12 @@ export const persist: Persist = (entry, doc) => {
     }
     if (persistence === undefined && Date.now() - refusedAt >= RETRY_MS) void begin();
   };
-  doc.on("update", keep);
+  doc.on("update", store);
 
   return {
     whenLoaded: begin(),
     stop: async () => {
-      doc.off("update", keep);
+      doc.off("update", store);
       if (persistence === undefined) return;
       /**
        * The flush is best effort, and it has to be: a store that is already
@@ -104,11 +111,22 @@ export const persist: Persist = (entry, doc) => {
   };
 };
 
+export const persist: Persist = {
+  keep,
+  documentOf: (entry) => {
+    try {
+      return localStorage.getItem(pointerTo(entry)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  },
+};
+
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { clearUnderACopy, openWithoutADisk, stopTwice, twoPeople } from "./collaborator.harness";
+import type { clearUnderACopy, openWithoutADisk, stopTwice, twoDocuments, twoPeople } from "./collaborator.harness";
 
 declare namespace keepCopiesFor {
   /** One computer, two people: neither is given what the other typed. */
@@ -116,6 +134,9 @@ declare namespace keepCopiesFor {
 }
 
 declare namespace persist {
+  /** Nothing of one document of a file is ever read into another. */
+  export type AnotherDocument = Expect<Invoke<typeof twoDocuments, []>, "=", { had: [undefined, "D-1", "D-2"]; second: "" }>;
+
   /**
    * Putting a copy down twice -- a second teardown, or a browser tearing the
    * page down around the first -- never throws, and what was typed is kept.

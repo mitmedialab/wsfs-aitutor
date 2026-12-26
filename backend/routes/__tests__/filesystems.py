@@ -46,6 +46,7 @@ from utils.base58 import encode_uuid
 from utils.time import now
 from wsfs import models as wsfs
 from wsfs.contract import Refusal
+from wsfs.collaboration import name_room
 from wsfs.documents import build_seed
 from wsfs.minted import mint
 
@@ -320,8 +321,9 @@ async def test_a_reader_is_refused_every_change(
     entry = initialize_response.json()["entries"][0]["id"]
     opened = await test_client.post(f"{at}/documents/{entry}", headers=students, json={})
     assert opened.status_code == 200, opened.text
-    typed_update = b64encode(build_seed("mine", entry=uuid4(), version=uuid4())).decode()
-    typed = {"op": "save", "transaction": str(mint()), "id": entry, "update": typed_update}
+    document = opened.json()["document"]
+    typed_update = b64encode(build_seed("mine")).decode()
+    typed = {"op": "save", "transaction": str(mint()), "id": entry, "document": document, "update": typed_update}
     save = await test_client.post(f"{at}/transactions", headers=students, json=typed)
     assert save.status_code == 409, save.text
     assert save.json()["reason"] == Refusal.READ_ONLY
@@ -383,14 +385,15 @@ async def test_a_room_is_entered_read_only_by_a_reader(
     )
     assert write_response.status_code == 200, write_response.text
 
-    assert await may_enter(instructor.id, str(entry)) is True
-    assert await may_enter(instructor.id, str(entry), to_write=True) is True
-    assert await may_enter(student.id, str(entry)) is False
+    room = name_room(entry, uuid4())
+    assert await may_enter(instructor.id, room) is True
+    assert await may_enter(instructor.id, room, to_write=True) is True
+    assert await may_enter(student.id, room) is False
     with pytest.raises(HTTPException) as refusal:
-        await may_enter(student.id, str(entry), to_write=True)
+        await may_enter(student.id, room, to_write=True)
     assert refusal.value.status_code == status.HTTP_403_FORBIDDEN
     with pytest.raises(HTTPException):
-        await may_enter(stranger.id, str(entry))
+        await may_enter(stranger.id, room)
 
 
 async def test_only_a_persons_work_is_shared_joined_or_made_read_only(

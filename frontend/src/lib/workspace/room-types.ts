@@ -24,7 +24,7 @@ export type Provider = {
 };
 
 /**
- * Joining the shared document for one entry.
+ * Joining the room of that name.
  *
  * The DOCUMENT IS THE ROOM'S, and is handed in rather than taken from the
  * provider: a file is open, and typed in, whether or not it can be joined, and
@@ -35,21 +35,25 @@ export type Provider = {
  * nothing from them.
  */
 export type Enter = (
-  entry: string,
+  room: string,
   doc: Y.Doc,
   readonly: boolean,
 ) => { provider: Provider; leave: () => void };
 
 /**
- * Keeping this document on THIS MACHINE, so a tab closing does not lose it.
+ * Keeping documents on THIS MACHINE, so a tab closing does not lose them.
  *
  * The rung below the room. Work reaches here the moment it is typed, before
  * anybody else could possibly have it, and it is what makes a crash survivable.
  */
-export type Persist = (
-  entry: string,
-  doc: Y.Doc,
-) => {
+export type Persist = {
+  /** Which document of this file was kept here last, if one was. */
+  documentOf: (entry: string) => string | undefined;
+  /** What is kept of that `document` is merged into `doc`, and from then on what changes there is kept. */
+  keep: (entry: string, document: string, doc: Y.Doc) => Copy;
+};
+/** This machine's copy of one document, for as long as it is open. */
+export type Copy = {
   whenLoaded: Promise<void>;
   stop: () => Promise<void>;
 };

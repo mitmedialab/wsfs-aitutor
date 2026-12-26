@@ -140,7 +140,7 @@ async def test_a_write_to_a_file_nobody_can_read_is_kept_and_refused_by_itself(m
     # Nor can it have a document, so what somebody typed has nothing to go into.
     doc = open_document()
     doc[CONTENT] += "typed\n"
-    _, answer = await me.submit(op="save", id=str(entry), update=b64encode(doc.get_update()).decode())
+    _, answer = await me.submit(op="save", id=str(entry), document=str(entry), update=b64encode(doc.get_update()).decode())
     assert (answer["rejected"], answer["reason"]) == (True, Refusal.UNREADABLE)
     # The rest of the workspace goes on.
     other, first = await me.create("other.py", "one\n")

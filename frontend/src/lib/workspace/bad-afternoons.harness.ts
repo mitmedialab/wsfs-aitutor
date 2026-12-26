@@ -7,6 +7,10 @@
  * EVERY WORD TYPED IS MARKED, so what became of it can be counted: in the end
  * the file, the room and every page say the same, each word nobody deleted is
  * there once, and each that somebody deleted is there no more.
+ *
+ * `isMadeAgain`: and the file gets another document now and then. Nothing is
+ * there twice then either. What was in no save by then is in its author's
+ * history, or at least on their machine; and a deletion that was in none is undone.
  */
 import * as Y from "yjs";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
@@ -21,7 +25,7 @@ const random = (seed: number) => {
   return () => (at = (at * 48271) % most) / most;
 };
 
-const spendAnAfternoon = async (seed: number): Promise<string[]> => {
+const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<string[]> => {
   const next = random(seed);
   const pick = <T>(from: T[]): T => from[Math.floor(next() * from.length)]!;
   const world = createWorld({ f: "one\ntwo\nthree\n" });
@@ -102,6 +106,15 @@ const spendAnAfternoon = async (seed: number): Promise<string[]> => {
     }],
     [6, "wait", () => pass(next() * 8_000)],
   ];
+  if (isMadeAgain)
+    steps.push([2, "the file gets another document", () => {
+      server.makeAgain("f");
+      states = [undefined];
+      // The backend was started again to find that out, which cut every stream.
+      if (world.isBackendAway()) return;
+      world.backendAway(true, pages());
+      world.backendAway(false, pages());
+    }]);
   const total = steps.reduce((sum, [weight]) => sum + weight, 0);
 
   for (const place of places) await comeBack(place);
@@ -119,9 +132,11 @@ const spendAnAfternoon = async (seed: number): Promise<string[]> => {
   await pass(180_000);
   const file = world.file();
   const found = wordsIn(file);
+  const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));
+  const kept = isMadeAgain ? wordsIn([...server.refused, ...copies].join("\n")) : [];
   const wrong = [
-    ...[...alive].filter((one) => !found.includes(one)).map((one) => `lost ${one}`),
-    ...[...gone].filter((one) => found.includes(one)).map((one) => `back ${one}`),
+    ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
+    ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
     ...(new Set(found).size === found.length ? [] : ["said twice"]),
     ...(service.says("E-f") === file ? [] : ["the room says something else"]),
     ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
@@ -132,9 +147,9 @@ const spendAnAfternoon = async (seed: number): Promise<string[]> => {
 };
 
 /** What went wrong on a few afternoons, from the `first` on. `AFTERNOONS=200` (and a longer `--testTimeout`) for more. */
-export const badAfternoons = async ({ first }: { first: number }) => {
+export const badAfternoons = async ({ first, isMadeAgain = false }: { first: number; isMadeAgain?: boolean }) => {
   const wrong: string[] = [];
   const last = first + Number(process.env.AFTERNOONS ?? 4);
-  for (let seed = first; seed < last; seed += 1) wrong.push(...(await spendAnAfternoon(seed)));
+  for (let seed = first; seed < last; seed += 1) wrong.push(...(await spendAnAfternoon(seed, isMadeAgain)));
   return wrong;
 };

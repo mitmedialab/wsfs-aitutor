@@ -16,10 +16,11 @@ A Yjs server that can be self-hosted: `COLLABORATION=y-sweet` with
 
 A ROOM WHOSE FILE IT CAN'T READ, cut short by a power cut or a full disk, is
 answered 500 to all of these but the token, for good: it neither repairs the
-file nor lets anybody replace it. So that room goes on under another name, in
-a new room (`YSweet._begin_anew`), and its file is left as it is. The name is
-kept (`Names`), and nobody else needs to know: the browser goes where its token
-says.
+file nor lets anybody replace it. So everybody goes on in the first of its
+`_names` that Y-Sweet can read, and the file is left as it is. Nobody else needs
+to know: the browser goes where its token says, and what the room held is in the
+file's document. Nobody is left behind either: a room that anybody is in, Y-Sweet
+holds in memory, and answers for.
 
 ONE CLIENT, KEPT, per event loop, exactly as `Liveblocks` keeps its own.
 """
@@ -27,21 +28,16 @@ ONE CLIENT, KEPT, per event loop, exactly as `Liveblocks` keeps its own.
 from __future__ import annotations
 
 import asyncio
-import logging
-from secrets import token_hex
-from typing import Any, Protocol, final
+from typing import Any, final
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 
 from .asking import ServiceAway, ask
 
-_log = logging.getLogger(__name__)
-
-# How often a room that can't be read is looked at again before it is given
-# up, and the seconds between.
-_LOOKS = 3
-_BETWEEN_LOOKS = 0.7
+def _names(room: str) -> tuple[str, ...]:
+    """What Y-Sweet may know this room by: its own name, but for damage."""
+    return room, f"{room}-1", f"{room}-2"
 
 
 def parse_connection_string(connection: str) -> tuple[str, str | None]:
@@ -62,37 +58,18 @@ def parse_connection_string(connection: str) -> tuple[str, str | None]:
     return urlunsplit((scheme, netloc, parts.path.rstrip("/"), "", "")), key
 
 
-class Names(Protocol):
-    """The rooms that go on under another name than their own, across restarts."""
-
-    async def read(self) -> dict[str, str]:
-        """Every such room, with its name."""
-        ...
-
-    async def remember(self, room: str, name: str) -> None: ...
-
-
 @final
 class YSweet:
     """An `ICollaboration` over a Y-Sweet server's document API.
 
     `connection` is a `Y_SWEET_CONNECTION_STRING` (see
-    `parse_connection_string`). `names` is where a room's other name is kept;
-    without it, only for as long as this object is. `transport` replaces the
-    network, for tests. Every method raises `ServiceAway` when Y-Sweet can't be
-    reached, and `RuntimeError` at any other 4xx or 5xx, but for `document`,
+    `parse_connection_string`). `transport` replaces the network, for tests.
+    Every method raises `ServiceAway` when Y-Sweet can't be reached or can read
+    no room, and `RuntimeError` at any other 4xx or 5xx, but for `document`,
     which reads a 404 as an empty room.
     """
 
-    def __init__(
-        self,
-        connection: str,
-        *,
-        names: Names | None = None,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self._names = names
-        self._other_names: dict[str, str] | None = None if names else {}
+    def __init__(self, connection: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._base, key = parse_connection_string(connection)
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
         self._transport = transport
@@ -118,38 +95,6 @@ class YSweet:
             await self._client.aclose()
         self._client = None
 
-    async def _name(self, room: str) -> str:
-        """What Y-Sweet knows this room by: nearly always its own id."""
-        if self._other_names is None:
-            assert self._names is not None
-            self._other_names = await self._names.read()
-        return self._other_names.get(room, room)
-
-    async def _begin_anew(self, room: str) -> None:
-        """Have this room go on in a new one, if Y-Sweet really can't read it.
-
-        A 500 is also what it answers for every room while its own store is out
-        of reach, or slow to come up, and then it will have them all again. So
-        the room has to go on failing while one Y-Sweet never heard of, which
-        it looks for in the same store, is read. `ServiceAway` when that isn't
-        read either; nothing is changed when the room answers after all.
-
-        Nobody is left behind in the old room: one that anybody is in, Y-Sweet
-        holds in memory, and answers for."""
-        old, new = await self._name(room), room
-        for _ in range(_LOOKS):
-            await asyncio.sleep(_BETWEEN_LOOKS)
-            new = f"{room}-{token_hex(4)}"
-            if (await self._read(new)).status_code != 200:
-                raise ServiceAway("y-sweet can read no room")
-            if (await self._read(old)).status_code != 500:
-                return
-        if self._names is not None:
-            await self._names.remember(room, new)
-        assert self._other_names is not None
-        self._other_names[room] = new
-        _log.error("room %s: y-sweet can't read what it stored of %s; that is left as it is, and the room goes on in %s", room, old, new)
-
     async def document(self, room: str) -> bytes:
         """The room's whole document, as one Yjs update.
 
@@ -157,14 +102,16 @@ class YSweet:
         empty update). Any other failure raises `RuntimeError`: read as
         empty, it would pass for an empty room
         (`test_a_room_that_could_not_be_read_raises_rather_than_reading_as_empty`)."""
-        answer = await self._read(await self._name(room))
+        for name in _names(room):
+            answer = await ask(self._connection(), "GET", f"/doc/{name}/as-update")
+            if answer.status_code != 500:
+                break
+        else:
+            raise ServiceAway("y-sweet answers 500 for every room")
         if answer.status_code == 404:
             return b""
         self._raise_unless_done(answer)
         return b"" if answer.content == b"\x00\x00" else answer.content
-
-    async def _read(self, name: str) -> httpx.Response:
-        return await ask(self._connection(), "GET", f"/doc/{name}/as-update")
 
     async def token(self, room: str, *, user: str, writable: bool = True) -> dict[str, Any]:
         """A client token for this one room, for the browser's provider.
@@ -175,16 +122,17 @@ class YSweet:
 
         The room is made first, which also reads it: nobody is sent to one that
         Y-Sweet can't read."""
-        if (await self._create(room)).status_code == 500:
-            await self._begin_anew(room)
-            self._raise_unless_done(await self._create(room))
+        for name in _names(room):
+            answer = await ask(self._connection(), "POST", "/doc/new", json={"docId": name})
+            if answer.status_code != 500:
+                break
+        else:
+            raise ServiceAway("y-sweet answers 500 for every room")
+        self._raise_unless_done(answer)
         body = {"authorization": "full" if writable else "read-only"}
-        answer = await ask(self._connection(), "POST", f"/doc/{await self._name(room)}/auth", json=body)
+        answer = await ask(self._connection(), "POST", f"/doc/{name}/auth", json=body)
         self._raise_unless_done(answer)
         return {"client_token": answer.json()}
-
-    async def _create(self, room: str) -> httpx.Response:
-        return await ask(self._connection(), "POST", "/doc/new", json={"docId": await self._name(room)})
 
     @staticmethod
     def _raise_unless_done(answer: httpx.Response) -> None:

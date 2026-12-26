@@ -85,7 +85,7 @@ def get_backend() -> Backend:
         registry=registry,
         heartbeat_seconds=HEARTBEAT_SECONDS,
         max_blob_bytes=MAX_BLOB_BYTES,
-        collaboration=from_environment(db),
+        collaboration=from_environment(),
         watcher=watcher,
     )
 

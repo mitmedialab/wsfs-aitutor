@@ -25,9 +25,11 @@ export class Rooms {
     readonly persist: Persist,
     /** This person may only read the workspace, so nothing here is ever stored for them. */
     readonly readonly = false,
+    /** What was typed in a file could not be saved to it, and is in its history. */
+    readonly wentToHistory: (entry: string) => void = () => {},
   ) {
     this.#stopHearing = [
-      workspace.followDocuments(({ entry, version, update }) => this.byEntry.get(entry)?.hear(version, update)),
+      workspace.followDocuments(({ entry, version, document, update }) => this.byEntry.get(entry)?.hear(version, document, update)),
       workspace.watch((changes) => {
         for (const change of changes) this.#tell(change);
       }),
@@ -50,6 +52,22 @@ export class Rooms {
     return index.paths().find((path) => index.at(path)?.id === entry);
   }
 
+  /**
+   * Which document this file has, where this browser can tell: the one it keeps
+   * a copy of, or for a file that was made empty and is as it was made, the one
+   * named after it (`Documents.begin` in `backend/wsfs/documents.py`). It may
+   * turn out to have another by now, which the backend says.
+   */
+  documentOf(entry: string): string | undefined {
+    const kept = this.persist.documentOf(entry);
+    if (kept !== undefined) return kept;
+    const file = this.workspace.entries().get(entry);
+    const path = this.path(entry);
+    const said = path === undefined ? undefined : this.workspace.readCached(path);
+    const isAsMade = file?.content_version === file?.deleted_version && said?.kind === "text" && said.text === "";
+    return isAsMade ? entry : undefined;
+  }
+
   /** The room open for this entry, if one is -- including one being put down. */
   get(entry: string): Room | undefined {
     return this.byEntry.get(entry);
@@ -66,7 +84,19 @@ export class Rooms {
     const room = already !== undefined && !already.isClosing ? already : new Room(entry, this);
     this.byEntry.set(entry, room);
     await room.open();
-    return room.ready && !room.isClosing ? room : undefined;
+    const now = this.byEntry.get(entry);
+    return now?.ready && !now.isClosing ? now : undefined;
+  }
+
+  /**
+   * The file has another document than `room` is of, and `opened` is all of it.
+   * Whoever shows the one shows the other from here on, and nobody types in
+   * between: all of this happens at once.
+   */
+  goOnIn(room: Room, opened: contract.OpenedDocument): void {
+    const next = new Room(room.entry, this, opened);
+    this.byEntry.set(room.entry, next);
+    void room.dispose(next);
   }
 
   /**
@@ -143,8 +173,9 @@ declare namespace Rooms {
    * WHATEVER GOES WRONG, NOTHING TYPED IS LOST OR SAID TWICE: two people,
    * one in two tabs, a third who may only read, a program that writes, a
    * service and a backend that go away and come back, a room that goes back in
-   * time, lost answers, changes too long for the stream, and pages that are
-   * closed or killed. What went wrong, on a few afternoons at random.
+   * time, lost answers, changes too long for the stream, pages that are
+   * closed or killed, and a file that gets another document. What went wrong, on
+   * a few afternoons at random.
    */
   export type BadAfternoons = Table<
     typeof badAfternoons,
@@ -152,6 +183,8 @@ declare namespace Rooms {
       [args: [{ first: 1 }], expected: []],
       [args: [{ first: 1_001 }], expected: []],
       [args: [{ first: 2_001 }], expected: []],
+      [args: [{ first: 3_001; isMadeAgain: true }], expected: []],
+      [args: [{ first: 4_001; isMadeAgain: true }], expected: []],
     ]
   >;
 

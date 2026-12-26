@@ -108,6 +108,7 @@
     onEditor,
     onSnapshot,
     onFileDeleted,
+    onKeptInHistory,
     oneFileAtATime = false,
     layout = { kind: "full" },
     tutor = true,
@@ -145,6 +146,8 @@
      * opens it again; it throws if the server won't, or can't be reached.
      */
     onFileDeleted?: (entry: FileTreeModel.Entry & { bringBack: () => Promise<void> }) => void;
+    /** Told when what an open file said here could not be saved to it, and is in its author's history (`Rooms.goOnIn`). */
+    onKeptInHistory?: () => void;
     /**
      * One file open at a time: opening a second closes the first.
      *
@@ -359,6 +362,7 @@
       enter,
       persist,
       readonly,
+      () => onKeptInHistory?.(),
     );
 
     const openFiles = new Map<Id, OpenFile>();

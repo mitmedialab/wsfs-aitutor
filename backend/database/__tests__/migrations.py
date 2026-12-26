@@ -83,6 +83,15 @@ async def test_the_migrations_build_what_the_models_declare():
             _alembic(env, *step)
 
 
+async def test_going_back_makes_every_room_anew():
+    """The revision before kept in a browser what it had of a room, for as long
+    as the rooms are of one generation, and would find here a copy of another."""
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "head")
+        _alembic(env, "downgrade", "initial")
+        assert await db.fetchval("SELECT generation FROM wsfs_rooms_generation") != ""
+
+
 async def test_what_alembic_does_not_compare_is_as_the_models_say():
     """`alembic check` compares an index by its name and columns, and a column
     by its type: a BRIN index made as a b-tree passes, and so does a column

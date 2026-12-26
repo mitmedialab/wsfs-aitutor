@@ -7,7 +7,7 @@
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
 import { toBase64 } from "./bytes";
-import { INCOMPLETE, type Id, type SubmittedRequest } from "./contract";
+import { isUnread, type Id, type SubmittedRequest } from "./contract";
 import { mint, session } from "./identity";
 import { offset } from "./minted";
 import { sizeInJson } from "./outbox";
@@ -33,13 +33,13 @@ export const rescueAndRecovery = ({
   keptUnder: Id;
   transport: Transport;
 }): Pick<Workspace, "rescue" | "recover"> => {
-  const send = ({ entry, transaction, update }: StashedSave, options: { keepalive?: boolean } = {}) =>
-    transport.submit(workspace, { op: "save", transaction, id: entry, update, offset: offset() } as SubmittedRequest, options);
+  const send = ({ entry, transaction, document, update }: StashedSave, options: { keepalive?: boolean } = {}) =>
+    transport.submit(workspace, { op: "save", transaction, id: entry, document, update, offset: offset() } as SubmittedRequest, options);
 
   return {
     /** THE NOTE FIRST, THE REQUEST SECOND: the note can't fail, and the request may never be made. */
-    rescue: (entry, update, transaction = mint()) => {
-      const note: StashedSave = { entry, transaction, update: toBase64(update), at: Date.now(), session };
+    rescue: (entry, document, update, transaction = mint()) => {
+      const note: StashedSave = { entry, transaction, document, update: toBase64(update), at: Date.now(), session };
       stash(keptUnder, note);
       void send(note, { keepalive: fitsKeepalive(note.update) }).catch(() => undefined);
     },
@@ -49,8 +49,8 @@ export const rescueAndRecovery = ({
       for (const note of listStashed(keptUnder)) {
         const answer = await send(note).catch(() => undefined);
         if (answer === undefined) continue;
-        // Kept until this machine's copy of the document, once the file is opened, brings what it builds on.
-        if (answer.rejected && answer.reason === INCOMPLETE && Date.now() - note.at < STALE_MS) continue;
+        // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
+        if (answer.rejected && isUnread(answer.reason) && Date.now() - note.at < STALE_MS) continue;
         if (answer.rejected) inHistory.push(note.entry);
         forget(keptUnder, note);
       }

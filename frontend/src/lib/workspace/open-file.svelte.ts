@@ -231,7 +231,7 @@ export class SharedTextFile {
     this.rooms = rooms;
     void rooms
       .open(id)
-      .then((room) => room && this.#bind(room, readonly))
+      .then((room) => room && this.#show(room, readonly))
       .catch(() => undefined);
 
     const { onUserEdit, ...editorProps } = props;
@@ -251,10 +251,16 @@ export class SharedTextFile {
     };
   }
 
-  /** The document is here: the editor is on it from now on. */
-  #bind(room: Room, readonly: boolean) {
+  /**
+   * The document is here: the editor is on it from now on, or until the file is
+   * given another. Then what was typed is where the first room put it.
+   */
+  #show(room: Room, readonly: boolean) {
     if (this.#disposed) return;
     this.room = room;
+    typingDebouncer.clear(this.id);
+    this.dirty = false;
+    void room.next.then((next) => this.#show(next, readonly));
     this.file.sourceSync = room.text;
     this.file.presence = {
       awareness: room.awareness as Awareness | undefined,

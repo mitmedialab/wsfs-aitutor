@@ -9,12 +9,12 @@
 import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { digestOf, fromBase64, toBase64 } from "./bytes";
-import { INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { INCOMPLETE, OTHER_DOCUMENT, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
 type Version = { id: string; text: string; by: string; mime?: string };
-type File = { id: string; name: string; versions: Version[]; doc: Y.Doc };
+type File = { id: string; name: string; versions: Version[]; doc: Y.Doc; document: string };
 type Listening = { listener: StreamListener; isHeld: boolean };
 
 export const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
@@ -24,7 +24,6 @@ const AT = { minted_at: null, offset: null, accepted_at: "2026-01-01T00:00:00Z" 
 const textOf = (doc: Y.Doc) => doc.getText("content");
 const documentOf = (text: string) => {
   const doc = new Y.Doc();
-  doc.clientID = 1;
   textOf(doc).insert(0, lineFeeds(text));
   return doc;
 };
@@ -40,17 +39,18 @@ const say = (doc: Y.Doc, text: string) =>
 export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
   for (const [name, text] of Object.entries(starters))
-    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter" }], doc: documentOf(text) });
+    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter" }], doc: documentOf(text), document: text ? `D-1-${name}` : `E-${name}` });
   /** The text of every write it was given and did not make a file's content. */
   const refused: (string | undefined)[] = [];
   const streams = new Set<Listening>();
+  let again = 0;
 
   const named = (name: string) => [...files.values()].find((one) => one.name === name)!;
   const head = (file: File) => file.versions.at(-1)!;
   const metadata = (file: File) =>
     ({
       id: file.id, type: "file", name: file.name, parent: null, deleted: false,
-      name_version: "N", parent_version: "P", deleted_version: "D", content_version: head(file).id, modified_at: AT,
+      name_version: "N", parent_version: "P", deleted_version: file.versions[0].id, content_version: head(file).id, modified_at: AT,
     }) as Metadata;
   /** How long an update may be, in base64, and still be sent to everybody. */
   const limits = { mostUpdate: Infinity };
@@ -59,7 +59,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     const update = change && toBase64(change);
     const event = {
       type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT,
-      update: update !== undefined && update.length <= limits.mostUpdate ? update : undefined,
+      ...(update !== undefined && update.length <= limits.mostUpdate ? { update, document: file.document } : {}),
     };
     for (const one of streams) if (!one.isHeld) one.listener.event(event as StreamEvent);
   };
@@ -80,13 +80,14 @@ export const judgingServer = (starters: Record<string, string>) => {
     const refuse = (reason: string, version?: string) => (refused.push(text), { rejected: true, reason, version }) as Response;
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
     if ((op as string) === "create") {
-      const made = { id, name: (request as { name?: string }).name!, versions: [{ id: transaction, text: text ?? "", by }], doc: documentOf(text ?? "") };
+      const made = { id, name: (request as { name?: string }).name!, versions: [{ id: transaction, text: text ?? "", by }], doc: documentOf(text ?? ""), document: text ? `D-1-${id}` : id };
       files.set(id, made);
       announce(made, "create");
       return { rejected: false };
     }
     if ((op as string) === "save") {
       if (file === undefined) return refuse("no such entry");
+      if ((request as unknown as Save).document !== file.document) return { rejected: true, reason: OTHER_DOCUMENT };
       const next = new Y.Doc();
       Y.applyUpdate(next, Y.encodeStateAsUpdate(file.doc));
       Y.applyUpdate(next, fromBase64((request as unknown as Save).update));
@@ -147,6 +148,7 @@ export const judgingServer = (starters: Record<string, string>) => {
         if (!file || head(file).mime) throw new Error("404");
         return {
           version: head(file).id,
+          document: file.document,
           state: toBase64(Y.encodeStateVector(file.doc)),
           update: toBase64(Y.encodeStateAsUpdate(file.doc, fromBase64(state))),
         };
@@ -187,6 +189,15 @@ export const judgingServer = (starters: Record<string, string>) => {
     savedBy: (name: string) => head(named(name)).by,
     /** The file's document. */
     document: (name: string) => named(name).doc,
+    /** ...and its name. */
+    documentName: (name: string) => named(name).document,
+    /** Another is made of the file's text, or of `text` where a backup is put back that knew of none, and nobody is told. */
+    makeAgain: (name: string, text = head(named(name)).text) => {
+      const file = named(name);
+      if (text !== head(file).text) file.versions.push({ id: `V-${file.versions.length + 1}-${name}`, text, by: "backup" });
+      file.doc = documentOf(text);
+      file.document = `D-again-${(again += 1)}-${name}`;
+    },
     /** A backup is put back: the file and its document are as they were at `state`, and nobody is told. */
     putBack: (name: string, state: Uint8Array) => {
       const file = named(name);

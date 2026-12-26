@@ -39,7 +39,7 @@ const destroyOnly = (provider: LiveblocksYjsProvider, doc: Y.Doc) => {
  * Rooms on Liveblocks, each joined with a token the backend issues for it.
  *
  * `token` asks the backend for one room's token (it decides who may enter
- * which room); the room's name is the entry's id.
+ * which room).
  */
 export const liveblocks = ({ token }: { token: (room: string) => Promise<{ token: string }> }): Enter => {
   const client = createClient({
@@ -52,8 +52,8 @@ export const liveblocks = ({ token }: { token: (room: string) => Promise<{ token
       }
     },
   });
-  return (entry, doc) => {
-    const session = client.enterRoom(entry);
+  return (name, doc) => {
+    const session = client.enterRoom(name);
     const provider = new LiveblocksYjsProvider(session.room, doc);
     return {
       provider: Object.assign(provider, { destroy: () => destroyOnly(provider, doc) }),

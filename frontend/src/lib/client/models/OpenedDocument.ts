@@ -7,6 +7,7 @@
  * brought up to date.
  */
 export type OpenedDocument = {
+    document: string;
     version: string;
     state: string;
     update: string;

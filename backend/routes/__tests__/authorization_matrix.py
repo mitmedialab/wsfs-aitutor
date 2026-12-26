@@ -38,6 +38,7 @@ from routes.__tests__.guest_links import NEEDS_NO_SIGN_IN, ZOOM, every_route
 from utils.base58 import encode_uuid
 from utils.time import now
 from wsfs.backend import get_backend
+from wsfs.collaboration import name_room
 
 Route = tuple[str, str]
 
@@ -243,11 +244,11 @@ def every_guarded_route(scene: Scene) -> dict[Route, Asked]:
         ("DELETE", "/admin/lti/platform"): get("/admin/lti/platform", admin, id=nothing),
         ("POST", "/admin/lti/context"): post("/admin/lti/context", admin, id=nothing),
         ("GET", "/call/token"): get("/call/token", owner, workspace=work),
-        ("GET", "/collaboration/token"): get("/collaboration/token", owner, room=str(scene.entry)),
-        ("GET", "/collaboration/rooms/{room}"): get(f"/collaboration/rooms/{scene.entry}", owner),
-        ("POST", "/collaboration/rooms"): post("/collaboration/rooms", owner, room=str(scene.entry), update="AAA="),
+        ("GET", "/collaboration/token"): get("/collaboration/token", owner, room=name_room(scene.entry, scene.entry)),
+        ("GET", "/collaboration/rooms/{room}"): get(f"/collaboration/rooms/{name_room(scene.entry, scene.entry)}", owner),
+        ("POST", "/collaboration/rooms"): post("/collaboration/rooms", owner, room=name_room(scene.entry, scene.entry), update="AAA="),
         ("POST", "/collaboration/rooms/watch"): post(
-            "/collaboration/rooms/watch", owner, rooms={str(scene.entry): None}
+            "/collaboration/rooms/watch", owner, rooms={name_room(scene.entry, scene.entry): None}
         ),
         ("GET", "/workspace/"): get("/workspace/", owner, workspace_id=work),
         ("POST", "/workspace/share"): post("/workspace/share", owner, workspace_id=work),
@@ -358,7 +359,7 @@ async def test_ones_own_workspace_is_no_way_to_somebody_elses_things(test_client
         "content_version": version,
         "content": {"type": "text", "content": "overwritten"},
     }
-    save = {"op": "save", "transaction": str(uuid4()), "id": str(entry), "update": "AAA="}
+    save = {"op": "save", "transaction": str(uuid4()), "id": str(entry), "document": str(uuid4()), "update": "AAA="}
     given = []
     for who, headers in scene.outsiders.items():
         at = f"/wsfs/workspaces/{scene.own_work[who].id}"

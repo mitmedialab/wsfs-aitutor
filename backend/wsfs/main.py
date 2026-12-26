@@ -73,7 +73,7 @@ from .minted import mint, minted_at
 from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
-from .collaboration import ICollaboration
+from .collaboration import ICollaboration, name_room
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
@@ -463,8 +463,9 @@ def _text_writes(requests: Iterable[SubmittedRequest]) -> list[UUID]:
 
 
 async def read_rooms(backend: Backend, entries: Collection[UUID]) -> dict[UUID, bytes]:
-    """What the collaboration service holds of these files, for a program, the
-    tutor or a restored version about to write them.
+    """What the collaboration service holds of these files, by the name of
+    their document, for a program, the tutor or a restored version about to
+    write them.
 
     ONLY SO THAT A LINE BEING TYPED STAYS WHOLE. The typing itself is safe
     without this: its author's browser saves it, and characters merge. But a
@@ -475,19 +476,21 @@ async def read_rooms(backend: Backend, entries: Collection[UUID]) -> dict[UUID, 
         return {}
     async with backend.database.reading() as session:
         opened = await session.exec(
-            select(DocumentPiece.entry_id).where(col(DocumentPiece.entry_id).in_(entries)).distinct()
+            select(DocumentPiece.entry_id, DocumentPiece.document)
+            .where(col(DocumentPiece.entry_id).in_(entries))
+            .distinct()
         )
-    found = {entry: _read_soon(backend.collaboration, entry) for entry in opened}
+        found = {document: _read_soon(backend.collaboration, name_room(entry, document)) for entry, document in opened}
     held = await asyncio.gather(*found.values())
-    return {entry: document for entry, document in zip(found, held) if document}
+    return {document: update for document, update in zip(found, held) if update}
 
 
-async def _read_soon(collaboration: ICollaboration, entry: UUID) -> bytes | None:
+async def _read_soon(collaboration: ICollaboration, room: str) -> bytes | None:
     """What the room holds, if the service says so at once."""
     try:
-        return await asyncio.wait_for(collaboration.document(str(entry)), SOON)
+        return await asyncio.wait_for(collaboration.document(room), SOON)
     except Exception as problem:
-        _log.warning("room %s: not read before a write from outside: %r", entry, problem)
+        _log.warning("room %s: not read before a write from outside: %r", room, problem)
         return None
 
 
@@ -1440,6 +1443,7 @@ async def read_document(
 def _as_opened(document: Document, state: bytes | None) -> OpenedDocument:
     assert document.version is not None
     return OpenedDocument(
+        document=document.name,
         version=document.version,
         state=b64encode(document.state).decode(),
         update=b64encode(document.encode(state)).decode(),

@@ -36,10 +36,10 @@ def _sent(update: bytes) -> str:
     return b64encode(update).decode()
 
 
-async def _open(client: TestClient, me: _Client, entry: UUID) -> tuple[Doc[Any], bytes]:
-    """The document of a file just opened, and what the backend has of it."""
+async def _open(client: TestClient, me: _Client, entry: UUID) -> tuple[Doc[Any], bytes, str]:
+    """The document of a file just opened, what the backend has of it, and its name."""
     answer = (await client.post(f"{me.at}/documents/{entry}", json={}, headers=[me.header])).json()
-    return open_document(b64decode(answer["update"])), b64decode(answer["state"])
+    return open_document(b64decode(answer["update"])), b64decode(answer["state"]), answer["document"]
 
 
 @pytest.fixture
@@ -56,28 +56,28 @@ async def me(
 
 async def test_a_save_is_a_version_that_says_what_the_document_does(test_client: TestClient, me: _Client):
     entry, first = await me.create("main.py", "one\n")
-    ada, state = await _open(test_client, me, entry)
+    ada, state, name = await _open(test_client, me, entry)
     bo = open_document(ada.get_update())
     ada[CONTENT] += "Ada's\n"
     bo[CONTENT].insert(0, "Bo's\n")
 
-    version, answer = await me.submit(op="save", id=str(entry), update=_sent(bo.get_update(state)))
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(bo.get_update(state)))
     assert answer["rejected"] is False and answer["digest"] == sha256(b"Bo's\none\n").hexdigest()
-    later, answer = await me.submit(op="save", id=str(entry), update=_sent(ada.get_update(state)))
+    later, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(ada.get_update(state)))
     both = "Bo's\none\nAda's\n"
     assert answer["digest"] == sha256(both.encode()).hexdigest() != sha256(str(ada[CONTENT]).encode()).hexdigest()
     assert [await me.text_of(entry, one) for one in (first, version, later)] == ["one\n", "Bo's\none\n", both]
 
     # Nothing new in it: a version all the same, since the author's browser may name it.
-    again, answer = await me.submit(op="save", id=str(entry), update=_sent(ada.get_update(state)))
+    again, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(ada.get_update(state)))
     assert answer["rejected"] is False and await me.text_of(entry, again) == both
 
 
 async def test_a_save_sent_again_is_done_once(test_client: TestClient, me: _Client):
     entry, _ = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     doc[CONTENT] += "two\n"
-    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "update": _sent(doc.get_update(state))}
+    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": _sent(doc.get_update(state))}
     for _ in range(2):
         _, answer = await me.submit(**save)
         assert answer["rejected"] is False
@@ -88,11 +88,12 @@ async def test_a_save_sent_again_is_done_once(test_client: TestClient, me: _Clie
 
 async def test_saves_that_waited_offline_are_applied_in_their_order(test_client: TestClient, me: _Client):
     entry, first = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     outbox: list[dict[str, str]] = []
     for line in ("two\n", "three\n"):
         doc[CONTENT] += line
-        outbox.append({"op": "save", "transaction": str(mint()), "id": str(entry), "update": _sent(doc.get_update(state))})
+        update = _sent(doc.get_update(state))
+        outbox.append({"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": update})
         state = doc.get_state()
     _, answer = await me.write(entry, first, "a program's\none\n")
     assert answer["rejected"] is False
@@ -106,11 +107,11 @@ async def test_a_write_made_from_less_than_the_save_it_follows_takes_nothing_out
     """A file is closed with its save waiting, and a program adds a line to
     what its author's browser shows. The save turns out to say more."""
     entry, first = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     doc[CONTENT] += "typed\n"
     shown = str(doc[CONTENT])
     _ = await me.write(entry, first, "a classmate's\none\n")
-    saved, _ = await me.submit(op="save", id=str(entry), update=_sent(doc.get_update(state)))
+    saved, _ = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
 
     def add_a_line(to: str) -> dict[str, str]:
         return {"made_from": sha256(to.encode()).hexdigest(), "text": to + "a program's\n"}
@@ -124,11 +125,12 @@ async def test_a_write_made_from_less_than_the_save_it_follows_takes_nothing_out
 
 async def test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept(test_client: TestClient, me: _Client):
     entry, first = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     doc[CONTENT] += "never arrived\n"
     after_it = doc.get_state()
     doc[CONTENT] += "two\n"
-    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "update": _sent(doc.get_update(after_it))}
+    update = _sent(doc.get_update(after_it))
+    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": update}
     _, answer = await me.submit(**save)
     assert answer["reason"] == "this save builds on characters the server doesn't have"
     assert b64decode(answer["state"]) == state
@@ -136,38 +138,38 @@ async def test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept
     assert [b64decode(one["state"]) for one in answer["rejected_transactions"]] == [state]
     assert answer["entries"][0]["content_version"] == str(first)
 
-    version, answer = await me.submit(op="save", id=str(entry), update=_sent(doc.get_update(state)))
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert answer["rejected"] is False
     assert await me.text_of(entry, version) == "one\nnever arrived\ntwo\n"
 
 
 async def test_what_is_no_update_is_refused_and_changes_nothing(test_client: TestClient, me: _Client):
     entry, first = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     # The last one ended the process.
     for nonsense in ("not base64!", _sent(b"nonsense"), "", "AQFNAAQBB2NvbnRlbnQCYYAA"):
-        _, answer = await me.submit(op="save", id=str(entry), update=nonsense)
+        _, answer = await me.submit(op="save", id=str(entry), document=name, update=nonsense)
         assert answer["reason"] == "this save can't be read"
     doc[CONTENT] += "two\n"
-    version, answer = await me.submit(op="save", id=str(entry), update=_sent(doc.get_update(state)))
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert await me.text_of(entry, version) == "one\ntwo\n"
 
 
 async def test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_history(test_client: TestClient, me: _Client):
     entry, first = await me.create("main.py", "one\n")
-    doc, state = await _open(test_client, me, entry)
+    doc, state, name = await _open(test_client, me, entry)
     versions = {f"{name}_version": str(first) for name in ("name", "parent", "deleted", "content")}
     _, answer = await me.submit(op="delete", id=str(entry), seen_versions=versions)
     assert answer["rejected"] is False, answer
     doc[CONTENT] += "two\n"
-    save, answer = await me.submit(op="save", id=str(entry), update=_sent(doc.get_update(state)))
+    save, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert answer["reason"] == "entry was deleted"
     assert await me.text_of(entry, save) == "one\ntwo\n"
 
     # Brought back, it says what it did, and takes the same save under another name.
     _, answer = await me.submit(op="undelete", id=str(entry))
     assert answer["rejected"] is False, answer
-    version, answer = await me.submit(op="save", id=str(entry), update=_sent(doc.get_update(state)))
+    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
     assert answer["rejected"] is False and await me.text_of(entry, version) == "one\ntwo\n"
 
 
@@ -195,7 +197,7 @@ async def test_a_file_nobody_has_opened_has_no_document(test_session: TestSessio
     _ = await me.write(entry, first, "two\n")
     pieces = select(wsfs.DocumentPiece).where(col(wsfs.DocumentPiece.entry_id) == entry)
     assert (await test_session.exec(pieces)).all() == []
-    doc, _ = await _open(test_client, me, entry)
+    doc, _, _ = await _open(test_client, me, entry)
     assert str(doc[CONTENT]) == "two\n"
     for nonsense in ("%%%", "AQ=="):
         answer = await test_client.post(f"{me.at}/documents/{entry}", json={"state": nonsense}, headers=[me.header])

@@ -40,10 +40,11 @@ under the same identities. So it may be away, or lose anything.
 
 What can go wrong is a **second set of characters for one text.** Merge two
 documents that were each made from the same text, and everything is there twice.
-So a document is made from a text in one place only, once
-(`Documents.begin`), and whatever has only a text (a program, the tutor) goes in
-as a *change*, in one place (`_merge_into`). An editor takes no typing before its
-file's document is here.
+So a document is made from a text in one place only (`Documents.begin`), under a
+name of its own, and characters of two documents never meet: whoever has some says
+which document they are of. Whatever has only a text (a program, the tutor) goes
+in as a *change*, in one place (`_merge_into`). An editor takes no typing before
+its file's document is here.
 
 ## The words
 
@@ -55,10 +56,12 @@ file's document is here.
 - **Document.** The file's Yjs document. Each version keeps the change that made
   it (`wsfs_text_content.update`), and every hundred of them are stored again as
   one **piece** (`wsfs_document_pieces`). A file that nobody ever opened has
-  none.
+  none. A file nearly always has one for good, and its **name**, a UUID, tells it
+  from another that may be made of the file later.
 - **Seed.** The first piece: the text of the version that the document began at.
 - **Room.** The live copy of the document that the collaboration service holds
-  (Y-Sweet or Liveblocks, or the backend's own memory under `none`). It only
+  (Y-Sweet or Liveblocks, or the backend's own memory under `none`), named for the
+  file and the document (`name_room`). It only
   carries what people type to each other. In the browser, `Room` is the class
   that has one open file's document, whether or not the service can be reached.
 - **Save.** What a browser sends of an open file: a Yjs update (`Save` in
@@ -180,6 +183,7 @@ who else has it, and how each state ends.
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty, gone, or one it can't read or has no space for. | The file, and each browser that has it open. | Becomes the file, as ever. | Each browser that joins brings the room what it lacks. If nobody can join, the file goes on without. |
 | **Backend set back** to a backup. | The browsers, for what was typed since. | Refused if it builds on what the backend lacks, and answered with what it has. | The browser sends all beyond that (`RoomStore.begin`). |
+| **The file has another document.** The first one was damaged, or a backup from before it was put back. | The file. What this browser had, and the file doesn't say, is kept as a draft. | Refused, and kept as a draft. | The page goes on in the new one, and says that something is in the file's history (`Rooms.goOnIn`). |
 | **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
 
 **A tab that is closed.** `keepOnLeaving` in
@@ -194,12 +198,14 @@ again (`recover`).
 
 **Opening a file.** `Room.open` goes in this order:
 
-1. Read this computer's copy of the document (`persist`).
-2. `POST /documents/{entry}`: all that the file's document has beyond that copy,
-   and how much it has. Asked until it is answered. Two files don't wait for that
-   and go on to 4: one whose copy says what the file does, and one that is
-   empty, as a new one is, since an empty document has no characters to be there
-   twice.
+1. Read this computer's copy of the document (`persist`), which knows the
+   document's name.
+2. `POST /documents/{entry}`: the name of the file's document, all that it has
+   beyond that copy, and how much it has. Asked until it is answered. If that is
+   another document, the copy is left alone, and this one is opened (rule 1). Two
+   files don't wait for the answer and go on to 4: one whose copy says what the
+   file does, and one that was made empty and is as it was made. The document of
+   that one is named after the file, so the browser knows it.
 3. `RoomStore.begin`: whatever this document has beyond the backend's is still to
    be saved. That is what an earlier page had not saved.
 4. Now it is `ready`, and an editor is bound to it.
@@ -222,24 +228,44 @@ going wrong, with every word typed numbered, and counts them in the end: in the
 file, in its document, in the room and on every screen, once. `protocol.py` has
 the real backend and a small model of a browser. `Rooms.BadAfternoons` has the
 real browser code and a small model of the backend. `protocol.py` also breaks the
-backend in four ways and checks that it notices (`test_it_notices`).
+backend in five ways and checks that it notices (`test_it_notices`).
 `PROTOCOL_SEEDS=0-400` and `AFTERNOONS=200` make them go on for longer.
 
 ### The document
 
-1. **A file has one set of characters.** The document is made once, under the
-   workspace's lock, and its client id is made from the file and the version
-   (`build_seed`), so a seed made twice is the same characters.
-   *Tests:* `test_a_seed_is_the_same_document_each_time_and_another_s_is_not`
-   (`documents.py`), `test_everybody_who_opens_the_file_at_once_finds_it_there_once`
-   (`lost_rooms.py`).
+1. **A document has a name, and characters of two documents never meet.** The
+   same text in two documents is two sets of characters, and merged it is there
+   twice. A file is given a document the first time it is opened, under the
+   workspace's lock. It is given another only if the first can't be used: its
+   pieces were damaged, or the database went back to before it had one
+   (`Documents.take` and `Documents.begin`). Each has a random name, stored with
+   every piece and every version's update. That name is part of the room's
+   (`name_room`) and of the browser's copy's (`copyName` in `collaborator.ts`),
+   and is said in every save, in the answer to whoever opens the file, and in what
+   the stream says of a version. **The backend refuses a save of another document**
+   (`Refusal.OTHER_DOCUMENT`, in `_take_in`). That check alone keeps the file from
+   ever saying its text twice, whatever a browser does. A browser that learns of
+   another document merges nothing: it leaves its own, goes on in the new one, and
+   keeps what it had and the file doesn't in the author's history
+   (`Rooms.goOnIn`). One document has a name that isn't random: of a file that was
+   made empty and is as it was made, the file's own id. Nobody had typed in it, so
+   there are no other characters for these to meet.
+   *Tests:* `test_a_document_made_again_is_another_and_nobody_s_copy_of_the_first_is_merged_with_it`,
+   `test_a_save_of_another_document_is_refused_and_no_part_of_it_kept`,
+   `test_what_an_older_app_left_in_a_room_is_not_the_document_s` and
+   `test_a_file_made_empty_has_a_document_its_maker_can_name` (`documents.py`),
+   `test_a_document_made_again_and_again_says_nothing_twice` (`protocol.py`),
+   `test_everybody_who_opens_the_file_at_once_finds_it_there_once`
+   (`lost_rooms.py`), `Room.AnotherDocument` and `Room.AnotherDocumentForAll`
+   (`room.svelte.ts`), `persist.AnotherDocument` (`collaborator.ts`).
 2. **The document and the file say the same.** The version and its update are
    stored in one transaction. A document in memory belongs to the unit of work
    that took it, and only its commit gives it back (`Submission.commit`): after
    anything else it may hold what the database doesn't. If they ever differ,
-   something was damaged: the text wins, and it is logged (`Documents._mend`).
+   something was damaged: the text wins, the file gets another document made of
+   it, and it is logged (`Documents.take`).
    *Tests:* `test_it_notices` (`protocol.py`),
-   `test_a_document_that_does_not_say_what_the_file_does_is_put_right`
+   `test_a_document_made_again_is_another_and_nobody_s_copy_of_the_first_is_merged_with_it`
    (`documents.py`).
 3. **An update is read before anything is given it, and taken whole or not at
    all.** Anybody who may type can send any bytes. Half a letter in a string
@@ -317,8 +343,8 @@ backend in four ways and checks that it notices (`test_it_notices`).
    (`outside_writes.py`), `connect.openDocument.Told` (`workspace.ts`), `Room.NoService`,
    `Room.CatchUpAfterOwnWrite` and `Room.HeardAfterAnOutage` (`room.svelte.ts`).
 8. **Nobody types in a file before its document is here:** the backend's, or this
-   computer's copy, or an empty one for an empty file. `Room.ready`, and
-   `SharedTextFile.#bind`, which lets the editor be typed in.
+   computer's copy, or an empty one for a file that was made empty and is as it was
+   made (`Rooms.documentOf`). `Room.ready`, and `SharedTextFile.#show`, which lets the editor be typed in.
    *Tests:* `SharedTextFile.TypedInOnceItsDocumentIsHere` (`open-file.svelte.ts`),
    `Rooms.OpenedThroughAnOutage` (`rooms.ts`), `Room.ThisMachinesCopy` and
    `Room.OpensAtOnce` (`room.svelte.ts`).
@@ -446,8 +472,9 @@ backend in four ways and checks that it notices (`test_it_notices`).
     *Test:* `test_a_write_whose_commit_got_no_answer_is_told_to_everybody`
     (`saves.py`).
 16. **What is refused is kept,** in its author's history, as text. `decline` in
-    `service.py`. A save with a gap can't be read by the server, so the browser
-    sends its text (`keepTextOf` in `mutations.ts`).
+    `service.py`. A save with a gap, or of another document than the file has,
+    can't be read by the server, so the browser sends its text (`isUnread` in
+    `contract.ts`, `keepTextOf` in `mutations.ts`).
     *Tests:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
     (`refused.py`),
     `test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_history`
@@ -478,8 +505,10 @@ backend in four ways and checks that it notices (`test_it_notices`).
     `pump.DiskFullOnTheWayOut` (`writes.ts`), `bytesWhileStoring.BehindAnotherTabs`
     (`indexed.ts`).
 20. **`Rooms` knows the room an editor is bound to,** and never one that is being
-    put down. Nobody would tell it of versions otherwise.
-    *Test:* `Rooms.ReopenWhileClosing` (`rooms.ts`).
+    put down. Nobody would tell it of versions otherwise. When a file gets another
+    document, its editors go to the new room at the same moment (`Room.next`).
+    *Tests:* `Rooms.ReopenWhileClosing` (`rooms.ts`), `Room.AnotherDocument`
+    (`room.svelte.ts`).
 
 ### The page goes
 
@@ -541,7 +570,7 @@ backend test with
 
 ## When somebody reports missing or doubled text
 
-First find the file's id. It names the room, the rows and the browser's copy.
+First find the file's id. The rows, the room and the browser's copy go by it.
 
 ```sql
 SELECT entry_id, name, content_version FROM wsfs_heads WHERE workspace_id = '<id>';
@@ -570,7 +599,7 @@ and refused writes among them. For everybody's:
 -- `timestamp` is when the server stored it; `typed`, read from the id, is when
 -- the browser made it. `merges` names the write from outside that this version
 -- put together with what others were typing.
-SELECT id, position, user_id, timestamp, size, length(update) AS changed, merges,
+SELECT id, position, user_id, timestamp, size, length(update) AS changed, document, merges,
        to_timestamp(('x' || left(replace(id::text, '-', ''), 12))::bit(48)::bigint / 1000.0) AS typed
   FROM wsfs_text_content
  WHERE entry_id = '<file>' ORDER BY position;
@@ -585,11 +614,11 @@ A `reason` of "the client had not shared this" is a draft.
 | A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who made the later one. A save takes out only what its author's page deleted, or what somebody else's did and had not saved yet. |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rules 11 and 12 |
 | No version has it, a refused row does | A program's write came after another; or a save was refused, because its author may only read or the file was deleted. | The row's `reason` |
-| Only a draft has it | The file was deleted, or bytes were written over it, as somebody typed. The person's History of the file has it. | `Room.standDown` |
+| Only a draft has it | The file was deleted, or bytes were written over it, or it got another document, as somebody typed. The person's History of the file has it. | `Room.standDown`, `Rooms.goOnIn` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the document |
 | Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left. One line cut in two by another is the case that is left ([COLLABORATION.md](COLLABORATION.md)): somebody pressed Enter at its end while it was being typed. |
 | Nothing is missing, one line is in two or three pieces, and the pieces are far apart | A browser took a long stretch of the text out and put it back, while somebody typed in it. In the room, one client has a block of old lines as its first insertion. | Rule 10 |
-| It is there twice, from one version to the next | If that version `merges` another, a program wrote the line that somebody was typing in: rule 4. If not, two sets of characters met: rule 1. | |
+| It is there twice, from one version to the next | If that version `merges` another, a program wrote the line that somebody was typing in: rule 4. If not, two sets of characters met: rule 1. | Whether `document` is another from there on |
 | The version is right and the screen isn't | That browser hasn't heard of it, or has more that nobody saved | Open the file again: the first is put right as it opens, the second is saved. Then rule 7 |
 
 **Then the backend's log** (`backend/backend_logs`, or
@@ -597,17 +626,18 @@ A `reason` of "the client had not shared this" is a draft.
 
 | The line says | It means |
 |---|---|
-| `entry …: its document did not say what the file does; put right by its text` | One of the two was damaged in the database. Look for what else was. |
+| `entry …: its document did not say what the file does; made again from its text` | One of the two was damaged in the database. Look for what else was. The file has another document now. |
 | `entry …: its document can't be read back whole` | The same. |
 | `room …: not read before a write from outside` | The service was away or slow. The write is in the file. What was being typed joins it with the next save. |
-| `room …: y-sweet can't read what it stored of …` | Its file is damaged. The room goes on in a new one, and nothing is lost. |
 
 Caddy's log (`backend/caddy_logs`) has every request, and shares its
 `X-Request-Id` with the backend's.
 
 **Then the browser, if you have it.** Developer tools, Application:
 
-- IndexedDB `document:<person>:<file>`: this computer's copy of the document.
+- IndexedDB `document:<person>:<file>:<document>`: this computer's copy of the
+  document, and the local storage of the same name but for the last part, which
+  says which document it had last.
 - IndexedDB `wsfs`: the outbox, for every workspace and person that used this
   browser.
 - Local storage `wsfs:save:…`: what a closed page had not saved.
@@ -633,9 +663,9 @@ lose or double text.
 - **Writing in rooms from here,** so that they are right before anybody joins.
   Whoever joins brings the document, and a backend that writes in rooms has to
   know what is in each, wait for a service, and go on when it can't.
-- **Making a document from a text** anywhere but in `Documents.begin`, or giving a
-  seed another text under the same client id (with other line ends, say). Two
-  different texts under one identity can't be merged at all.
+- **Making a document from a text** anywhere but in `Documents.begin`, or keeping
+  the name of a document that was made again. Whoever has the first would merge
+  the two.
 - **Typing in a document with pycrdt's own client id.** It has 53 bits, and
   Y-Sweet reads 32 of them: the characters come back as others, and are there
   twice (`open_document`).

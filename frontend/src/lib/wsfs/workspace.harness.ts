@@ -91,7 +91,7 @@ const server = ({
     store: logCall("store"),
     storeAsset: logCall("storeAsset"),
     fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
-    openDocument: logCall("openDocument", { version: "V-DOC", state: "AA==", update: "AAA=" }),
+    openDocument: logCall("openDocument", { version: "V-DOC", document: "D-1", state: "AA==", update: "AAA=" }),
     ask: logCall("ask", { token: "K" }),
     hear: logCall("hear"),
     stopAnswer: logCall("stopAnswer"),
@@ -250,8 +250,8 @@ export const leaveWithASave = async (answer: "taken" | "incomplete" | "refused" 
   page.transport.submit = (id, request, options) => (
     asked.push({ ...options, notesWhenAsked: listStashed("WS-1").length }), submit(id, request, options)
   );
-  page.workspace.rescue("MAIN", new Uint8Array([7, 8]), "T-1");
-  page.workspace.rescue("MAIN", new Uint8Array([7, 8]), "T-1"); // hidden, and then closed
+  page.workspace.rescue("MAIN", "D-1", new Uint8Array([7, 8]), "T-1");
+  page.workspace.rescue("MAIN", "D-1", new Uint8Array([7, 8]), "T-1"); // hidden, and then closed
   const [sent] = page.requests;
   const beforeYielding = new Set(page.requests.map(({ transaction }) => transaction)).size;
   page.workspace.stop();
@@ -588,7 +588,7 @@ export const saveAfterARename = async () => {
   const { workspace, requests, push } = await connectToFake();
   push({ type: "name", id: "MAIN", transaction: "V-2", value: "renamed.py" });
   await tick();
-  await workspace.save("MAIN", new Uint8Array([7, 8]), "from the room").settled;
+  await workspace.save("MAIN", "D-1", new Uint8Array([7, 8]), "from the room").settled;
   return {
     paths: workspace.index().paths().sort(),
     wire: requests.map((request) => request.op === "save" && { id: request.id, update: request.update }),

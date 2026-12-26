@@ -23,6 +23,7 @@ export type StreamEvent = {
     transaction: string;
     value?: (Metadata | Location | string | boolean | null);
     update?: (string | null);
+    document?: (string | null);
     user?: (string | null);
     at: Occurrence;
 };

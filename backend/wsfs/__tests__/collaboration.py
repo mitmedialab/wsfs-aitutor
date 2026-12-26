@@ -283,12 +283,11 @@ def test_an_unknown_service_is_refused(monkeypatch):
 
 def test_a_service_without_its_setting_is_refused(monkeypatch):
     """Said at once, by name, rather than as a failed request on the first open."""
-    no_database: Any = None  # nothing is read yet
     monkeypatch.setenv("COLLABORATION", "y-sweet")
     monkeypatch.delenv("Y_SWEET_CONNECTION_STRING", raising=False)
     with pytest.raises(RuntimeError, match="needs Y_SWEET_CONNECTION_STRING"):
-        from_environment(no_database)
+        from_environment()
     monkeypatch.setenv("COLLABORATION", "liveblocks")
     monkeypatch.delenv("LIVEBLOCKS_SECRET_KEY", raising=False)
     with pytest.raises(RuntimeError, match="needs LIVEBLOCKS_SECRET_KEY"):
-        from_environment(no_database)
+        from_environment()

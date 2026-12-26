@@ -17,6 +17,7 @@ export type Save = {
     id: string;
     offset?: (number | null);
     op?: string;
+    document: string;
     update: string;
 };
 

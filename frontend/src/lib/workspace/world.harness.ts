@@ -35,39 +35,39 @@ export const pass = async (ms: number) => {
 
 const copyInto = (to: Y.Doc, from: Y.Doc, origin?: unknown) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from), origin);
 
-type Connection = { entry: string; doc: Y.Doc; readonly: boolean; synced: boolean };
+type Connection = { room: string; doc: Y.Doc; readonly: boolean; synced: boolean };
 
-/** The service that carries typing: a document for each room, given to whoever is in it. */
-const createService = () => {
+/** The service that carries typing: a document for each room, given to whoever is in it. `roomOfFile`: the room of a file while it has the document it has now. */
+const createService = (roomOfFile: (entry: string) => string) => {
   const rooms = new Map<string, Y.Doc>();
   const connections = new Set<Connection>();
   const service = { isAway: false, joins: 0 };
 
-  const roomOf = (entry: string): Y.Doc => {
-    const known = rooms.get(entry);
+  const roomOf = (room: string): Y.Doc => {
+    const known = rooms.get(room);
     if (known) return known;
     const made = new Y.Doc();
-    rooms.set(entry, made);
+    rooms.set(room, made);
     made.on("update", (update: Uint8Array, origin: unknown) => {
       for (const one of connections)
-        if (one !== origin && one.entry === entry && one.synced) Y.applyUpdate(one.doc, update, one);
+        if (one !== origin && one.room === room && one.synced) Y.applyUpdate(one.doc, update, one);
     });
     return made;
   };
   const connectAll = () => {
     for (const one of connections) {
       if (one.synced || service.isAway) continue;
-      copyInto(one.doc, roomOf(one.entry), one);
-      if (!one.readonly) copyInto(roomOf(one.entry), one.doc, one);
+      copyInto(one.doc, roomOf(one.room), one);
+      if (!one.readonly) copyInto(roomOf(one.room), one.doc, one);
       one.synced = true;
     }
   };
 
-  const enter: Enter = (entry, doc, readonly) => {
+  const enter: Enter = (room, doc, readonly) => {
     service.joins += 1;
-    const one: Connection = { entry, doc, readonly, synced: false };
+    const one: Connection = { room, doc, readonly, synced: false };
     const send = (update: Uint8Array, origin: unknown) => {
-      if (one.synced && origin !== one && !readonly) Y.applyUpdate(roomOf(entry), update, one);
+      if (one.synced && origin !== one && !readonly) Y.applyUpdate(roomOf(room), update, one);
     };
     doc.on("update", send);
     connections.add(one);
@@ -86,9 +86,9 @@ const createService = () => {
 
   return Object.assign(service, {
     enter,
-    room: roomOf,
+    room: (entry: string) => roomOf(roomOfFile(entry)),
     /** What the room says. */
-    says: (entry: string) => roomOf(entry).getText(CONTENT).toString(),
+    says: (entry: string) => roomOf(roomOfFile(entry)).getText(CONTENT).toString(),
     /** How many are in a room, or trying to be. */
     members: () => connections.size,
     away: (isAway: boolean) => {
@@ -98,8 +98,8 @@ const createService = () => {
     },
     /** The room is as it was at `state`, or gone: its members' own documents bring back what they have. */
     goBack: (entry: string, state?: Uint8Array) => {
-      rooms.delete(entry);
-      if (state) Y.applyUpdate(roomOf(entry), state);
+      rooms.delete(roomOfFile(entry));
+      if (state) Y.applyUpdate(roomOf(roomOfFile(entry)), state);
       for (const one of connections) one.synced = false;
       connectAll();
     },
@@ -110,8 +110,10 @@ const createService = () => {
   });
 };
 
-/** What one computer keeps: the outbox, the bytes, and a copy of each document. */
-export const createMachine = () => ({ disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, Y.Doc>() });
+/** What one computer keeps: the outbox, the bytes, a copy of each document, and which of them each file had last. */
+export const createMachine = () => ({
+  disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, Y.Doc>(), documents: new Map<string, string>(),
+});
 
 export const createWorld = (starters: Record<string, string>) => {
   takeTheClock();
@@ -120,7 +122,7 @@ export const createWorld = (starters: Record<string, string>) => {
   onTestFinished(() => (vi.restoreAllMocks(), localStorage.clear()));
 
   const server = judgingServer(starters);
-  const service = createService();
+  const service = createService((entry) => `${entry}-${server.documentName(entry.slice("E-".length))}`);
   const backend = { isAway: false };
 
   /** A page of the app, with the workspace open on `machine`. */
@@ -141,15 +143,21 @@ export const createWorld = (starters: Record<string, string>) => {
       },
       restoredOutbox: machine.disk.restoreOutbox(),
     });
-    const persist: Persist = (entry, doc) => {
-      const copy = machine.copies.get(entry) ?? new Y.Doc();
-      machine.copies.set(entry, copy);
-      copyInto(doc, copy);
-      const keep = (update: Uint8Array) => void (page.isAlive && Y.applyUpdate(copy, update));
-      doc.on("update", keep);
-      return { whenLoaded: Promise.resolve(), stop: async () => doc.off("update", keep) };
+    const persist: Persist = {
+      documentOf: (entry) => machine.documents.get(entry),
+      keep: (entry, document, doc) => {
+        const copy = machine.copies.get(document) ?? new Y.Doc();
+        machine.copies.set(document, copy);
+        machine.documents.set(entry, document);
+        copyInto(copy, doc);
+        copyInto(doc, copy);
+        const keep = (update: Uint8Array) => void (page.isAlive && Y.applyUpdate(copy, update));
+        doc.on("update", keep);
+        return { whenLoaded: Promise.resolve(), stop: async () => doc.off("update", keep) };
+      },
     };
-    const rooms = new Rooms(workspace, service.enter, persist, readonly);
+    const inHistory: string[] = [];
+    const rooms = new Rooms(workspace, service.enter, persist, readonly, (entry) => inHistory.push(entry));
 
     const kill = () => {
       page.isAlive = false;
@@ -176,6 +184,8 @@ export const createWorld = (starters: Record<string, string>) => {
       client: me,
       workspace,
       rooms,
+      /** The files the person was told have something in their history that is not in them. */
+      inHistory,
       room: (name = "f") => rooms.get(`E-${name}`),
       says: (name = "f") => rooms.get(`E-${name}`)?.text.toString(),
       opening,
@@ -205,6 +215,7 @@ export const createWorld = (starters: Record<string, string>) => {
     service,
     openPage,
     file: (name = "f") => server.text(name),
+    isBackendAway: () => backend.isAway,
     /** The backend goes, and with it the pages' connections; or comes back. */
     backendAway: (isAway: boolean, pages: { client: ReturnType<typeof server.client> }[]) => {
       backend.isAway = isAway;

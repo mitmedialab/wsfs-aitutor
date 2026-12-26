@@ -331,7 +331,7 @@ export const provide = (rooms: Rooms, room: string, doc: Y.Doc, timing = TIMING,
 /** Rooms on this app's own backend (`COLLABORATION=none`). */
 export const local =
   (rooms: Rooms, timing?: Timing): Enter =>
-  (entry, doc, readonly) => ({ provider: provide(rooms, entry, doc, timing, undefined, readonly), leave: () => {} });
+  (room, doc, readonly) => ({ provider: provide(rooms, room, doc, timing, undefined, readonly), leave: () => {} });
 
 import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {

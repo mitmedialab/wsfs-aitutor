@@ -40,7 +40,7 @@ export const workWithNoService = async ({ mostUpdate = Infinity }: { mostUpdate?
   const save = vi.spyOn(pages[0]!.workspace, "save");
   const { doc } = pages[0]!.room()!;
   pages[0]!.type("last\n");
-  const authors = Y.decodeUpdate(save.mock.calls[0]![1]).structs.map(({ id }) => id.client);
+  const authors = Y.decodeUpdate(save.mock.calls[0]![2]).structs.map(({ id }) => id.client);
   service.away(false);
   await pass(5_000);
   return { file: file(), meanwhile, isOnlyItsOwn: authors.every((author) => author === doc.clientID), room: service.says("E-f"), versions: server.versions("f").length };
@@ -271,6 +271,84 @@ export const typeAfterTheServerWentBack = async ({ isCut = false }: { isCut?: bo
   return { file: file(), page: page.says() };
 };
 
+// ── a file that has another document ─────────────────────────────────────────
+
+/**
+ * The backend makes another document of the file's text, as after damage, or
+ * after a backup that has the file as it was before (`isOlder`), while a page
+ * has the first one: open, `types` in it, and hears of the second as its save is
+ * refused, or from a program that writes the file (`isWritten`). Or it was
+ * `gone` with something unsaved, and is back, before the backend is or after.
+ * The page, and what is typed in it then, the file, the room, what is in the
+ * author's history, and how often they were told of that.
+ */
+export const goOnInAnotherDocument = async ({
+  types = false,
+  isWritten = false,
+  isOlder = false,
+  gone,
+  readonly = false,
+}: {
+  types?: boolean;
+  isWritten?: boolean;
+  isOlder?: boolean;
+  gone?: "and back before the backend" | "and back";
+  readonly?: boolean;
+}) => {
+  const { server, service, file, openPage, backendAway } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  let page = await openPage(machine, { readonly });
+  let shown = await page.open();
+  void shown!.next.then((next) => (shown = next));
+  if (!readonly) page.type("b\n");
+  await pass(5_000);
+  if (gone !== undefined) {
+    page.type("typed\n", { isSaved: false });
+    page.kill();
+  }
+  server.makeAgain("f", isOlder ? "a\n" : undefined);
+  if (gone !== undefined) {
+    const isAway = gone === "and back before the backend";
+    page = await openPage(machine);
+    if (isAway) backendAway(true, [page]);
+    shown = await page.open();
+    void shown?.next.then((next) => (shown = next));
+    if (isAway) {
+      page.type("and offline\n");
+      await pass(5_000);
+      backendAway(false, [page]);
+    }
+  }
+  if (types) page.type("typed\n");
+  if (isWritten) server.store("f", `${file()}written\n`);
+  await pass(60_000);
+  const said = { page: shown!.text.toString(), file: file(), history: server.refused, told: page.inHistory.length };
+  if (!readonly) page.type("on\n");
+  await pass(60_000);
+  // Somebody who may only read brings the new room nothing.
+  const isTheSame = shown === page.room() && page.says() === file() && (readonly || service.says("E-f") === file());
+  return { ...said, then: file(), isTheSame, isSaved: page.room()!.unsavedSince() === undefined };
+};
+
+/** Two tabs of one browser, and a classmate, have the file open as its backend makes another document of it; each types. */
+export const allGoOnInAnotherDocument = async () => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const pages = [await openPage(machine), await openPage(machine), await openPage(undefined, { by: "classmate" })];
+  for (const page of pages) await page.open();
+  server.makeAgain("f");
+  for (const page of pages) page.type("typed\n", { isSaved: false });
+  await pass(60_000);
+  for (const [at, page] of pages.entries()) page.type(`${at}\n`);
+  await pass(60_000);
+  return {
+    file: file().split("\n").sort().join(" ").trim(),
+    isEverybodyTold: pages.every((page) => page.says() === file()) && service.says("E-f") === file(),
+    isInHistory: server.refused.every((text) => text === "a\ntyped\ntyped\ntyped\n"),
+    toldOf: pages.map((page) => page.inHistory.length),
+  };
+};
+
 // ── a page that goes ─────────────────────────────────────────────────────────
 
 /**
@@ -313,9 +391,12 @@ const holdTheDisk = (page: Page) => {
   const written = new Promise<void>((resolve) => (finish = resolve));
   const { persist } = page.rooms;
   Object.assign(page.rooms, {
-    persist: (...given: Parameters<typeof persist>) => {
-      const { whenLoaded, stop } = persist(...given);
-      return { whenLoaded, stop: async () => (await written, stop()) };
+    persist: {
+      ...persist,
+      keep: (...given: Parameters<typeof persist.keep>) => {
+        const { whenLoaded, stop } = persist.keep(...given);
+        return { whenLoaded, stop: async () => (await written, stop()) };
+      },
     },
   });
   return finish;
@@ -356,9 +437,7 @@ export const disposeWithOneBrokenFlush = async () => {
   const page = await openPage();
   await page.open("e");
   await page.open("f");
-  const { persist } = page.rooms;
   const broken = page.rooms.get("E-e")!;
-  Object.assign(page.rooms, { persist });
   await (async () => {
     // As a store that is already closing does.
     const dispose = broken.dispose.bind(broken);

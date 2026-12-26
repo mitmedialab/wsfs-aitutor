@@ -43,6 +43,7 @@
     readonly = false,
     addons = [],
     onFileDeleted,
+    onKeptInHistory,
   }: {
     /** The open workspace, from `connect`. */
     workspace: WSFS;
@@ -93,6 +94,8 @@
     addons?: WorkspaceAddOn[];
     /** An open file was deleted by somebody else. See `Workspace.svelte`. */
     onFileDeleted?: ComponentProps<typeof Workspace>["onFileDeleted"];
+    /** See `Workspace.svelte`. */
+    onKeptInHistory?: ComponentProps<typeof Workspace>["onKeptInHistory"];
   } = $props();
 
   /**
@@ -156,6 +159,7 @@
       {readonly}
       {addons}
       {onFileDeleted}
+      {onKeptInHistory}
     />
   </div>
 </div>

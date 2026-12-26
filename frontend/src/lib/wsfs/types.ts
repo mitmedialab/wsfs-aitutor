@@ -100,12 +100,13 @@ export type SnapshotBasis = {
  */
 export type ChangeListener = changes.Watcher;
 /**
- * Told of each version a file's text is given: the document's `update` for it, or none when it
- * was too large to be told, or was missed.
+ * Told of each version a file's text is given: the `update` it was to that
+ * `document`, or neither when it was too large to be told, or was missed.
  */
 export type DocumentListener = (write: {
   entry: Id;
   version: Version;
+  document?: Id;
   update?: string;
 }) => void;
 
@@ -257,7 +258,7 @@ export type Workspace = {
   openDocument: (entry: Id, state: string) => Promise<OpenedDocument>;
   /**
    * What the server says of the text of any file, from here on: that it is at
-   * `version`, with `update`, what that write changed in the file's document
+   * `version`, with `update`, what that write changed in the file's `document`
    * (base64), or without it where the document has to be asked for: at a long
    * write, at one of bytes, and at every file once after a reconnect. Hears of
    * a write before `watch` does.
@@ -405,10 +406,11 @@ export type Workspace = {
    * its own copy of the document, and the file says what that does. An update
    * may say more than it needs to. One that builds on characters no save
    * brought is answered {@link INCOMPLETE}, with how much the server has: save
-   * all that is beyond it. BY ENTRY, because the document holds an id and the
+   * all that is beyond it. One of another `document` than the file has is
+   * answered {@link OTHER_DOCUMENT}, and its text is kept as a draft. BY ENTRY, because the document holds an id and the
    * file may have been renamed under it since.
    */
-  save: (entry: Id, update: Uint8Array, text: string) => Submission;
+  save: (entry: Id, document: Id, update: Uint8Array, text: string) => Submission;
   /**
    * THE LAST ATTEMPT, made as the page goes: what no answered save of a file's
    * document has. Every step of an ordinary save is an `await`, and a document
@@ -420,7 +422,7 @@ export type Workspace = {
    * `transaction` names the save that holds just this, if one is still on its
    * way: the server takes it once however often it arrives.
    */
-  rescue: (entry: Id, update: Uint8Array, transaction?: Transaction) => void;
+  rescue: (entry: Id, document: Id, update: Uint8Array, transaction?: Transaction) => void;
 
   /**
    * Send what pages that are gone had still to save. Answers which files'

@@ -15,7 +15,7 @@ import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import type { contract, Submission } from "../wsfs";
 import { fromBase64 } from "../wsfs/bytes";
-import { INCOMPLETE } from "../wsfs/contract";
+import { INCOMPLETE, OTHER_DOCUMENT } from "../wsfs/contract";
 import { NotStored } from "../wsfs/transport";
 import type { Room } from "./room.svelte";
 
@@ -55,6 +55,8 @@ export class RoomStore {
   #unsaved: Uint8Array[] = [];
   /** What the saves with no answer yet carried. */
   readonly #unanswered = new Map<contract.Transaction, Uint8Array>();
+  /** What the last save said, until the server is known to have taken it. If it doesn't, that text is kept (`Mutations.keepTextOf`). */
+  #untaken: string | undefined;
   /** The text the server last refused: it is not asked to take that twice. */
   #offered: string | undefined;
   /** Since when the server has refused what is here. */
@@ -137,7 +139,7 @@ export class RoomStore {
     if (workspace.unansweredSince(room.entry) !== undefined || !room.isCaughtUp) return this.#lookOnceQuiet();
     if (await this.#isInTheFile()) {
       this.#asks = 0;
-      this.#offered = undefined;
+      this.#untaken = this.#offered = undefined;
       if (this.#unsaved.length > MANY) this.#unsaved = [asOne(this.#unsaved)];
       return;
     }
@@ -177,17 +179,23 @@ export class RoomStore {
     const text = room.text.toString();
     const update = asOne(this.#unsaved);
     this.#unsaved = [];
-    const { transaction, settled } = room.rooms.workspace.save(room.entry, update, text);
+    const { transaction, settled } = room.rooms.workspace.save(room.entry, room.document!, update, text);
     this.#unanswered.set(transaction, update);
+    this.#untaken = text;
     /** Taken note of here rather than by whoever awaits, who may not. */
     void settled.then(
       (answer) => {
         this.#unanswered.delete(transaction);
-        if (!answer.rejected) return void (this.#refusedAt = undefined);
+        if (!answer.rejected) {
+          this.#refusedAt = undefined;
+          if (this.#untaken === text) this.#untaken = undefined;
+          return;
+        }
         if (answer.reason !== INCOMPLETE) {
           this.#refusedAt ??= askedAt;
           this.#offered = text;
         }
+        if (answer.reason === OTHER_DOCUMENT) void room.catchUp();
         this.noteChange();
       },
       async (reason) => {
@@ -212,12 +220,14 @@ export class RoomStore {
    * machine for the next visit (`Workspace.rescue`).
    */
   rescue(): void {
-    if (this.room.replacement !== undefined) return;
+    const { document, replacement } = this.room;
+    if (document === undefined || replacement !== undefined) return;
     const unsaved = this.unsavedSince() === undefined ? [] : this.#unsaved;
     if (this.#unanswered.size + unsaved.length === 0) return;
     const [only] = this.#unanswered.keys();
     this.room.rooms.workspace.rescue(
       this.room.entry,
+      document,
       asOne([...this.#unanswered.values(), ...unsaved]),
       this.#unanswered.size === 1 && unsaved.length === 0 ? only : undefined,
     );
@@ -226,6 +236,18 @@ export class RoomStore {
   /** The file is not this room's text any more, so what is typed can go nowhere but its history. */
   #keepAsDraft(): Submission {
     return this.room.rooms.workspace.keep(this.room.entry, this.room.text.toString());
+  }
+
+  /**
+   * The file has another document now, and says `file`. What this one says is
+   * kept in its author's history if it is something else: here nobody knows which
+   * of it the file ever had. Not twice, if a save that wasn't taken said it.
+   */
+  keepUnless(file: string): void {
+    const text = this.room.text.toString();
+    if (this.#isReadonly || isStoredAs(text, file)) return;
+    if (this.#untaken !== text) void this.#keepAsDraft().settled.catch(() => undefined);
+    this.room.rooms.wentToHistory(this.room.entry);
   }
 
   /** What `Room.standDown` keeps before the room goes quiet: the text it was showing, as a draft, if it was showing any. */

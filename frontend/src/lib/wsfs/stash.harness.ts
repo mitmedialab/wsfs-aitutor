@@ -13,7 +13,7 @@ export const noNotes = () => {
   onTestFinished(tidy);
 };
 
-const note = (entry: string, update: string, at: number, session = "page") => ({ entry, transaction: `T-${at}`, update, at, session });
+const note = (entry: string, update: string, at: number, session = "page") => ({ entry, transaction: `T-${at}`, document: "D-1", update, at, session });
 
 export const roundTrip = () => {
   noNotes();

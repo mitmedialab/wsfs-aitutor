@@ -15,13 +15,10 @@ from __future__ import annotations
 import os
 from typing import Literal, cast
 
-from database.root import Database
-
 from .asking import ServiceAway
 from .liveblocks import Liveblocks
 from .local import Local
-from .names import RoomNames
-from .protocol import ICollaboration
+from .protocol import ICollaboration, name_room, read_entry
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
@@ -57,7 +54,7 @@ def _require_variable(name: str) -> str:
     return value
 
 
-def from_environment(database: Database) -> ICollaboration:
+def from_environment() -> ICollaboration:
     """The server-side half of the chosen service, built from the environment.
 
     Connects to nothing yet. Raises `RuntimeError` as `read_collaboration_kind` does, and when
@@ -66,7 +63,7 @@ def from_environment(database: Database) -> ICollaboration:
     """
     kind = read_collaboration_kind()
     if kind == "y-sweet":
-        return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"), names=RoomNames(database))
+        return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"))
     if kind == "liveblocks":
         return Liveblocks(_require_variable("LIVEBLOCKS_SECRET_KEY"))
     return Local()
@@ -82,5 +79,7 @@ __all__ = [
     "YSweet",
     "from_environment",
     "implementations",
+    "name_room",
     "read_collaboration_kind",
+    "read_entry",
 ]

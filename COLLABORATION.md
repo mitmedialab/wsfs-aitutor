@@ -1,8 +1,8 @@
 # Collaboration: which service carries the shared documents
 
 Every text file open in a workspace is a [Yjs](https://yjs.dev) document,
-and it is in the database. While people have the file open, a **room** named by
-the file's id carries what each types to the others as they type, and their
+and it is in the database. While people have the file open, a **room** named for
+the file and that document carries what each types to the others as they type, and their
 carets. That is all a room is for: a file is opened, saved, and hears what
 others saved without it. How the text gets from an editor to the database and to
 other screens is in [SYNCING.md](SYNCING.md). Which service holds the rooms is a
@@ -30,16 +30,15 @@ The browser asks `GET /collaboration/token` which service is in use, and with
 
 The rooms are not moved, because nothing is only in them: each file's Yjs
 document is in the database. A browser has it before it joins a room, and brings
-the room what it lacks. Those are the same characters as in the old room, and as
-in the copies that browsers keep, so nothing is there twice.
+the room what it lacks. A room is named for the document it is of, so whatever a
+store already holds under that name are the same characters, and nothing is there
+twice.
 
 On the production host, from the repository's root:
 
 1. **Get the new service ready.** A Y-Sweet store or a Liveblocks project of its
-   own. One that was used with this database before will do: what it lacks,
-   browsers bring as they open each file. One that this database's files were
-   never open in, but older rooms of the same names are, has to be emptied first:
-   their characters are others, and each text would be there twice.
+   own. One that was used before will do: what it lacks, browsers bring as they
+   open each file.
 2. **Switch the settings** in `backend/.env`: `COLLABORATION`, and what the new
    service needs (see its section below).
 3. **Start:** `./backend/cli/prod.sh`.
@@ -245,14 +244,12 @@ start the service again with an empty store.
 **One room Y-Sweet can't read** needs nothing done either. A power cut or a full
 disk can leave a room's `data.ysweet` cut short, empty, or full of something
 else, and Y-Sweet then answers 500 for that room for good. The backend finds out
-as it asks for a token for somebody. It looks
-three times over two seconds, and only if other rooms can be read meanwhile, it
-has the room go on in a new one, named `<the file's id>-<8 characters>`
-(`wsfs_room_names`). It logs one line, `y-sweet can't read what it
-stored of ...`. Tabs that were open follow by themselves. The damaged file is
-left where it is, and nothing reads it any more: delete that folder, and the
-empty ones of nearly the same name beside it, whenever you like. Don't put an
-old copy of it back.
+as it asks for a token for somebody, and sends everybody to the same name with
+`-1` after it, or `-2` if that one can't be read either (`_names` in
+`backend/wsfs/collaboration/ysweet.py`). Tabs that were open follow by
+themselves. The damaged file is left where it is. Delete its folder whenever you
+like: the room of that name is then used again, and whoever joins it brings it
+what it lacks.
 
 **While the service is down,** can read no room at all, or says it is asked too
 much (429), asking for a token is answered 503 with a line in the log, and no
@@ -369,7 +366,7 @@ in two tabs, and the tests in `presence.ts` the rest.
 Losing the service costs people each other's typing as it happens, and their
 carets. A file opens, takes what is typed, is saved, and shows what others saved,
 since all of that is between the browser and the backend. Joining the room is
-tried again until it works (`frontend/src/lib/workspace/collaborator.ts`).
+tried again until it works.
 
 **When the backend is away too,** a file that was open goes on taking edits. Each
 is on this computer's disk at once (`y-indexeddb`, behind `persist` in
@@ -379,7 +376,8 @@ computer's own copy of its document, when it has one. When it has none:
 
 - **A code or text file** shows its text, if the page has read it, to be read. It
   can be typed in once its document has come, which is asked for until it does.
-- **A new file, or one that is empty,** needs no document, and is typed in at once.
+- **A file that was made empty, and is as it was made,** can be typed in at once:
+  the browser knows what its document is called, and there is nothing in it.
 - **A whiteboard, notebook, deck, beat or settings file** says "Opening…". Its
   editor works on the document's text and on nothing else (`room?.ready` in
   `frontend/src/lib/workspace/FileView.svelte`).

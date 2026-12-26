@@ -44,7 +44,7 @@ export const takeTurns = async (what: "a save waiting" | "typing as the page wen
     const doc = new Y.Doc();
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(server.document("f")));
     doc.getText("content").insert("start\n".length, "Ada's\n");
-    ada.workspace.rescue("E-f", Y.encodeStateAsUpdate(doc));
+    ada.workspace.rescue("E-f", server.documentName("f"), Y.encodeStateAsUpdate(doc));
   }
   await tick(30);
   await ada.leave();

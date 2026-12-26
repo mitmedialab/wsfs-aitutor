@@ -22,6 +22,8 @@ export type StashedSave = {
   entry: Id;
   /** The save sent as the page went. Sent again, it is taken once. */
   transaction: Transaction;
+  /** Which of the file's documents it is of. */
+  document: Id;
   /** The Yjs update, in base64. */
   update: string;
   /** When it was taken, so that one that never can be sent doesn't stay for ever. */

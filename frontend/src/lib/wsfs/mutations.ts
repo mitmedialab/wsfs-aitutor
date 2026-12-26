@@ -98,7 +98,7 @@ export type Mutations = Pick<
    * then nothing else knows of it.
    */
   unheard: (entry: Id) => Transaction | undefined;
-  /** Keep as a draft the text of a queued save that the server can't read (`INCOMPLETE`). */
+  /** Keep as a draft the text of a queued save that the server can't read (`isUnread`). */
   keepTextOf: (item: outbox.Entry) => Promise<void>;
   /** The pump content writes go through (`writes.ts`): resumed after each Initialize. */
   flight: writes.Pump;
@@ -253,7 +253,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       content.forget(entry, transaction);
       warm(entry);
     },
-    incomplete: (item) => keepTextOf(item),
+    unread: (item) => keepTextOf(item),
     /**
      * The same door Initialize reports through. Which path FINDS the loss is
      * an accident of whether the stream happened to drop, so a consumer that
@@ -353,11 +353,11 @@ export const mutations = (wiring: Wiring): Mutations => {
     }
   };
 
-  const save: Workspace["save"] = (entry, update, text) => {
+  const save: Workspace["save"] = (entry, document, update, text) => {
     const submission = send(heldEntry(entry), text, TEXT, false, async (transaction) => {
       const encoded = toBase64(update);
       if (isTooLong(text) || encoded.length > MOST_TEXT) throw new NotStored("A text file can be 64 MB at most.");
-      return { op: "save", transaction, id: entry, update: encoded } as Save;
+      return { op: "save", transaction, id: entry, document, update: encoded } as Save;
     });
     awaitHearing(entry, submission, true);
     return submission;

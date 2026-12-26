@@ -49,6 +49,7 @@ from routes.workspace import guest_links
 from utils.base58 import decode_uuid, encode_uuid
 from wsfs import backend as wsfs_backend
 from wsfs import main as wsfs_main
+from wsfs.collaboration import name_room
 
 ZOOM = {"ZOOM_VIDEO_SDK_KEY": "test-sdk-key", "ZOOM_VIDEO_SDK_SECRET": "test-sdk-secret-not-a-real-one"}
 """Made up: nothing is sent to Zoom."""
@@ -802,12 +803,12 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
             ],
             key=lambda code: code != 403,
         ),
-        ("GET", "/collaboration/rooms/{room}"): await ask("GET", f"/collaboration/rooms/{entry}"),
+        ("GET", "/collaboration/rooms/{room}"): await ask("GET", f"/collaboration/rooms/{name_room(entry, entry)}"),
         ("POST", "/collaboration/rooms"): await ask(
-            "POST", "/collaboration/rooms", json={"room": str(entry), "update": ""}
+            "POST", "/collaboration/rooms", json={"room": name_room(entry, entry), "update": ""}
         ),
         ("POST", "/collaboration/rooms/watch"): await ask(
-            "POST", "/collaboration/rooms/watch", json={"rooms": {str(entry): None}}
+            "POST", "/collaboration/rooms/watch", json={"rooms": {name_room(entry, entry): None}}
         ),
     }
     # The classmate's shared workspace, by every way a page joins one.
@@ -820,7 +821,7 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         ),
         "read it": await ask("GET", "/workspace/", params={"workspace_id": encode_uuid(theirs.id)}),
         "its call": await ask("GET", "/call/token", params={"workspace": encode_uuid(theirs.id)}),
-        "its rooms": await ask("GET", "/collaboration/token", params={"room": str(entry)}),
+        "its rooms": await ask("GET", "/collaboration/token", params={"room": name_room(entry, entry)}),
     }
     assert refused_routes == {key: 403 for key in refused_routes}
     assert refused_elsewhere == {key: 403 for key in refused_elsewhere}

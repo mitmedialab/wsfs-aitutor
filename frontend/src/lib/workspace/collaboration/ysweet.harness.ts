@@ -8,8 +8,8 @@ const tokenFor = (name: string) =>
   ({ docId: name, url: `ws://sweet.test/d/${name}/ws`, baseUrl: `http://sweet.test/d/${name}` }) as ClientToken;
 
 /**
- * Where a tab goes for the room `E-1` while nobody there answers: the first
- * token names it by its own id, and each one after by `later`.
+ * Where a tab goes for the room `R-1` while nobody there answers: the first
+ * token has its own name, and each one after by `later`.
  */
 export const goesWhereItsTokenSays = async (later: string) => {
   const asked: string[] = [];
@@ -30,8 +30,8 @@ export const goesWhereItsTokenSays = async (later: string) => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     let tokens = 0;
-    const token = async () => tokenFor(tokens++ === 0 ? "E-1" : later);
-    const { provider } = ysweet({ token })("E-1", new Y.Doc(), false);
+    const token = async () => tokenFor(tokens++ === 0 ? "R-1" : later);
+    const { provider } = ysweet({ token })("R-1", new Y.Doc(), false);
     for (let waited = 0; waited < 60 && tokens < 3; waited++) await vi.advanceTimersByTimeAsync(1_000);
     provider.destroy();
     return [...new Set(asked)];

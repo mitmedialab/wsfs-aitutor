@@ -2132,6 +2132,11 @@
       },
       "OpenedDocument": {
         "properties": {
+          "document": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document"
+          },
           "version": {
             "type": "string",
             "format": "uuid",
@@ -2148,6 +2153,7 @@
         },
         "type": "object",
         "required": [
+          "document",
           "version",
           "state",
           "update"
@@ -2597,6 +2603,11 @@
             "title": "Op",
             "default": "save"
           },
+          "document": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document"
+          },
           "update": {
             "type": "string",
             "title": "Update"
@@ -2606,6 +2617,7 @@
         "required": [
           "transaction",
           "id",
+          "document",
           "update"
         ],
         "title": "Save",
@@ -3015,6 +3027,18 @@
               }
             ],
             "title": "Update"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document"
           },
           "user": {
             "anyOf": [

@@ -11,6 +11,11 @@
  *     workspace's event stream (`hear`);
  *   - what is typed here is saved (`room-store.ts`).
  *
+ * IT IS OF ONE DOCUMENT, by name (`Room.document`): nothing of another is ever
+ * merged into it, or everything would be there twice. When the file turns out to
+ * have another one, this room is over, and gives way to a new one
+ * (`Rooms.goOnIn`).
+ *
  * That is all a file needs. The collaboration service is joined besides
  * (`#letIn`), whenever it can be, and brings what others type as they type it.
  * Nothing waits for it. It may lose what it holds, too: every browser that joins
@@ -31,7 +36,7 @@ import { jitter } from "../wsfs/loop";
 import { record } from "./room-record";
 import { RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
-import type { Provider, Replacement } from "./room-types";
+import type { Copy, Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
 
 export type { Enter, Persist, Provider, Replacement } from "./room-types";
@@ -50,6 +55,9 @@ const COPY_AFTER_MS = 1_500;
 /** The origin of what the backend sent: it has that, so it needs no saving. */
 const THE_FILE = Symbol("the file");
 
+/** A file's room while it has this document. The service carries both to the backend as one name (`name_room` in `backend/wsfs/collaboration/protocol.py`). */
+const nameRoom = (entry: string, document: string) => `${entry}-${document}`;
+
 /** One file's room, and what it knows about the file underneath it. */
 export class Room {
   readonly doc = new Y.Doc();
@@ -58,10 +66,10 @@ export class Room {
    * Whether an editor may bind to this room's text.
    *
    * FALSE UNTIL THERE IS A DOCUMENT, the backend's or this machine's own copy
-   * (or none is needed, the file being empty), and that is the whole reason it exists. `EditorBinding` makes the editor
-   * say whatever the `Y.Text` says the moment it is constructed, so bound too
-   * early it shows an empty file, and what is typed there is typed in the
-   * wrong place.
+   * (or an empty one, of a file just made), and that is the whole reason it
+   * exists. `EditorBinding` makes the editor say whatever the `Y.Text` says the
+   * moment it is constructed, so bound too early it shows an empty file, and
+   * what is typed there is typed in the wrong place.
    */
   ready = $state(false);
 
@@ -73,6 +81,13 @@ export class Room {
    * longer exists, and this is what says so.
    */
   replacement = $state<Replacement | undefined>(undefined);
+
+  /** The name of its document, once that is known: always, in a room that is `ready`. */
+  document: string | undefined;
+
+  #giveWay!: (next: Room) => void;
+  /** The room that whoever shows this one shows from then on, if the file is ever given another document. */
+  readonly next = new Promise<Room>((resolve) => (this.#giveWay = resolve));
 
   /** The writes heard of that this document may lack, and how many of them were asked after. */
   #missed = 0;
@@ -86,19 +101,25 @@ export class Room {
 
   #provider: Provider | undefined;
   #leave: (() => void) | undefined;
-  #stopKeeping: (() => Promise<void>) | undefined;
+  /** This machine's copy, once the document has a name to keep it under. */
+  #copy: Copy | undefined;
 
   /** What is typed here, saved: see `room-store.ts`. */
   readonly #roomStore = new RoomStore(this);
 
+  /** `opened`: all of the file's document, where it is known already. The room is then open. */
   constructor(
     readonly entry: string,
     readonly rooms: Rooms,
+    opened?: contract.OpenedDocument,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin !== THE_FILE) this.#roomStore.noteUpdate(update);
     });
+    if (opened === undefined) return;
+    this.#takeIn(opened);
+    this.#letIn();
   }
 
   /** The shared text an editor binds to. Bind only once `ready`. */
@@ -108,16 +129,17 @@ export class Room {
 
   /**
    * Resolves once an editor may be bound (`ready`), however long that takes,
-   * or once it is clear that it never will be: the room is put down, or the
-   * file is no text any more.
+   * or once it is clear that it never will be: the room is put down, the file is
+   * no text any more, or it has another document than the one opened here.
    *
    * This machine's own copy comes first, so that what was typed and never saved
    * is there again, then all the backend has beyond it. Nobody waits for that where
-   * the copy says what the file does already, or where the file says nothing, as
-   * one just made. Nor for long where the backend can't be reached: whatever the
+   * the copy says what the file does already, or where the file was just made and
+   * is empty (`Rooms.documentOf`). Nor for long where the backend can't be reached: whatever the
    * copy lacks comes later, as anybody's typing would.
    */
   open(): Promise<void> {
+    if (this.ready) return Promise.resolve();
     return (this.#opening ??= new Promise((resolve) => {
       this.#endOpening = resolve;
       void this.#open();
@@ -125,13 +147,21 @@ export class Room {
   }
 
   async #open(): Promise<void> {
-    const { whenLoaded, stop } = this.rooms.persist(this.entry, this.doc);
-    this.#stopKeeping = stop;
-    await whenLoaded;
-    if (this.#saysWhatTheFileDoes()) this.#letIn();
-    else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
+    const known = this.rooms.documentOf(this.entry);
+    if (known !== undefined) {
+      await this.#keepAs(known);
+      if (this.#saysWhatTheFileDoes()) this.#letIn();
+      else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
+    }
     await this.catchUp();
     this.#letIn();
+  }
+
+  /** The document has this name: from here on it is kept on this machine, with what is there already. */
+  #keepAs(document: string): Promise<void> {
+    this.document = document;
+    this.#copy = this.rooms.persist.keep(this.entry, document, this.doc);
+    return this.#copy.whenLoaded;
   }
 
   /** As far as this browser knows. */
@@ -149,9 +179,9 @@ export class Room {
    * long as the page is open.
    */
   #letIn(): void {
-    if (this.ready || this.isClosing || this.replacement !== undefined) return;
+    if (this.ready || this.isClosing || this.replacement !== undefined || this.document === undefined) return;
     this.ready = true;
-    const { provider, leave } = this.rooms.enter(this.entry, this.doc, this.rooms.readonly);
+    const { provider, leave } = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, this.rooms.readonly);
     this.#provider = provider;
     this.#leave = leave;
     this.#roomStore.look();
@@ -160,11 +190,11 @@ export class Room {
 
   /**
    * The server says the file is at `version`. `update` is what that write
-   * changed in the document, unless it has to be asked for: the write was long,
-   * or bytes, or this browser was not there to hear of it.
+   * changed in its `document`. It has to be asked for if that isn't this one, if
+   * the write was long, or bytes, or if this browser was not there to hear of it.
    */
-  hear(version: contract.Version, update?: string): void {
-    if (update !== undefined) {
+  hear(version: contract.Version, document?: string, update?: string): void {
+    if (update !== undefined && document === this.document) {
       Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
       this.#at = version;
       this.#roomStore.noteChange();
@@ -202,9 +232,9 @@ export class Room {
     try {
       const opened = await workspace.openDocument(this.entry, toBase64(Y.encodeStateVector(this.doc)));
       if (this.isClosing) return;
-      Y.applyUpdate(this.doc, fromBase64(opened.update), THE_FILE);
-      this.#at = opened.version;
-      this.#roomStore.begin(opened);
+      // All of it, since nobody has any of it here.
+      if (this.document !== undefined && this.document !== opened.document) return this.rooms.goOnIn(this, opened);
+      this.#takeIn(opened);
     } catch (reason) {
       /**
        * A file that holds bytes has no document, and reading it is how a room
@@ -215,6 +245,14 @@ export class Room {
       if (version === null || payload?.kind !== "binary") throw reason;
       await this.standDown(payload.mime);
     }
+  }
+
+  /** What the backend has of this document beyond what is here. */
+  #takeIn(opened: contract.OpenedDocument): void {
+    if (this.document === undefined) void this.#keepAs(opened.document);
+    Y.applyUpdate(this.doc, fromBase64(opened.update), THE_FILE);
+    this.#at = opened.version;
+    this.#roomStore.begin(opened);
   }
 
   /** Whether everything heard of the file is in this document. */
@@ -296,17 +334,25 @@ export class Room {
    * point of the rung below the room is that a tab going away does not take
    * the work with it -- and an update still on its way to storage when the
    * document is torn down is exactly that loss.
+   *
+   * `next`: the room of the document that the file has instead. Nothing typed
+   * here can be saved then. What this room says and the file doesn't is kept in
+   * the author's history, before anybody is shown the other.
    */
-  async dispose(): Promise<void> {
+  async dispose(next?: Room): Promise<void> {
     this.isClosing = true;
-    this.#endOpening?.();
     this.#roomStore.stopLooking();
-    this.#roomStore.sendWhatIsLeft();
+    if (next === undefined) this.#roomStore.sendWhatIsLeft();
+    else {
+      this.#roomStore.keepUnless(next.text.toString());
+      this.#giveWay(next);
+    }
+    this.#endOpening?.();
     this.#provider?.destroy();
     this.#leave?.();
     this.#provider = this.#leave = undefined;
-    await this.#stopKeeping?.();
-    this.#stopKeeping = undefined;
+    await this.#copy?.stop();
+    this.#copy = undefined;
     this.doc.destroy();
   }
 }
@@ -316,7 +362,9 @@ export class Room {
 // with every other type from a build. What they live in is `world.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
+  allGoOnInAnotherDocument,
   becomeBytes,
+  goOnInAnotherDocument,
   leaveAfterTyping,
   openAFileFromWindows,
   openAtOnce,
@@ -386,6 +434,32 @@ declare namespace Room {
     Invoke<typeof openAtOnce, []>,
     "=",
     { isOpen: ["same", "made"]; made: "typed\n"; isSaved: true }
+  >;
+
+  /**
+   * THE FILE HAS ANOTHER DOCUMENT, with the same text or an older one: nothing
+   * is in it twice, whatever the page and its machine have of the first. The page
+   * goes on in the second. What it said that the file doesn't is in its author's
+   * history, once, and they are told; not what somebody who may only read had.
+   */
+  export type AnotherDocument = Table<
+    typeof goOnInAnotherDocument,
+    [
+      [args: [{ types: true }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ isWritten: true }], expected: { page: "a\nb\nwritten\n"; file: "a\nb\nwritten\n"; history: ["a\nb\n"]; told: 1; then: "a\nb\nwritten\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ isOlder: true; types: true }], expected: { page: "a\n"; file: "a\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ gone: "and back" }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
+      [
+        args: [{ gone: "and back before the backend" }],
+        expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\nand offline\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true },
+      ],
+      [args: [{ readonly: true; isWritten: true }], expected: { page: "a\nwritten\n"; file: "a\nwritten\n"; history: []; told: 0; then: "a\nwritten\n"; isTheSame: true; isSaved: true }],
+    ]
+  >;
+  export type AnotherDocumentForAll = Expect<
+    Invoke<typeof allGoOnInAnotherDocument, []>,
+    "=",
+    { file: "0 1 2 a"; isEverybodyTold: true; isInHistory: true; toldOf: [1, 1, 1] }
   >;
 
   /** Bytes over an open file: what was on screen is kept in its history, and nobody types into it any more. */

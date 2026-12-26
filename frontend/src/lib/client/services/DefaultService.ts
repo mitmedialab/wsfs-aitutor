@@ -1238,9 +1238,9 @@ export class DefaultService {
     }
     /**
      * Get Collaboration Token
-     * Which service this deployment uses and, with `room` (an entry's id),
-     * what the browser needs to join that room. 403 unless the room is an
-     * entry in a workspace the caller may read; somebody who may only read it
+     * Which service this deployment uses and, with `room`
+     * (`wsfs.collaboration.name_room`), what the browser needs to join that room.
+     * 403 unless the room is of an entry in a workspace the caller may read; somebody who may only read it
      * gets a token that can't change the room.
      * @returns CollaborationToken Successful Response
      * @throws ApiError

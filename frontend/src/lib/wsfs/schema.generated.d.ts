@@ -959,6 +959,11 @@ export interface components {
          */
         OpenedDocument: {
             /**
+             * Document
+             * Format: uuid
+             */
+            document: string;
+            /**
              * Version
              * Format: uuid
              */
@@ -1191,6 +1196,11 @@ export interface components {
              * @enum {string}
              */
             op: "save";
+            /**
+             * Document
+             * Format: uuid
+             */
+            document: string;
             /** Update */
             update: string;
         };
@@ -1435,6 +1445,8 @@ export interface components {
             value?: components["schemas"]["Metadata"] | components["schemas"]["Location"] | string | boolean | null;
             /** Update */
             update?: string | null;
+            /** Document */
+            document?: string | null;
             /** User */
             user?: string | null;
             at: components["schemas"]["Occurrence"];

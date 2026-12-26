@@ -180,8 +180,9 @@ class Submission:
 
     rooms: Mapping[UUID, bytes] = field(default_factory=dict)
     """What the collaboration service held of the open files that are about to
-    be written from outside, read before the lock (`main.read_rooms`). A line
-    somebody is typing may be there and nowhere else yet."""
+    be written from outside, by the name of their document, read before the lock
+    (`main.read_rooms`). A line somebody is typing may be there and nowhere else
+    yet."""
 
     documents: dict[UUID, Document] = field(default_factory=dict)
     """The documents this unit of work has out (`Documents.take`)."""
@@ -1152,12 +1153,11 @@ async def _merge_into(submission: Submission, document: Document, change: Change
     """Make `change` in the document, with what the file's room held beside it
     that nobody had saved yet; answers what it says then, which has line feeds
     whatever the writer's lines end with."""
-    for entry_id, held in submission.rooms.items():
-        if submission.documents.get(entry_id) is document:
-            try:
-                document.absorb(held)
-            except ValueError as problem:
-                _log.error("entry %s: what its room holds can't be read: %r", entry_id, problem)
+    if document.name in submission.rooms:
+        try:
+            document.absorb(submission.rooms[document.name])
+        except ValueError as problem:
+            _log.error("document %s: what its room holds can't be read: %r", document.name, problem)
     change = Change(before=line_feeds(change.before), after=line_feeds(change.after))
     document.edit(await asyncio.to_thread(merge, document.text, change))
     document.make_storable()
@@ -1168,6 +1168,7 @@ async def _append_text(
     submission: Submission, document: Document, row: TextContent, text: str
 ) -> AppliedRows:
     """Append `row`, the version at which the file and its document say `text`."""
+    row.document = document.name
     rows = await approve(submission, row)
     await submission.text.remember(submission.session, row, text)
     await submission.schema.documents.note_version(submission.session, document, row)
@@ -1203,6 +1204,8 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
 
 def _take_in(submission: Submission, document: Document, request: Save) -> Outcome | None:
     """Add what a save says to the document, or answer why it can't be."""
+    if request.document != document.name:
+        return Outcome(Rejection(reason=Refusal.OTHER_DOCUMENT))
     try:
         document.take_in(b64decode(request.update, validate=True))
     except Incomplete as incomplete:

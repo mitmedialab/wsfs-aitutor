@@ -196,7 +196,7 @@ class Stream:
             return _one(rows, Deletion).deleted
         # A write says nothing here: cached content and its kind are stale, and
         # the next Content fetch reveals the rest. Those who have the file open
-        # get what changed in its document (`_update_in`).
+        # get what changed in its document (`_change_in`).
         return None
 
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
@@ -248,6 +248,7 @@ class Stream:
     def _announce(self, rows: list[TransactionRow], entry: Entry) -> CommittedEvent:
         first_row = rows[0]
         event = find_event(rows)
+        update, document = _change_in(rows) if event is Event.WRITE else (None, None)
         return CommittedEvent(
             position=first_row.position,
             event=StreamEvent(
@@ -255,7 +256,8 @@ class Stream:
                 id=first_row.entry_id,
                 transaction=first_row.id,
                 value=self._value(event, rows, entry),
-                update=_update_in(rows) if event is Event.WRITE else None,
+                update=update,
+                document=document,
                 user=first_row.user_id,
                 at=occurrence_of(first_row),
             ),
@@ -339,13 +341,13 @@ class Stream:
         return (await session.exec(select(func.max(newest.c.position)))).one() or 0
 
 
-def _update_in(rows: list[TransactionRow]) -> str | None:
-    """See `StreamEvent.update`. A write that changed nothing brings an update
-    with nothing in it."""
+def _change_in(rows: list[TransactionRow]) -> tuple[str | None, UUID | None]:
+    """`StreamEvent.update` and `StreamEvent.document`. A write that changed
+    nothing brings an update with nothing in it."""
     [row] = rows
     if not isinstance(row, TextContent) or len(row.update or b"") > MOST_UPDATE:
-        return None
-    return b64encode(row.update or NOTHING).decode()
+        return None, None
+    return b64encode(row.update or NOTHING).decode(), row.document
 
 
 SHAPES = (Name, Parent, Deletion, ContentRow)

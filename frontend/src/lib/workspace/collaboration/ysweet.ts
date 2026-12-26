@@ -39,23 +39,22 @@ const wrapProvider = (sweet: YSweetProvider): Provider => ({
  * debugger with the client token in it, and a token is not something to hand
  * to another site.
  *
- * WHERE THE TOKEN SAYS. Y-Sweet may know a room by another name than its
- * entry's id: one it could no longer read goes on in a new room (the
- * backend's `ysweet.py`), and a tab open all along follows with its next
- * token. The client refuses a token for a name it didn't ask for, and ends
+ * WHERE THE TOKEN SAYS. Y-Sweet may know a room by another name than its own:
+ * one it could no longer read goes on in a new room (the backend's `ysweet.py`),
+ * and a tab open all along follows with its next token. The client refuses a token for a name it didn't ask for, and ends
  * the address with the name it did, so it is told the one, and the other is
  * put in the address.
  */
 export const ysweet =
   ({ token }: { token: (room: string) => Promise<ClientToken> }): Enter =>
-  (entry, doc) => {
-    let name = entry;
+  (room, doc) => {
+    let name = room;
     const askForToken = async () => {
-      const given = await token(entry);
+      const given = await token(room);
       name = given.docId;
-      return { ...given, docId: entry };
+      return { ...given, docId: room };
     };
-    const sweet = createYjsProvider(doc, entry, askForToken, {
+    const sweet = createYjsProvider(doc, room, askForToken, {
       showDebuggerLink: false,
       WebSocketPolyfill: class extends WebSocket {
         constructor(address: string | URL) {
@@ -75,12 +74,12 @@ import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.m
 import type { goesWhereItsTokenSays, leaves } from "./ysweet.harness";
 
 declare namespace ysweet {
-  export type ByItsFile = Expect<Invoke<typeof goesWhereItsTokenSays, ["E-1"]>, "=", ["/d/E-1/ws/E-1"]>;
+  export type ByItsName = Expect<Invoke<typeof goesWhereItsTokenSays, ["R-1"]>, "=", ["/d/R-1/ws/R-1"]>;
   /** A tab that was open all along goes to the new room with its next token. */
   export type Otherwise = Expect<
-    Invoke<typeof goesWhereItsTokenSays, ["E-1-0a1b2c3d"]>,
+    Invoke<typeof goesWhereItsTokenSays, ["R-1-1"]>,
     "=",
-    ["/d/E-1/ws/E-1", "/d/E-1-0a1b2c3d/ws/E-1-0a1b2c3d"]
+    ["/d/R-1/ws/R-1", "/d/R-1-1/ws/R-1-1"]
   >;
 }
 

@@ -25,10 +25,10 @@ from pycrdt import Doc, TransactionEvent, merge_updates
 from conftest import TestSession, TestStudent, TestWorkspace
 from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
-from sqlmodel import col, select
+from sqlmodel import col, select, update
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
-from wsfs.collaboration import Liveblocks, Local, ServiceAway, YSweet
+from wsfs.collaboration import Liveblocks, Local, ServiceAway, YSweet, name_room
 from wsfs.contract import (
     Acknowledgment,
     Create,
@@ -130,6 +130,8 @@ class World:
     """One file, and everything that has a copy of it."""
 
     entry: UUID
+    named: UUID
+    """The document that whoever asked last was told the file has."""
 
     def __init__(self, workspace: UUID, user: UUID, service: Any, rooms: dict[str, Doc[Any]]) -> None:
         self.workspace, self.user, self.service, self.rooms = workspace, user, service, rooms
@@ -175,6 +177,7 @@ class World:
     async def create_file(self, text: str) -> UUID:
         """The file, and its first version."""
         self.entry, version = mint(), mint()
+        self.named = self.entry
         create = Create(transaction=version, id=self.entry, type=Type.FILE, name=f"{version}.py", content=TextBody(content=text))
         assert isinstance(await self.submit(create), Acknowledgment)
         return version
@@ -214,6 +217,14 @@ class World:
             rows = await session.exec(select(wsfs.RefusedText).where(col(wsfs.RefusedText.entry_id) == self.entry))
             return [(row.reason, await refusals.text_of(session, Workspaces().text, row)) for row in rows]
 
+    async def make_the_document_again(self) -> None:
+        """What is stored of it was damaged, which is found out by whoever is
+        the first to need it after a restart."""
+        async with db.session() as session:
+            await session.exec(update(wsfs.DocumentPiece).values(update=b"x"))
+            await session.commit()
+        self.restart_backend()
+
     async def write(self, text: str, *, over: UUID | None = None) -> UUID:
         """A program, or the tutor, writes the whole file: what it says now
         with their change, or what it said at the version `over`."""
@@ -227,9 +238,13 @@ class World:
 
     # -- the room, and what a service does to it --
 
+    def room_of(self, document: UUID) -> str:
+        return name_room(self.entry, document)
+
     @property
     def room(self) -> str:
-        return str(self.entry)
+        """The room of the file's document."""
+        return self.room_of(self.named)
 
     def room_text(self) -> str:
         return text_in(self.on_disk())
@@ -252,11 +267,16 @@ class World:
 
 @dataclass
 class Disk:
-    """What one browser keeps on its machine: its copy of the room, and the
-    saves the backend hasn't acknowledged."""
+    """What one browser keeps on its machine: its copy of the file's document,
+    the saves the backend hasn't acknowledged, and what it had of a document
+    that the file no longer has."""
 
-    copy: list[bytes] = field(default_factory=list)
+    document: UUID | None = None
+    """Which one the tab that opens next takes for the file's."""
+    copies: dict[UUID, list[bytes]] = field(default_factory=dict)
     queue: list[Save] = field(default_factory=list)
+    drafts: list[str] = field(default_factory=list)
+    """The author's history gets these (`Workspace.keep` in the frontend)."""
 
 
 class Browser:
@@ -266,19 +286,23 @@ class Browser:
         self, world: World, disk: Disk | None = None, *, user: UUID | None = None, writable: bool = True
     ) -> None:
         self.world, self.disk, self.user, self.writable = world, disk or Disk(), user, writable
-        self.doc = open_document()
-        self.unsaved: list[bytes] = []
         self.told: list[StreamEvent] = []
         """What the event stream brought and this tab has yet to act on."""
         self._is_from_the_file = False
+        self._begin(self.disk.document)
+
+    def _begin(self, document: UUID | None) -> None:
+        """With this machine's copy of that document, if it has one."""
+        self.document = self.disk.document = document
+        self.unsaved: list[bytes] = []
+        self.doc = open_document(*(self.disk.copies.get(document, []) if document else []))
+        if document is not None:
+            self.disk.copies[document] = [self.doc.get_update()]
+        _ = self.doc.observe(self._note)
 
     async def open(self) -> "Browser":
         """Its own copy, then what the file's document has beyond it. The room
         is joined if it can be, and nothing waits for that."""
-        for update in self.disk.copy:
-            self.doc.apply_update(update)
-        self.disk.copy = [self.doc.get_update()]
-        _ = self.doc.observe(self._note)
         self.world.tabs.append(self)
         await self.look()
         await self.join()
@@ -289,7 +313,8 @@ class Browser:
             self.world.tabs.remove(self)
 
     def _note(self, event: TransactionEvent) -> None:
-        self.disk.copy.append(event.update)
+        assert self.document is not None, "typed before it was known what the document is"
+        self.disk.copies[self.document].append(event.update)
         if not self._is_from_the_file:
             self.unsaved.append(event.update)
 
@@ -306,11 +331,27 @@ class Browser:
         then knows what this has and the document doesn't."""
         opened = await read_document(self.world.backend, self.world.workspace, self.world.entry, self.doc.get_state())
         assert opened is not None
+        self.world.named = opened.document
+        if self.document != opened.document:
+            await self._go_on_in(opened.document)
+            return
         with self._from_the_file():
             self.doc.apply_update(b64decode(opened.update))
         missing = self.doc.get_update(b64decode(opened.state))
         has_text = missing[0] != 0
         self.unsaved = [missing] if has_text or self.text() != await self.world.text_at(opened.version) else []
+
+    async def _go_on_in(self, document: UUID) -> None:
+        """The file has another document than this: none of its characters go
+        there, and what it said that the file doesn't is kept beside it."""
+        given_up, said = self.document, self.text()
+        self._begin(document)
+        await self.look()
+        if given_up is None:
+            return
+        if self.writable and said != self.text():
+            self.disk.drafts.append(said)
+        self.disk.queue = [one for one in self.disk.queue if one.document != given_up]
 
     async def follow(self) -> None:
         """Acts on what the stream brought."""
@@ -318,7 +359,7 @@ class Browser:
             event = self.told.pop(0)
             if event.type is not Event.WRITE:
                 continue
-            if event.update is None:
+            if event.update is None or event.document != self.document:
                 await self.look()
                 continue
             with self._from_the_file():
@@ -333,7 +374,7 @@ class Browser:
 
     async def join(self) -> None:
         try:
-            _ = await self.world.token(str(self.world.entry), user="somebody", writable=self.writable)
+            _ = await self.world.token(self.world.room, user="somebody", writable=self.writable)
         except ServiceAway:
             return
         self.sync()
@@ -343,7 +384,8 @@ class Browser:
         it may not write."""
         if self.world.away:
             return
-        room = self.world.rooms.setdefault(self.world.room, Doc())
+        assert self.document is not None
+        room = self.world.rooms.setdefault(self.world.room_of(self.document), Doc())
         self.doc.apply_update(room.get_update())
         if self.writable:
             room.apply_update(self.doc.get_update())
@@ -369,9 +411,13 @@ class Browser:
     def capture(self) -> None:
         """What was typed since the last save, as a save that waits its turn."""
         if self.unsaved:
+            assert self.document is not None
             update = b64encode(merge_updates(*self.unsaved)).decode()
-            self.disk.queue.append(Save(transaction=mint(), id=self.world.entry, update=update))
+            self.disk.queue.append(self._save(self.document, update))
             self.unsaved = []
+
+    def _save(self, document: UUID, update: str) -> Save:
+        return Save(transaction=mint(), id=self.world.entry, document=document, update=update)
 
     async def save(self, *, hears: bool = True) -> None:
         """Everything typed, in order. `hears`: the last answer arrives."""
@@ -382,9 +428,13 @@ class Browser:
             if not hears and len(self.disk.queue) == 1:
                 raise Lost
             if not isinstance(answer, Acknowledgment):
+                if answer.reason == Refusal.OTHER_DOCUMENT or first.document != self.document:
+                    await self.look()
+                    self.disk.queue = [one for one in self.disk.queue if one is not first]
+                    continue
                 assert answer.reason == Refusal.INCOMPLETE and answer.state is not None, answer
                 rest = b64encode(self.doc.get_update(b64decode(answer.state))).decode()
-                self.disk.queue = [Save(transaction=mint(), id=self.world.entry, update=rest)]
+                self.disk.queue = [self._save(first.document, rest)]
                 continue
             _ = self.disk.queue.pop(0)
 

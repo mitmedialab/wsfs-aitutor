@@ -2,7 +2,7 @@
  * What `collaborator.ts`'s tests call: this machine's copies of rooms, over
  * `fake-indexeddb` -- a fresh, empty IndexedDB for every test, installed as
  * the global `y-indexeddb` reaches for. Reopening a copy is a new document
- * persisted under the same entry, which is all a new tab is to this module.
+ * kept under the same name, which is all a new tab is to this module.
  * Imported as a type only.
  */
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
@@ -26,16 +26,17 @@ const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 const disk = () => {
   replaceProperty(globalThis, "indexedDB", new IDBFactory());
   replaceProperty(globalThis, "IDBKeyRange", IDBKeyRange);
-  onTestFinished(() => keepCopiesFor());
+  localStorage.clear();
+  onTestFinished(() => (keepCopiesFor(), localStorage.clear()));
 };
 
 /**
- * Open this machine's copy of `entry` in a new document, add `addedText` to its
+ * Open this machine's copy of `entry`'s `document` in a new one, add `addedText` to its
  * text, close it, and say what the text was on opening.
  */
-const visit = async (entry: string, addedText = "") => {
+const visit = async (entry: string, addedText = "", document = "D-1") => {
   const doc = new Y.Doc();
-  const copy = persist(entry, doc);
+  const copy = persist.keep(entry, document, doc);
   await copy.whenLoaded;
   const textOnOpen = doc.getText("t").toString();
   if (addedText) doc.getText("t").insert(textOnOpen.length, addedText);
@@ -61,6 +62,17 @@ export const twoPeople = async () => {
   return { ben, ada: await visit("E-1") };
 };
 
+/** A file is typed in, and then opened with another document. Which of them this machine says it had last, each time, and what is in the second. */
+export const twoDocuments = async () => {
+  disk();
+  const had = [persist.documentOf("E-1")];
+  await visit("E-1", "the first's", "D-1");
+  had.push(persist.documentOf("E-1"));
+  const second = await visit("E-1", "", "D-2");
+  had.push(persist.documentOf("E-1"));
+  return { had, second };
+};
+
 /**
  * This machine's copy of one room, typed into and then put down twice -- as
  * a second teardown, or a browser tearing the page down around the first,
@@ -69,7 +81,7 @@ export const twoPeople = async () => {
 export const stopTwice = async () => {
   disk();
   const doc = new Y.Doc();
-  const copy = persist("E-1", doc);
+  const copy = persist.keep("E-1", "D-1", doc);
   await copy.whenLoaded;
   doc.getText("t").insert(0, "typed");
   const outcome = (pendingStop: Promise<void>) =>
@@ -115,13 +127,13 @@ export const clearUnderACopy = async () => {
     return request;
   };
   const doc = new Y.Doc();
-  const copy = persist("E-1", doc);
+  const copy = persist.keep("E-1", "D-1", doc);
   await copy.whenLoaded;
   const reachedTheRoom = await typeInto(doc, ["before", "after", "and more"], async () => {
     await tick();
     if (requests.length > 1) return;
     for (const request of requests) request.result.close();
-    await new Promise((resolve) => (factory.deleteDatabase(copyName("E-1")).onsuccess = resolve));
+    await new Promise((resolve) => (factory.deleteDatabase(copyName("E-1", "D-1")).onsuccess = resolve));
   });
   await copy.stop();
   doc.destroy();
@@ -134,7 +146,7 @@ export const openWithoutADisk = async () => {
   disk();
   replaceProperty(globalThis, "indexedDB", undefined);
   const doc = new Y.Doc();
-  const copy = persist("E-1", doc);
+  const copy = persist.keep("E-1", "D-1", doc);
   await copy.whenLoaded;
   const reachedTheRoom = await typeInto(doc, ["typed"]);
   await copy.stop();

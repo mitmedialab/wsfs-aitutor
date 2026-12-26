@@ -36,8 +36,7 @@ from wsfs.backend import get_backend
 from wsfs.main import backend_dependency
 from wsfs.__tests__.open_files import StubbedYSweet, text_in
 from wsfs.__tests__.records import _Client, _student_in
-from wsfs.collaboration import ICollaboration, Local, YSweet, ysweet
-from wsfs.collaboration.names import RoomNames
+from wsfs.collaboration import ICollaboration, Local, YSweet, name_room
 from wsfs.documents import open_document
 from wsfs.models import Entry, Type
 
@@ -49,7 +48,8 @@ def _serve_with(service: ICollaboration, monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setitem(app.dependency_overrides, backend_dependency, lambda: backend)
 
 
-async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
+async def _room_in(session: TestSession, workspace: TestWorkspace) -> str:
+    """That of a file made for it."""
     # Who may open the activity is read on the way in, blocks included.
     await create_tables_for_models(
         session, WorkspaceSubscription, ActivityRoleAccessBlock, ActivityUserAccessBlock, *wsfs.TABLES
@@ -57,7 +57,7 @@ async def _entry_of(session: TestSession, workspace: TestWorkspace) -> str:
     entry = Entry(id=uuid4(), workspace_id=workspace.id, type=Type.FILE)
     session.add(entry)
     await session.commit()
-    return str(entry.id)
+    return name_room(entry.id, uuid4())
 
 
 async def _member(session: TestSession, student: TestStudent, workspace: TestWorkspace) -> None:
@@ -83,7 +83,7 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     student_headers = [test_student_header]
 
     # The workspace's owner, not (yet) subscribed: no.
@@ -101,8 +101,8 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
         "client_token": None,
     }
 
-    # Not an entry at all, and an entry nobody made.
-    for other in ("not-a-room", str(uuid4())):
+    # Not a room at all, half the name of one, and one of an entry nobody made.
+    for other in ("not-a-room", room[:36], name_room(uuid4(), uuid4())):
         assert (
             await test_client.get(f"/collaboration/token?room={other}", headers=student_headers)
         ).status_code == 403
@@ -116,7 +116,7 @@ async def test_what_one_tab_sends_another_reads(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     student_headers = [test_student_header]
 
@@ -189,7 +189,7 @@ async def test_a_watch_answers_at_once_for_what_it_has_not_heard_and_waits_other
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.3)
@@ -228,7 +228,7 @@ async def test_a_watch_wakes_when_a_tab_sends(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 20.0)
@@ -255,8 +255,8 @@ async def test_a_watch_is_woken_only_by_its_own_rooms(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    watched_entry = await _entry_of(test_session, test_workspace)
-    other = await _entry_of(test_session, test_workspace)
+    watched_entry = await _room_in(test_session, test_workspace)
+    other = await _room_in(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     student_headers = [test_student_header]
     monkeypatch.setattr(collaboration, "WATCH_SECONDS", 0.6)
@@ -280,14 +280,14 @@ async def test_only_somebody_in_the_workspace_may_watch_its_rooms(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     student_headers = [test_student_header]
     assert (await _watch(test_client, student_headers, {room: None})).status_code == 403
 
     await _member(test_session, test_student, test_workspace)
     assert (await _watch(test_client, student_headers, {room: None})).status_code == 200
     # One room that is not theirs refuses the lot, as does one that is no room.
-    for other in (str(uuid4()), "not-a-room"):
+    for other in (name_room(uuid4(), uuid4()), "not-a-room"):
         assert (await _watch(test_client, student_headers, {room: None, other: None})).status_code == 403, other
     assert (await _watch(test_client, student_headers, {})).status_code == 422
     assert (await test_client.post("/collaboration/rooms/watch", json={"rooms": {room: None}})).status_code in (401, 403)
@@ -301,7 +301,7 @@ async def test_watching_is_for_none_only(
     test_student_header: TestStudentHeader,
     test_workspace: TestWorkspace,
 ):
-    room = await _entry_of(test_session, test_workspace)
+    room = await _room_in(test_session, test_workspace)
     await _member(test_session, test_student, test_workspace)
     _serve_with(YSweet("ys://127.0.0.1:8080"), monkeypatch)
     assert (await _watch(test_client, [test_student_header], {room: None})).status_code == 404
@@ -324,29 +324,30 @@ async def test_a_service_that_is_down_keeps_nobody_from_a_file_and_a_damaged_roo
 
     def connect() -> None:
         """As a backend that has just started does."""
-        names = RoomNames(get_backend().database)
-        service = YSweet("ys://127.0.0.1:8080", names=names, transport=httpx.MockTransport(stub))
+        service = YSweet("ys://127.0.0.1:8080", transport=httpx.MockTransport(stub))
         _serve_with(service, monkeypatch)
 
     connect()
-    monkeypatch.setattr(ysweet, "_BETWEEN_LOOKS", 0.001)
     monkeypatch.setenv("COLLABORATION", "y-sweet")
     entry, version = await me.create("main.py", "one\n")
+
+    rooms: list[str] = []
 
     async def opens() -> str:
         opened = await test_client.post(f"{me.at}/documents/{entry}", json={}, headers=[test_student_header])
         assert opened.status_code == 200 and opened.json()["version"] == str(version), opened.text
+        rooms.append(name_room(entry, UUID(opened.json()["document"])))
         return text_in(base64.b64decode(opened.json()["update"]))
 
     async def asks_for_a_token() -> httpx.Response:
-        return await test_client.get(f"/collaboration/token?room={entry}", headers=[test_student_header])
+        return await test_client.get(f"/collaboration/token?room={rooms[-1]}", headers=[test_student_header])
 
     async def joins() -> str:
         token = await asks_for_a_token()
         assert token.status_code == 200, token.text
         return token.json()["client_token"]["docId"]
 
-    assert await joins() == str(entry) and await opens() == "one\n"
+    assert await opens() == "one\n" and await joins() == rooms[-1]
     stub.is_down = True
     with caplog.at_level("WARNING"):
         refused = await asks_for_a_token()
@@ -357,10 +358,11 @@ async def test_a_service_that_is_down_keeps_nobody_from_a_file_and_a_damaged_roo
     assert {(record.name, record.exc_info) for record in caplog.records} == {("main", None), ("wsfs.main", None)}, caplog.text
     stub.is_down = False
 
-    stub.damaged.add(str(entry))
+    assert len({*rooms}) == 1
+    stub.damaged.add(rooms[-1])
     other = await joins()
-    assert other != str(entry) and await opens() == "one\ntwo\n"
+    assert other != rooms[-1] and await opens() == "one\ntwo\n"
 
-    # It keeps the other name when the backend starts again.
+    # Everybody goes to the same one, also when the backend starts again.
     connect()
     assert await joins() == other

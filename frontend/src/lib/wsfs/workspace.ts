@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, INCOMPLETE, isSave, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, isSave, isUnread, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -148,7 +148,7 @@ export const connect = (options: Options): Workspace => {
 
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
-    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, update: event.update ?? undefined });
+    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
     const own = queue.find(event.transaction)?.request;
     /**
      * One of this client's own, whose answer was lost on the way: this is it.
@@ -306,7 +306,7 @@ export const connect = (options: Options): Workspace => {
     ruled.forEach(recordAnswer);
     for (const { transaction, reason, version, state } of snapshot.rejected_transactions) {
       const item = queue.find(transaction);
-      if (item !== undefined && reason === INCOMPLETE) await mutator.keepTextOf(item);
+      if (item !== undefined && isUnread(reason)) await mutator.keepTextOf(item);
       flight.settle(transaction, { rejected: true, reason, version, state });
     }
     bytes.forget(queue.evict(applied, { landed: true }));
