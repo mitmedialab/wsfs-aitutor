@@ -200,6 +200,10 @@ class Keeper:
         as a Yjs state vector, beside that version. It is the one a member's
         write was made from (`stand_at`), or the room itself as a write from
         outside was carried into it (`_note_carried`)."""
+        self._stored_from: dict[str, str] = {}
+        """The version for which `_held_at` is just what one browser's document
+        held, the one that version was stored from: not put together with
+        what was known before, nor read from the room."""
         self._partial: set[str] = set()
         """Versions in `_own` that were made from a document which lacked some
         of what the version before held (`_held_at`). The service had not
@@ -371,7 +375,12 @@ class Keeper:
         None too, for as long as `_AWAY`, when nobody is `joining` and that
         document held more than the room does: the browser that has it brings
         the rest as the characters they are, and beside this host's own the
-        text would be there twice."""
+        text would be there twice.
+
+        That the room says all of the text is not enough by itself: it is looked
+        for letter by letter, and a line typed in place of a longer one can be
+        spelled out in that (`_lacks_some`). Nor is what a document held: what
+        somebody took out of it doesn't show there (`_lacks_a_deletion`)."""
         text = file.text if base == file.version else await self._files.at(entry, base)
         live = await self._read(entry)
         kept = await self._standings.kept(entry)
@@ -396,14 +405,15 @@ class Keeper:
                     return found
         if text is None:
             return live  # a base nobody can read says nothing about the room
-        if not is_within(text, text_in(live)) and (handed := self._handed.get(entry)):
+        if self._lacks_some(entry, base, live, text, kept) and (handed := self._handed.get(entry)):
             # What is missing may be waiting its turn behind this. Put in by its
             # text instead, it would be there twice once that has its turn.
             for update in [*handed]:
                 with contextlib.suppress(RuntimeError, ValueError):  # refused: its sender hears of it in its turn
                     await self._collaboration.send(entry, update)
             live = await self._read(entry)
-        if not is_within(text, text_in(live)):
+        still_for = time.monotonic() - self._written_at.get(entry, self._started)
+        if self._lacks_some(entry, base, live, text, kept):
             if kept is not None and kept.version == base:
                 # It has held all of `text`, so somebody took out what is missing.
                 self._note_whole(entry, base, live)
@@ -414,7 +424,6 @@ class Keeper:
                 # didn't would take the old line out of a room that went back,
                 # and hide that it lacks what was typed in its place.
                 return live
-            still_for = time.monotonic() - self._written_at.get(entry, self._started)
             if stored_version == base and not joining and still_for < _AWAY:
                 return None
             if patient and still_for < _QUIET:
@@ -423,9 +432,39 @@ class Keeper:
             if not is_within(text, text_in(live)):
                 return live
             _ = self._held_at.pop(entry, None)  # its text is there now, in other characters
+        elif still_for < _AWAY and self._lacks_a_deletion(entry, base, live, text):
+            return live if joining else None  # and not kept, as a room that has had it
         self._note_whole(entry, base, live)
         await self._keep(entry, base, live, kept)
         return live
+
+    def _lacks_some(self, entry: str, base: str, live: bytes, text: str, kept: Kept | None) -> bool:
+        """Whether the room, read as `live`, lacks some of `text`, its file's at
+        `base`. Either it doesn't say it, or it says other text and hasn't got
+        every character that the browser which stored `base` had. A copy taken
+        at `base` is in the room by now, and had them."""
+        said = text_in(live)
+        if not is_within(text, said):
+            return True
+        if said == text or (kept is not None and kept.version == base):
+            return False
+        version, state = self._held_at.get(entry, (None, b""))
+        return version == base and not holds_all_of(live, state)
+
+    def _lacks_a_deletion(self, entry: str, base: str, live: bytes, text: str) -> bool:
+        """Whether something that the author of `base` took out is still in the
+        room, whose file no longer has it.
+
+        A state vector counts what was typed, not what was deleted. So it is
+        known only while nobody typed anything since: the room has the very
+        characters their document had, and says more of them."""
+        version, state = self._held_at.get(entry, (None, b""))
+        return (
+            version == base == self._stored_from.get(entry)
+            and text_in(live) != text
+            and holds_all_of(live, state)
+            and covers(state, state_of(live))
+        )
 
     def _note_whole(self, entry: str, base: str, live: bytes) -> None:
         """The room, read as `live`, has had all its file said at `base`. What
@@ -575,6 +614,7 @@ class Keeper:
             self._partial.difference_update(versions)
             _ = self._written_at.pop(forgotten, None)
             _ = self._held_at.pop(forgotten, None)
+            _ = self._stored_from.pop(forgotten, None)
         if version in own:
             return False
         own[version] = None
@@ -593,6 +633,7 @@ class Keeper:
         """
         self._room_states[entry] = (True, version)
         self._written_at[entry] = time.monotonic()
+        _ = self._stored_from.pop(entry, None)
         if state is None:
             _ = self._held_at.pop(entry, None)
         else:
@@ -600,6 +641,8 @@ class Keeper:
             if not covers(state, before):
                 self._partial.add(version)
                 state = state_of_both(state, before)
+            else:
+                self._stored_from[entry] = version
             self._held_at[entry] = (version, state)
         self._copy_later(entry)
 

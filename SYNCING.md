@@ -264,6 +264,10 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    there is a copy, by what the browser says its document held as it stored
    (`Write.room_state`): a room that holds all of that lost nothing. It isn't
    kept as a copy then: a copy holds everything its version of the file says.
+   One that says all of the file's text may lack some all the same: it is looked
+   for letter by letter, and `total = count` is spelled out in
+   `total = price * count`. So a room that says anything else as well has to
+   hold all that browser did (`_lacks_some`).
    When a program's write is carried in, the backend adds what the room holds
    after it to what was known before (`_note_carried`). So a line deleted around
    the time of that write stays deleted too.
@@ -281,6 +285,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
    `test_a_line_deleted_as_a_program_writes_stays_deleted`,
    `test_a_line_still_to_come_as_a_program_writes_is_there_once`,
    `test_a_line_typed_in_place_of_a_deleted_one_survives_the_room_going_back`,
+   `test_whoever_opens_the_file_finds_a_line_made_shorter`,
    `test_a_browser_still_to_bring_what_it_stored_finds_it_there_once`,
    `test_typing_that_waits_its_turn_behind_somebody_opening_the_file_is_there_once`,
    `test_a_room_lost_as_soon_as_it_was_typed_in_does_not_say_the_file_twice`,
@@ -319,9 +324,18 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     stores nothing until the author is back or has been given up on.
     *Tests:* `Rooms.OpenBesideAProgram` (`rooms.ts`), `Room.StoredOnceStill`
     (`room.svelte.ts`),
-    `test_a_member_s_look_leaves_the_file_alone_until_its_author_is_back`
-    (`lost_rooms.py`).
-    *Not covered:* somebody who is typing in the file at that moment stores it
+    `test_a_member_s_look_leaves_the_file_alone_until_its_author_is_back`,
+    `test_a_line_made_shorter_is_still_to_come` and
+    `test_a_deletion_still_to_come_is_not_stored_back` (`lost_rooms.py`).
+    *Not covered:* a deletion that only the file has heard of, once somebody else
+    has typed. What a browser sends of its document (`Write.room_state`) counts
+    the characters typed, not those taken out. So the backend knows of the
+    deletion only while the room has just the characters that browser had
+    (`_lacks_a_deletion`). After that, and after a restart, the text that the
+    room says besides the file's is taken for somebody's typing, and is stored
+    back. The author's browser takes it out of the room again when it is back.
+    The save would have to bring what was deleted as well.
+    *Not covered either:* somebody who is typing in the file at that moment stores it
     as ever. The author's text is then in the history and in their browser,
     and is in the file again once that browser is back.
 12. **A room that is out of touch doesn't write the file.** `Room.#withheld`,

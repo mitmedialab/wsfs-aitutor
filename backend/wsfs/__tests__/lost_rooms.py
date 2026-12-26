@@ -27,7 +27,7 @@ from wsfs import keeper as keeping
 from wsfs.collaboration import InMemory, Liveblocks, ServiceAway, YSweet
 from wsfs.keeper import Keeper
 from wsfs.minted import mint
-from wsfs.room_loss import text_in
+from wsfs.room_loss import is_within, text_in
 from wsfs.rooms import CONTENT
 
 from .keeper import ENTRY, _doc, _File, _Standings, _StubbedLiveblocks, _StubbedYSweet
@@ -661,6 +661,98 @@ async def test_a_member_s_look_leaves_the_file_alone_until_its_author_is_back(
     assert await world.keeper.is_whole(ENTRY)
     bo.sync()
     assert bo.text() == DONE[len("def f():\n") :] + "# Ada's last line\n# and lost\n"
+
+
+_SHORTENED = {
+    "an expression": ("total = price * count - discount\n", "total = count\n"),
+    "a placeholder": ("return None  # replace with your answer\n", "return answer\n"),
+    "a comment": ("# TODO: explain here why the loop ends\n", "# explain the loop\n"),
+}
+"""What was there, and what was typed in its place: shorter, with its letters
+all in the old line, in that order."""
+assert all(is_within(new, old) for old, new in _SHORTENED.values())
+
+
+async def _a_shortened_line(world: _World, line: str) -> tuple[_Browser, _Browser, str]:
+    """Ada's save says a line anew, and the document it was made from doesn't
+    arrive. Beside her, somebody who has the file open, and the file's text."""
+    old, new = _SHORTENED[line]
+    world.store("def f():\n    pass\n" + old)
+    ada = await _Browser(world).open()
+    ada.type("# Ada\n", 0)
+    ada.save()
+    bo = await _Browser(world).open()
+    await world.quiet()
+    ada.replace(old, new)
+    ada.save(syncs=False)
+    return ada, bo, ada.text()
+
+
+@pytest.mark.parametrize("line", _SHORTENED)
+async def test_a_line_made_shorter_is_still_to_come(world: _World, line: str) -> None:
+    """Looked for letter by letter, the new line was in the old one, and so the
+    room had all its file says. A classmate's page then stored the old line
+    over the new, and nobody put it back."""
+    ada, bo, text = await _a_shortened_line(world, line)
+    assert not await world.keeper.is_whole(ENTRY)
+    await world.quiet()
+    assert not await world.keeper.is_whole(ENTRY)
+    assert world.standings.copy is not None and world.standings.copy.version != world.file.head
+    ada.sync()
+    bo.sync()
+    assert await world.keeper.is_whole(ENTRY)
+    assert bo.text() == world.text() == text
+
+
+@pytest.mark.parametrize("line", _SHORTENED)
+@pytest.mark.parametrize("went_back", [False, True], ids=["never arrived", "the service went back"])
+async def test_whoever_opens_the_file_finds_a_line_made_shorter(world: _World, line: str, went_back: bool) -> None:
+    ada, _, text = await _a_shortened_line(world, line)
+    if went_back:
+        before = world.written_to_disk()
+        ada.sync()
+        world.go_back(before)
+    await world.quiet()
+    for _ in range(2):
+        assert (await _Browser(world).open()).text() == text
+        await world.quiet()
+
+
+async def test_a_deletion_still_to_come_is_not_stored_back(world: _World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every character Ada's document had is in the room, and one line too many."""
+    line = "# wrong\n"
+    world.store("keep\n" + line + "keep too\n")
+    ada = await _Browser(world).open()
+    ada.type("# Ada\n", 0)
+    ada.save()
+    bo = await _Browser(world).open()
+    await world.quiet()
+    ada.replace(line, "")
+    ada.save(syncs=False)
+    assert not await world.keeper.is_whole(ENTRY), "Bo stores nothing yet"
+    cy = await _Browser(world).open()  # who is not kept waiting
+    await world.quiet()
+    assert world.standings.copy is not None and world.standings.copy.version != world.file.head
+    ada.sync()
+    assert await world.keeper.is_whole(ENTRY)
+    for one in (bo, cy):
+        one.sync()
+        assert one.text() == "# Ada\nkeep\nkeep too\n"
+
+    # What Bo typed and hasn't stored is not taken for something Ada deleted.
+    bo.type("# Bo\n")
+    bo.sync()
+    assert await world.keeper.is_whole(ENTRY)
+    bo.save()
+
+    # And Ada is not waited for for ever.
+    ada.sync()
+    ada.replace("keep too\n", "")
+    ada.save(syncs=False)
+    assert not await world.keeper.is_whole(ENTRY)
+    monkeypatch.setattr(keeping, "_AWAY", QUIET)
+    await world.quiet()
+    assert await world.keeper.is_whole(ENTRY)
 
 
 async def test_a_room_that_lost_what_was_stored_is_brought_forward_all_the_same(world: _World) -> None:
