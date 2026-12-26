@@ -10,7 +10,7 @@ import pytest
 from pycrdt import Array, Doc, Map, Text, merge_updates
 
 from wsfs.documents import CONTENT, Document, open_document
-from wsfs.updates import NotAnUpdate, read_ends, read_state
+from wsfs.updates import NotAnUpdate, read_state, read_update
 
 
 def test_all_that_people_type_and_delete_is_read_as_far_as_it_goes() -> None:
@@ -33,11 +33,31 @@ def test_all_that_people_type_and_delete_is_read_as_far_as_it_goes() -> None:
                 text.insert(at, chance.choice(["a", "é", "😀", "two\nlines", "👨‍👩‍👧"]))
             if chance.random() < 0.2:
                 doc.apply_update(chance.choice(docs).get_update())
-        for change in changes:
-            _ = read_ends(change)
         whole = Document()
         whole.take_in(merge_updates(*(doc.get_update() for doc in docs)))
-        assert read_ends(whole.encode()) == read_state(whole.state)
+        assert read_update(whole.encode()).ends == read_state(whole.state)
+        # Joined into fewer, they say the same, in any order.
+        chance.shuffle(changes)
+        merged = merge_updates(*changes)
+        plain, joined = open_document(merged), open_document(read_update(merged).data)
+        assert joined.get_update() == plain.get_update() == whole.encode()
+
+
+def test_letters_sent_one_by_one_are_given_to_the_library_as_one_string() -> None:
+    """Thirty thousand of them took half a gigabyte, and a hundred thousand the process."""
+    doc, changes = open_document(client=5), list[bytes]()
+    doc[CONTENT] += "ab"
+    seed = doc.get_update()
+    _ = doc.observe(lambda event: changes.append(event.update))
+    for _ in range(3000):
+        doc[CONTENT].insert(1, "é")
+    for at in range(3001, 6001):
+        doc[CONTENT].insert(at, "x")
+    typed = merge_updates(*changes)
+    read = read_update(typed)
+    assert len(typed) > 40_000 and len(read.data) < len(typed) - 20_000
+    assert read_update(read.data) == read
+    assert str(open_document(seed, read.data)[CONTENT]) == str(doc[CONTENT])
 
 
 def _made(put: str) -> bytes:
@@ -67,7 +87,7 @@ def _made(put: str) -> bytes:
 )
 def test_what_does_more_than_type_and_delete_is_refused(put: str) -> None:
     with pytest.raises(NotAnUpdate):
-        _ = read_ends(_made(put))
+        _ = read_update(_made(put))
 
 
 @pytest.mark.parametrize(
@@ -87,4 +107,4 @@ def test_what_does_more_than_type_and_delete_is_refused(put: str) -> None:
 )
 def test_what_is_no_update_is_refused(update: bytes) -> None:
     with pytest.raises(NotAnUpdate):
-        _ = read_ends(update)
+        _ = read_update(update)

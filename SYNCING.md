@@ -242,14 +242,16 @@ backend in four ways and checks that it notices (`test_it_notices`).
    `test_a_document_that_does_not_say_what_the_file_does_is_put_right`
    (`documents.py`).
 3. **An update is read before anything is given it, and taken whole or not at
-   all.** Anybody who may type can send any bytes. Half a letter in a string ends
-   the backend's process, and a picture or a list in the text, which its string
-   doesn't show, has every later edit land beside its place. So `read_ends` in
-   [`updates.py`](backend/wsfs/updates.py) lets through only what typing and
-   deleting make. One that builds on characters the document lacks, which Yjs
-   would set aside and say nothing, is refused too: the refusal has the state,
-   and the browser sends all it has beyond that (`Document.take_in`,
-   `Incomplete`; `RoomStore.begin`).
+   all.** Anybody who may type can send any bytes. Half a letter in a string
+   ends the backend's process, and a picture or a list in the text, which its
+   string doesn't show, has every later edit land beside its place. So
+   `read_update` in [`updates.py`](backend/wsfs/updates.py) lets through only
+   what typing and deleting make, and joins letters that were sent one by one,
+   of which some tens of thousands in one update would take the backend's
+   memory. One that builds on characters the document lacks, which Yjs would set
+   aside and say nothing, is refused too: the refusal has the state, and the
+   browser sends all it has beyond that (`Document.take_in`, `Incomplete`;
+   `RoomStore.begin`).
    *Tests:* `updates.py`, `test_what_is_no_update_is_refused_and_changes_nothing`
    and `test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept`
    (`saves.py`), `Room.AfterTheServerWentBack` (`room.svelte.ts`).

@@ -120,8 +120,9 @@ def _merge_passage(passage: _Passage, ends_at: float) -> list[Edit]:
     if after in (before, room):
         return []
     if room == before:
-        # Tidied, so that a line typed anew is replaced in one piece.
-        return _to_edits(_compare(room, after, ends_at, tidied=True), after)
+        # Not letter by letter through the whole of it, which takes seconds when
+        # a program writes all its rows again.
+        return _merge_lines(before, after, room, ends_at)
 
     written = _compare(before, after, ends_at)
     drift = _compare(before, room, ends_at)

@@ -17,6 +17,7 @@ then what was deleted.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import final
 
 CONTENT = "content"
@@ -28,6 +29,9 @@ MOST_CLIENT = 2**32 - 1
 _GONE, _DELETED, _TEXT, _SKIPPED = 0, 1, 4, 10
 _KIND, _HAS_ORIGIN, _HAS_RIGHT_ORIGIN, _HAS_KEY = 0x1F, 0x80, 0x40, 0x20
 
+_Place = tuple[int, int]
+"""A character: whose it is, and its number."""
+
 
 class NotAnUpdate(ValueError):
     """Bytes that aren't an update of a text, or say more than typing does."""
@@ -37,17 +41,17 @@ class NotAnUpdate(ValueError):
 class _Reader:
     def __init__(self, data: bytes) -> None:
         self._data = data
-        self._at = 0
+        self.at = 0
 
     @property
     def is_done(self) -> bool:
-        return self._at == len(self._data)
+        return self.at == len(self._data)
 
     def byte(self) -> int:
         if self.is_done:
             raise NotAnUpdate("it ends too early")
-        self._at += 1
-        return self._data[self._at - 1]
+        self.at += 1
+        return self._data[self.at - 1]
 
     def number(self) -> int:
         value = shift = 0
@@ -70,62 +74,139 @@ class _Reader:
             raise NotAnUpdate("a client id is too large")
         return client
 
-    def text(self) -> str:
+    def place(self) -> _Place:
+        return self.client(), self.number()
+
+    def string(self) -> bytes:
         size = self.number()
-        data = self._data[self._at : self._at + size]
-        if len(data) < size:
+        self.at += size
+        if self.at > len(self._data):
             raise NotAnUpdate("it ends too early")
-        self._at += size
-        try:
-            return data.decode()
-        except UnicodeDecodeError as error:
-            raise NotAnUpdate("a string is not text") from error
+        return self._data[self.at - size : self.at]
+
+    def since(self, began: int) -> bytes:
+        """What was read since it was at `began`."""
+        return self._data[began : self.at]
 
 
-def _read_struct(reader: _Reader) -> int:
-    """One struct; answers how many characters it is long, as Yjs counts them."""
+@final
+class _Writer:
+    """The structs of one client again, with the letters that somebody typed
+    one after another as one string, which is what Yjs makes of them in time."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+        self._head = b""
+        """What the string being gathered begins with, up to its letters."""
+        self._strings: list[bytes] = []
+        self._right: _Place | None = None
+
+    def add(self, struct: bytes) -> None:
+        self._finish()
+        self.written.append(struct)
+
+    def type(self, head: bytes, string: bytes, right: _Place | None, *, goes_on: bool) -> None:
+        """`goes_on`: it was typed just behind the struct before it."""
+        if goes_on and self._strings and right == self._right:
+            self._strings.append(string)
+            return
+        self._finish()
+        self._head, self._strings, self._right = head, [string], right
+
+    def finish(self) -> list[bytes]:
+        self._finish()
+        return self.written
+
+    def _finish(self) -> None:
+        if self._strings:
+            string = b"".join(self._strings)
+            self.written.append(self._head + _write_number(len(string)) + string)
+            self._strings = []
+
+
+def _write_number(value: int) -> bytes:
+    written = bytearray()
+    while value > 0x7F:
+        written.append(value & 0x7F | 0x80)
+        value >>= 7
+    written.append(value)
+    return bytes(written)
+
+
+def _read_struct(reader: _Reader, client: int, clock: int, writer: _Writer) -> int:
+    """One struct, which `writer` is given; answers how many characters it is
+    long, as Yjs counts them."""
+    began = reader.at
     info = reader.byte()
     kind = info & _KIND
     if kind in (_GONE, _SKIPPED):
-        return reader.count()
+        length = reader.count()
+        writer.add(reader.since(began))
+        return length
     if kind not in (_DELETED, _TEXT):
         raise NotAnUpdate("it does more than type and delete")
-    for flag in (_HAS_ORIGIN, _HAS_RIGHT_ORIGIN):
-        if info & flag:
-            _ = reader.client(), reader.number()
-    if not info & (_HAS_ORIGIN | _HAS_RIGHT_ORIGIN):
+    left = reader.place() if info & _HAS_ORIGIN else None
+    right = reader.place() if info & _HAS_RIGHT_ORIGIN else None
+    if left is None and right is None:
         # Only then does it say what it is in: otherwise it is in what those are.
-        if reader.number() != 1 or reader.text() != CONTENT or info & _HAS_KEY:
+        if reader.number() != 1 or reader.string() != CONTENT.encode() or info & _HAS_KEY:
             raise NotAnUpdate("it is of something else than the text")
+    head = reader.since(began)
     if kind == _DELETED:
-        return reader.count()
-    if not (text := reader.text()):
+        length = reader.count()
+        writer.add(reader.since(began))
+        return length
+    string = reader.string()
+    try:
+        length = len(string.decode().encode("utf-16-le")) // 2
+    except UnicodeDecodeError as error:
+        raise NotAnUpdate("a string is not text") from error
+    if not length:
         raise NotAnUpdate("a length is nothing")
-    return len(text.encode("utf-16-le")) // 2
+    writer.type(head, string, right, goes_on=left == (client, clock - 1))
+    return length
 
 
-def read_ends(update: bytes) -> dict[int, int]:
-    """For each client that `update` names characters of, typed or deleted, the
-    number just after the last of them: what a document has to have come to for
-    all of the update to be in it. Raises `NotAnUpdate`."""
-    reader = _Reader(update)
+@dataclass(frozen=True)
+class Update:
+    """An update that may be given to pycrdt."""
+
+    data: bytes
+    """What it says, in as few structs as it can be said in. Thirty thousand
+    letters sent one by one (`Y.mergeUpdates` joins none) cost pycrdt half a
+    gigabyte, since it copies the text so far at each: as one string, nothing."""
+    ends: dict[int, int]
+    """For each client that it names characters of, typed or deleted, the number
+    just after the last of them: what a document has to have come to for all of
+    the update to be in it."""
+
+
+def read_update(data: bytes) -> Update:
+    """Raises `NotAnUpdate`."""
+    reader = _Reader(data)
     ends: dict[int, int] = {}
 
     def note(client: int, end: int) -> None:
         ends[client] = max(ends.get(client, 0), end)
 
-    for _ in range(reader.number()):
+    clients = reader.number()
+    written = [_write_number(clients)]
+    for _ in range(clients):
         structs, client, clock = reader.number(), reader.client(), reader.number()
+        begins, writer = clock, _Writer()
         for _ in range(structs):
-            clock += _read_struct(reader)
+            clock += _read_struct(reader, client, clock, writer)
         note(client, clock)
+        joined = writer.finish()
+        written += [*map(_write_number, (len(joined), client, begins)), *joined]
+    deletions = reader.at
     for _ in range(reader.number()):
         client = reader.client()
         for _ in range(reader.number()):
             note(client, reader.number() + reader.count())
     if not reader.is_done:
         raise NotAnUpdate("there is more after its end")
-    return ends
+    return Update(b"".join([*written, reader.since(deletions)]), ends)
 
 
 def read_state(state: bytes) -> dict[int, int]:

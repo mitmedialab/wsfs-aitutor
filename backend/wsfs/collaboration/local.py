@@ -29,7 +29,7 @@ from typing import Any, final
 
 from pycrdt import Doc
 
-from ..updates import read_ends
+from ..updates import read_update
 
 
 @final
@@ -87,8 +87,8 @@ class Local:
     async def send(self, room: str, update: bytes) -> None:
         """Merge `update` into the room, then wake the watches on it. Raises
         `NotAnUpdate`."""
-        _ = read_ends(update)
-        self.rooms.setdefault(room, Doc()).apply_update(update)
+        read = read_update(update)
+        self.rooms.setdefault(room, Doc()).apply_update(read.data)
         self._writes[room] = self._writes.get(room, 0) + 1
         for rooms, waiter in list(self._registrations):
             if room in rooms and not waiter.done():

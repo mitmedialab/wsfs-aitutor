@@ -412,6 +412,20 @@ def _edit_in_marked_words(chance: random.Random, lines: list[str], who: str) -> 
     return lines
 
 
+def test_a_table_whose_every_row_a_program_writes_again_takes_no_time() -> None:
+    """Compared letter by letter from end to end it took all of `MERGE_SECONDS`,
+    in which nobody else in the workspace could save."""
+    chance = random.Random(1)
+    before, after = ("".join(f"{row},{chance.random():.6f},{chance.random():.6f}\n" for row in range(3000)) for _ in "ba")
+    began = time.monotonic()
+    edits = merge(before, Change(before, after))
+    assert time.monotonic() - began < merging.MERGE_SECONDS / 2
+    said = before
+    for edit in reversed(edits):
+        said = said[: edit.at] + edit.insert + said[edit.at + edit.remove :]
+    assert said == after
+
+
 def test_a_file_rewritten_from_end_to_end_is_a_few_edits_that_say_the_same() -> None:
     chance = random.Random(4)
     for most in (1, 3, 50, 10_000):

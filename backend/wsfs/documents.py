@@ -40,7 +40,7 @@ from utils.storable import REPLACEMENT
 from .merge import Change, Edit, in_bytes, join_nearest, merge
 from .models import DocumentPiece, TextContent
 from .text import DamagedText, Text
-from .updates import CONTENT, read_ends, read_state
+from .updates import CONTENT, read_state, read_update
 
 _log = logging.getLogger(__name__)
 
@@ -53,8 +53,10 @@ second. Each place that is edited has it read the text up to there, so this is
 how many places are edited one by one: a hundred in a text of a megabyte, all of
 them in anything a person writes. See `merge.join_nearest`."""
 
-MOST_IN_MEMORY = 16 * 1024 * 1024
-"""How many bytes of changes the documents kept open were read from."""
+MOST_IN_MEMORY = 4 * 1024 * 1024
+"""How many bytes of changes the documents kept open were read from. One that was
+edited here and there twenty thousand times takes some twenty times its bytes, so
+this is at most some 90 MB; one typed from top to bottom takes about its bytes."""
 
 
 _LINE_END = re.compile(r"\r\n?")
@@ -154,16 +156,15 @@ class Document:
         here waits for them, and isn't said meanwhile (`text`, `collect`).
         Raises `NotAnUpdate`."""
         if update:
-            _ = read_ends(update)
-            self._doc.apply_update(update)
+            self._doc.apply_update(read_update(update).data)
 
     def take_in(self, update: bytes) -> None:
         """Add all of `update`. Raises `NotAnUpdate`, and `Incomplete`; the
         document is then no good any more."""
-        before, ends = self.state, read_ends(update)
-        self._doc.apply_update(update)
+        before, read = self.state, read_update(update)
+        self._doc.apply_update(read.data)
         known = read_state(self.state)
-        if any(end > known.get(client, 0) for client, end in ends.items()):
+        if any(end > known.get(client, 0) for client, end in read.ends.items()):
             raise Incomplete(before)
 
     def edit(self, edits: Sequence[Edit]) -> None:

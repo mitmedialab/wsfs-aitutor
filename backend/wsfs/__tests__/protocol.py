@@ -31,10 +31,10 @@ from typing import Any
 import pytest
 
 from conftest import TestSession, TestStudent, TestWorkspace
-from database.root import db
 from wsfs import documents, service, stream
 from wsfs.documents import Documents
 from wsfs.text import DamagedText
+from wsfs.updates import Update
 
 from .open_files import SERVICES, Browser, Disk, Lost, World, make_world
 
@@ -295,7 +295,7 @@ def _keep_after_a_failure(patch: pytest.MonkeyPatch) -> None:
 
 
 def _take_what_has_a_gap(patch: pytest.MonkeyPatch) -> None:
-    patch.setattr(documents, "read_ends", lambda update: {})
+    patch.setattr(documents, "read_update", lambda update: Update(update, {}))
 
 
 def _forget_what_was_typed_when_a_program_writes(patch: pytest.MonkeyPatch) -> None:

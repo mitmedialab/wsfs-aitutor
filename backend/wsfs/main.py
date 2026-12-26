@@ -1432,7 +1432,8 @@ async def read_document(
             document = await documents.take(session, entry_id) or await documents.begin(session, entry_id)
             await session.commit()
             documents.keep(entry_id, document)
-    return _as_opened(document, state)
+            # Before anything is awaited: the next unit of work may take it.
+            return _as_opened(document, state)
 
 
 def _as_opened(document: Document, state: bytes | None) -> OpenedDocument:
