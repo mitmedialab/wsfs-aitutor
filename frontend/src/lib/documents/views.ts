@@ -1,5 +1,6 @@
 /**
- * Which editor a file opens in, decided by its name: one table, `VIEWS`.
+ * Which editor a file opens in, decided by its name: one table, `VIEWS`; and
+ * what is drawn beside the text of a file that opens as text: another, `BESIDE`.
  *
  * A board, a notebook, a deck, a beat, a circuit, a molecule, a reading and a
  * matrix each have an editor of their own over the file's JSON text; every other
@@ -21,14 +22,20 @@
  * not offered opens as text, like any other file: its JSON is still the file,
  * kept and versioned, and the tutor reads it as text.
  */
+import type { editor } from "monaco-editor";
 import type { Component } from "svelte";
 import type * as Y from "yjs";
+import type { Workspace } from "../wsfs";
+import { dialectOf } from "../json/dialect";
 
 /** The editors a file can open in other than Monaco, one per format in {@link VIEWS}. */
 export type ViewName = "board" | "notebook" | "deck" | "beat" | "circuit" | "molecule" | "reading" | "matrix";
 
-/** Every name an `EDITORS` list may hold: the views, and `json`, the tree beside a `.tree.json` file's text. */
-export type EditorName = ViewName | "json";
+/** What can be drawn beside a file's text, one per row of {@link BESIDE}. */
+export type BesideName = "json" | "markdown";
+
+/** Every name an `EDITORS` list may hold: the views, and what is drawn beside a text. */
+export type EditorName = ViewName | BesideName;
 
 /** What an editor of a document's JSON text is given by `FileView`. */
 export type EditorProps = {
@@ -62,12 +69,43 @@ export type DocumentView = {
   editor?: () => Promise<Component<EditorProps>>;
 };
 
-/** Whether a path ends in `extension`, whatever its case: how every format here is recognized. */
-const endsIn = (extension: string) => (path: string) => path.toLowerCase().endsWith(extension);
+/**
+ * What a view beside a file's text is given: it takes what it needs of this.
+ * The text is the file, and stays in Monaco; the view is drawn from it.
+ */
+export type BesideProps = Pick<EditorProps, "path" | "text" | "readonly" | "onWrite" | "reveal"> & {
+  /** The open workspace: where a picture the file shows is. */
+  workspace: Pick<Workspace, "read" | "watch" | "index">;
+  /** Open the file at this path, answering whether there is one. Absent where there is nowhere to open it. */
+  open?: (path: string) => boolean;
+  /** The editor on the text, once there is one. Absent for an old version, which has none. */
+  editor?: editor.IStandaloneCodeEditor;
+  /** Whether it is on screen. Turned away from, it is kept, and need not be kept up. */
+  shown?: boolean;
+};
 
-/** The component a module exports as its default, for an `editor` loader. */
-const component = <P extends Record<string, unknown>>(module: Promise<{ default: Component<P> }>) =>
-  module.then((loaded) => loaded.default as unknown as Component<EditorProps>);
+/** One row of {@link BESIDE}: something drawn from a text file's text, beside it or in its place (`workspace/faces.svelte.ts`). */
+export type BesideView = {
+  name: BesideName;
+  /** What its buttons call it: "Show the preview only". */
+  noun: string;
+  matches: (path: string) => boolean;
+  /** Loaded the first time it is looked at. */
+  view: () => Promise<Component<BesideProps>>;
+  /** What the text editor is taught for such a file, loaded with the first one opened. */
+  helpWriting?: () => Promise<(editor: editor.IStandaloneCodeEditor) => { dispose(): void }>;
+};
+
+/** Whether a path ends in one of `extensions`, whatever its case: how every format here is recognized. */
+const endsIn =
+  (...extensions: string[]) =>
+  (path: string) =>
+    extensions.some((extension) => path.toLowerCase().endsWith(extension));
+
+/** The component a module exports as its default, for a loader of one that takes `Props`, or some of them. */
+const component = <Props extends Record<string, unknown>, P extends Record<string, unknown> = Props>(
+  module: Promise<{ default: Component<P> }>,
+) => module.then((loaded) => loaded.default as unknown as Component<Props>);
 
 /**
  * Every format with an editor of its own, in the order they are tried.
@@ -85,8 +123,25 @@ export const VIEWS: readonly DocumentView[] = [
   { name: "matrix", matches: endsIn(".matrix"), editor: () => component(import("../editors/matrix/MatrixView.svelte")) },
 ];
 
-/** Every name an `EDITORS` list may hold, in the table's order. */
-export const EDITOR_NAMES: readonly EditorName[] = [...VIEWS.map((view) => view.name), "json"];
+/** What is drawn beside the text of a file that has no editor of its own, in the order they are tried. */
+export const BESIDE: readonly BesideView[] = [
+  {
+    name: "json",
+    noun: "structure",
+    matches: (path) => dialectOf(path) !== undefined,
+    view: () => component(import("../json/JsonTree.svelte")),
+  },
+  {
+    name: "markdown",
+    noun: "preview",
+    matches: endsIn(".md", ".markdown"),
+    view: () => component(import("../editors/markdown/MarkdownView.svelte")),
+    helpWriting: () => import("../editors/markdown/writing").then((loaded) => loaded.helpWriting),
+  },
+];
+
+/** Every name an `EDITORS` list may hold, in the tables' order. */
+export const EDITOR_NAMES: readonly EditorName[] = [...VIEWS, ...BESIDE].map((view) => view.name);
 
 /** The editors this deployment offers; `undefined` for every one. */
 let allowed: ReadonlySet<EditorName> | undefined;
@@ -110,6 +165,12 @@ export const viewFor = (path: string): DocumentView | undefined => {
   return view && isAllowed(view.name) ? view : undefined;
 };
 
+/** What is drawn beside this file's text, or `undefined` for nothing: likewise the first that matches, if it is offered. */
+export const besideFor = (path: string): BesideView | undefined => {
+  const beside = BESIDE.find((one) => one.matches(path));
+  return beside && isAllowed(beside.name) ? beside : undefined;
+};
+
 /** The editor of its own this file opens in, or `undefined` for text. */
 export const chooseView = (path: string): ViewName | undefined => viewFor(path)?.name;
 
@@ -120,76 +181,79 @@ declare namespace chooseView {
   /**
    * PINNED: what each name opened in before the editors were one table, so
    * that the table is known to choose exactly as the chain of checks did.
-   * `tree` is whether the text gets the JSON tree beside it (`dialectOf`).
+   * `beside` is what is drawn beside the text (`besideFor`).
    */
   export type PinnedChoices = Table<
     typeof viewOf,
     [
-      [args: [path: "deck.cards"], expected: { view: "deck"; tree: null }],
-      [args: [path: "DECK.CARDS"], expected: { view: "deck"; tree: null }],
-      [args: [path: "Deck.Cards"], expected: { view: "deck"; tree: null }],
-      [args: [path: "song.beat"], expected: { view: "beat"; tree: null }],
-      [args: [path: "SONG.BEAT"], expected: { view: "beat"; tree: null }],
-      [args: [path: "Song.Beat"], expected: { view: "beat"; tree: null }],
-      [args: [path: "lab.circuit"], expected: { view: "circuit"; tree: null }],
-      [args: [path: "LAB.CIRCUIT"], expected: { view: "circuit"; tree: null }],
-      [args: [path: "Lab.Circuit"], expected: { view: "circuit"; tree: null }],
-      [args: [path: "water.molecule"], expected: { view: "molecule"; tree: null }],
-      [args: [path: "WATER.MOLECULE"], expected: { view: "molecule"; tree: null }],
-      [args: [path: "Water.Molecule"], expected: { view: "molecule"; tree: null }],
-      [args: [path: "unit-1.reading"], expected: { view: "reading"; tree: null }],
-      [args: [path: "UNIT-1.READING"], expected: { view: "reading"; tree: null }],
-      [args: [path: "shear.matrix"], expected: { view: "matrix"; tree: null }],
-      [args: [path: "SHEAR.MATRIX"], expected: { view: "matrix"; tree: null }],
-      [args: [path: "analysis.ipynb"], expected: { view: "notebook"; tree: null }],
-      [args: [path: "ANALYSIS.IPYNB"], expected: { view: "notebook"; tree: null }],
-      [args: [path: "Analysis.Ipynb"], expected: { view: "notebook"; tree: null }],
-      [args: [path: "drawing.board"], expected: { view: "board"; tree: null }],
-      [args: [path: "DRAWING.BOARD"], expected: { view: "board"; tree: null }],
-      [args: [path: "Drawing.Board"], expected: { view: "board"; tree: null }],
-      [args: [path: "plan.tree.json"], expected: { view: "text"; tree: "json" }],
-      [args: [path: "PLAN.TREE.JSON"], expected: { view: "text"; tree: "json" }],
-      [args: [path: "Plan.Tree.Json"], expected: { view: "text"; tree: "json" }],
-      [args: [path: "plan.tree.jsonc"], expected: { view: "text"; tree: "jsonc" }],
-      [args: [path: "PLAN.TREE.JSONC"], expected: { view: "text"; tree: "jsonc" }],
-      [args: [path: "Plan.Tree.Jsonc"], expected: { view: "text"; tree: "jsonc" }],
-      [args: [path: "data.json"], expected: { view: "text"; tree: null }],
-      [args: [path: "DATA.JSON"], expected: { view: "text"; tree: null }],
-      [args: [path: "settings.jsonc"], expected: { view: "text"; tree: null }],
-      [args: [path: "PLAN.TREE.JSONC"], expected: { view: "text"; tree: "jsonc" }],
-      [args: [path: "plan.tree.json.bak"], expected: { view: "text"; tree: null }],
-      [args: [path: "notes.board.txt"], expected: { view: "text"; tree: null }],
-      [args: [path: "notes.board.json"], expected: { view: "text"; tree: null }],
-      [args: [path: "deck.cards.bak"], expected: { view: "text"; tree: null }],
-      [args: [path: "analysis.ipynb.json"], expected: { view: "text"; tree: null }],
-      [args: [path: "my.molecule"], expected: { view: "molecule"; tree: null }],
-      [args: [path: "molecule.txt"], expected: { view: "text"; tree: null }],
-      [args: [path: ".board"], expected: { view: "board"; tree: null }],
-      [args: [path: ".cards"], expected: { view: "deck"; tree: null }],
-      [args: [path: ".ipynb"], expected: { view: "notebook"; tree: null }],
-      [args: [path: ".tree.json"], expected: { view: "text"; tree: "json" }],
-      [args: [path: ".gitignore"], expected: { view: "text"; tree: null }],
-      [args: [path: ".hidden"], expected: { view: "text"; tree: null }],
-      [args: [path: "Makefile"], expected: { view: "text"; tree: null }],
-      [args: [path: "README"], expected: { view: "text"; tree: null }],
-      [args: [path: "LICENSE"], expected: { view: "text"; tree: null }],
-      [args: [path: "board"], expected: { view: "text"; tree: null }],
-      [args: [path: "circuit"], expected: { view: "text"; tree: null }],
-      [args: [path: "main.py"], expected: { view: "text"; tree: null }],
-      [args: [path: "main.cpp"], expected: { view: "text"; tree: null }],
-      [args: [path: "hello.c"], expected: { view: "text"; tree: null }],
-      [args: [path: "notes.txt"], expected: { view: "text"; tree: null }],
-      [args: [path: "README.md"], expected: { view: "text"; tree: null }],
-      [args: [path: "picture.png"], expected: { view: "text"; tree: null }],
-      [args: [path: "week-1/drawing.board"], expected: { view: "board"; tree: null }],
-      [args: [path: "notes/Deck.CARDS"], expected: { view: "deck"; tree: null }],
-      [args: [path: "a.cards/main.py"], expected: { view: "text"; tree: null }],
-      [args: [path: "lab.board/readme.md"], expected: { view: "text"; tree: null }],
-      [args: [path: "deep/nested/path/song.beat"], expected: { view: "beat"; tree: null }],
-      [args: [path: "deep/nested/path/plan.TREE.json"], expected: { view: "text"; tree: "json" }],
-      [args: [path: "folder.ipynb/"], expected: { view: "text"; tree: null }],
-      [args: [path: "spaces in name.board"], expected: { view: "board"; tree: null }],
-      [args: [path: "trailing.board "], expected: { view: "text"; tree: null }],
+      [args: [path: "deck.cards"], expected: { view: "deck"; beside: null }],
+      [args: [path: "DECK.CARDS"], expected: { view: "deck"; beside: null }],
+      [args: [path: "Deck.Cards"], expected: { view: "deck"; beside: null }],
+      [args: [path: "song.beat"], expected: { view: "beat"; beside: null }],
+      [args: [path: "SONG.BEAT"], expected: { view: "beat"; beside: null }],
+      [args: [path: "Song.Beat"], expected: { view: "beat"; beside: null }],
+      [args: [path: "lab.circuit"], expected: { view: "circuit"; beside: null }],
+      [args: [path: "LAB.CIRCUIT"], expected: { view: "circuit"; beside: null }],
+      [args: [path: "Lab.Circuit"], expected: { view: "circuit"; beside: null }],
+      [args: [path: "water.molecule"], expected: { view: "molecule"; beside: null }],
+      [args: [path: "WATER.MOLECULE"], expected: { view: "molecule"; beside: null }],
+      [args: [path: "Water.Molecule"], expected: { view: "molecule"; beside: null }],
+      [args: [path: "unit-1.reading"], expected: { view: "reading"; beside: null }],
+      [args: [path: "UNIT-1.READING"], expected: { view: "reading"; beside: null }],
+      [args: [path: "shear.matrix"], expected: { view: "matrix"; beside: null }],
+      [args: [path: "SHEAR.MATRIX"], expected: { view: "matrix"; beside: null }],
+      [args: [path: "analysis.ipynb"], expected: { view: "notebook"; beside: null }],
+      [args: [path: "ANALYSIS.IPYNB"], expected: { view: "notebook"; beside: null }],
+      [args: [path: "Analysis.Ipynb"], expected: { view: "notebook"; beside: null }],
+      [args: [path: "drawing.board"], expected: { view: "board"; beside: null }],
+      [args: [path: "DRAWING.BOARD"], expected: { view: "board"; beside: null }],
+      [args: [path: "Drawing.Board"], expected: { view: "board"; beside: null }],
+      [args: [path: "plan.tree.json"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "PLAN.TREE.JSON"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "Plan.Tree.Json"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "plan.tree.jsonc"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "PLAN.TREE.JSONC"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "Plan.Tree.Jsonc"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "data.json"], expected: { view: "text"; beside: null }],
+      [args: [path: "DATA.JSON"], expected: { view: "text"; beside: null }],
+      [args: [path: "settings.jsonc"], expected: { view: "text"; beside: null }],
+      [args: [path: "PLAN.TREE.JSONC"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "plan.tree.json.bak"], expected: { view: "text"; beside: null }],
+      [args: [path: "notes.board.txt"], expected: { view: "text"; beside: null }],
+      [args: [path: "notes.board.json"], expected: { view: "text"; beside: null }],
+      [args: [path: "deck.cards.bak"], expected: { view: "text"; beside: null }],
+      [args: [path: "analysis.ipynb.json"], expected: { view: "text"; beside: null }],
+      [args: [path: "my.molecule"], expected: { view: "molecule"; beside: null }],
+      [args: [path: "molecule.txt"], expected: { view: "text"; beside: null }],
+      [args: [path: ".board"], expected: { view: "board"; beside: null }],
+      [args: [path: ".cards"], expected: { view: "deck"; beside: null }],
+      [args: [path: ".ipynb"], expected: { view: "notebook"; beside: null }],
+      [args: [path: ".tree.json"], expected: { view: "text"; beside: "json" }],
+      [args: [path: ".gitignore"], expected: { view: "text"; beside: null }],
+      [args: [path: ".hidden"], expected: { view: "text"; beside: null }],
+      [args: [path: "Makefile"], expected: { view: "text"; beside: null }],
+      [args: [path: "README"], expected: { view: "text"; beside: null }],
+      [args: [path: "LICENSE"], expected: { view: "text"; beside: null }],
+      [args: [path: "board"], expected: { view: "text"; beside: null }],
+      [args: [path: "circuit"], expected: { view: "text"; beside: null }],
+      [args: [path: "main.py"], expected: { view: "text"; beside: null }],
+      [args: [path: "main.cpp"], expected: { view: "text"; beside: null }],
+      [args: [path: "hello.c"], expected: { view: "text"; beside: null }],
+      [args: [path: "notes.txt"], expected: { view: "text"; beside: null }],
+      [args: [path: "README.md"], expected: { view: "text"; beside: "markdown" }],
+      [args: [path: "notes/PLAN.MARKDOWN"], expected: { view: "text"; beside: "markdown" }],
+      [args: [path: "README.md.bak"], expected: { view: "text"; beside: null }],
+      [args: [path: "cmd"], expected: { view: "text"; beside: null }],
+      [args: [path: "picture.png"], expected: { view: "text"; beside: null }],
+      [args: [path: "week-1/drawing.board"], expected: { view: "board"; beside: null }],
+      [args: [path: "notes/Deck.CARDS"], expected: { view: "deck"; beside: null }],
+      [args: [path: "a.cards/main.py"], expected: { view: "text"; beside: null }],
+      [args: [path: "lab.board/readme.md"], expected: { view: "text"; beside: "markdown" }],
+      [args: [path: "deep/nested/path/song.beat"], expected: { view: "beat"; beside: null }],
+      [args: [path: "deep/nested/path/plan.TREE.json"], expected: { view: "text"; beside: "json" }],
+      [args: [path: "folder.ipynb/"], expected: { view: "text"; beside: null }],
+      [args: [path: "spaces in name.board"], expected: { view: "board"; beside: null }],
+      [args: [path: "trailing.board "], expected: { view: "text"; beside: null }],
     ]
   >;
 }
@@ -198,35 +262,37 @@ declare namespace allowEditors {
   /**
    * An intro-programming deployment (`EDITORS=notebook`): notebooks open as
    * notebooks, and every other structured file as plain text, a `.tree.json`
-   * without its tree.
+   * without its tree and a `.md` without its preview.
    */
   export type OnlyNotebooks = Table<
     typeof viewAllowing,
     [
-      [args: [names: ["notebook"], path: "analysis.ipynb"], expected: { view: "notebook"; tree: null }],
-      [args: [names: ["notebook"], path: "drawing.board"], expected: { view: "text"; tree: null }],
-      [args: [names: ["notebook"], path: "deck.cards"], expected: { view: "text"; tree: null }],
-      [args: [names: ["notebook"], path: "lab.circuit"], expected: { view: "text"; tree: null }],
-      [args: [names: ["notebook"], path: "plan.tree.json"], expected: { view: "text"; tree: null }],
-      [args: [names: ["notebook"], path: "main.py"], expected: { view: "text"; tree: null }],
+      [args: [names: ["notebook"], path: "analysis.ipynb"], expected: { view: "notebook"; beside: null }],
+      [args: [names: ["notebook"], path: "drawing.board"], expected: { view: "text"; beside: null }],
+      [args: [names: ["notebook"], path: "deck.cards"], expected: { view: "text"; beside: null }],
+      [args: [names: ["notebook"], path: "lab.circuit"], expected: { view: "text"; beside: null }],
+      [args: [names: ["notebook"], path: "plan.tree.json"], expected: { view: "text"; beside: null }],
+      [args: [names: ["notebook"], path: "README.md"], expected: { view: "text"; beside: null }],
+      [args: [names: ["notebook"], path: "main.py"], expected: { view: "text"; beside: null }],
     ]
   >;
   /** None at all (`EDITORS=` with nothing in it): everything is text. */
   export type None = Table<
     typeof viewAllowing,
     [
-      [args: [names: [], path: "analysis.ipynb"], expected: { view: "text"; tree: null }],
-      [args: [names: [], path: "Week-1/Drawing.BOARD"], expected: { view: "text"; tree: null }],
+      [args: [names: [], path: "analysis.ipynb"], expected: { view: "text"; beside: null }],
+      [args: [names: [], path: "Week-1/Drawing.BOARD"], expected: { view: "text"; beside: null }],
     ]
   >;
   /** Every one (no `EDITORS`, as before there was a list): what the pinned table above says. */
   export type Every = Table<
     typeof viewAllowing,
     [
-      [args: [names: null, path: "drawing.board"], expected: { view: "board"; tree: null }],
-      [args: [names: null, path: "plan.tree.json"], expected: { view: "text"; tree: "json" }],
-      [args: [names: ["json", "deck"], path: "plan.tree.jsonc"], expected: { view: "text"; tree: "jsonc" }],
-      [args: [names: ["json", "deck", "nonsense"], path: "deck.cards"], expected: { view: "deck"; tree: null }],
+      [args: [names: null, path: "drawing.board"], expected: { view: "board"; beside: null }],
+      [args: [names: null, path: "plan.tree.json"], expected: { view: "text"; beside: "json" }],
+      [args: [names: ["markdown"], path: "README.md"], expected: { view: "text"; beside: "markdown" }],
+      [args: [names: ["json", "deck"], path: "plan.tree.jsonc"], expected: { view: "text"; beside: "json" }],
+      [args: [names: ["json", "deck", "nonsense"], path: "deck.cards"], expected: { view: "deck"; beside: null }],
     ]
   >;
 }

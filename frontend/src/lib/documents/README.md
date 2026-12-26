@@ -20,6 +20,11 @@ as text, and also sees what the person sees.
 | Settings | a file the app acts on, at a workspace's root, whose watched list gives a schema (not by name) | `lib/editors/settings` -- a form drawn from the schema, saying whether the file is in effect | `JsonDocument` + `PLAIN_FORMAT`, through schemer's model | every string |
 | Whiteboard | `.board` | `lib/editors/whiteboard` -- tldraw | `TextRecords` | a label's text |
 
+A Markdown file is not one of these: it is text, which the tutor reads and
+edits as text, with a preview beside it
+([markdown/README.md](../editors/markdown/README.md)). Like the tree of a
+`.tree.json` file, the preview is a row of `BESIDE` in `views.ts`.
+
 Everything else in a document -- a number, a flag, a step, which box a card
 is in -- one side wins when two people change it at once, and removing beats
 changing. A molecule's bonds name atoms in another list, which the text's

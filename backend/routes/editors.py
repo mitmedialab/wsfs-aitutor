@@ -7,7 +7,7 @@ names from `NAMES`, and a file whose editor is not on it opens as text:
 `EDITORS=` (empty) is code alone. A name not in `NAMES` is ignored.
 
 NOTHING ABOUT THE FILES CHANGES. Every one of these editors is a view of a
-file's JSON text (`frontend/src/lib/documents/README.md`), so a `.board` in
+file's text (`frontend/src/lib/documents/README.md`), so a `.board` in
 a deployment without boards is still a file, kept and versioned, that opens
 in the text editor, and the tutor reads it as text. The list decides only
 what the page offers to draw, so it is told to the page with every
@@ -22,10 +22,11 @@ import os
 
 logger = logging.getLogger(__name__)
 
-NAMES = ("board", "notebook", "deck", "beat", "circuit", "molecule", "reading", "matrix", "json")
+NAMES = ("board", "notebook", "deck", "beat", "circuit", "molecule", "reading", "matrix", "json", "markdown")
 """Every name an `EDITORS` list may hold: the page's views (`VIEWS` in
-`frontend/src/lib/documents/views.ts`), and `json`, the tree beside a
-`.tree.json` file's text."""
+`frontend/src/lib/documents/views.ts`), and what is drawn beside a file's
+text (`BESIDE` there): `json`, the tree of a `.tree.json` file, and
+`markdown`, the preview of a `.md` file."""
 
 
 def parse(value: str | None) -> list[str] | None:

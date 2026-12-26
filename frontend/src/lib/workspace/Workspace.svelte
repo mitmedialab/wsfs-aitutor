@@ -609,6 +609,11 @@
         kernelPool,
         cppRunner,
         workspace,
+        openPath: (path: string) => {
+          const entry = snapshot().entries.find((one) => one.path === path);
+          if (entry) void openEntry({ id: entry.entry, path });
+          return entry !== undefined;
+        },
         textSize: textSizes.documents,
         runs,
         maximization,

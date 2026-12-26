@@ -28,6 +28,7 @@ def test_unset_or_all_offers_every_editor():
 def test_a_list_offers_its_names_in_one_order():
     assert editors.parse("reading, notebook") == ["notebook", "reading"]
     assert editors.parse("Notebook,notebook,") == ["notebook"]
+    assert editors.parse("markdown,json,notebook") == ["notebook", "json", "markdown"]
     assert editors.parse("") == []
     assert editors.parse("notebook,spreadsheet") == ["notebook"]
 

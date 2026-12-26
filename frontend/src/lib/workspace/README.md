@@ -37,6 +37,7 @@ the shadcn-svelte components are `../components`.
 | `versions.ts` | how a version is named, and how versions are being looked at |
 | `DeletedFiles.svelte` | what was deleted, under the file tree, to bring back; the list and the way back are `deleted.ts` |
 | `terminal.svelte.ts` | the editor/terminal splitview, and the keys that run the file |
+| `faces.svelte.ts` | the text, what is drawn from it (a Markdown file's preview, a JSON tree), or both, and which was chosen last |
 | `structured.svelte.ts` | a JSON file settling and offered to the tutor; a drawn file's writes stored |
 
 `FileTree.svelte` is the explorer: the tree, its two strips of buttons, and

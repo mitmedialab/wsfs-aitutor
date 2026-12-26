@@ -1,9 +1,9 @@
 <!--
   @component
   The row along the top of an open file: the offer of its history, how it
-  is syncing, and the switches that apply to it -- language features, its
-  JSON structure, the text beside a drawn document, the text size, and
-  maximize. Drawn by `FileView.svelte` before anything knows what the file
+  is syncing, and the switches that apply to it -- language features, the
+  text, what is drawn from it or both, the text beside a drawn document, the
+  text size, and maximize. Drawn by `FileView.svelte` before anything knows what the file
   holds, so nothing moves when the content arrives.
 
   ```svelte
@@ -16,12 +16,14 @@
   import Maximize from "@lucide/svelte/icons/maximize-2";
   import Minimize from "@lucide/svelte/icons/minimize-2";
   import Braces from "@lucide/svelte/icons/braces";
-  import ListTree from "@lucide/svelte/icons/list-tree";
+  import Code from "@lucide/svelte/icons/code";
+  import Columns from "@lucide/svelte/icons/columns-2";
+  import Eye from "@lucide/svelte/icons/eye";
   import SyncState from "./SyncState.svelte";
   import TextSizeSlider from "./shell/TextSizeSlider.svelte";
   import { Button } from "../components/ui/button";
-  import type { Dialect } from "../json";
-  import type { DocumentView } from "../documents/views";
+  import type { BesideView, DocumentView } from "../documents/views";
+  import type { Face, Faces } from "./faces.svelte";
   import type { Maximization } from "./maximized.svelte";
   import type { OpenFile } from "./open-file.svelte";
   import type { TextSize } from "./textsize.svelte";
@@ -32,12 +34,12 @@
     opensIn = undefined,
     form = false,
     board = false,
-    dialect = undefined,
+    beside = undefined,
+    faces = undefined,
     textSize,
     maximization = undefined,
     historyShown = $bindable(false),
     textShown = $bindable(false),
-    structureShown = $bindable(true),
   }: {
     /** The file this row is about. Most of the row waits for its text. */
     openFile: OpenFile;
@@ -49,8 +51,10 @@
     form?: boolean;
     /** A whiteboard, which names its text differently. */
     board?: boolean;
-    /** A JSON file whose structure can be shown beside its text. */
-    dialect?: Dialect;
+    /** What is drawn from the text, for a file that opens as text and has something. */
+    beside?: BesideView;
+    /** Which of the two is shown, set by the three buttons. */
+    faces?: Faces;
     /** The size the panel's text is drawn at, which the slider sets. */
     textSize: TextSize;
     /** Whether the documents have the whole workspace; no button without it. */
@@ -59,9 +63,9 @@
     historyShown?: boolean;
     /** Whether a drawn document's text is shown beside it. */
     textShown?: boolean;
-    /** Whether a JSON file's structure is shown beside its text. */
-    structureShown?: boolean;
   } = $props();
+
+  const isTextShown = $derived(visual ? textShown : faces?.shown !== "drawn");
 </script>
 
 <!-- Chrome: this row is about the file rather than part of it, and a
@@ -101,7 +105,7 @@
   -->
   <SyncState file={openFile.sharedText} />
 
-  {#if openFile.sharedText && (!visual || textShown)}
+  {#if openFile.sharedText && isTextShown}
     <!-- One setting for every editor, so it sits in each file's toolbar
          rather than being hunted for elsewhere. See `features.svelte.ts`. -->
     <label
@@ -120,18 +124,15 @@
       Language features
     </label>
   {/if}
-  {#if dialect && openFile.sharedText}
-    <Button
-      size="icon-xs"
-      variant="ghost"
-      class="shrink-0"
-      aria-pressed={structureShown}
-      title={structureShown ? "Hide the structure of this file" : "Show the structure of this file beside the text"}
-      onclick={() => (structureShown = !structureShown)}
-      data-region="structure-toggle"
-    >
-      <ListTree />
-    </Button>
+  {#if beside && faces && openFile.sharedText}
+    <div class="flex shrink-0" role="group" aria-label="How this file is shown" data-region="faces">
+      {@render faceButton("text", "The text only", Code)}
+      <!-- Not offered where they don't fit. See `Faces`. -->
+      {#if !faces.isNarrow}
+        {@render faceButton("both", `The text and its ${beside.noun} side by side`, Columns)}
+      {/if}
+      {@render faceButton("drawn", `The ${beside.noun} only (Ctrl+Shift+V, or Cmd on a Mac, and again to go back)`, Eye)}
+    </div>
   {/if}
   {#if (opensIn || form) && openFile.sharedText}
     <Button
@@ -190,3 +191,16 @@
     </Button>
   {/if}
 </div>
+
+{#snippet faceButton(face: Face, title: string, Icon: typeof Eye)}
+  <Button
+    size="icon-xs"
+    variant={faces?.shown === face ? "secondary" : "ghost"}
+    aria-pressed={faces?.shown === face}
+    {title}
+    onclick={() => faces?.choose(face)}
+    data-region="face-{face}"
+  >
+    <Icon />
+  </Button>
+{/snippet}

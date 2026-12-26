@@ -277,7 +277,8 @@ It is one setting, `COLLABORATION`.
 **Editor** (`frontend/src/lib/editors/`). What opens a file, chosen by its
 extension:
 
-- code (Monaco);
+- code, and any other text (Monaco), with a preview beside a Markdown file
+  (`.md`);
 - notebook;
 - whiteboard (`.board`);
 - the structured editors: cards, beat, circuit, molecule, reading, matrix,

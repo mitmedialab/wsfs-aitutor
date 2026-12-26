@@ -1,8 +1,9 @@
 <!--
   @component
   One open file, as a dock panel: text in an editor (with a terminal under a
-  `.py`, `.c`, `.cpp` or `.go` file), bytes in a preview, whiteboards, notebooks
-  and JSON in their own views, and the files the app acts on as forms.
+  `.py`, `.c`, `.cpp` or `.go` file, and what is drawn from it beside a `.md`
+  or `.tree.json` file), bytes in a preview, whiteboards, notebooks and the
+  rest in their own views, and the files the app acts on as forms.
   Mounted by the dock, which passes `params`; page-only tests (it needs
   monaco).
 
@@ -42,13 +43,14 @@
   import type { RunStart } from "./recording";
   import type { Payload } from "../wsfs/content";
   import type { RunHistory } from "./runs.svelte";
+  import { Faces, WIDE_ENOUGH } from "./faces.svelte";
   import { TextSize } from "./textsize.svelte";
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { dialectOf } from "../json/dialect";
   import { toShown } from "../line-ends";
   import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
   import { documents } from "../documents/registry.svelte";
-  import { isAllowed, viewFor } from "../documents/views";
+  import { besideFor, viewFor } from "../documents/views";
   import { atRoot, watchedFiles, type WatchedFiles } from "../editors/settings/watched.svelte";
   import type { Lease } from "./pool";
   import type { Kernel } from "../kernels/python";
@@ -60,20 +62,21 @@
 
   /*
    * EVERY EDITOR BUT THE TEXT EDITOR IS LOADED WHEN A FILE NEEDS IT, not
-   * with the page: a board, a notebook, a form, a JSON tree and the formats
-   * in `views.ts` each arrive the first time a file of theirs opens. The
+   * with the page: a board, a notebook, a form and what `views.ts` lists
+   * each arrive the first time a file of theirs opens. The
    * module system keeps each once loaded, so a second file is immediate.
    */
   const loadBoard = () => import("../editors/whiteboard/BoardView.svelte").then((m) => m.default);
   const loadNotebook = () => import("../editors/notebook/NotebookView.svelte").then((m) => m.default);
   const loadSettings = () => import("../editors/settings/SettingsView.svelte").then((m) => m.default);
-  const loadTree = () => import("../json/JsonTree.svelte").then((m) => m.default);
 
   type Params = {
     /** The file this panel shows, with its room and editor wiring. */
     openFile: OpenFile;
     /** The open workspace. */
     workspace: Workspace;
+    /** Open the file at this path, answering whether there is one: for a link in a file's preview. */
+    openPath?: (path: string) => boolean;
     /** Where the terminal's Python kernels come from. */
     kernelPool: KernelPool;
     /** What C, C++ and Go files run on; without it they are run as Python. */
@@ -268,20 +271,59 @@
   const EDITOR = 14;
 
   /**
-   * A `.tree.json` or `.tree.jsonc` file also gets its structure, beside the text --
-   * both views of the one shared document (`lib/json`). Shown by default;
-   * the toolbar hides it. Decided by the name, like a board, since that is
-   * what says the text is meant to be JSON.
+   * WHAT IS DRAWN FROM THE TEXT, beside it: a Markdown file's preview, a
+   * `.tree.json` file's structure (`BESIDE` in `lib/documents/views.ts`).
+   * Both are views of the one shared document, and `faces` is which of the
+   * two is looked at. Decided by the name, like a board.
    */
-  const dialect = $derived(isAllowed("json") ? dialectOf(params.openFile.path) : undefined);
-  let structureShown = $state(true);
+  const beside = $derived(besideFor(params.openFile.path));
+  const faces = $derived(beside && new Faces(beside.name));
+  /** The text alone until its room is open: before that there is no shared text for anything to be drawn from. */
+  const shown = $derived(faces && params.openFile.sharedText?.room?.ready ? faces.shown : "text");
+  /** Made the first time it is looked at, and then only put out of sight: coming back to it is coming back to a place. */
+  let isDrawn = $state(false);
+  let textPane = $state<HTMLElement>();
+  let drawnPane = $state<HTMLElement>();
+  let panelWidth = $state(0);
+  $effect.pre(() => {
+    if (shown !== "text") isDrawn = true;
+  });
+
+  /** Ctrl/Cmd+Shift+V turns from the text to what is drawn, and back, with the keyboard going along. */
+  const flipOnKeys = async (event: KeyboardEvent) => {
+    if (!faces || event.code !== "KeyV" || !event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const isFrom = (pane: HTMLElement | undefined) => pane?.contains(document.activeElement) ?? false;
+    const wasIn = isFrom(textPane) || isFrom(drawnPane);
+    faces.flip();
+    await tick();
+    if (!wasIn) return;
+    if (shown === "drawn") (drawnPane?.querySelector<HTMLElement>("[tabindex='0']") ?? drawnPane)?.focus({ preventScroll: true });
+    else params.openFile.sharedText?.editor?.focus();
+  };
+
+  /** What the text editor knows of how such a file is written. */
+  $effect(() => {
+    const [editor, load] = [params.openFile.sharedText?.editor, beside?.helpWriting];
+    if (!editor || !load) return;
+    let isOver = false;
+    let help: { dispose(): void } | undefined;
+    void load().then((helpWriting) => {
+      if (!isOver) help = helpWriting(editor);
+    });
+    return () => {
+      isOver = true;
+      help?.dispose();
+    };
+  });
 
   let panelElement = $state<HTMLElement>();
 
   /** A JSON file settles its conflicts, and the tutor can read and edit it. See `structured.svelte.ts`. */
   settleJson({
     openFile: () => params.openFile,
-    dialect: () => dialect,
+    dialect: () => (beside?.name === "json" ? dialectOf(params.openFile.path) : undefined),
     panel: () => panelElement,
   });
 
@@ -292,7 +334,9 @@
   storeLocalWrites({ openFile: () => params.openFile, visual: () => visual });
 
   /** Put the text editor's cursor at `offset` in the file's text and show it -- where the tree says to look. */
-  const revealInText = (offset: number) => {
+  const revealInText = async (offset: number) => {
+    if (faces?.shown === "drawn") faces.choose(faces.isNarrow ? "text" : "both");
+    await tick();
     const editor = params.openFile.sharedText?.editor;
     const model = editor?.getModel();
     if (!editor || !model) return;
@@ -305,6 +349,11 @@
    *  or any other host of this component. */
   const alone = new TextSize("documents");
   let textSize = $derived(params.textSize ?? alone);
+
+  /** Room for the text and what is drawn from it side by side, at the size they are read at. */
+  $effect.pre(() => {
+    if (faces) faces.isNarrow = panelWidth > 0 && panelWidth < WIDE_ENOUGH * textSize.scale;
+  });
 
   /**
    * What the activity's settings show above this file, when it is a starter
@@ -353,6 +402,8 @@
 -->
 <div
   bind:this={panelElement}
+  bind:clientWidth={panelWidth}
+  onkeydowncapture={flipOnKeys}
   class="panel"
   data-region="file"
   data-text-scale
@@ -365,12 +416,12 @@
       {opensIn}
       form={settings !== undefined}
       {board}
-      {dialect}
+      {beside}
+      {faces}
       {textSize}
       maximization={params.maximization}
       bind:historyShown
       bind:textShown={boardTextShown}
-      bind:structureShown
     />
 
     {#if params.openFile.sharedText}
@@ -638,32 +689,34 @@
          `size` comes after it because the panel's slider outranks whatever
          the workspace configured every editor with. -->
     {@const room = params.openFile.sharedText.room}
-    <div class="document">
-      <div class="text-editor">
+    <div class="document" data-face={shown}>
+      <!-- Put out of sight rather than taken away: the caret, the place, what
+           Ctrl+Z takes back and what is still to be sent are all the editor's. -->
+      <div class="text-editor" bind:this={textPane} inert={shown === "drawn"}>
         <Editor.Component
           {...params.openFile.sharedText.props}
           file={params.openFile.sharedText.file}
           size={textSize.px(EDITOR)}
         />
       </div>
-      <!--
-        Only once the room is open: the tree reads and writes the room's
-        `Y.Text`, and before that there is no shared text to be a view of.
-      -->
-      {#if dialect && structureShown && room?.ready}
-        <div class="structure">
+      {#if beside && isDrawn && room?.ready}
+        <div class="drawn" bind:this={drawnPane} inert={shown === "text"} tabindex="-1" data-region="beside">
           {#key room}
-            {#await loadTree() then JsonTree}
-            <JsonTree
-              text={room.text}
-              {dialect}
-              readonly={params.openFile.readonly}
-              onWrite={() => params.openFile.sharedText?.reportWrite()}
-              reveal={revealInText}
-            />
+            {#await beside.view() then BesideText}
+              <BesideText
+                path={params.openFile.path}
+                text={room.text}
+                readonly={params.openFile.readonly}
+                onWrite={() => params.openFile.sharedText?.reportWrite()}
+                reveal={revealInText}
+                workspace={params.workspace}
+                open={params.openPath}
+                editor={params.openFile.sharedText.editor}
+                shown={shown !== "text"}
+              />
             {:catch}
-                  <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">This editor could not be loaded. Reload the page to try again; the file is safe.</p>
-                {/await}
+              <p class="text-destructive p-4 text-sm" data-region="editor-unloaded">The {beside.noun} could not be loaded. Reload the page to try again; the file is safe.</p>
+            {/await}
           {/key}
         </div>
       {/if}
@@ -689,24 +742,42 @@
 
 <style>
   /*
-   * The text and, for a JSON file, its structure: side by side, the text
-   * taking what the structure leaves. The structure is a fixed share rather
-   * than a second resizable pane, so that opening a JSON file does not move
-   * the splitter people already set between the editor and the terminal.
+   * The text and what is drawn from it: half each, or one of them on top of
+   * the other. The one out of sight keeps a size, the panel's, so that it is
+   * laid out, scrolled and ready when it is turned to; at no size at all, the
+   * editor would lose its place. The halves are shares rather than a second
+   * resizable pane, so that opening such a file does not move the splitter
+   * people already set between the editor and the terminal.
    */
   .document {
+    position: relative;
     display: flex;
     height: 100%;
     min-height: 0;
   }
-  .text-editor {
-    flex: 1;
+  .text-editor,
+  .drawn {
+    flex: 1 1 50%;
     min-width: 0;
     height: 100%;
   }
+  .drawn {
+    overflow: hidden;
+    border-left: 1px solid var(--border);
+    outline: none;
+  }
+  .document[data-face="drawn"] .text-editor,
+  .document[data-face="text"] .drawn {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  .document[data-face="drawn"] .drawn {
+    border-left: none;
+  }
   /*
    * A board and, when asked for, its text: the drawing takes what the text
-   * leaves, like a JSON file's text and its structure the other way round.
+   * leaves.
    */
   .board-document {
     display: flex;
@@ -722,13 +793,6 @@
     width: clamp(18rem, 40%, 36rem);
     flex-shrink: 0;
     border-left: 1px solid var(--border);
-  }
-  .structure {
-    width: clamp(16rem, 40%, 32rem);
-    flex-shrink: 0;
-    height: 100%;
-    border-left: 1px solid var(--border);
-    overflow: hidden;
   }
 
   /*

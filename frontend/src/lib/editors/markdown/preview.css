@@ -1,0 +1,147 @@
+/*
+ * How a Markdown preview looks: GitHub's own page (`github-markdown-css`), in
+ * the app's colors and at the panel's text size.
+ *
+ * GitHub's stylesheet picks light or dark by the computer's setting, and the
+ * app by its own switch, so every color it names is given here for both.
+ */
+@import "github-markdown-css/github-markdown.css";
+
+.markdown-preview .markdown-body {
+  color-scheme: inherit;
+  --fontStack-sansSerif: var(--font-sans);
+  --fgColor-default: var(--foreground);
+  --fgColor-muted: var(--muted-foreground);
+  --bgColor-default: transparent;
+  --bgColor-muted: color-mix(in oklab, var(--muted) 60%, var(--background));
+  --bgColor-neutral-muted: light-dark(#818b981f, #656c7633);
+  --bgColor-attention-muted: light-dark(#fff8c5, #bb800926);
+  --borderColor-default: light-dark(#d1d9e0, #3d444d);
+  --borderColor-muted: light-dark(#d1d9e0b3, #3d444db3);
+  --borderColor-neutral-muted: var(--borderColor-muted);
+  --focus-outlineColor: var(--ring);
+
+  --fgColor-accent: light-dark(#0969da, #4493f8);
+  --borderColor-accent-emphasis: light-dark(#0969da, #1f6feb);
+  --fgColor-success: light-dark(#1a7f37, #3fb950);
+  --borderColor-success-emphasis: light-dark(#1a7f37, #238636);
+  --fgColor-done: light-dark(#8250df, #ab7df8);
+  --borderColor-done-emphasis: light-dark(#8250df, #8957e5);
+  --fgColor-attention: light-dark(#9a6700, #d29922);
+  --borderColor-attention-emphasis: light-dark(#9a6700, #9e6a03);
+  --fgColor-danger: light-dark(#d1242f, #f85149);
+  --borderColor-danger-emphasis: light-dark(#cf222e, #da3633);
+
+  font-size: calc(0.9375rem * var(--wsfs-text-scale, 1));
+}
+
+/* What comes first starts at the top, whatever it is. Each block is in a box of its own. */
+.markdown-preview .markdown-body > :first-child > :first-child {
+  margin-top: 0 !important;
+}
+
+/* Tailwind takes the marks off every list, and GitHub's sheet doesn't put them back. */
+.markdown-preview .markdown-body ul:not(.contains-task-list) {
+  list-style: disc;
+}
+.markdown-preview .markdown-body ul ul:not(.contains-task-list) {
+  list-style: circle;
+}
+.markdown-preview .markdown-body ol:not([type]) {
+  list-style: decimal;
+}
+.markdown-preview .markdown-body ol ol:not([type]) {
+  list-style: lower-roman;
+}
+.markdown-preview .markdown-body img {
+  display: inline;
+}
+.markdown-preview .markdown-body summary {
+  cursor: pointer;
+}
+
+/* "NOTE", as it arrives, is "Note" on GitHub. */
+.markdown-preview .markdown-body .markdown-alert .markdown-alert-title {
+  display: block;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+.markdown-preview .markdown-body .markdown-alert .markdown-alert-title::first-letter {
+  text-transform: uppercase;
+}
+
+/* A picture somewhere else, which is linked to rather than loaded. */
+.markdown-preview .markdown-body .remote-picture {
+  display: inline-block;
+  padding: 0.125em 0.5em;
+  border: 1px dashed var(--borderColor-default);
+  border-radius: 6px;
+  color: var(--fgColor-muted);
+  font-size: 85%;
+}
+
+/* A formula wider than the page scrolls by itself, as a wide table does. */
+.markdown-preview .markdown-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* GitHub's colors for code, under the names `highlight.js` gives its parts. */
+.markdown-preview .hljs-keyword,
+.markdown-preview .hljs-doctag,
+.markdown-preview .hljs-template-tag,
+.markdown-preview .hljs-template-variable,
+.markdown-preview .hljs-type,
+.markdown-preview .hljs-variable.language_ {
+  color: light-dark(#cf222e, #ff7b72);
+}
+.markdown-preview .hljs-title {
+  color: light-dark(#6639ba, #d2a8ff);
+}
+.markdown-preview .hljs-attr,
+.markdown-preview .hljs-attribute,
+.markdown-preview .hljs-literal,
+.markdown-preview .hljs-meta,
+.markdown-preview .hljs-number,
+.markdown-preview .hljs-operator,
+.markdown-preview .hljs-variable,
+.markdown-preview .hljs-selector-attr,
+.markdown-preview .hljs-selector-class,
+.markdown-preview .hljs-selector-id,
+.markdown-preview .hljs-section {
+  color: light-dark(#0550ae, #79c0ff);
+}
+.markdown-preview .hljs-regexp,
+.markdown-preview .hljs-string {
+  color: light-dark(#0a3069, #a5d6ff);
+}
+.markdown-preview .hljs-built_in,
+.markdown-preview .hljs-symbol,
+.markdown-preview .hljs-bullet {
+  color: light-dark(#953800, #ffa657);
+}
+.markdown-preview .hljs-comment,
+.markdown-preview .hljs-code,
+.markdown-preview .hljs-formula {
+  color: light-dark(#59636e, #9198a1);
+}
+.markdown-preview .hljs-name,
+.markdown-preview .hljs-quote,
+.markdown-preview .hljs-selector-tag,
+.markdown-preview .hljs-selector-pseudo {
+  color: light-dark(#116329, #7ee787);
+}
+.markdown-preview .hljs-emphasis {
+  font-style: italic;
+}
+.markdown-preview .hljs-strong {
+  font-weight: 600;
+}
+.markdown-preview .hljs-addition {
+  color: light-dark(#116329, #aff5b4);
+  background: light-dark(#dafbe1, #033a16);
+}
+.markdown-preview .hljs-deletion {
+  color: light-dark(#82071e, #ffdcd7);
+  background: light-dark(#ffebe9, #67060c);
+}

@@ -6,14 +6,15 @@
 
   The older of the two is always on the left. Text is compared line by line.
   A file with an editor of its own (a board, a deck) is drawn twice, side by
-  side, until somebody asks for its text.
+  side, until somebody asks for its text. One that is text with something drawn
+  from it (a Markdown file) is drawn to look at, and compared as text.
 -->
 <script lang="ts">
   import Columns from "@lucide/svelte/icons/columns-2";
   import Eye from "@lucide/svelte/icons/eye";
   import RotateCcw from "@lucide/svelte/icons/rotate-ccw";
   import { untrack } from "svelte";
-  import { viewFor } from "../documents/views";
+  import { besideFor, viewFor } from "../documents/views";
   import type { Payload, Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import { versionBefore, type HistoryVersion } from "../wsfs/history";
@@ -52,6 +53,7 @@
 
   /** Files drawn by an editor of their own have two faces: the drawing and its text. */
   const isDrawn = $derived(viewFor(path) !== undefined);
+  const hasTwoFaces = $derived(isDrawn || (look.mode === "view" && besideFor(path) !== undefined));
 
   /** What it is compared with; never itself. */
   const comparedWith = $derived(look.against === version.transaction ? "now" : look.against);
@@ -159,7 +161,7 @@
         </select>
       </label>
     {/if}
-    {#if isDrawn}
+    {#if hasTwoFaces}
       <label class="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none">
         <input type="checkbox" data-region="as-text" bind:checked={look.asText} />
         As text

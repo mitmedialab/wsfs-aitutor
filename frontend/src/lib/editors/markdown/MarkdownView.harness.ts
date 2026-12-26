@@ -1,0 +1,66 @@
+/**
+ * What `MarkdownView.svelte`'s test snippets are handed, as `h`. Imported by
+ * the component as a type only, so it never reaches a build.
+ */
+import * as Y from "yjs";
+import type { Payload } from "../../wsfs/content";
+import { render } from "./render";
+
+export { sleep } from "$lib/harness";
+
+export const NOTES = "# Notes\n\nSome words.\n\n<details><summary>More</summary>\n\nThis is hidden.\n\n</details>\n";
+export const LINKS = "Read [the plan](plan.md), [gone](./gone.md) or [the end](#the-end), or [a site](https://example.com).\n\n## The end\n";
+/** What the stand-in for the worker can't get through. */
+export const UNDRAWABLE = "UNDRAWABLE";
+
+const FILES: Record<string, Payload> = {
+  "notes/plan.md": { kind: "text", text: "" },
+  "notes/chart.png": { kind: "binary", bytes: new Uint8Array([1]), mime: "text/html" },
+  "plan.svg": { kind: "text", text: "<svg/>" },
+};
+
+type Listener = (changes: { entry: string; kind: string }[]) => void;
+
+/**
+ * `notes/README.md`, saying `source`, in a workspace of a few files, drawn
+ * here rather than in a worker. What was opened, drawn and given back is kept.
+ */
+export const fixture = (source: string) => {
+  const text = new Y.Doc().getText("content");
+  text.insert(0, source);
+  const listeners = new Set<Listener>();
+  const [opened, drawn, revoked]: string[][] = [[], [], []];
+  let made = 0;
+  // jsdom has neither of these.
+  Object.assign(URL, {
+    createObjectURL: (blob: Blob) => `blob:${(made += 1)} ${blob.type}`,
+    revokeObjectURL: (address: string) => void revoked!.push(address),
+  });
+  return {
+    opened,
+    drawn,
+    revoked,
+    /** Somebody puts `words` where `was` is. */
+    type: (was: string, words: string) => {
+      const at = text.toString().indexOf(was);
+      text.doc!.transact(() => (text.delete(at, was.length), text.insert(at, words)));
+    },
+    /** Somebody writes the file at `path` anew. */
+    change: (path: string) => listeners.forEach((listener) => listener([{ entry: path, kind: "write" }])),
+    props: {
+      path: "notes/README.md",
+      text,
+      open: (path: string) => path in FILES && opened!.push(path) > 0,
+      workspace: {
+        read: async (path: string) => FILES[path],
+        index: () => ({ at: (path: string) => (path in FILES ? { id: path } : undefined) }),
+        watch: (listener: Listener) => (listeners.add(listener), () => listeners.delete(listener)),
+      } as never,
+      draw: async (now: string) => {
+        drawn!.push(now);
+        if (now.includes(UNDRAWABLE)) throw new Error("It takes too long to draw");
+        return render(now);
+      },
+    },
+  };
+};

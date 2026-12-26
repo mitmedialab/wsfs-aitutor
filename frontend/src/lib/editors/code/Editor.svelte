@@ -1,7 +1,7 @@
 <!--
   @component
   A Monaco editor for one file: language services for Python, and coloring
-  for Python, C and C++, Go and Rust.
+  for Python, C and C++, Go, Rust and Markdown.
   Bound to `file.sourceSync` (a Y.Text) when it has one, so every editor on
   that text shows the same thing; otherwise it opens on `file.source`. Fills
   its parent. A file renamed or moved takes its editor with it, caret,

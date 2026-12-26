@@ -8,12 +8,15 @@ a file opens in, by its name:
 - a file the app acts on, at a workspace's root, as a form: decided by the
   workspace's watched list rather than by the name alone
   ([settings/README.md](settings/README.md));
-- Monaco for any other text file;
+- Monaco for any other text file, with something drawn from the text beside it
+  for the names in the `BESIDE` table there: a Markdown file's preview, a
+  `.tree.json` file's structure;
 - a binary file, such as an image, is previewed rather than edited.
 
 | folder        | opens                    | what it is                                                                                           |
 | ------------- | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `code/`       | any other text file      | Monaco, with Python intellisense from basedpyright in a worker ([README](code/README.md))            |
+| `markdown/`   | beside a `.md`           | what the Markdown says, as GitHub draws it, and help writing it ([README](markdown/README.md))       |
 | `notebook/`   | `.ipynb`                 | Jupyter notebooks, cells run in the browser ([README](notebook/README.md))                           |
 | `whiteboard/` | `.board`                 | tldraw, with math checking, number lines and Desmos                                                  |
 | `cards/`      | `.cards`                 | a flashcard deck: edit and study (Leitner boxes)                                                     |
@@ -34,9 +37,9 @@ whiteboard) are views of a file of JSON text:
 - `reading/` is a small, recent one to copy.
 
 What isn't an editor stays beside this folder:
-- `json/`: the JSON text engine the structured editors share, which the
-  `.tree.json` view also uses.
-- `documents/`: the table of editors, what every structured editor does the
+- `json/`: the JSON text engine the structured editors share, and the tree
+  beside a `.tree.json` file.
+- `documents/`: the tables of editors, what every structured editor does the
   same way (`open-document.svelte.ts`, `text-fields.ts`), and the registry of
   open documents the tutor reads.
 - `workspace/`: the page the editors sit in.

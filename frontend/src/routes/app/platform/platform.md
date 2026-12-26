@@ -10,6 +10,15 @@ Your work is saved as you type. There is no Save button.
 To see or bring back an earlier version of a file, choose **Open this file's
 history** above it.
 
+## Writing notes
+
+A file whose name ends in `.md` is Markdown, the way of writing that GitHub
+uses. It opens with a preview beside it. The buttons above the file show the
+text, both, or only the preview.
+
+A picture shows in the preview if it is a file in your workspace. One from a
+website is only linked to.
+
 ## Running a program
 
 Open the file and press **Run**. What the program prints appears in the

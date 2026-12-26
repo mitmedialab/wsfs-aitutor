@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from "node:url";
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig, type Plugin, type UserConfig } from "vite";
@@ -163,6 +164,16 @@ const config = defineConfig({
     },
   },
   worker: { format: "es" },
+  resolve: {
+    alias: {
+      // What `&copy;` stands for, looked up in a list. For a browser it offers
+      // a smaller one that asks the page's `document`, and a worker, where the
+      // Markdown preview is made (`src/lib/editors/markdown/`), has none.
+      "decode-named-character-reference": fileURLToPath(
+        new URL("./node_modules/decode-named-character-reference/index.js", import.meta.url),
+      ),
+    },
+  },
   optimizeDeps: {
     // `@tldraw/assets/imports.vite` is a list of `?url` imports (the whiteboard's
     // self-hosted fonts and icons), which only Vite itself can resolve -- the

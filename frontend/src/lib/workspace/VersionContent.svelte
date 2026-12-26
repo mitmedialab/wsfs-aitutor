@@ -1,7 +1,8 @@
 <!--
   @component
   What a file said at one moment, drawn as the file itself is: in its own
-  editor when its kind has one (`documents/views.ts`), as colored text when
+  editor when its kind has one, or as what is drawn beside its text (a
+  Markdown file's preview; both in `documents/views.ts`), as colored text when
   not or when `asText`, as a picture or a download when it is not text.
 
   READ-ONLY AND NOBODY ELSE'S: the text goes in a document of its own, never
@@ -15,7 +16,7 @@
 <script lang="ts">
   import * as Y from "yjs";
   import { onDestroy } from "svelte";
-  import { viewFor } from "../documents/views";
+  import { besideFor, viewFor } from "../documents/views";
   import type { Payload, Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import Preview from "./Preview.svelte";
@@ -40,6 +41,7 @@
   const loadText = () => import("../editors/code/TextView.svelte").then((m) => m.default);
 
   const view = $derived(asText ? undefined : viewFor(path));
+  const beside = $derived(asText ? undefined : besideFor(path));
   const said = $derived(payload.kind === "text" ? payload.text : undefined);
 
   const doc = new Y.Doc();
@@ -75,6 +77,10 @@
   {:else if view?.editor}
     {#await view.editor() then DocumentEditor}
       <DocumentEditor {entry} {path} {text} readonly preview />
+    {:catch}{@render plain()}{/await}
+  {:else if beside}
+    {#await beside.view() then BesideText}
+      <BesideText {path} {text} readonly {workspace} />
     {:catch}{@render plain()}{/await}
   {:else}
     {#await loadText()}{@render plain()}{:then TextView}

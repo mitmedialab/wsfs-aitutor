@@ -421,6 +421,20 @@ hands out. How to write a reading: `frontend/src/lib/editors/reading/README.md`.
 node e2e/browser/reading.mjs
 ```
 
+`browser/markdown.mjs` is a Markdown file and its preview
+(`frontend/src/lib/editors/markdown/`): the text, the preview or both side by
+side, what a second tab types appearing in the preview without moving what is
+read there, the two scrolling together, and the caret, the place and Ctrl+Z
+living through a turn from one to the other. It checks that Enter in a list
+and Ctrl+B are stored as typing is, that links open the workspace's files,
+that a file written to do harm runs nothing and asks no other site for
+anything, that an old version is drawn, and that a key takes no longer in a
+file of 200 KB. `SHOTS=<folder>` keeps pictures, light and dark.
+
+```bash
+node e2e/browser/markdown.mjs
+```
+
 `browser/matrix.mjs` is a linear transformation in two tabs: a `.matrix`
 file (`frontend/src/lib/editors/matrix/`) is a 2x2 matrix drawn as what it
 does to the plane. A new empty one becomes the identity. A shear opens in

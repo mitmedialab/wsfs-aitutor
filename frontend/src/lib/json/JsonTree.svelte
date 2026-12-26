@@ -19,14 +19,15 @@
   import { StructuredEditor, type ShownConflict } from "./structured";
   import { anchor, resolve } from "./shared";
   import type { Action } from "./compile";
-  import type { Dialect, Node } from "./parse";
+  import type { Node } from "./parse";
+  import { dialectOf } from "./dialect";
   import type { ActiveEdit } from "./editing";
 
   type Props = {
     /** The file's text, in its room. */
     text: Y.Text;
-    /** How the text is read: `jsonc` for a `.tree.jsonc` file (`dialectOf`). */
-    dialect: Dialect;
+    /** The file's path, which says how its text is read: `jsonc` for a `.tree.jsonc` file (`dialectOf`). */
+    path: string;
     /** Show the tree without offering to change it. */
     readonly?: boolean;
     /** Called after every write, so the file gets stored. */
@@ -35,10 +36,10 @@
     reveal?: (offset: number) => void;
   };
 
-  let { text, dialect, readonly = false, onWrite, reveal }: Props = $props();
+  let { text, path, readonly = false, onWrite, reveal }: Props = $props();
 
   const editor = new StructuredEditor(text, {
-    dialect,
+    dialect: dialectOf(path) ?? "json",
     readonly,
     onWrite: () => onWrite?.(),
     schedule: (callback) => requestAnimationFrame(callback),
