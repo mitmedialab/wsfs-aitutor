@@ -5,6 +5,8 @@
  */
 import { vi } from "vitest";
 import * as Y from "yjs";
+import { toBase64 } from "../wsfs/bytes";
+import type { Transport } from "../wsfs";
 import { listStashed } from "../wsfs/stash";
 import { Room } from "./room.svelte";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
@@ -141,16 +143,25 @@ export const openAtOnce = async () => {
   return { isOpen, made: server.text("made"), isSaved: room.unsavedSince() === undefined };
 };
 
-/** A program writes bytes over a file that is open, or that was closed with something unsaved in this machine's copy. */
-export const becomeBytes = async () => {
+/**
+ * A program writes bytes over a file that is open, or that was closed with
+ * something unsaved in this machine's copy. `isBusy`: the server turns single
+ * saves away for the first half minute.
+ */
+export const becomeBytes = async ({ isBusy = false, readonly = false }: { isBusy?: boolean; readonly?: boolean }) => {
   const { server, openPage } = createWorld({ f: "a\n" });
-  const page = await openPage();
+  const page = await openPage(undefined, { readonly });
   const room = (await page.open())!;
-  page.type("typed\n", { isSaved: false });
+  if (!readonly) page.type("typed\n", { isSaved: false });
+  page.client.way.takesSaves = !isBusy;
   server.storeBytes("f", "image/png");
   await pass(2_000);
+  const became = room.replacement?.mime;
+  await pass(28_000);
+  page.client.way.takesSaves = true;
+  await pass(60_000);
   const opensAgain = await (await openPage()).open();
-  return { became: room.replacement?.mime, kept: server.refused, opensAgain: opensAgain !== undefined };
+  return { became, kept: server.refused, opensAgain: opensAgain !== undefined };
 };
 
 // ── what is written around a room ────────────────────────────────────────────
@@ -184,6 +195,74 @@ export const outlastAnOutage = async ({ seconds, fromOutside = false }: { second
   backendAway(false, [page]);
   await pass(60_000);
   return { file: file(), page: page.says(), unsaved: page.room()!.unsavedSince() !== undefined };
+};
+
+const slowDown = (transport: Transport, name: "content" | "openDocument" | "submit", ms: number) => {
+  const now = transport[name] as (...given: unknown[]) => Promise<unknown>;
+  Object.assign(transport, { [name]: async (...given: unknown[]) => (await new Promise((wake) => setTimeout(wake, ms)), now(...given)) });
+};
+
+/** A file that this machine has an old copy of is opened, and closed before the backend has answered. What it says right after, and how many versions that made. */
+export const shutAgainAtOnce = async () => {
+  const { server, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const before = await openPage(machine);
+  await before.open();
+  before.kill();
+  server.store("f", "a\nwritten since\n");
+  const page = await openPage(machine);
+  await page.workspace.read("f");
+  slowDown(page.client.transport, "openDocument", 1_000);
+  slowDown(page.client.transport, "submit", 1_000);
+  void page.rooms.open("E-f");
+  await pass(250);
+  await page.rooms.close("E-f");
+  await pass(250);
+  const shown = await page.workspace.read("f");
+  await pass(10_000);
+  return { shown: shown?.kind === "text" ? shown.text : shown?.kind, versions: server.versions("f").length };
+};
+
+/** A classmate saves ten times in five seconds while this page has the file open. How often it asks for the whole text, and whether it knows it. */
+export const watchAClassmate = async () => {
+  const { server, openPage } = createWorld({ f: "a\n" });
+  const [mine, theirs] = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  await mine.open();
+  await theirs.open();
+  await pass(5_000);
+  const ask = vi.spyOn(mine.client.transport, "content");
+  let isKnown = true;
+  for (let n = 0; n < 10; n += 1) {
+    theirs.type(`${n}\n`);
+    await pass(500);
+    const known = mine.workspace.readCached("f");
+    isKnown &&= known?.kind === "text" && known.text === server.text("f");
+  }
+  return { asked: ask.mock.calls.length, isKnown };
+};
+
+/** Ten people type ten thousand characters and nobody pauses, or saves. Whether the page of somebody who watched is held up as they stop. */
+export const watchManyType = async () => {
+  const { service, openPage } = createWorld({ f: "a\n" });
+  const page = await openPage();
+  const { doc } = (await page.open())!;
+  const shared = service.room("E-f");
+  const others = Array.from({ length: 10 }, () => {
+    const other = new Y.Doc();
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+    return other;
+  });
+  for (let n = 0; n < 10_000; n += 1) {
+    const other = others[n % 10]!;
+    const before = Y.encodeStateVector(other);
+    const text = other.getText("content");
+    text.insert(text.length, "x");
+    Y.applyUpdate(shared, Y.encodeStateAsUpdate(other, before));
+    if (n % 200 === 199) await pass(250);
+  }
+  const stoppedAt = performance.now();
+  await pass(10_000);
+  return { isHeldUp: performance.now() - stoppedAt > 700, file: (await page.workspace.read("f") as { text: string }).text.length };
 };
 
 // ── who saves what ───────────────────────────────────────────────────────────
@@ -240,7 +319,10 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
     page.client.transport.submit = async (...given) => (step === "be refused" ? { rejected: true, reason: "read-only" } : submit(...given));
     if (step === "type") page.type("typed\n", { isSaved: false });
     else if (step === "save" || step === "be refused") void room.send();
-    else if (step === "a classmate saves it") Y.applyUpdate(server.document("f"), Y.encodeStateAsUpdate(room.doc)), server.store("f", room.text.toString());
+    else if (step === "a classmate saves it") {
+      const update = toBase64(Y.encodeStateAsUpdate(room.doc));
+      void server.client("classmate").transport.submit("WS-1", { op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, update, offset: 0 });
+    }
     await pass(500);
     said.push(room.unsavedSince() !== undefined);
   }
@@ -269,6 +351,39 @@ export const typeAfterTheServerWentBack = async ({ isCut = false }: { isCut?: bo
   page.type("and more\n");
   await pass(60_000);
   return { file: file(), page: page.says() };
+};
+
+/**
+ * Something is typed, and half a second later the page goes: while the text of
+ * what a classmate just saved is on its way, or as the backend, which went back
+ * to a backup, has refused a save for what it lacks. Whether the page said that
+ * something is unsaved, and the file in the end.
+ */
+export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal") => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const [mine, theirs] = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  await mine.open();
+  await theirs.open();
+  await pass(5_000);
+  const before = Y.encodeStateAsUpdate(server.document("f"));
+  if (of === "a refusal") {
+    theirs.kill();
+    mine.type("saved\n");
+    await pass(5_000);
+    server.putBack("f", before);
+    mine.type("mine\n");
+  } else {
+    service.away(true);
+    slowDown(mine.client.transport, "content", 1_000);
+    theirs.type("theirs\n");
+    await pass(750);
+    mine.type("mine\n", { isSaved: false });
+  }
+  await pass(500);
+  const said = mine.room()!.unsavedSince() !== undefined || mine.workspace.unansweredSince("E-f") !== undefined;
+  mine.leave();
+  await pass(5_000);
+  return { said, file: file() };
 };
 
 // ── a file that has another document ─────────────────────────────────────────

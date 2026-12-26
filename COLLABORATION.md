@@ -318,11 +318,10 @@ outside the room code:
   seen by the other yet, have no right order. No letter is lost.
 - **An open file comes to say what its editors do, though nobody types.**
   Whoever makes an edit saves it, and that alone can leave the file short: a page
-  may die with its typing in the room and in no save. So when the document and
-  the file have both been still for two to four seconds, each browser with the
-  file open compares them, and saves what the file lacks (`RoomStore.noteChange`
-  in `room-store.ts`). Until they agree, the toolbar says "Saving", then "Not
-  saved yet", and not "Synced".
+  may die with its typing in the room and in no save. So when the document has
+  been still for two to four seconds, each browser with the file open saves what
+  the backend isn't known to have (`RoomStore.look` in `room-store.ts`). Until it
+  has all, the toolbar says "Saving", then "Not saved yet", and not "Synced".
 - **The file has the last words when a page goes, not only the room.** What the
   server has not answered for is sent once more as the page goes, in a request
   that outlives it, and is noted in `localStorage`, since IndexedDB can't be

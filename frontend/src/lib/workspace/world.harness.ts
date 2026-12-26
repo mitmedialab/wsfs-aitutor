@@ -89,6 +89,8 @@ const createService = (roomOfFile: (entry: string) => string) => {
     room: (entry: string) => roomOf(roomOfFile(entry)),
     /** What the room says. */
     says: (entry: string) => roomOf(roomOfFile(entry)).getText(CONTENT).toString(),
+    /** ...while the file had this document. */
+    saysOf: (entry: string, document = "") => roomOf(`${entry}-${document}`).getText(CONTENT).toString(),
     /** How many are in a room, or trying to be. */
     members: () => connections.size,
     away: (isAway: boolean) => {

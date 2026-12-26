@@ -152,7 +152,8 @@ Meanwhile, in the browser that was typed in:
 10. `Room.hear` in
     [`room.svelte.ts`](frontend/src/lib/workspace/room.svelte.ts) puts the
     change in the document. Most of the time the service brought it already, and
-    nothing happens. A change longer than 64 KB (`MOST_UPDATE` in
+    nothing happens. The browser knows the file's new text by this, too, and
+    needn't ask for it (`Workspace.know`). A change longer than 64 KB (`MOST_UPDATE` in
     [`stream.py`](backend/wsfs/stream.py)) isn't sent to everybody. The browsers
     that have the file open ask for it (`Room.catchUp`), as they do for every
     file whose version they don't know after their connection was away.
@@ -200,14 +201,15 @@ again (`recover`).
 
 1. Read this computer's copy of the document (`persist`), which knows the
    document's name.
-2. `POST /documents/{entry}`: the name of the file's document, all that it has
-   beyond that copy, and how much it has. Asked until it is answered. If that is
+2. `POST /documents/{entry}`: the name of the file's document, and all of it.
+   Asked until it is answered. If that is
    another document, the copy is left alone, and this one is opened (rule 1). Two
    files don't wait for the answer and go on to 4: one whose copy says what the
    file does, and one that was made empty and is as it was made. The document of
    that one is named after the file, so the browser knows it.
 3. `RoomStore.begin`: whatever this document has beyond the backend's is still to
-   be saved. That is what an earlier page had not saved.
+   be saved. That is what an earlier page had not saved. Until then nobody knows
+   that, and a file shut again sends nothing that is only from the copy.
 4. Now it is `ready`, and an editor is bound to it.
 5. `Room.#letIn` joins the service's room, for as long as the file is open. The
    provider connects when it can. What was in the room and in no save is saved
@@ -351,15 +353,19 @@ backend in five ways and checks that it notices (`test_it_notices`).
 
 ### The browser
 
-9. **Whatever the document took in is in a save,** unless it came from the
-   backend. `RoomStore` keeps every other update, its own and others', until a
-   save carries it, and what a save carried until the server has answered. What
-   became of a save may stay unknown. Then the backend is asked for what it has,
-   and all beyond that is unsaved (`RoomStore.begin`). Whoever made an edit saves
-   it, and that alone can leave the file short: a page may die with its typing in
-   the room and in no save. So whoever has the room open compares it with the
-   file once both are still, and saves what is missing (`RoomStore.noteChange`).
-   *Tests:* `Room.AnotherPagesTyping`, `Room.TypedWithNoService`, `Room.NoService` and
+9. **Whatever the document has and the backend hasn't is unsaved, and gets
+   saved.** `RoomStore` keeps a second document beside the room's: what the
+   backend is known to have, which is what it answered when it was asked and what
+   the stream said of each version since. An update from anybody else is unsaved
+   until that has it, whoever saved it, and nothing else decides it. A save that
+   is refused, or that nobody knows the fate of, puts what it carried back. If the
+   backend turns out to lack what it was known to have, it was set back: it is
+   asked for everything (`RoomStore.forgetsAfter`). Whoever made an edit saves it,
+   and that alone can leave the file short: a page may die with its typing in the
+   room and in no save. So whoever has the room open looks once all is still, and
+   saves what is unsaved (`RoomStore.look`).
+   *Tests:* `RoomStore.Unsaved` (`room-store.ts`), `Room.LeftInTheMiddle`,
+   `Room.ShutAgainAtOnce`, `Room.ManyType`, `Room.AnotherPagesTyping`, `Room.TypedWithNoService`, `Room.NoService` and
    `Room.HeardAfterAnOutage` (`room.svelte.ts`),
    `Rooms.ClosedWithSomethingUnsaved`, `Rooms.OpenWhatNobodySaved` and
    `Rooms.OpenAfterTypingOffline` (`rooms.ts`).
@@ -485,7 +491,6 @@ backend in five ways and checks that it notices (`test_it_notices`).
     written down the moment it is made, and nothing newer.
     For that to be true, whoever reads the file is shown the newest save made
     here from the moment it is made (`asShown` in `workspace.ts`).
-    `readConfirmed` is what the server says.
     *Tests:* `pump.ChainOfTwo`, `pump.WaitsForCreate`, `pump.AcrossTheirs`
     (`writes.ts`), `connect.reconnect.TypedWhileAClassmateStored`,
     `connect.ownSaves.Reopened`, `connect.ownSaves.CutBetween` and

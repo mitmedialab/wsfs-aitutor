@@ -346,7 +346,6 @@ export const readAcrossWrites = async () => {
   const submission = workspace.write("main.py", "new text");
   await submission.settled;
   const whileQueued = body(await workspace.read("main.py"));
-  const confirmedMeanwhile = body(workspace.readConfirmed("main.py"));
   const before = countReads();
   push({ type: "write", id: "MAIN", transaction: submission.transaction });
   await tick();
@@ -356,7 +355,6 @@ export const readAcrossWrites = async () => {
   await tick();
   return {
     whileQueued,
-    confirmedMeanwhile,
     onceOwnConfirmed,
     readsForOwn,
     afterTheirs: body(await workspace.read("main.py")),

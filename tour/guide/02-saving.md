@@ -168,13 +168,13 @@ mark: _take_in(submission, document, request)
 mark: document.text
 ```
 
-A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then, and says what it has, and the browser sends all that is beyond that:
+A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then, and says what it has, and the browser asks for all of that, and sends what its own document has beyond it:
 
 ```snippet
 file: frontend/src/lib/workspace/room-store.ts
-from: begin({ state, update }
-to: [missing];
-mark: Y.encodeStateAsUpdate(doc, fromBase64(state))
+from: begin(): void {
+to: this.#letGo();
+mark: Y.encodeStateAsUpdate(this.room.doc, this.state)
 ```
 
 **A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is put into the document as the change its writer made to the text they had read, line by line, beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:

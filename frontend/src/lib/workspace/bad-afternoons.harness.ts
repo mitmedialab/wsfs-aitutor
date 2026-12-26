@@ -138,7 +138,8 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
     ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
     ...(new Set(found).size === found.length ? [] : ["said twice"]),
-    ...(service.says("E-f") === file ? [] : ["the room says something else"]),
+    // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
+    ...pages().filter((page) => service.saysOf("E-f", page.room()?.document) !== file).map(() => "a room says something else"),
     ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
     ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
   ];

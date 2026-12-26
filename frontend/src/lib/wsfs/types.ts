@@ -192,18 +192,11 @@ export type Workspace = {
    * `path`.
    */
   readCached: (path: paths.Path) => Payload | undefined;
-  /** What the server last said the file at `path` holds, without this client's own waiting writes, if it is already in hand. */
-  readConfirmed: (path: paths.Path) => Payload | undefined;
   /**
    * What one file held at one version.
    *
-   * `read` answers for a file as it stands, which is what almost everything
-   * wants. This answers for a version by name, which is what a consumer
-   * RECONCILING needs -- and it needs two of them at once, both older than
-   * anything it is showing. A shared document catching up with a write that
-   * did not go through it applies the difference between two SERVER versions,
-   * because diffing from the document instead would describe the user's own
-   * unsent work as text to delete. See `rooms.ts`.
+   * `read` answers for a file as it stands. This answers for a version by name,
+   * as History shows them.
    *
    * By entry rather than by path: the caller is holding a room open on an id,
    * and the file may have been renamed since the version it is asking about.
@@ -264,6 +257,8 @@ export type Workspace = {
    * a write before `watch` does.
    */
   followDocuments: (listener: DocumentListener) => () => void;
+  /** What the file says at `version`, from somebody who has its document as it is there: nobody has to ask the server for it. */
+  know: (entry: Id, version: Version, text: string) => void;
   /**
    * The tutor: ask it something, hear the answer, read back what was said.
    *

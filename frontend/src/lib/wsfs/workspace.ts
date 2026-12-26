@@ -148,7 +148,6 @@ export const connect = (options: Options): Workspace => {
 
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
-    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
     const own = queue.find(event.transaction)?.request;
     /**
      * One of this client's own, whose answer was lost on the way: this is it.
@@ -160,6 +159,7 @@ export const connect = (options: Options): Workspace => {
         content.forget(event.id, event.transaction);
       recordAnswer(event.transaction);
     }
+    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
     bytes.forget(queue.evict([event.transaction], { landed: true }));
@@ -372,7 +372,6 @@ export const connect = (options: Options): Workspace => {
      */
     read: async (path) => content.read(asShown(entryAt(path))),
     readCached: (path) => content.peek(asShown(entryAt(path))),
-    readConfirmed: (path) => content.peek(entryAt(path)),
     /**
      * Straight to the transport, past the cache. The cache is keyed by the
      * token an entry is CURRENTLY at, which is exactly the version this is
@@ -458,6 +457,7 @@ export const connect = (options: Options): Workspace => {
       await knownToTheServer(entry);
       return transport.openDocument(workspace, entry, state);
     },
+    know: (entry, version, text) => content.remember(entry, version, { kind: "text", text }),
     followDocuments: (listener) => (documentListeners.add(listener), () => void documentListeners.delete(listener)),
 
     snapshot: recorder.snapshot,
@@ -669,8 +669,7 @@ declare namespace connect.content {
 
   /**
    * Content across writes. From the moment this client writes, the file reads
-   * as it was written, while `readConfirmed` still says what the server last
-   * did. Once the stream carries it, both do, and nobody is asked: the cache
+   * as it was written. Once the stream carries it, nobody is asked: the cache
    * remembered it under the transaction it would be recorded as. Somebody
    * else's write is a token nobody here holds, and is asked for.
    */
@@ -679,7 +678,6 @@ declare namespace connect.content {
     "=",
     {
       whileQueued: "new text";
-      confirmedMeanwhile: "server's MAIN";
       onceOwnConfirmed: "new text";
       readsForOwn: 0;
       afterTheirs: "their text";

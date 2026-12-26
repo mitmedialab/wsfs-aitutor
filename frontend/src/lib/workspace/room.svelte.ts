@@ -54,6 +54,8 @@ const COPY_AFTER_MS = 1_500;
 
 /** The origin of what the backend sent: it has that, so it needs no saving. */
 const THE_FILE = Symbol("the file");
+/** The length of a state vector that has nobody in it. */
+const NOTHING_KNOWN = 1;
 
 /** A file's room while it has this document. The service carries both to the backend as one name (`name_room` in `backend/wsfs/collaboration/protocol.py`). */
 const nameRoom = (entry: string, document: string) => `${entry}-${document}`;
@@ -119,6 +121,7 @@ export class Room {
     });
     if (opened === undefined) return;
     this.#takeIn(opened);
+    this.#roomStore.begin();
     this.#letIn();
   }
 
@@ -150,6 +153,7 @@ export class Room {
     const known = this.rooms.documentOf(this.entry);
     if (known !== undefined) {
       await this.#keepAs(known);
+      this.#roomStore.noteCopy();
       if (this.#saysWhatTheFileDoes()) this.#letIn();
       else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
     }
@@ -195,15 +199,16 @@ export class Room {
    */
   hear(version: contract.Version, document?: string, update?: string): void {
     if (update !== undefined && document === this.document) {
-      Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
+      const isNext = this.#at !== undefined && this.isCaughtUp;
+      this.#hear(update);
       this.#at = version;
-      this.#roomStore.noteChange();
+      if (isNext) this.rooms.workspace.know(this.entry, version, this.#roomStore.storedText);
     } else if (version !== this.#at) void this.catchUp();
   }
 
   /**
    * Take in all that the file's document has beyond this one, and know from
-   * then on what this one has beyond it (`RoomStore.begin`). Asks until the
+   * then on what this one has beyond it (`RoomStore`). Asks until the
    * backend answers, and once more if there was something new to hear of
    * meanwhile.
    */
@@ -230,11 +235,14 @@ export class Room {
   async #ask(): Promise<void> {
     const { workspace } = this.rooms;
     try {
-      const opened = await workspace.openDocument(this.entry, toBase64(Y.encodeStateVector(this.doc)));
+      const { state } = this.#roomStore;
+      const opened = await workspace.openDocument(this.entry, toBase64(state));
       if (this.isClosing) return;
       // All of it, since nobody has any of it here.
       if (this.document !== undefined && this.document !== opened.document) return this.rooms.goOnIn(this, opened);
       this.#takeIn(opened);
+      if (state.length > NOTHING_KNOWN && this.#roomStore.forgetsAfter(opened)) return await this.#ask();
+      this.#roomStore.begin();
     } catch (reason) {
       /**
        * A file that holds bytes has no document, and reading it is how a room
@@ -243,16 +251,21 @@ export class Room {
       const version = this.rooms.token(this.entry);
       const payload = version === null ? undefined : await this.#payloadAt(version);
       if (version === null || payload?.kind !== "binary") throw reason;
-      await this.standDown(payload.mime);
+      this.standDown(payload.mime);
     }
   }
 
   /** What the backend has of this document beyond what is here. */
   #takeIn(opened: contract.OpenedDocument): void {
     if (this.document === undefined) void this.#keepAs(opened.document);
-    Y.applyUpdate(this.doc, fromBase64(opened.update), THE_FILE);
+    this.#hear(opened.update);
     this.#at = opened.version;
-    this.#roomStore.begin(opened);
+  }
+
+  #hear(update: string): void {
+    const bytes = fromBase64(update);
+    Y.applyUpdate(this.doc, bytes, THE_FILE);
+    this.#roomStore.hear(bytes);
   }
 
   /** Whether everything heard of the file is in this document. */
@@ -267,13 +280,7 @@ export class Room {
     return shown ?? (await this.rooms.workspace.at(this.entry, version));
   }
 
-  /** What the file says at `version`, or undefined when that is not text. */
-  async textAt(version: contract.Version | null): Promise<string | undefined> {
-    const payload = version === null ? undefined : await this.#payloadAt(version);
-    return payload?.kind === "text" ? payload.text : undefined;
-  }
-
-  /** Since when this room has held text that its file does not say. See `RoomStore`. */
+  /** Since when this room has held something that isn't saved. See `RoomStore`. */
   unsavedSince(): number | undefined {
     return this.#roomStore.unsavedSince();
   }
@@ -310,9 +317,9 @@ export class Room {
    * deletion or a kernel's output silently taking work its author never
    * stored. Nobody chose that; it just happened to them.
    */
-  async standDown(mime: string | null): Promise<void> {
+  standDown(mime: string | null): void {
     if (this.replacement !== undefined) return;
-    await this.#roomStore.keepWhatWasShowing();
+    this.#roomStore.keepWhatWasShowing();
     this.replacement = { mime };
     this.#endOpening?.();
   }
@@ -366,6 +373,7 @@ import type {
   becomeBytes,
   goOnInAnotherDocument,
   leaveAfterTyping,
+  leaveInTheMiddle,
   openAFileFromWindows,
   openAtOnce,
   openOnThisMachinesCopy,
@@ -373,8 +381,11 @@ import type {
   outliveAClassmate,
   readAlone,
   restoreAVersion,
+  shutAgainAtOnce,
   typeAfterTheServerWentBack,
   typeWhileTheServiceIsAway,
+  watchAClassmate,
+  watchManyType,
   workWithNoService,
 } from "./room.harness";
 
@@ -462,12 +473,28 @@ declare namespace Room {
     { file: "0 1 2 a"; isEverybodyTold: true; isInHistory: true; toldOf: [1, 1, 1] }
   >;
 
-  /** Bytes over an open file: what was on screen is kept in its history, and nobody types into it any more. */
-  export type Bytes = Expect<
-    Invoke<typeof becomeBytes, []>,
-    "=",
-    { became: "image/png"; kept: ["a\ntyped\n"]; opensAgain: false }
+  /**
+   * Bytes over an open file: nobody types into it any more, from that moment,
+   * and what was on screen is kept in its history, once, however long the server
+   * takes to take it. Not for somebody who may only read.
+   */
+  export type Bytes = Table<
+    typeof becomeBytes,
+    [
+      [args: [{}], expected: { became: "image/png"; kept: ["a\ntyped\n"]; opensAgain: false }],
+      [args: [{ isBusy: true }], expected: { became: "image/png"; kept: ["a\ntyped\n"]; opensAgain: false }],
+      [args: [{ readonly: true }], expected: { became: "image/png"; kept: []; opensAgain: false }],
+    ]
   >;
+
+  /** A file opened for a moment on this machine's copy, which is older: that is no version, and nobody is shown it. */
+  export type ShutAgainAtOnce = Expect<Invoke<typeof shutAgainAtOnce, []>, "=", { shown: "a\nwritten since\n"; versions: 2 }>;
+
+  /** Whoever has a file open knows what it says at every version, and asks for none. */
+  export type KnowsEveryVersion = Expect<Invoke<typeof watchAClassmate, []>, "=", { asked: 0; isKnown: true }>;
+
+  /** However much others type while nobody saves it, a page that takes note of it is not held up, and saves it. */
+  export type ManyType = Expect<Invoke<typeof watchManyType, []>, "=", { isHeldUp: false; file: 10_002 }>;
 
   /** A version put back from here is in the room as well, however late the server hears of it. */
   export type CatchUpAfterOwnWrite = Expect<
@@ -516,6 +543,15 @@ declare namespace Room {
     [
       [args: [{}], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
       [args: [{ isCut: true }], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
+    ]
+  >;
+
+  /** A page that goes while it is still being worked out what the backend has says that something is unsaved, and leaves it behind. */
+  export type LeftInTheMiddle = Table<
+    typeof leaveInTheMiddle,
+    [
+      [args: ["a classmate's save"], expected: { said: true; file: "a\ntheirs\nmine\n" }],
+      [args: ["a refusal"], expected: { said: true; file: "a\nsaved\nmine\n" }],
     ]
   >;
 
