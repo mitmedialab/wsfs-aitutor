@@ -248,6 +248,13 @@ export type Workspace = {
    * a write before `watch` does.
    */
   followDocuments: (listener: DocumentListener) => () => void;
+  /**
+   * From here on `textOf` says what each file says that is open here and can be
+   * typed in. It is asked when the server has a file no more, though nobody
+   * deleted it: a backup from before it was made was put back. The file is then
+   * made again, from that.
+   */
+  readOpenFiles: (textOf: (entry: Id) => string | undefined) => () => void;
   /** What the file says at `version`, from somebody who has its document as it is there: nobody has to ask the server for it. */
   know: (entry: Id, version: Version, text: string) => void;
   /**

@@ -404,6 +404,9 @@ something that was typed, restore an earlier version from the file's History.
 A file that nobody had opened yet when the backup was made has another document
 from then on, and none of that comes back into it by itself. What a browser has of
 it is in the History of whoever opens the file there, marked “kept here”.
+A file made after the backup is gone, unless somebody has it open as the backend
+comes back: their page makes it again as they see it, in the top level if its
+folder is gone too. So ask people to leave their pages open.
 The dump the restore made has everything that was stored.
 
 **Practice it** before the term, on another machine: a backup is only known to

@@ -14,6 +14,7 @@ import { digestOf, toBase64, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
 import type { Content, Payload } from "./content";
 import {
+  ID_TAKEN,
   isSave,
   isSettledHere,
   UNSOUND,
@@ -75,6 +76,8 @@ export type Wiring = {
   /** The view worked out again, and what changed announced: `connect`'s one door. */
   recompute: () => void;
   answers: Answers;
+  /** Resolves once the server has told of an entry, or it never seems to. */
+  knownToTheServer: (entry: Id) => Promise<void>;
   /** Go back through Initialize now: the sync loop's `nudge`. */
   nudge: () => void;
   /** Have this file's content fetched before it is asked for. */
@@ -100,6 +103,15 @@ export type Mutations = Pick<
   unheard: (entry: Id) => Transaction | undefined;
   /** Keep as a draft the text of a queued save that the server can't read (`isUnread`). */
   keepTextOf: (item: outbox.Entry) => Promise<void>;
+  /**
+   * Make a file again that the server has lost: under its name, in the folder it
+   * was in or else at the top level. Resolves to what queues and sends that.
+   *
+   * EVERYBODY WHO HAS IT OPEN DOES THIS, AND ONE FILE COMES OF IT, since the
+   * create has the file's own id. Whoever isn't the first is refused, and goes on
+   * showing its own until the first one's is heard of.
+   */
+  createAgain: (lost: Metadata, parent: Id | null, text: string) => Promise<() => void>;
   /** The pump content writes go through (`writes.ts`): resumed after each Initialize. */
   flight: writes.Pump;
   /** Cancel every retry waiting to be made, the pump's included. */
@@ -121,6 +133,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     entryAt,
     recompute,
     answers: { recordAnswer, awaitAnswer },
+    knownToTheServer,
     nudge,
     warm,
   } = wiring;
@@ -174,6 +187,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (request.op === "execute" && queue.find(request.snapshot) !== undefined) await awaitAnswer(request.snapshot);
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction);
+    if (response.rejected && response.reason === ID_TAKEN) await knownToTheServer(request.id);
     if (isSettledHere(response)) {
       if (response.rejected && response.reason === UNSOUND) nudge();
       bytes.forget(queue.evict([request.transaction]));
@@ -367,6 +381,19 @@ export const mutations = (wiring: Wiring): Mutations => {
     submit,
     save,
     keepTextOf,
+    createAgain: async ({ id, name }, parent, text) => {
+      const transaction = mint();
+      const request = { op: "create", transaction, id, type: "file", name, parent, content: await stage(text, TEXT), offset: offset() } as SubmittedRequest;
+      const digest = await digestOf(text);
+      return () => {
+        queue.capture(request, digest);
+        const outcome = bytes.put(text, digest).then(() => sendInTurn(request));
+        holdUntilAnswered(id, transaction, outcome.catch((reason) => {
+          void sendUntilAnswered(request);
+          throw reason;
+        }));
+      };
+    },
     unheard: (entry) => [...unheardWrites].findLast(([, one]) => one.entry === entry)?.[0],
     flight,
     stop: () => {

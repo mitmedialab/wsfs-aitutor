@@ -184,6 +184,7 @@ who else has it, and how each state ends.
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Room lost** by the service: older, empty, gone, or one it can't read or has no space for. | The file, and each browser that has it open. | Becomes the file, as ever. | Each browser that joins brings the room what it lacks. If nobody can join, the file goes on without. |
 | **Backend set back** to a backup. | The browsers, for what was typed since. | Refused if it builds on what the backend lacks. | The browser asks what it has, and saves all beyond that (`RoomStore.begin`). |
+| **Backend set back to before the file was made.** | The browsers that have it open. | Kept as a draft of the file that is made. | Each of those browsers makes the file again from its text, and one file comes of all that (rule 15). They go on in its document, as below. |
 | **The file has another document.** The first one was damaged, or a backup from before it was put back. | The file. What this browser had, and the file doesn't say, is kept as a draft. | Refused, and kept as a draft. | The page goes on in the new one, and says that something is in the file's history (`Rooms.goOnIn`). |
 | **No longer text.** The file was deleted, or bytes were written over it. | The file. What was on screen is kept as a draft (`Room.standDown`). | Kept as a draft. | Final. The person closes the file. |
 
@@ -495,11 +496,19 @@ backend in five ways and checks that it notices (`test_it_notices`).
     is behind it reads what it missed from the logs (`follow`).
     *Test:* `test_a_write_whose_commit_got_no_answer_is_told_to_everybody`
     (`saves.py`).
+    So is a file that the backend lost, because a backup from before it was made
+    was put back. Everybody who has it open makes it again
+    (`createLostAgain` in `workspace.ts`), under the file's own id. So the first of
+    a class makes the file, and the others are refused, and go on in that one. Who
+    had something else on screen has that in their history then (rule 1). A file
+    that nobody has open is not made again.
+    *Tests:* `test_a_file_that_everybody_makes_again_is_made_once` (`saves.py`),
+    `Rooms.LostFile` (`rooms.ts`).
 16. **What is refused is kept,** in its author's history, as text. `decline` in
     `service.py`. A save with a gap, one of another document than the file has,
     and one that is no update can't be read by the server, so the browser sends
-    its text (`isUnread` in
-    `contract.ts`, `keepTextOf` in `mutations.ts`).
+    its text (`isUnread` in `contract.ts`, `keepTextOf` in `mutations.ts`). For a
+    file that the backend lost, it does so once the file is made again (rule 15).
     *Tests:* `test_kept_texts_read_back_as_sent_whenever_their_create_lands`
     (`refused.py`),
     `test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_history`
@@ -559,8 +568,8 @@ backend in five ways and checks that it notices (`test_it_notices`).
    stored in pieces, read back, edited, and kept in memory while it is in use. It
    judges nothing, and knows of no service.
 2. **[`updates.py`](backend/wsfs/updates.py)** reads what a browser or a service
-   sent, before anything is given it, and lets through only what typing and
-   deleting make (rule 3). Whatever else gives bytes to pycrdt goes through it.
+   sent, before anything is given it, and takes what isn't typing as deleted
+   (rule 3). Whatever else gives bytes to pycrdt goes through it.
 3. **[`service.py`](backend/wsfs/service.py)** judges each request and stores what
    it did: a save (`_apply_save`), a write from outside (`_apply_write`), and
    the version, its update and the answer in one transaction. It uses the other

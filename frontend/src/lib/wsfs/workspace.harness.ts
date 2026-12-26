@@ -9,7 +9,7 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import { ENTRY_UNKNOWN, INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
+import { INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
@@ -242,7 +242,7 @@ export const moveAndRefuse = async () => {
  * What a shared document held as the page went: what is sent, and noted, and
  * what the next page makes of the note, for a server that answers so.
  */
-export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "incomplete, weeks later" | "no such file" | "refused" | "no answer")[]) => {
+export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "incomplete, weeks later" | "refused" | "no answer")[]) => {
   noNotes();
   const page = await connectToFake({ answer: () => new Promise(() => {}) });
   const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
@@ -260,7 +260,7 @@ export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "inco
       const answer = answers.length > 1 ? answers.shift() : answers[0];
       if (answer === "no answer") throw new Error("offline");
       if (answer === "taken") return { rejected: false };
-      return { rejected: true, reason: answer?.startsWith("incomplete") ? INCOMPLETE : answer === "no such file" ? ENTRY_UNKNOWN : "read-only" };
+      return { rejected: true, reason: answer?.startsWith("incomplete") ? INCOMPLETE : "read-only" };
     },
   });
   if (answers[0] === "incomplete, weeks later") for (const note of listStashed("WS-1")) stash("WS-1", { ...note, at: 0 });

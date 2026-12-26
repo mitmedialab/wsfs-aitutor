@@ -9,7 +9,7 @@
 import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { digestOf, fromBase64, toBase64 } from "./bytes";
-import { INCOMPLETE, OTHER_DOCUMENT, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { ID_TAKEN, INCOMPLETE, OTHER_DOCUMENT, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
@@ -50,6 +50,8 @@ export const judgingServer = (starters: Record<string, string>) => {
   /** The text of every write it was given and did not make a file's content. */
   const refused: (string | undefined)[] = [];
   const streams = new Set<Listening>();
+  /** All that was announced. A token is how much of it the snapshot shows, and its stream begins there. */
+  const announced: StreamEvent[] = [];
   let again = 0;
 
   const named = (name: string) => [...files.values()].find((one) => one.name === name)!;
@@ -68,6 +70,7 @@ export const judgingServer = (starters: Record<string, string>) => {
       type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT,
       ...(update !== undefined && update.length <= limits.mostUpdate ? { update, document: file.document } : {}),
     };
+    announced.push(event as StreamEvent);
     for (const one of streams) if (!one.isHeld) one.listener.event(event as StreamEvent);
   };
 
@@ -87,7 +90,8 @@ export const judgingServer = (starters: Record<string, string>) => {
     const refuse = (reason: string, version?: string) => (refused.push(text), { rejected: true, reason, version }) as Response;
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
     if ((op as string) === "create") {
-      const made = { id, name: (request as { name?: string }).name!, versions: [{ id: transaction, text: text ?? "", by }], doc: documentOf(text ?? ""), document: text ? `D-1-${id}` : id };
+      if (file !== undefined) return { rejected: true, reason: ID_TAKEN };
+      const made = { id, name: (request as { name?: string }).name!, versions: [{ id: transaction, text: text ?? "", by }], doc: documentOf(text ?? ""), document: text ? `D-${(again += 1)}-${id}` : id };
       files.set(id, made);
       announce(made, "create");
       return { rejected: false };
@@ -131,7 +135,7 @@ export const judgingServer = (starters: Record<string, string>) => {
         if (JSON.stringify({ outbox }).length > way.mostBytes) throw new Error("413");
         const answers = outbox.map((request) => ({ transaction: request.transaction, ...judge(request, by) }));
         return {
-          token: "T",
+          token: String(announced.length),
           entries: [...files.values()].map(metadata),
           applied_transactions: answers.filter(({ rejected }) => !rejected).map(({ transaction }) => transaction),
           rejected_transactions: answers.filter(({ rejected }) => rejected),
@@ -161,11 +165,12 @@ export const judgingServer = (starters: Record<string, string>) => {
           update: toBase64(Y.encodeStateAsUpdate(file.doc, fromBase64(state))),
         };
       },
-      follow: (_: string, __: string, listener: StreamListener) => {
+      follow: (_: string, token: string, listener: StreamListener) => {
         const one = { listener, isHeld };
         streams.add(one);
         mine.add(one);
         listener.alive();
+        if (!isHeld) for (const event of announced.slice(Number(token))) listener.event(event);
         return { close: () => (streams.delete(one), mine.delete(one)) };
       },
       store: async () => undefined,
@@ -213,6 +218,8 @@ export const judgingServer = (starters: Record<string, string>) => {
       Y.applyUpdate(file.doc, state);
       file.versions.push({ id: `V-${file.versions.length + 1}-${name}`, text: textOf(file.doc).toString(), by: "backup" });
     },
+    /** A backup is put back from before the file was made, and nobody is told. */
+    lose: (name: string) => void files.delete(named(name).id),
     /** A program writes bytes over it. */
     storeBytes: (name: string, mime: string) => {
       const file = named(name);

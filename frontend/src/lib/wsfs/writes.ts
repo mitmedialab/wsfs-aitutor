@@ -34,6 +34,7 @@
 import { digestOf, type Digest, type Store } from "./bytes";
 import type { Payload } from "./content";
 import {
+  ENTRY_UNKNOWN,
   isKept,
   isSave,
   isUnread,
@@ -529,6 +530,13 @@ export const pump = (wiring: Wiring): Pump => {
         }
         clearRetry(entry);
 
+        /**
+         * The server lost the file: a backup from before it was made was put
+         * back. Initialize finds that out, and this is presented there once the
+         * file is made again, or there would be no history to keep it in.
+         */
+        if (answer.rejected && answer.reason === ENTRY_UNKNOWN && isSave(item.request)) return wiring.unsound();
+
         wiring.answered?.(transaction);
         settle(transaction, answer);
 
@@ -549,7 +557,7 @@ export const pump = (wiring: Wiring): Pump => {
         }
 
         if (answer.reason === UNSOUND) wiring.unsound();
-        if (isUnread(answer.reason)) await wiring.unread?.(item);
+        if (isSave(item.request) && isUnread(answer.reason)) await wiring.unread?.(item);
         /**
          * Refused at the very version this client was told of, so those in
          * front of it, which the server took, are behind that version, and

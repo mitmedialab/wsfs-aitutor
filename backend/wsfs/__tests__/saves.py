@@ -196,6 +196,18 @@ async def test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_histor
     assert answer["rejected"] is False and await me.text_of(entry, version) == "one\ntwo\n"
 
 
+async def test_a_file_that_everybody_makes_again_is_made_once(test_client: TestClient, me: _Client):
+    """As each page does that has it open, when a backup from before it was made
+    is put back (`createAgain` in the frontend): under its own id."""
+    entry, first = await me.create("main.py", "mine\n")
+    content = {"type": "text", "content": "theirs\n"}
+    _, answer = await me.submit(op="create", id=str(entry), type="file", name="main.py", content=content)
+    assert answer["rejected"] is True and answer["reason"] == "that id is already in use"
+    answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": []})).json()
+    assert [(one["name"], one["content_version"]) for one in answer["entries"]] == [("main.py", str(first))]
+    assert await me.text_of(entry, first) == "mine\n"
+
+
 async def test_somebody_who_may_only_read_changes_nothing(
     test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace
 ):

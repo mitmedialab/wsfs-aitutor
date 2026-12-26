@@ -7,7 +7,7 @@
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
 import { toBase64 } from "./bytes";
-import { ENTRY_UNKNOWN, isUnread, type Id, type SubmittedRequest } from "./contract";
+import { isUnread, type Id, type SubmittedRequest } from "./contract";
 import { mint, session } from "./identity";
 import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
@@ -68,9 +68,9 @@ export const rescueAndRecovery = ({
             continue;
           }
           // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
-          const isUnkept = answer.rejected && isUnread(answer.reason);
-          if (isUnkept && Date.now() - note.at < STALE_MS) continue;
-          if (answer.rejected && !isUnkept && answer.reason !== ENTRY_UNKNOWN) inHistory.push(note.entry);
+          const isKept = answer.rejected && !isUnread(answer.reason);
+          if (answer.rejected && !isKept && Date.now() - note.at < STALE_MS) continue;
+          if (isKept) inHistory.push(note.entry);
           forget(keptUnder, note);
         }
         waiting = unanswered;
@@ -110,7 +110,6 @@ declare namespace connect.rescue {
       [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 1; notesLeft: 0 }],
       [args: ["incomplete"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
       [args: ["incomplete, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
-      [args: ["no such file"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
     ]

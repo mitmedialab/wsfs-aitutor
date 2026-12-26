@@ -130,6 +130,11 @@ export class Room {
     return this.doc.getText(CONTENT);
   }
 
+  /** What the file says once all that is typed here is saved, if anybody can type here now. */
+  get typedText(): string | undefined {
+    return this.ready && !this.isClosing && this.replacement === undefined ? this.text.toString() : undefined;
+  }
+
   /**
    * Resolves once an editor may be bound (`ready`), however long that takes,
    * or once it is clear that it never will be: the room is put down, the file is

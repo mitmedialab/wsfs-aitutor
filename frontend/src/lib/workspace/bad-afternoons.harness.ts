@@ -8,7 +8,8 @@
  * the file, the room and every page say the same, each word nobody deleted is
  * there once, and each that somebody deleted is there no more.
  *
- * `isMadeAgain`: and the file gets another document now and then. Nothing is
+ * `isMadeAgain`: and the file gets another document now and then, or is gone
+ * from the backend, and is made again by whoever has it open. Nothing is
  * there twice then either. What was in no save by then is in its author's
  * history, or at least on their machine; and a deletion that was in none is undone.
  */
@@ -114,6 +115,16 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (world.isBackendAway()) return;
       world.backendAway(true, pages());
       world.backendAway(false, pages());
+    }], [1, "a backup from before the file was made is put back", async () => {
+      if (ready().length === 0) return;
+      world.backendAway(true, pages());
+      server.lose("f");
+      states = [undefined];
+      // What was saved, and is on no page any more, went with it.
+      const said = ready().map((page) => page.says()).join("\n");
+      for (const one of alive) if (!said.includes(one)) alive.delete(one);
+      world.backendAway(false, pages());
+      await pass(15_000);
     }]);
   const total = steps.reduce((sum, [weight]) => sum + weight, 0);
 
@@ -139,7 +150,8 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
     ...(new Set(found).size === found.length ? [] : ["said twice"]),
     // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
-    ...pages().filter((page) => service.saysOf("E-f", page.room()?.document) !== file).map(() => "a room says something else"),
+    // And not of somebody who may only read, who may be alone in one and can't bring it up.
+    ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.saysOf("E-f", page.room()?.document) !== file).map(() => "a room says something else"),
     ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
     ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
   ];

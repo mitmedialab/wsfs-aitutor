@@ -359,6 +359,44 @@ export const typeBesideSomethingElse = async ({ isRefused = false }: { isRefused
   return { file: file(), isAllText, unsaved, kept: server.refused.at(-1) };
 };
 
+/**
+ * Three people have a file open, the last of whom may only read, and a backup
+ * from before it was made is put back. `isApart`: the service is away, and the
+ * two have each typed what the other hasn't seen, with no backend. Whichever of
+ * them is first back makes the file. `wentAway`: how often somebody who may type
+ * was told that the file is there no more, which closes its tab.
+ */
+export const loseTheFile = async ({ isApart = false, isEmpty = false }: { isApart?: boolean; isEmpty?: boolean }) => {
+  const { server, service, openPage, backendAway } = createWorld({ f: isEmpty ? "" : "a\n", g: "g\n" });
+  const pages = [await openPage(), await openPage(undefined, { by: "classmate" }), await openPage(undefined, { by: "teacher", readonly: true })];
+  for (const page of pages) await page.open();
+  if (!isEmpty) pages[0]!.type("typed\n");
+  await pass(5_000);
+  let wentAway = 0;
+  for (const { workspace } of pages.slice(0, 2)) workspace.watch((changes) => void (wentAway += changes.filter(({ kind }) => kind === "disappearance").length));
+  service.away(isApart);
+  backendAway(true, pages);
+  server.lose("f");
+  if (isApart) for (const page of pages.slice(0, 2)) page.type(`${page === pages[0] ? "mine" : "theirs"}\n`);
+  await pass(5_000);
+  backendAway(false, pages);
+  await pass(30_000);
+  service.away(false);
+  pages[1]!.type("on\n");
+  await pass(30_000);
+  const file = server.text("f");
+  const said = [...pages.map((page) => page.says()), service.says("E-f")];
+  return {
+    files: server.names(),
+    file: file.replace(/mine|theirs/, "one's"),
+    isEverywhere: said.every((text) => text === file),
+    onlyInHistory: ["mine", "theirs"].filter((word) => !file.includes(word) && server.refused.some((text) => text?.includes(word))).length,
+    told: pages.flatMap((page) => page.inHistory).length,
+    wentAway,
+    unsaved: pages.some((page) => page.room()?.unsavedSince() !== undefined),
+  };
+};
+
 /** Whether the page says that something is unsaved, after each step. */
 export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a classmate saves it" | "wait")[]) => {
   const { openPage, server } = createWorld({ f: "a\n" });

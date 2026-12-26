@@ -221,5 +221,5 @@ export const openWithMoreThanOneRequestCarries = async () => {
   again.transport.initialize = (...given) => ((asked += 1), initialize(...given));
   const after = await visit(again.transport, { bytes, outboxStore: disk.outboxStore, restoredOutbox: disk.restoreOutbox() });
   await until(() => after.index().paths().length > names.length && disk.restoreOutbox().entries.length === 0);
-  return { files: server.names(), asked, waiting: disk.restoreOutbox().entries.length };
+  return { files: server.names().sort(), asked, waiting: disk.restoreOutbox().entries.length };
 };

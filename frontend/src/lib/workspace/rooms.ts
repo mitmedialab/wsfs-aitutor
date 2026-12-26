@@ -30,6 +30,7 @@ export class Rooms {
   ) {
     this.#stopHearing = [
       workspace.followDocuments(({ entry, version, document, update }) => this.byEntry.get(entry)?.hear(version, document, update)),
+      workspace.readOpenFiles((entry) => (readonly ? undefined : this.byEntry.get(entry)?.typedText)),
       workspace.watch((changes) => {
         for (const change of changes) this.#tell(change);
       }),
@@ -160,6 +161,7 @@ import type {
   closeWhileOpening,
   closeWithSomethingUnsaved,
   disposeWithOneBrokenFlush,
+  loseTheFile,
   openAfterTypingOffline,
   openARoom,
   openBesideAProgram,
@@ -274,6 +276,20 @@ declare namespace Rooms {
     [
       [args: [{}], expected: { file: "a\nwritten\n"; room: "a\nwritten\n"; page: "a\nwritten\n" }],
       [args: [{ typed: "b\n" }], expected: { file: "b\na\nwritten\n"; room: "b\na\nwritten\n"; page: "b\na\nwritten\n" }],
+    ]
+  >;
+
+  /**
+   * THE BACKEND HAS THE FILE NO MORE, since a backup from before it was made was
+   * put back. Whoever has it open makes it again, and all of them make one.
+   * Their tabs stay open. What isn't in it is in its author's history.
+   */
+  export type LostFile = Table<
+    typeof loseTheFile,
+    [
+      [args: [{}], expected: { files: ["g", "f"]; file: "a\ntyped\non\n"; isEverywhere: true; onlyInHistory: 0; told: 0; wentAway: 0; unsaved: false }],
+      [args: [{ isApart: true }], expected: { files: ["g", "f"]; file: "a\ntyped\none's\non\n"; isEverywhere: true; onlyInHistory: 1; told: 1; wentAway: 0; unsaved: false }],
+      [args: [{ isEmpty: true }], expected: { files: ["g", "f"]; file: "on\n"; isEverywhere: true; onlyInHistory: 0; told: 0; wentAway: 0; unsaved: false }],
     ]
   >;
 

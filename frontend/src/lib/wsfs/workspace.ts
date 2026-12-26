@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, isSave, isUnread, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, isSave, isUnread, type Id, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -72,6 +72,7 @@ export const connect = (options: Options): Workspace => {
   const queue = outbox.queue(restoredOutbox.entries, store);
   const listeners = new Set<ChangeListener>();
   const documentListeners = new Set<DocumentListener>();
+  const openFiles = new Set<(entry: Id) => string | undefined>();
 
   let map = confirmed.empty();
   let effectiveView = effective.of(map, []);
@@ -159,7 +160,8 @@ export const connect = (options: Options): Workspace => {
         content.forget(event.id, event.transaction);
       recordAnswer(event.transaction);
     }
-    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
+    // Of one that was made again, whoever has it open hasn't got the document.
+    if (event.type === "write" || event.type === "create") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
     bytes.forget(queue.evict([event.transaction], { landed: true }));
@@ -200,6 +202,7 @@ export const connect = (options: Options): Workspace => {
     entryAt,
     recompute: recompute,
     answers,
+    knownToTheServer,
     nudge: () => sync.nudge(),
     warm: (entry) => warmEntry(map.get(entry)),
   });
@@ -240,6 +243,28 @@ export const connect = (options: Options): Workspace => {
   };
 
   const rescuer = rescueAndRecovery({ workspace, keptUnder, transport, timing: options.timing });
+
+  /**
+   * What makes whatever is open here and not in the server's `entries` again. To
+   * be done before anybody is shown those, so that nobody sees it go, and no tab
+   * closes.
+   */
+  const createLostAgain = async (entries: ReadonlyMap<Id, Metadata>) => {
+    const creates: (() => void)[] = [];
+    for (const lost of map.values()) {
+      if (entries.has(lost.id)) continue;
+      const text = [...openFiles].map((textOf) => textOf(lost.id)).find((one) => one !== undefined);
+      if (text === undefined) continue;
+      const folder = entries.get(lost.parent ?? "");
+      const parent = folder === undefined || folder.deleted === true ? null : folder.id;
+      try {
+        creates.push(await mutator.createAgain(lost, parent, text));
+      } catch (reason) {
+        console.warn(`${lost.name} could not be made again`, reason);
+      }
+    }
+    return creates;
+  };
 
   /**
    * One Initialize: gives the server what waits here, as much as fits in a
@@ -304,14 +329,17 @@ export const connect = (options: Options): Workspace => {
       flight.settle(transaction, { rejected: false, draft });
     }
     ruled.forEach(recordAnswer);
+    const entries = confirmed.snapshot(snapshot.entries);
+    const createAll = await createLostAgain(entries);
+    map = entries;
+    createAll.forEach((create) => create());
     for (const { transaction, reason, version } of snapshot.rejected_transactions) {
       const item = queue.find(transaction);
-      if (item !== undefined && isUnread(reason)) await mutator.keepTextOf(item);
+      if (item !== undefined && isSave(item.request) && isUnread(reason)) await mutator.keepTextOf(item);
       flight.settle(transaction, { rejected: true, reason, version });
     }
     bytes.forget(queue.evict(applied, { landed: true }));
     bytes.forget(queue.evict(ruled));
-    map = confirmed.snapshot(snapshot.entries);
     map.forEach(letGoOfOthers);
     for (const { id, content_version: version } of snapshot.entries) if (version) tellOfDocument({ entry: id, version });
     recompute();
@@ -452,6 +480,7 @@ export const connect = (options: Options): Workspace => {
       await knownToTheServer(entry);
       return transport.openDocument(workspace, entry, state);
     },
+    readOpenFiles: (textOf) => (openFiles.add(textOf), () => void openFiles.delete(textOf)),
     know: (entry, version, text) => content.remember(entry, version, { kind: "text", text }),
     followDocuments: (listener) => (documentListeners.add(listener), () => void documentListeners.delete(listener)),
 
@@ -561,7 +590,7 @@ declare namespace connect.ownSaves {
     Expect<
       Invoke<typeof openWithMoreThanOneRequestCarries, []>,
       "=",
-      { files: ["f", "a", "b", "c"]; asked: 2; waiting: 0 }
+      { files: ["a", "b", "c", "f"]; asked: 2; waiting: 0 }
     >
   >;
 
