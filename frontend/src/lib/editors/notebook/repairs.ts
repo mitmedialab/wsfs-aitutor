@@ -5,8 +5,9 @@
  * other.
  *
  * `settle` runs the judge (`judge.ts`), then these: a comma between two
- * whole lines, or two whole cells; the fields every cell and the notebook
- * itself must have. None writes a cell again from what this browser last read:
+ * whole lines, or two whole cells; a cell's lines that lost their quotes or a
+ * comma, written again from what is there; the fields every cell and the
+ * notebook itself must have. None writes a cell again from what this browser last read:
  * what is still broken then may be what somebody is typing, and is theirs.
  * `NotebookText` (`model.ts`) lends them what they need (`RepairContext`).
  */
@@ -14,11 +15,11 @@ import type * as Y from "yjs";
 
 import { compile, targetOf } from "../../json/compile";
 import { project, type Json, type Span } from "../../json/parse";
-import { settlement } from "../../json/settle";
+import { overlaps, settlement } from "../../json/settle";
 import type { Crossings } from "../../json/crossings";
-import { write } from "../../json/shared";
-import { idFrom, parsesAsCell, walkCells, type Look } from "./nbformat";
-import { cellSpans } from "./damage";
+import { conflictsIn, forksIn, straysIn, write } from "../../json/shared";
+import { idFrom, render, unitOf, walkCells, type Look } from "./nbformat";
+import { brokenCellsIn, cellSpans, sourceOf, wholeCellsIn } from "./damage";
 import { notebookJudge } from "./judge";
 
 const end = (span: Span) => span.offset + span.length;
@@ -50,10 +51,9 @@ export const settle = (look: Look, context: RepairContext): void => {
   const { crossings } = context;
   if (!crossings.isOpen) return void complete(look, context);
   if (crossings.any && joinLines(look, context)) return;
-  const spans = cellSpans(look.text);
   const edits = settlement(
     context.text,
-    notebookJudge(look.projection, look.cellsNode, spans),
+    notebookJudge(look.projection, look.cellsNode, cellSpans(look.text)),
     crossings,
   );
   if (edits.length > 0) {
@@ -62,7 +62,40 @@ export const settle = (look: Look, context: RepairContext): void => {
     return;
   }
   if (!crossings.any) return void complete(look, context);
-  if (!separate(look, spans, context)) complete(look, context);
+  if (!separate(look, context) && !quoteLines(look, context)) complete(look, context);
+};
+
+/**
+ * A cell that doesn't read for its list of lines alone, though every line can
+ * still be told (`sourceOf`): one person erased the last character of a line,
+ * and its quotes, while another typed in it (`[bc]`), or two lines lost the
+ * comma between them. The list is written again from what is in it, so nothing
+ * goes. Every client writes the same list in the same place, and two at once
+ * are one value written twice, settled on the next read. Only where people's
+ * edits met: a cell that one person is typing by hand is theirs to finish.
+ */
+const quoteLines = (look: Look, context: RepairContext): boolean => {
+  if (look.projection.problems.length === 0) return false;
+  const rewrites = brokenCellsIn(look.text).flatMap((cell) => {
+    const raw = look.text.slice(cell.offset, end(cell));
+    const list = sourceOf(raw);
+    if (list === undefined) return [];
+    const content = render(list.lines, unitOf(look.text), 3);
+    if (wholeCellsIn(raw.slice(0, list.offset) + content + raw.slice(end(list)))[0]?.offset !== 0) return [];
+    return [{ offset: cell.offset + list.offset, length: list.length, content }];
+  });
+  if (rewrites.length === 0) return false;
+  const meetings: Span[] = [...conflictsIn(context.text), ...forksIn(context.text), ...straysIn(context.text)];
+  const edits = rewrites.filter((one) => meetings.some((met) => overlaps(met, one)));
+  if (edits.length === 0) return false;
+  context.text.doc!.transact(() => {
+    for (const { offset, length, content } of edits.reverse()) {
+      context.text.insert(offset, content);
+      context.text.delete(offset + content.length, length);
+    }
+  }, context.origin);
+  context.reportWrite();
+  return true;
 };
 
 /**
@@ -148,17 +181,11 @@ const complete = (look: Look, context: RepairContext): boolean => {
  * the same place, and the copies are two commas in one gap, which the
  * next round takes back to one (`danglingIn`).
  */
-const separate = (look: Look, spans: Span[] | undefined, context: RepairContext): boolean => {
-  if (spans === undefined || look.projection.problems.length === 0)
-    return false;
-  const missingCommas: number[] = [];
-  for (let n = 1; n < spans.length; n++) {
-    const gap = look.text.slice(end(spans[n - 1]), spans[n].offset);
-    if (!/^\s*$/.test(gap)) continue;
-    const raw = (span: Span) => look.text.slice(span.offset, end(span));
-    if (parsesAsCell(raw(spans[n - 1])) && parsesAsCell(raw(spans[n])))
-      missingCommas.push(end(spans[n - 1]));
-  }
+const separate = (look: Look, context: RepairContext): boolean => {
+  if (look.projection.problems.length === 0) return false;
+  const missingCommas = wholeCellsIn(look.text).flatMap((cell, n, all) =>
+    n + 1 < all.length && /^\s*$/.test(look.text.slice(end(cell), all[n + 1].offset)) ? [end(cell)] : [],
+  );
   if (missingCommas.length === 0) return false;
   context.text.doc!.transact(() => {
     for (const offset of missingCommas.sort((a, b) => b - a))

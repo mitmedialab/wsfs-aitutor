@@ -196,7 +196,6 @@ const storm = (one: { doc: Y.Doc; text: Y.Text }, write: (text: Y.Text) => void)
   Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(other));
 };
 
-/** Jupyter's layout, kept: what a keystroke in a cell writes into the file. */
 /**
  * A copy of a cell left after the list's `]`, with a comma on its own -- a
  * browser storm's stored file, four people: `]{ ...a copy of "plot", its
@@ -223,7 +222,7 @@ export const strandedCopy = () => {
 };
 
 /**
- * Ways a storm leaves a file that no deletion between cells puts right,
+ * Ways a storm leaves a file that taking commas and copies away doesn't put right,
  * each written over the starting notebook, then settled as the clients do:
  * whether Jupyter would open it, the cells, and which of the storm's lines
  * and cells are gone from the text.
@@ -240,6 +239,8 @@ export const leftovers = () => {
     // both of the list's brackets taken
     unlisted: `{\n "cells": \n${plot}\n ,${tail}`,
     // a cell after the file's closing brace
+    // the end of a cell somebody removed, before the cells after it (a two-browser storm's stored file)
+    end: `{\n "cells": [${cells.slice(0, cells.lastIndexOf(",\n  {"))}\n   ]\n  },\n${plot}\n ],${tail}`,
     after: `{\n "cells": [${cells.slice(0, cells.lastIndexOf(",\n  {"))}\n ],${tail.trimEnd()},\n${plot}\n`,
   };
   return Object.fromEntries(

@@ -23,9 +23,11 @@ pool while it is open, so its cells share their variables.
 Its own repairs, on top of the shared rules, are for the list of cells,
 which nobody writes by hand: commas between cells put back to one, a cell
 moved twice at once kept once, a cell moved while somebody else's run
-writes into it kept without what the run left stranded in it. A cell that is
-still broken then is shown as it last read, until somebody mends it in the
-text. It is never written again from what one browser remembers.
+writes into it kept without what the run left stranded in it, the closing
+brackets of a removed cell taken out, and lines whose quotes or comma went with
+somebody's deletion written as lines again. Each reads only the text. A cell
+that is still broken then is shown as it last read, until somebody mends it in
+the text. It is never written again from what one browser remembers.
 
 **Outputs.** A run's outputs are written whole when it finishes, and marked
 with the kernel that made them (`metadata.wsfs.ran`). Every browser runs its

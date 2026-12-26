@@ -429,13 +429,16 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     brackets, not by the parse (`whole-objects.ts`), and `settlement` in
     `settle.ts` leaves them alone (`Judge.spared`, and `recordsTaken` in the
     whiteboard's `settling.ts`). Where only the comma between two is missing, or
-    one is there twice, whoever has the file open puts that right. A file that
-    still doesn't read after that is left as it is. No browser writes a list, a
-    cell or a shape again from what it last read, because what it can't recognize
-    would be lost: a card whose `id` somebody is typing again looks just like a
-    card that was removed. The editor says that the text doesn't read, and
-    somebody puts it right there. One thing is filled in: a value that three
-    people set at once, when settling has taken all three (`missingValue`).
+    one is there twice, whoever has the file open puts that right. In a notebook
+    they also take out the closing brackets a removed cell left, and write the
+    lines of a cell again where one lost its quotes: from the text, all of it. A
+    file that still doesn't read after that is left as it is. No browser writes
+    a list, a cell or a shape again from what it last read, because what it
+    can't recognize would be lost: a card whose `id` somebody is typing again
+    looks just like a card that was removed. The editor says that the text
+    doesn't read, and somebody puts it right there. One thing is filled in: a
+    value that three people set at once, when settling has taken all three
+    (`missingValue`).
     *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack`,
     `TextRecords.Soak`, `TextRecords.MissingCommas` and `TextRecords.SaidTwice`
     (`editors/whiteboard/text-records.ts`), `DECK.Loss`

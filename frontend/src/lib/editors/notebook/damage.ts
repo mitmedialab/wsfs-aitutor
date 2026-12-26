@@ -13,7 +13,8 @@ import { parsesAsCell } from "./nbformat";
 
 /**
  * What a damaged cell's `source` still says, line by line -- so that settling
- * takes nothing out of it that is somebody's line.
+ * takes nothing out of it that is somebody's line -- and where in the cell the
+ * list is, brackets included.
  *
  * Lines are strings in a list, and two people editing one cell break that
  * list in a few ways that lose nothing if read sensibly: one person erases a
@@ -24,20 +25,21 @@ import { parsesAsCell } from "./nbformat";
  * Undefined for anything else: no list, a bracket or brace or colon outside a string, an escape
  * outside one.
  */
-export const sourceOf = (cell: string): string[] | undefined => {
+export const sourceOf = (cell: string): (Span & { lines: string[] }) | undefined => {
   const opening = /"source"\s*:\s*\[/.exec(cell);
   if (opening === null) return undefined;
+  const from = opening.index + opening[0].length - 1;
   const lines: string[] = [];
   let bare = "";
   const keep = () => {
     if (bare.trim() !== "") lines.push(bare.trim());
     bare = "";
   };
-  for (let at = opening.index + opening[0].length; at < cell.length; at++) {
+  for (let at = from + 1; at < cell.length; at++) {
     const char = cell[at];
     if (char === "]") {
       keep();
-      return lines;
+      return { lines, offset: from, length: at + 1 - from };
     }
     if (char === '"') {
       keep();
@@ -57,6 +59,13 @@ const CELL_START = /\{(?=\s*"(?:attachments|cell_type|execution_count|id|metadat
 
 /** Every whole cell in `text`, whatever state the text around it is in. */
 export const wholeCellsIn = (text: string): Span[] => wholeObjectsIn(text, CELL_START, parsesAsCell);
+
+/** Where every other cell starts, up to where the next one does: its own end can't be told. */
+export const brokenCellsIn = (text: string): Span[] => {
+  const wholes = new Set(wholeCellsIn(text).map(({ offset }) => offset));
+  const starts = [...text.matchAll(CELL_START)].map(({ index }) => index);
+  return starts.flatMap((offset, n) => (wholes.has(offset) ? [] : [{ offset, length: (starts[n + 1] ?? text.length) - offset }]));
+};
 
 /**
  * Each cell's span, read from the file's LAYOUT -- a cell's braces on lines

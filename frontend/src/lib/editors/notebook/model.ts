@@ -672,8 +672,9 @@ declare namespace NotebookText {
    * what storms leave that no deletion puts right: a lone line in the list,
    * the file's own keys gone, the list's brackets gone, a cell after the
    * closing brace. The lone line is what somebody typed in a cell that was
-   * removed, and goes; the keys are put back. The rest is a person's to put
-   * right: all that is there stays, and the cells are shown as they last read.
+   * removed, and goes, as do the closing brackets of a removed cell; the keys
+   * are put back. The rest is a person's to put right: all that is there
+   * stays, and the cells are shown as they last read.
    */
   export type Leftovers = Expect<
     Invoke<typeof leftovers, []>,
@@ -682,6 +683,7 @@ declare namespace NotebookText {
       lonely: { opens: true; ids: ""; gone: ['    "x = 1\\n"'] };
       wiped: { opens: true; ids: "intro load plot"; gone: [] };
       unlisted: { opens: false; ids: "intro load plot"; gone: [] };
+      end: { opens: true; ids: "intro load plot"; gone: [] };
       after: { opens: false; ids: "intro load"; gone: [] };
     }
   >;
@@ -698,6 +700,16 @@ declare namespace NotebookText {
           valid: true;
           sources: { load: "import math\nx = 1\nprint('loaded')"; plot: "y = x + 1" };
           ids: ["load", "plot"];
+        },
+      ],
+      /** a line erased, and its quotes with it, while somebody types in its middle: what they typed is the line */
+      [
+        args: [{ erase: 9; cell: "plot"; at: 0 }, { type: "bc"; cell: "plot"; at: 4 }],
+        expected: {
+          same: true;
+          valid: true;
+          sources: { intro: "# Title\nSome words."; load: "import math\nx = 1\nprint('loaded')"; plot: "bc" };
+          ids: ["intro", "load", "plot"];
         },
       ],
       /** typing into one cell at one place: both kept */
@@ -835,17 +847,17 @@ declare namespace NotebookText {
     { tried: 441; bad: [] }
   >;
 
-  /** two and three people doing anything for 30 rounds: nobody diverges, and the file almost always stays valid */
+  /** two and three people doing anything for 60 rounds: nobody diverges, and the file almost always stays valid */
   /** Heavy on purpose: many sessions, many rounds. */
   export type Soak = Configure<{ timeout: 30_000 }, Table<
     typeof holdsUp,
     [
       [
-        args: [seeds: 30, rounds: 30, hear: 0.95, most: 1, crowd: 2],
+        args: [seeds: 30, rounds: 60, hear: 0.95, most: 0, crowd: 2],
         expected: { divergences: 0; fewInvalid: true },
       ],
       [
-        args: [seeds: 30, rounds: 30, hear: 0.5, most: 3, crowd: 3],
+        args: [seeds: 30, rounds: 60, hear: 0.5, most: 0, crowd: 3],
         expected: { divergences: 0; fewInvalid: true },
       ],
     ]
