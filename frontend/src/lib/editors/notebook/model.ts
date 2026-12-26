@@ -54,7 +54,7 @@ import {
   type RunMark,
   type Reading,
 } from "./nbformat";
-import { restoreCells, settle, type RepairContext } from "./repairs";
+import { settle, type RepairContext } from "./repairs";
 
 export { emptyNotebook, linesAfter, linesOf, NOTEBOOK, type Cell, type Output, type RunMark, type Reading } from "./nbformat";
 export { notebookJudge } from "./judge";
@@ -95,8 +95,6 @@ export class NotebookText {
   #readLook: Look | undefined;
   /** Each cell as last read whole, by id: what a held cell is shown as. */
   #lastGood = new Map<string, Cell>();
-  /** And its whole JSON value: what a damaged cell is written out as, as the last resort. */
-  #lastValue = new Map<string, unknown>();
   #cells: Cell[] = [];
   #reading: Reading = { status: "empty", problems: [] };
   #scheduled = false;
@@ -112,7 +110,6 @@ export class NotebookText {
    */
   #observe = (_event: Y.YTextEvent, transaction: Y.Transaction) => {
     this.#look = undefined;
-    this.#waitForQuiet();
     // Typing into the file's text in Monaco, here: stored like any write.
     if (
       transaction.local &&
@@ -134,61 +131,8 @@ export class NotebookText {
     }
   };
   #rounds = 0;
-  /**
-   * The cells as the text last read CLEANLY, with their values. Not
-   * `#cells`: a list whose every cell is damaged still reads as a notebook
-   * -- with no cells -- and four browsers left exactly that, and nothing to
-   * write back.
-   */
-  #lastClean: Cell[] = [];
-  #lastCleanValues = new Map<string, unknown>();
   /** The notebook's own metadata as it last read cleanly: what `complete` (`repairs.ts`) writes back if it goes. */
   #lastMetadata: Json = { kernelspec: { display_name: "Python 3", language: "python", name: "python3" }, language_info: { name: "python" } };
-
-  /** The last resort's wait: cleared by any change, so it fires only once the text has been left alone. */
-  #quiet: ReturnType<typeof setTimeout> | undefined;
-  #waitForQuiet() {
-    clearTimeout(this.#quiet);
-    if (this.options.readonly || this.#destroyed) return;
-    const textBefore = this.text.toString();
-    /**
-     * Quiet, and then a moment more that is this client's own: every client
-     * holding the notebook goes quiet at once, and several rewriting the
-     * same broken stretch at the same moment, each from its own view,
-     * delete between them far more than any one meant to (five browsers left
-     * `{"cells": }: 5}`). The first to go is heard by the rest before their
-     * own moment comes, and their text is no longer what they saw.
-     */
-    this.#quiet = setTimeout(() => {
-      if (!this.#destroyed && this.text.toString() === textBefore) this.repair();
-    }, 3000 + Math.random() * 3000);
-  }
-
-  /**
-   * THE NOTEBOOK IS NEVER LEFT WITHOUT ITS CELLS. When the text has been
-   * left alone and the list of cells is gone -- `"cells": ,`, what several
-   * people's last-resort rewrites of the whole list colliding has been seen
-   * to leave, with five people at once -- or broken past what the rules
-   * above repair, the cells this notebook last read are written back in its
-   * place. Only if the text then reads cleanly; clients doing it at once
-   * write the same place, one collision settled like any other. True if it
-   * wrote.
-   */
-  repair(): boolean {
-    if (this.options.readonly || this.#destroyed || !this.#crossings.any) return false;
-    this.#look = undefined;
-    const look = this.#getLook();
-    if (look.status === "empty") return false;
-    /*
-     * A file that parses is not this method's -- unless its cells are no
-     * longer a list: both brackets taken at once (`"cells": {...}`), which
-     * reads, as no notebook.
-     */
-    if (look.projection.problems.length === 0 && look.cellsNode !== undefined) return false;
-    const last = this.#lastClean.map((cell) => this.#lastCleanValues.get(cell.id)).filter((value) => value !== undefined);
-    if (last.length === 0) return false;
-    return restoreCells(look, last, this.#createRepairContext());
-  }
 
   constructor(text: Y.Text, options: Options = {}) {
     this.text = text;
@@ -458,7 +402,6 @@ export class NotebookText {
 
   /** Stop reading the text and telling subscribers. */
   destroy() {
-    clearTimeout(this.#quiet);
     this.#destroyed = true;
     this.text.unobserve(this.#observe);
     this.#crossings.destroy();
@@ -587,7 +530,6 @@ export class NotebookText {
         held: false,
       };
       this.#lastGood.set(id, cell);
-      this.#lastValue.set(id, value);
       cells.push(cell);
     }
     const problems = look.projection.problems
@@ -599,10 +541,7 @@ export class NotebookText {
       JSON.stringify(problems) !== JSON.stringify(this.#reading.problems);
     if (look.status === "notebook" || this.#cells.length === 0)
       this.#cells = cells;
-    // What the last resort writes back: only ever from text that read cleanly.
     if (look.status === "notebook" && look.projection.problems.length === 0) {
-      this.#lastClean = cells;
-      this.#lastCleanValues = new Map(cells.map((cell) => [cell.id, this.#lastValue.get(cell.id)]));
       const metadata = look.projection.root?.children.find((child) => child.key?.name === "metadata" && child.kind === "object");
       if (metadata) this.#lastMetadata = JSON.parse(look.text.slice(metadata.offset, end(metadata))) as Json;
     }
@@ -622,8 +561,6 @@ export class NotebookText {
       crossings: this.#crossings,
       origin: this.#settlementOrigin,
       reportWrite: () => this.options.onWrite?.(),
-      lastValue: this.#lastValue,
-      cells: this.#cells,
       metadata: this.#lastMetadata,
     };
   }
@@ -639,6 +576,7 @@ import type {
   beginTwice,
   everyPair,
   fewLost,
+  halfDone,
   halfWritten,
   holdsUp,
   keystroke,
@@ -706,35 +644,45 @@ declare namespace NotebookText {
   /** what one person has half-written in the text stays as it is: nothing in it is anybody else's to mend */
   export type HalfWritten = Expect<Invoke<typeof halfWritten, []>, "=", true>;
 
-  /** a copy of a cell left after the list's `]` (a four-browser storm's stored file): the last resort puts the file right, keeping the cell in the list */
+  /** the same as a deck's `DECK.HalfDone`: just after two people typed in one line of another cell, and ten minutes later */
+  export type HalfDone = Configure<{ timeout: 30_000 }, Table<
+    typeof halfDone,
+    [
+      [args: ["an id to type again", minutes: 0], expected: ""],
+      [args: ["an id to type again", minutes: 10], expected: ""],
+      [args: ["a new cell", minutes: 0], expected: ""],
+      [args: ["a new cell", minutes: 10], expected: ""],
+      [args: ["a line in place of another", minutes: 0], expected: ""],
+      [args: ["a line in place of another", minutes: 10], expected: ""],
+    ]
+  >>;
+
+  /** a copy of a cell left after the list's `]` (a four-browser storm's stored file): it stays, for a person to put right in the text */
   export type StrandedCopy = Expect<
     Invoke<typeof strandedCopy, []>,
     "=",
     {
       broken: true;
-      repaired: true;
-      readable: true;
+      isAsItWas: true;
       cells: ["intro: # Title\nSome words.", "load: import math\nx = 1\nprint('loaded')", "plot: y = x + 1"];
     }
   >;
 
   /**
-   * what storms leave that no deletion puts right -- a lone line in the list,
+   * what storms leave that no deletion puts right: a lone line in the list,
    * the file's own keys gone, the list's brackets gone, a cell after the
-   * closing brace: each a notebook Jupyter opens once settled and repaired.
-   * A repair that writes the end of the file -- its own keys put back, or a
-   * cell taken back from past the brace -- ends it as Jupyter does, with a
-   * newline; one that does not leaves the ending it had (this test's file,
-   * from `JSON.stringify`, has none).
+   * closing brace. The lone line is what somebody typed in a cell that was
+   * removed, and goes; the keys are put back. The rest is a person's to put
+   * right: all that is there stays, and the cells are shown as they last read.
    */
   export type Leftovers = Expect<
     Invoke<typeof leftovers, []>,
     "=",
     {
-      lonely: { before: true; after: "ok"; ids: ""; ending: "}" };
-      wiped: { before: true; after: "ok"; ids: "intro load plot"; ending: "}\n" };
-      unlisted: { before: true; after: "ok"; ids: "plot"; ending: "}" };
-      after: { before: true; after: "ok"; ids: "intro load plot"; ending: "}\n" };
+      lonely: { opens: true; ids: ""; gone: ['    "x = 1\\n"'] };
+      wiped: { opens: true; ids: "intro load plot"; gone: [] };
+      unlisted: { opens: false; ids: "intro load plot"; gone: [] };
+      after: { opens: false; ids: "intro load"; gone: [] };
     }
   >;
 

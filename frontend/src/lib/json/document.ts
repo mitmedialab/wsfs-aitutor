@@ -39,7 +39,7 @@ import { StructuredEditor, type Outcome } from "./structured";
 import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type PinnedPath } from "./paths";
 import { rebase } from "./rebase";
 import { formatJudge } from "./format-judge";
-import { listRewrite, missingValue, missingSeparators } from "./list-repairs";
+import { missingSeparators, missingValue } from "./list-repairs";
 import { layout } from "./plain";
 
 export { parsePath, pathText, nodeAt, type PathLike } from "./paths";
@@ -84,7 +84,10 @@ export type DocEdit =
 type Place = { list: PinnedPath; id: string };
 type FoundItem = { node: Node; path: Segment[] };
 
-/** How a {@link JsonDocument} writes, settles and repairs. */
+/** How long a text must be left alone before a value that is missing is filled in, and at most as long again, in ms. */
+const A_MOMENT = 3000;
+
+/** How a {@link JsonDocument} writes and settles. */
 export type Options = {
   /** Settle the text here (default). False when something else already does -- a plain JSON file's panel. */
   settle?: boolean;
@@ -94,8 +97,6 @@ export type Options = {
   onWrite?: () => void;
   /** Default: a microtask. A view passes an animation frame. */
   schedule?: (callback: () => void) => void;
-  /** How long a keyed list must sit broken, untouched, before `repair` writes it out again. Default 3 s. */
-  repairAfter?: number;
 };
 
 /**
@@ -117,8 +118,8 @@ export class JsonDocument<T> {
   readonly structuredEditor: StructuredEditor;
   /** The tutor's writes: undone on their own, apart from the person's. */
   readonly tutorOrigin = { tutor: Math.random().toString(36).slice(2) };
-  /** Its own repairs: not undone by anybody, and not anybody's typing. */
-  readonly #repairs = { repair: true };
+  /** What it puts in itself, a comma or a value that is missing: not undone by anybody, and not anybody's typing. */
+  readonly #additions = { added: true };
   #tutorUndo: Y.UndoManager;
   #settler: Settler | undefined;
   #value: T;
@@ -146,14 +147,14 @@ export class JsonDocument<T> {
         judge: (now) => formatJudge(now, format, text),
         onWrite: options.onWrite,
         schedule: options.schedule,
-        repairs: [this.#repairs],
+        repairs: [this.#additions],
       });
     this.#moves = options.readonly
       ? undefined
       : new Moves<Place, FoundItem>(text, { find: this.#find, carry: this.#carry }, { settlerOrigin: () => this.#settler?.origin, onWrite: options.onWrite });
     this.#unsubscribe = this.structuredEditor.subscribe(() => {
       this.#separate();
-      this.#scheduleRepair();
+      this.#waitToFillIn();
       const next = this.#read();
       if (JSON.stringify(next) === JSON.stringify(this.#value)) return;
       this.#value = next;
@@ -255,7 +256,7 @@ export class JsonDocument<T> {
     const doc = new Y.Doc();
     const text = doc.getText("seen");
     text.insert(0, lastRead);
-    const scratch = new JsonDocument(text, this.format, { settle: false, repairAfter: 1e9 });
+    const scratch = new JsonDocument(text, this.format, { settle: false });
     if (scratch.projection.root === undefined || scratch.projection.problems.length > 0) {
       scratch.destroy();
       return undefined;
@@ -484,58 +485,39 @@ export class JsonDocument<T> {
     const text = this.text.toString();
     const at = missingSeparators(text, project(text, "json"), this.format.keyedLists);
     if (at.length === 0) return;
-    write(this.text, at.map((offset) => ({ offset, length: 0, content: "," })), this.#repairs);
+    write(this.text, at.map((offset) => ({ offset, length: 0, content: "," })), this.#additions);
     this.options.onWrite?.();
   }
 
-  /** The last resort's wait: cleared by any change, so it fires only once the text has been left alone. */
+  /** Cleared by any change: a value that is missing is filled in only once the text has been left alone. */
   #quiet: ReturnType<typeof setTimeout> | undefined;
 
-  #scheduleRepair() {
+  #waitToFillIn() {
     if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return;
     clearTimeout(this.#quiet);
     if (this.projection.problems.length === 0) return;
-    const textBefore = this.text.toString();
-    // Quiet, and a moment more of this client's own: see `NotebookText`'s -- clients repairing at once delete more between them than any one meant to.
-    const after = this.options.repairAfter ?? 3000;
-    this.#quiet = setTimeout(() => {
-      if (this.text.toString() === textBefore) this.repair();
-    }, after + Math.random() * after);
+    // Quiet, and a moment more of this client's own, so that the others hear of it before they do the same.
+    this.#quiet = setTimeout(() => this.fillIn(), A_MOMENT + Math.random() * A_MOMENT);
   }
 
   /**
-   * THE LAST RESORT, as a notebook has: a keyed list that is still broken
-   * after every rule has had its say, with more than one person's edits in
-   * it -- pieces of tracks moved and removed at once, stitched together, which
-   * no deletion can take apart -- is written out whole again as this client
-   * last read it (`listRewrite`, in `list-repairs.ts`). Only when the text
-   * has been left alone (`repairAfter`), so
-   * somebody half-way through typing in the text is never written over; only
-   * where something crossed (`Crossings`) and there are signs of people at once
-   * (insertions that collided, forked, or were stranded), so a person's own unfinished edit is never
-   * taken for damage. Clients doing this at once write different lists in
-   * the same place: one collision of two whole values, settled like any
-   * other. A field left with no value gets its last one back the same way
-   * (`missingValue`). True if it wrote.
+   * Put back the value of a field that settling left with none, as this client
+   * last read it (`missingValue`), if something crossed just now. It removes
+   * nothing. Anything else that is still broken is for a person to mend: a list
+   * written again from what one client last read would lose what somebody has
+   * begun in it since. True if it wrote.
    */
-  repair(): boolean {
-    if (this.#settler === undefined || !this.#settler.crossings.any || !this.format.keyedLists?.length) return false;
-    const text = this.text.toString();
-    const projection = project(text, "json");
-    if (projection.problems.length === 0) return false;
+  fillIn(): boolean {
     const lastGood = this.structuredEditor.state.lastGood;
-    if (!lastGood || lastGood.problems.length > 0) return false;
-    const rewrite = missingValue(this.text, text, lastGood) ?? listRewrite(this.text, text, projection, lastGood, this.format.keyedLists);
-    if (rewrite === undefined) return false;
-    this.text.doc!.transact(() => {
-      this.text.insert(rewrite.offset, rewrite.json);
-      this.text.delete(rewrite.offset + rewrite.json.length, rewrite.length);
-    }, this.#repairs);
+    if (!this.#settler?.crossings.any || !lastGood || lastGood.problems.length > 0) return false;
+    const missing = missingValue(this.text, this.text.toString(), lastGood);
+    if (missing === undefined) return false;
+    write(this.text, [{ offset: missing.offset, length: 0, content: missing.json }], this.#additions);
     this.options.onWrite?.();
     return true;
   }
 
-  /** Stop watching, settling and repairing the text. */
+  /** Stop watching and settling the text. */
   destroy() {
     clearTimeout(this.#quiet);
     this.#moves?.destroy();

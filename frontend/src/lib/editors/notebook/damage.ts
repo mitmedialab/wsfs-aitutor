@@ -1,21 +1,19 @@
 /**
  * What can still be read from a notebook whose text does not parse.
  *
- * Where the list of cells is, and each cell, from the file's LAYOUT rather
- * than the parse -- which lets a cell missing its closing brace swallow the
- * cells after it (`cellsSpan`, `cellSpans`); what a damaged cell's source
- * still says, line by line (`sourceOf`); and which cells a broken list
- * still holds, to write back over it (`mendCells`). The judge
- * (`judge.ts`) and the repairs (`repairs.ts`) read broken text through
- * these.
+ * Where each cell is, from the file's LAYOUT rather than the parse -- which
+ * lets a cell missing its closing brace swallow the cells after it
+ * (`cellSpans`); and what a damaged cell's source still says, line by line
+ * (`sourceOf`). The judge (`judge.ts`) and the repairs (`repairs.ts`) read
+ * broken text through these.
  */
 import type { Span } from "../../json/parse";
 import { wholeObjectsIn } from "../../json/whole-objects";
 import { parsesAsCell } from "./nbformat";
 
 /**
- * What a damaged cell's `source` still says, line by line -- so that writing
- * the cell back as it last read keeps what was typed into it since.
+ * What a damaged cell's `source` still says, line by line -- so that settling
+ * takes nothing out of it that is somebody's line.
  *
  * Lines are strings in a list, and two people editing one cell break that
  * list in a few ways that lose nothing if read sensibly: one person erases a
@@ -23,8 +21,7 @@ import { parsesAsCell } from "./nbformat";
  * the typing bare between the brackets -- `[丝]`; one joins two lines while
  * another types, leaving two strings with no comma between them. Every
  * string in the list is a line, and bare text between them is a line too.
- * Undefined -- and the cell goes back to its last reading -- for anything
- * else: no list, a bracket or brace or colon outside a string, an escape
+ * Undefined for anything else: no list, a bracket or brace or colon outside a string, an escape
  * outside one.
  */
 export const sourceOf = (cell: string): string[] | undefined => {
@@ -55,75 +52,11 @@ export const sourceOf = (cell: string): string[] | undefined => {
   return undefined;
 };
 
-/**
- * The list of cells -- from `[` to `]` -- read from the LAYOUT: the line
- * that opens it, and the line one level in from the file's edge that
- * closes it before the notebook's metadata. Undefined when not laid out so.
- */
-export const cellsSpan = (text: string): Span | undefined => {
-  const openingMatch = /^([ \t]*)"cells"\s*:\s*\[/m.exec(text);
-  if (openingMatch === null) return undefined;
-  const from = openingMatch.index + openingMatch[0].length - 1;
-  const closingPattern = new RegExp(`^${openingMatch[1]}\\],?[ \\t]*$`, "gm");
-  closingPattern.lastIndex = from;
-  let last: RegExpExecArray | null = null;
-  for (
-    let match = closingPattern.exec(text);
-    match !== null;
-    match = closingPattern.exec(text)
-  ) {
-    last = match;
-    // The first closing line followed by the notebook's own fields.
-    if (
-      /^\s*"(metadata|nbformat|nbformat_minor)"/.test(
-        text.slice(match.index + match[0].length + 1),
-      )
-    )
-      break;
-  }
-  if (last === null) return undefined;
-  const to = last.index + last[0].indexOf("]") + 1;
-  return { offset: from, length: to - from };
-};
-
 /** How a cell starts: with one of its own fields, whichever comes first. */
 const CELL_START = /\{(?=\s*"(?:attachments|cell_type|execution_count|id|metadata|outputs|source)"\s*:)/g;
 
 /** Every whole cell in `text`, whatever state the text around it is in. */
 export const wholeCellsIn = (text: string): Span[] => wholeObjectsIn(text, CELL_START, parsesAsCell);
-
-/**
- * The cells to write back over a broken list, as `json/list-repairs.ts`'s `mend`
- * does for a deck: every cell that still reads whole somewhere in the
- * stretch (`from` to `to`) as it reads NOW, typing since the last clean
- * reading and all; every other cell as it last read cleanly, after the one
- * before it, if its id is still anywhere in the text. A cell whose id is
- * gone was removed, and stays removed.
- */
-export const mendCells = (text: string, stretches: [from: number, to: number][], last: unknown[]): unknown[] => {
-  const idOf = (value: unknown) =>
-    value !== null && typeof value === "object" && typeof (value as { id?: unknown }).id === "string" ? (value as { id: string }).id : undefined;
-  const out: unknown[] = [];
-  const placedIds = new Set<string>();
-  for (const [from, to] of stretches) {
-    const stretch = text.slice(from, to);
-    for (const { offset, length } of wholeCellsIn(stretch)) {
-      const value = JSON.parse(stretch.slice(offset, offset + length)) as unknown;
-      const id = idOf(value)!;
-      if (placedIds.has(id)) continue;
-      out.push(value);
-      placedIds.add(id);
-    }
-  }
-  last.forEach((cell, index) => {
-    const id = idOf(cell);
-    if (id === undefined || placedIds.has(id) || !text.includes(JSON.stringify(id))) return;
-    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placedIds.has(one));
-    out.splice(after === undefined ? 0 : out.findIndex((one) => idOf(one) === after) + 1, 0, cell);
-    placedIds.add(id);
-  });
-  return out;
-};
 
 /**
  * Each cell's span, read from the file's LAYOUT -- a cell's braces on lines

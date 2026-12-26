@@ -26,20 +26,16 @@ const look = (person: Person) => {
   person.tidier.look();
 };
 
-/** Everybody hears everybody and settles; once quiet, the last resorts (repair, tidy) once, as their timers would. */
-const settleAll = (all: Person[], lastResorts = true) => {
-  let hasRepaired = !lastResorts;
+/** Everybody hears everybody and settles; once quiet, a missing value is filled in and the tidiers tidy, as their timers would. */
+const settleAll = (all: Person[]) => {
   for (let round = 0; round < 12; round++) {
     hearAll(all);
     const before = textsOf(all);
     for (const one of all) look(one);
     if (textsOf(all) === before) {
-      // Quiet: the repair's timer fires once; the tidier's each time it is quiet, until there is nothing to tidy.
+      // Quiet: the timers fire each time it is, until there is nothing left to do.
       let hasWritten = false;
-      if (!hasRepaired) {
-        hasRepaired = true;
-        for (const one of all) hasWritten = one.mol.repair() || hasWritten;
-      }
+      for (const one of all) hasWritten = one.mol.fillIn() || hasWritten;
       for (const one of all) hasWritten = one.tidier.tidy() || hasWritten;
       if (!hasWritten) return;
     }
@@ -384,16 +380,14 @@ const findLosses = (text: string, book: Ledger) => {
 
 /**
  * For finding out where a soak session loses something: the first round
- * after which everybody, hearing everything and settling (`lastResorts`:
- * with the repair), has lost something -- with that round's acts, and the
- * texts before it and after settling.
+ * after which everybody, hearing everything and settling, has lost something
+ * -- with that round's acts, and the texts before it and after settling.
  */
 export const firstLoss = (
   seed: number,
   rounds: number,
   hear: number,
   crowd: number,
-  lastResorts = true,
   watch?: (round: number, from: number, to: number, mergedText: string, settledText: string, update: Uint8Array) => void,
 ) => {
   const next = random(seed * 7919);
@@ -433,7 +427,7 @@ export const firstLoss = (
       for (const id of one.tidier.knownIds) tidier.knownIds.add(id);
       return { doc, text: doc.getText("content"), mol, tidier };
     });
-    settleAll(clones, lastResorts);
+    settleAll(clones);
     const ending = clones[0].text.toString();
     if (valid(ending) !== undefined) continue;
     const losses = findLosses(ending, book);

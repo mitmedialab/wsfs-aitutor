@@ -8,7 +8,7 @@
  *
  * Every update is attributed by the Yjs client that made its content: one of
  * the tabs (and, for that tab's own, what made it -- `settling`,
- * `repairing`, `tidying`, `structured`, ...), or NOT a tab, which is the
+ * `tidying`, `structured`, ...), or NOT a tab, which is the
  * server carrying a stored write into the room. That last is how the molecule
  * storms' corruption was found: the first text that did not read came from
  * the server, not from any tab.

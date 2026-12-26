@@ -55,8 +55,7 @@
  *   an edit to a record somebody        the edit is dropped -- removing a
  *     removed at the same moment         thing wins over changing it
  *
- * Every settlement only DELETES (but for a missing comma, and a damaged record
- * written out again: see `settling.ts`), and every client chooses the same
+ * Every settlement only DELETES (but for a missing comma: see `settling.ts`), and every client chooses the same
  * characters to delete, so clients that settle the same conflict at once
  * delete the same characters -- which Yjs merges into one deletion. (Two
  * clients each keeping a DIFFERENT side would delete both; that is why the
@@ -541,7 +540,6 @@ export class TextRecords<T extends Recordlike> {
     return settle(look, {
       text: this.text,
       raw: this.#raw,
-      current: this.#current,
       crossings: this.#crossings,
       origin: this.#settlementOrigin,
       onWrite: () => this.options.onWrite?.(),
@@ -560,6 +558,7 @@ import type {
   dragIsTwoTokens,
   dropEarlierCopy,
   everyPair,
+  halfDone,
   hearsTheText,
   holdsWhatIsBroken,
   keepsHandFormatting,
@@ -654,6 +653,23 @@ declare namespace TextRecords {
 
   /** a shape added next to what is left of a removed one stays: only the leftovers go */
   export type AddedBesideLeftovers = Expect<Invoke<typeof addedBesideLeftovers, []>, "=", "a m2">;
+
+  /**
+   * what one person begins in the text beside the board and leaves, just after
+   * two typed in one label of another shape and ten minutes later: no board
+   * takes it out, or writes the shape again as it was
+   */
+  export type HalfDone = Configure<{ timeout: 30_000 }, Table<
+    typeof halfDone,
+    [
+      [args: ["a number to type again", minutes: 0], expected: ""],
+      [args: ["a number to type again", minutes: 10], expected: ""],
+      [args: ["an id to type again", minutes: 0], expected: ""],
+      [args: ["an id to type again", minutes: 10], expected: ""],
+      [args: ["a new shape", minutes: 0], expected: ""],
+      [args: ["a new shape", minutes: 10], expected: ""],
+    ]
+  >>;
 
   /** a shape added and moved while both its neighbors are removed stays, where it was moved to */
   export type AddedAndMoved = Expect<Invoke<typeof addedAndMovedBetweenRemoved, []>, "=", { shapes: "a m2"; x: 517 }>;

@@ -3,8 +3,7 @@
  * there at the end -- and for what is not, WHY.
  *
  * A soak that ends with every client on one valid file can still have thrown
- * away somebody's typing on the way: a last-resort repair writes a list back
- * from its last clean reading, and a keystroke made since then is gone. Valid
+ * away somebody's typing on the way: settling only ever deletes. Valid
  * and convergent says nothing about that. This does.
  *
  * Every letter a soak types is a character used once in the whole session
@@ -21,11 +20,10 @@
  *   moved       typed into an item while somebody else moved it, without
  *               having seen the typing -- what was typed into the old place
  *               goes, by design
- *   repaired    deleted by a last-resort repair, its item still there
  *   settled     deleted by settling, its item still there
  *   other       deleted by anything else
  *
- * `vanished` and the last three are LOSS: typing gone without anybody having
+ * `vanished` and the last two are LOSS: typing gone without anybody having
  * seen it, or its item, and chosen to remove it. `vanished` was once counted
  * as `withItem`: for as long as it was, settling took whole cells and cards
  * that somebody had only just added beside a removal, and every soak passed.
@@ -37,7 +35,7 @@
  */
 import * as Y from "yjs";
 
-export type Cause = "type" | "erase" | "remove" | "move" | "settle" | "repair" | "tutor" | "raw" | "other";
+export type Cause = "type" | "erase" | "remove" | "move" | "settle" | "tutor" | "raw" | "other";
 
 type TypedChar = {
   container: string | null;
@@ -56,7 +54,6 @@ export type Account = {
   withItem: number;
   vanished: number;
   moved: number;
-  repaired: number;
   settled: number;
   other: number;
   /** Lost characters, their item and who deleted them doing what -- for looking at. */
@@ -135,7 +132,7 @@ export class Ledger {
   account(final: string, alive: (container: string) => boolean): Account {
     const counts = new Map<string, number>();
     for (const char of final) if (this.#typedChars.has(char)) counts.set(char, (counts.get(char) ?? 0) + 1);
-    const result: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, vanished: 0, moved: 0, repaired: 0, settled: 0, other: 0, examples: [] };
+    const result: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, vanished: 0, moved: 0, settled: 0, other: 0, examples: [] };
     for (const [char, typedChar] of this.#typedChars) {
       // Made but never typed (the act could not be done): not counted.
       if (typedChar.client === undefined) continue;
@@ -158,8 +155,6 @@ export class Ledger {
             : "vanished"
           : this.#unseenBy(typedChar, "move")
             ? "moved"
-            : by("repair")
-              ? "repaired"
               : by("settle")
                 ? "settled"
                 : "other";
@@ -175,13 +170,13 @@ export class Ledger {
 
 /** The sum of several sessions' accounts. */
 export const total = (accounts: Account[]): Account => {
-  const sum: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, vanished: 0, moved: 0, repaired: 0, settled: 0, other: 0, examples: [] };
+  const sum: Account = { typed: 0, kept: 0, doubled: 0, intended: 0, withItem: 0, vanished: 0, moved: 0, settled: 0, other: 0, examples: [] };
   for (const one of accounts) {
-    for (const key of ["typed", "kept", "doubled", "intended", "withItem", "vanished", "moved", "repaired", "settled", "other"] as const) sum[key] += one[key];
+    for (const key of ["typed", "kept", "doubled", "intended", "withItem", "vanished", "moved", "settled", "other"] as const) sum[key] += one[key];
     sum.examples.push(...one.examples.slice(0, Math.max(0, 12 - sum.examples.length)));
   }
   return sum;
 };
 
 /** Characters lost: gone without anybody choosing it. */
-export const countLost = (account: Account) => account.vanished + account.repaired + account.settled + account.other;
+export const countLost = (account: Account) => account.vanished + account.settled + account.other;

@@ -451,7 +451,7 @@ When a storm ends with a broken file, `RECORD=<path>` saves every tab's
 history of each section's document (a development build logs each room's
 Yjs updates when the page sets `window.__record`), and
 `browser/replay-history.mjs` replays it to name the first update that broke
-the text: one of the tabs (and what made it -- settling, repair, tidying, a
+the text: one of the tabs (and what made it -- settling, tidying, a
 person's edit) or the server carrying a stored write into the room.
 
 ```bash

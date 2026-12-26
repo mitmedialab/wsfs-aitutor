@@ -2,7 +2,7 @@
 import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
-import { editInTurn, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
+import { editInTurn, hearSome, leaveHalfDone, openTogether, settleAll as settle, tryPairs, type ByHand, type Person as PersonWith } from "../../json/people.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { DECK, BOXES, type Deck } from "./format";
@@ -375,6 +375,22 @@ export const fewLost = (seeds: number, rounds: number, hear: number, crowd: numb
   return { lossWithinBound: countLost(account) <= most || `${countLost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };
 
-/** People editing the text beside a deck by hand in turn, and what settling and the last resort took out (`editInTurn`). */
+/** People editing the text beside a deck by hand in turn, and what settling took out (`editInTurn`). */
 export const inTurn = (people: number, sessions: number) =>
-  editInTurn(people, sessions, START, (text) => new JsonDocument(text, DECK, { schedule: () => {}, repairAfter: 1e9 }));
+  editInTurn(people, sessions, START, (text) => new JsonDocument(text, DECK, { schedule: () => {} }));
+
+/** What one person begins in the text beside a deck, and leaves. */
+const HALF_DONE = {
+  "an id to type again": [{ find: '"id": "b"', skip: 6, remove: 3 }],
+  "a new card": [{ find: '"cards": [', skip: 10, type: '\n    {\n      "id": "mine",\n      "front": "A long question",\n      "back": "and its ans' }],
+  "a line in place of another": [
+    { find: '"id": "b",\n', skip: 10, remove: 1 },
+    { find: '"back": "The', type: '"back": "Chromosomes",\n      ' },
+    { find: '"back": "The', remove: 22 },
+    { find: '  "back": "Chr', remove: 2 },
+  ],
+} satisfies Record<string, ByHand[]>;
+
+/** That, `minutes` after two people typed in one place of another card at once: what isn't as they left it (`leaveHalfDone`). */
+export const halfDone = (what: keyof typeof HALF_DONE, minutes: number) =>
+  leaveHalfDone(START, "makes energy", minutes, HALF_DONE[what], (text) => ({ deck: new JsonDocument(text, DECK, { schedule: () => {} }) }), (one) => one.deck);

@@ -123,6 +123,23 @@ export const isTyping = (
 };
 
 /**
+ * Whether a span of text that doesn't read lies strictly inside a string,
+ * going by its own line. No string in JSON holds a line end, so this is still
+ * certain when somebody has left a quote or a bracket open further up, and the
+ * parse takes the strings after it for something else. What people typed in one
+ * is no reason why the text doesn't read, so it waits until the text does.
+ */
+export const isInLinesString = ({ text, problems }: Projection, span: Span): boolean => {
+  if (problems.length === 0) return false;
+  const from = text.lastIndexOf("\n", span.offset - 1) + 1;
+  const stop = text.indexOf("\n", from);
+  const line = text.slice(from, stop < 0 ? undefined : stop);
+  for (const { index, 0: string } of line.matchAll(/(?<=^|[\s,:[{])"(?:[^"\\]|\\.)*"(?=\s*(?:[,:\]}]|$))/g))
+    if (from + index < span.offset && end(span) < from + index + string.length) return true;
+  return false;
+};
+
+/**
  * Whether a concurrent insertion made something nobody wrote: it left a
  * parse problem inside itself, or one token -- a value or a key -- is made
  * of more than one person's characters, which is how `10 -> 20` and `10 ->
@@ -207,9 +224,6 @@ export type Judge = {
   /** Any other deletions the format knows to make: the same on every client. */
   extra?: () => Edit[];
 };
-
-/** A judge for the whole of a text, with whether it has problems: what crossed is forgotten once it has none. */
-export type DocumentJudge = Judge & { isBroken: boolean };
 
 /**
  * Deletions merged where they overlap or touch. A settlement collects them
@@ -345,11 +359,11 @@ export const settlement = (text: Y.Text, judge: Judge, crossings?: Crossings): E
 export const documentJudge = (
   projection: Projection,
   policy: Policy = PLAIN,
-): DocumentJudge => {
+): Judge => {
   const decide = decider(projection);
   return {
     matters: (conflict) => {
-      if (isTyping(projection, conflict, policy)) return false;
+      if (isTyping(projection, conflict, policy) || isInLinesString(projection, conflict)) return false;
       if (worthShowing(projection, conflict) !== undefined) return true;
       /**
        * The same key added twice at once is valid, and one of them must go:
@@ -367,7 +381,7 @@ export const documentJudge = (
     numbers: () => {
       const spans: Span[] = [];
       for (const node of walk(projection.root))
-        if (node.kind === "number") spans.push(numberRun(projection.text, node));
+        if (node.kind === "number" && !isInLinesString(projection, node)) spans.push(numberRun(projection.text, node));
       return spans;
     },
     /**
@@ -379,7 +393,6 @@ export const documentJudge = (
      * typed, leaves the same trace: a whole property goes only if it crossed.
      */
     shouldDrop: (stray, all) => decide(all).has(stray),
-    isBroken: projection.problems.length > 0,
   };
 };
 
@@ -415,6 +428,7 @@ const shouldDropOne = (
    * Never part of a token: dropping half a string or a number makes a
    * worse mess than either half. And typing inside text is a merge.
    */
+  if (isInLinesString(projection, stray)) return false;
   for (const node of walk(projection.root)) {
     if (node.kind !== "string" && node.kind !== "number") continue;
     if (!overlaps(node, stray)) continue;
@@ -471,7 +485,7 @@ const inPlace = (text: string, span: Span) => {
 /** How a {@link Settler} reads the text, whom it tells, and when it settles. */
 export type Options = {
   /** How to read the text, each time it is settled; undefined to leave it be. */
-  judge: (text: string) => DocumentJudge | undefined;
+  judge: (text: string) => Judge | undefined;
   /** Called after every settlement, so the file gets stored. */
   onWrite?: () => void;
   /** Default: a microtask. A view passes an animation frame. */
@@ -509,10 +523,7 @@ export class Settler {
     const judge = this.options.judge(this.text.toString());
     if (judge === undefined) return false;
     const edits = settlement(this.text, judge, this.crossings);
-    if (edits.length === 0) {
-      if (!judge.isBroken) this.crossings.noteSettled();
-      return false;
-    }
+    if (edits.length === 0) return false;
     write(this.text, edits, this.origin);
     this.options.onWrite?.();
     return true;
@@ -537,7 +548,7 @@ import type { Configure,
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, holdsUp, inTurn, leftBroken, leftHalfWritten, replaceLine, retypeUnseen, setInAnyOrder, together, soakWithoutSettling } from "./settle.harness";
+import type { everyPair, holdsUp, inTurn, leftBroken, leftHalfWritten, leftOpenAbove, replaceLine, retypeUnseen, setInAnyOrder, together, soakWithoutSettling } from "./settle.harness";
 
 declare namespace settlement {
   /**
@@ -777,6 +788,15 @@ declare namespace settlement {
 
   /** A line that one person left half-written, where an old one was, is still there when they come back. */
   export type LeftHalfWritten = Expect<Invoke<typeof leftHalfWritten, []>, "=", '"born": 18'>;
+
+  /** What two people typed in one string is still there while somebody writes above it and the text doesn't read. */
+  export type LeftOpenAbove = Table<
+    typeof leftOpenAbove,
+    [
+      [args: ["in one place"], expected: '"s": "one Ada Ben two three"'],
+      [args: ["in a removed word"], expected: '"s": "one Ben three"'],
+    ]
+  >;
 
   /**
    * Every pair of 27 things two people can do to one file at once. Four end

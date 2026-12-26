@@ -2,14 +2,14 @@
  * How a format's text is settled when people change it at once: the shared
  * rules (`settle.ts`'s `documentJudge`) with the format's own `Policy`, and
  * what a format's keyed lists add to them -- two people each adding an item
- * in one place keep both, and what is left in a list is repaired
+ * in one place keep both, and what is left in a list is put right
  * (`list-repairs.ts`). Every client with the document open settles by it
  * (`JsonDocument`, in `document.ts`).
  */
 import type * as Y from "yjs";
 
 import { project, type Span } from "./parse";
-import { documentJudge, overlaps, within, type DocumentJudge, type Judge } from "./settle";
+import { documentJudge, overlaps, within, type Judge } from "./settle";
 import { nodeAt } from "./paths";
 import { isBalanced, laterCopies, listDebris, strayCommas } from "./list-repairs";
 import { spareWhole, wholeObjectsIn } from "./whole-objects";
@@ -26,7 +26,7 @@ const parses = (raw: string) => {
 };
 
 /** The format's judge: the shared rules with its policy, and its own lists kept to one of each id. */
-export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): DocumentJudge => {
+export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): Judge => {
   const projection = project(text, "json");
   const judge = documentJudge(projection, format.policy);
   const clean = projection.root !== undefined && projection.problems.length === 0;

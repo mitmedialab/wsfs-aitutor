@@ -7,7 +7,7 @@
 | `text-records.ts` | `TextRecords`: the board's records as JSON text in the file's shared `Y.Text` -- read back record by record, written as token edits, conflicts settled the same way on every client. Read its header. |
 | `board-file.ts` | The file's layout (one record per line, the document record first) and reading it fast: `scan`, `byLines`, and the `Shape` both give. |
 | `edits.ts` | A change written as the tokens and entries it changed (`tokenEdits`, `entryEdits`), and merged onto a change it was not read with (`mergeOnto`). |
-| `settling.ts` | What people did at once, settled the same way on every client: glued values, entries added at once, the last resort. |
+| `settling.ts` | What people did at once, settled the same way on every client: glued values, entries added at once, commas. |
 | `binding.ts` | `bindStore` (tldraw store <-> text records) and `bindPresence` (cursors, over the file room's awareness, in the colors of `../people.ts`, which the board's text beside it draws carets in too). |
 | `assets.ts` | tldraw asset store over the workspace's blobs: images are `asset:wsfs-<sha256>`, never base64 in the doc. |
 | `desmos.ts`, `shapes/desmos.tsx` | A live, editable Desmos graph shape (double-click to edit). |
@@ -50,8 +50,11 @@ these were added for the math shapes and apply to every record):
 - **Glued numbers.** Two clients' digits typed into one number at once
   (`-2` and `-3` becoming `-2-3`) keep the higher client's.
 - **Separating commas.** When two entries are added at once to an empty
-  object, a comma is put between them before the record is rewritten whole
-  as a last resort.
+  object, a comma is put between them.
+- **A record that is still broken stays broken.** The board shows it as it
+  last read, and anybody can mend it in the text beside the board. It is never
+  written again from what one browser remembers: it may be what somebody is
+  typing.
 - **Writes made before a read.** A page reads the text once per frame,
   so a keystroke can be written from a record this client read before
   somebody else's change arrived. In that case the write is merged three

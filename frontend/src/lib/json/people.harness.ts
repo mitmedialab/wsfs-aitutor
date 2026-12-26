@@ -51,26 +51,29 @@ export const hearSome = <P extends Copy>(all: P[], next: () => number, hear: num
 /** Everybody's text, as one string: whether anything changed. */
 export const textsOf = (all: Copy[]) => all.map((one) => one.text.toString()).join("\u0000");
 
-/** What settles a person's copy: a `JsonDocument`, a `NotebookText`. */
-type Settling = { flush(): unknown; repair(): unknown };
+/** What settles a person's copy: a `JsonDocument`, which also fills in a value that is missing, or a `NotebookText`. */
+type Settling = { flush(): unknown; fillIn?(): unknown };
 
 /** Everybody hears everybody and settles, until nothing more happens. */
 export const settleAll = <P extends Copy>(all: P[], editorOf: (one: P) => Settling, ledger?: Ledger) => {
-  let hasRepaired = false;
   const settle = () => {
     if (ledger) ledger.cause = "settle";
     for (const one of all) editorOf(one).flush();
   };
+  let last: string | undefined;
+  let hasFilledIn = false;
   for (let round = 0; round < 8; round++) {
+    // Hearing can write as well: typing carried into an item that was moved.
     hearAll(all);
-    const before = textsOf(all);
     settle();
-    if (textsOf(all) !== before) continue;
-    // Quiet: what the last resort waits for, once.
-    if (hasRepaired) return;
-    hasRepaired = true;
-    if (ledger) ledger.cause = "repair";
-    for (const one of all) editorOf(one).repair();
+    const now = textsOf(all);
+    if (now === last) {
+      // Quiet, which filling in waits for.
+      if (hasFilledIn) return;
+      hasFilledIn = true;
+      for (const one of all) editorOf(one).fillIn?.();
+    }
+    last = now;
   }
   hearAll(all);
   settle();
@@ -96,7 +99,7 @@ export const tryPairs = <Act>(acts: readonly Act[], wrong: (a: Act, b: Act) => s
  * The first thing settling took out in each session that it took anything out
  * of: letters, or only commas. Nothing here was done at once.
  */
-export const editInTurn = (people: number, sessions: number, source: string, open: (text: Y.Text) => { flush(): unknown; repair?(): unknown }) => {
+export const editInTurn = (people: number, sessions: number, source: string, open: (text: Y.Text) => Settling) => {
   const taken = { letters: 0, commas: 0, first: "" };
   for (let seed = 1; seed <= sessions; seed++) {
     const next = random(seed * 7919);
@@ -108,7 +111,7 @@ export const editInTurn = (people: number, sessions: number, source: string, ope
       for (const { text, editor } of all) {
         const before = text.toString();
         editor.flush();
-        editor.repair?.();
+        editor.fillIn?.();
         const after = text.toString();
         if (after.length < before.length && lost === undefined) lost = `${JSON.stringify(before)} became ${JSON.stringify(after)}`;
       }
@@ -150,4 +153,59 @@ export const editInTurn = (people: number, sessions: number, source: string, ope
     taken.first ||= lost;
   }
   return taken;
+};
+
+/** Something done by hand in the text, `skip` characters into the first `find`: characters taken out in one go, others typed one by one. */
+export type ByHand = { find: string; skip?: number; remove?: number; type?: string };
+
+/** `act`, with the clock put forward. */
+export const minutesLater = <T>(minutes: number, act: () => T): T => {
+  const now = Date.now;
+  Date.now = () => now() + minutes * 60_000;
+  try {
+    return act();
+  } finally {
+    Date.now = now;
+  }
+};
+
+/**
+ * Two people type in one place at once, at the first `spot`. `minutes` later
+ * one of them begins something else by hand and leaves it half-done, everybody
+ * hearing and settling after each key. What is then in the text that this
+ * person didn't leave there, or isn't any more; nothing if it is as they left it.
+ */
+export const leaveHalfDone = <E extends object>(
+  source: string,
+  spot: string,
+  minutes: number,
+  steps: readonly ByHand[],
+  open: (text: Y.Text) => E,
+  editorOf: (one: Person<E>) => Settling,
+) => {
+  const all = openTogether(2, source, open);
+  const [ada, ben] = all;
+  for (const [person, words] of [[ada, "Ada "], [ben, "Ben "]] as const) person.text.insert(person.text.toString().indexOf(spot), words);
+  settleAll(all, editorOf);
+  const both = ada.text.toString();
+  if (!both.includes("Ada ") || !both.includes("Ben ")) return `lost at once: ${both}`;
+  return minutesLater(minutes, () => {
+    let left = both;
+    const press = (at: number, remove: number, words: string) => {
+      ada.doc.transact(() => {
+        ada.text.delete(at, remove);
+        ada.text.insert(at, words);
+      });
+      left = left.slice(0, at) + words + left.slice(at + remove);
+      settleAll(all, editorOf);
+    };
+    for (const { find, skip = 0, remove = 0, type = "" } of steps) {
+      const at = left.indexOf(find) + skip;
+      if (remove > 0) press(at, remove, "");
+      [...type].forEach((letter, n) => press(at + n, 0, letter));
+      if (ada.text.toString() !== left || ben.text.toString() !== left)
+        return `${JSON.stringify(left)} became ${JSON.stringify(ada.text.toString())}`;
+    }
+    return "";
+  });
 };

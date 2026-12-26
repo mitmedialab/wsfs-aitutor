@@ -467,6 +467,25 @@ export const leftBroken = (types: boolean) => {
 };
 
 /**
+ * Two people type in one string at once, or one of them types in a word that
+ * the other removes. Then one begins an entry above it and leaves it there,
+ * with a quote open. What is left of the string.
+ */
+export const leftOpenAbove = (how: "in one place" | "in a removed word") => {
+  const docs = watch(replicas('{\n  "a": 1,\n  "s": "one two three"\n}\n', 2), PLAIN);
+  const [a, b] = docs;
+  if (how === "in one place") perform(a, { path: ["s"], typedText: "Ada ", at: 4 });
+  else perform(a, { path: ["s"], erase: 4, at: 4 });
+  perform(b, { path: ["s"], typedText: "Ben ", at: how === "in one place" ? 4 : 6 });
+  settleAll(docs);
+  [...'\n  "note": "half a li'].forEach((letter, n) => {
+    a.getText("content").insert(1 + n, letter);
+    settleAll(docs);
+  });
+  return textOf(b).split("\n")[3].trim();
+};
+
+/**
  * People each set one of two values, or remove the first, hearing one another
  * in any order and settling as they hear: so each copy knows of other things
  * that crossed, and settles something else. How many sessions ended with

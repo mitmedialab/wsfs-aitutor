@@ -2,12 +2,10 @@
 import * as Y from "yjs";
 
 import { Crossings } from "./crossings";
-import { exchange, openTogether } from "./people.harness";
+import { exchange, minutesLater, openTogether } from "./people.harness";
 
 const open = () => {
-  const [a, b] = openTogether(2, "one two three", (text) => ({ crossings: new Crossings(text), hand: {} }));
-  for (const { crossings } of [a, b]) crossings.noteSettled();
-  return [a, b];
+  return openTogether(2, "one two three", (text) => ({ crossings: new Crossings(text), hand: {} }));
 };
 
 /** Two people and the word "two": what each copy then says crossed, and whether several people changed the text. */
@@ -32,19 +30,11 @@ export const afterEdits = (how: "typed there having heard" | "typed there not ha
   return { crossed: [a.crossings.any, b.crossings.any], areSeveral: a.crossings.areSeveral && b.crossings.areSeveral };
 };
 
-/** Whether a crossing is still remembered in a text that has read for this many seconds since. */
+/** Whether a crossing still counts this many seconds later. */
 export const rememberedAfter = (seconds: number) => {
   const [a, b] = open();
   a.text.insert(4, "x");
   b.text.insert(4, "y");
   exchange(b.doc, a.doc);
-  const now = Date.now;
-  const then = now() + seconds * 1000;
-  try {
-    Date.now = () => then;
-    a.crossings.noteSettled();
-    return a.crossings.any;
-  } finally {
-    Date.now = now;
-  }
+  return minutesLater(seconds / 60, () => a.crossings.any);
 };

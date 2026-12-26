@@ -2,6 +2,7 @@
 import * as Y from "yjs";
 
 import { project } from "../../json/parse";
+import { leaveHalfDone, type ByHand } from "../../json/people.harness";
 import { parsesAs } from "./board-file";
 import { byLines, scan, type Recordlike } from "./board-file";
 import { TextRecords, type Change } from "./text-records";
@@ -285,6 +286,21 @@ export const addedBesideLeftovers = () => {
   c.records.write((records) => records.put(geo("m2")));
   settle([a, b, c]);
   return shapesIn(a.text);
+};
+
+/** What one person begins in the text beside a board, and leaves. */
+const HALF_DONE = {
+  "a number to type again": [{ find: '"x":30', skip: 4, remove: 2 }],
+  "an id to type again": [{ find: '"id":"shape:m"', skip: 5, remove: 9 }],
+  "a new shape": [{ find: '"shape:m":', type: '"shape:b": {"x": 5, "y": 6, "id": "shape:b", "type": "ge' }],
+} satisfies Record<string, ByHand[]>;
+
+/** That, `minutes` after two people typed in one label of another shape at once: what isn't as they left it (`leaveHalfDone`). */
+export const halfDone = (what: keyof typeof HALF_DONE, minutes: number) => {
+  const label = geo("a");
+  label.props.text = "some words";
+  const [{ text }] = boards(1, [label, geo("m", 30, 40), geo("z", 50, 60)]);
+  return leaveHalfDone(text.toString(), "words", minutes, HALF_DONE[what], (shared) => ({ records: new TextRecords<Shape>(shared, { schedule: () => {} }) }), (one) => one.records);
 };
 
 /** A shape added and then moved, while both its neighbors are removed: it stays, where it was moved to. */

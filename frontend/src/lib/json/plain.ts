@@ -1,12 +1,10 @@
 /**
  * JSON written and described for people and models to read: `layout`, the
- * way a whole document is written out (a new file, a list a repair writes
- * back, a test's fixture); `PLAIN_FORMAT`, any JSON at all as a document;
+ * way a whole document is written out (a new file, a test's fixture); `PLAIN_FORMAT`, any JSON at all as a document;
  * and `describeJson`, a plain document's shape and problems in words, for
  * the tutor.
  *
- * `document.ts` is the document these describe; `list-repairs.ts` writes
- * with `layout` too.
+ * `document.ts` is the document these describe.
  */
 import type { Json } from "./parse";
 import { PLAIN } from "./settle";

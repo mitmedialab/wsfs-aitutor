@@ -7,18 +7,19 @@
  * a later copy of an item two people moved at once (`laterCopies`), a bare
  * value among the items (`listDebris`), commas left over (`strayCommas`).
  * One insertion every client makes alike, a comma between two whole items
- * (`missingSeparators`). And the last resort, a list still broken once all
- * of those have had their say, written out again (`listRewrite`, over
- * `mend`); `JsonDocument` (`document.ts`) decides when.
+ * (`missingSeparators`), and one that `JsonDocument` waits with: the value of a
+ * field that settling left with none (`missingValue`). A list still broken once
+ * all of those have had their say is left for a person to mend in the text. It is never written again from
+ * what one browser last read: whatever that leaves out would be lost, and a
+ * card whose id somebody is typing again looks like one that was removed.
  */
 import type * as Y from "yjs";
 
 import { compile, targetOf, type Edit } from "./compile";
-import { project, valueOf, type Json, type Node, type Projection, type Segment, type Span } from "./parse";
-import { overlaps, within } from "./settle";
-import { conflictsIn, forksIn, straysIn } from "./shared";
+import { project, type Node, type Projection, type Segment, type Span } from "./parse";
+import { overlaps } from "./settle";
+import { conflictsIn, forksIn } from "./shared";
 import { nodeAt } from "./paths";
-import { layout } from "./plain";
 
 /** Later copies of an id in a keyed list: removed, as compiled against this text, so the same on every client. */
 export const laterCopies = (text: string, projection: Projection, lists: readonly Segment[][]): Edit[] => {
@@ -156,111 +157,6 @@ export const strayCommas = (sharedText: Y.Text, text: string, projection: Projec
   return edits;
 };
 
-const idOf = (value: Json | undefined) =>
-  value !== null && typeof value === "object" && !Array.isArray(value) && typeof value.id === "string" ? value.id : undefined;
-
-/**
- * What a damaged keyed list is written back as: every item that still reads
- * whole AS IT IS NOW -- with whatever was typed into it since the list last
- * read cleanly -- and only the damaged ones as they last read. Writing the
- * whole last clean list back threw away typing in items the damage never
- * touched (the loss soaks counted it). Items are in the order they are in
- * now; an item the damage hides is put back after the one it followed. An
- * item whose id is nowhere in the text any more was removed, and stays so.
- */
-const mend = (list: Node, last: Json[], text: string): Json[] => {
-  const before = new Map(last.map((item) => [idOf(item), item] as const));
-  /**
-   * Only what is shaped like this list's items: a list the damage left
-   * unclosed is read as running on into the NEXT list, whose items have ids
-   * too -- a molecule's bonds, read as atoms, were written into its atoms
-   * and the bonds list was gone (a four-person storm).
-   */
-  const keys = new Set(last.flatMap((item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? Object.keys(item) : [])));
-  const fits = (child: Node) => keys.size === 0 || child.children.every((one) => one.key === undefined || keys.has(one.key.name));
-  const out: Json[] = [];
-  const placedIds = new Set<string>();
-  for (const child of list.children) {
-    const id = child.kind === "object" ? child.children.find((one) => one.key?.name === "id")?.value : undefined;
-    if (typeof id !== "string" || placedIds.has(id) || !fits(child)) continue;
-    const now = child.intact ? valueOf(child) : undefined;
-    const value = now !== undefined && idOf(now) === id ? now : before.get(id);
-    if (value === undefined) continue;
-    out.push(value);
-    placedIds.add(id);
-  }
-  last.forEach((item, index) => {
-    const id = idOf(item);
-    if (id === undefined || placedIds.has(id) || !text.includes(JSON.stringify(id))) return;
-    const after = last.slice(0, index).map(idOf).findLast((one) => one !== undefined && placedIds.has(one));
-    out.splice(after === undefined ? 0 : out.findIndex((one) => idOf(one) === after) + 1, 0, item);
-    placedIds.add(id);
-  });
-  return out;
-};
-
-/**
- * THE LAST RESORT's rewrite, as a notebook has: a keyed list that is still
- * broken after every rule has had its say, with more than one person's edits
- * in it -- pieces of tracks moved and removed at once, stitched together,
- * which no deletion can take apart -- written out whole again (`mend`).
- * Only where there are signs of people at once (insertions that collided,
- * forked, or were stranded), so a person's own unfinished edit is never
- * taken for damage. Where to write what, or nothing; `JsonDocument.repair`
- * decides when, and writes it.
- *
- * `text` and `projection` are `sharedText` as it is now, which has problems;
- * `lastGood` is the last reading of it that had none.
- */
-export const listRewrite = (
-  sharedText: Y.Text,
-  text: string,
-  projection: Projection,
-  lastGood: Projection,
-  keyedLists: readonly Segment[][],
-): (Span & { json: string }) | undefined => {
-  const signs: Span[] = [...conflictsIn(sharedText), ...forksIn(sharedText), ...straysIn(sharedText)];
-  for (const path of keyedLists) {
-    const list = nodeAt(projection, path);
-    if (list?.kind !== "array") continue;
-    const span = { offset: list.offset, length: list.length };
-    if (!projection.problems.some((problem) => within({ offset: problem.offset, length: 0 }, span))) continue;
-    if (!signs.some((sign) => overlaps(sign, span))) continue;
-    const good = nodeAt(lastGood, path);
-    const last = good ? valueOf(good) : undefined;
-    if (!Array.isArray(last)) continue;
-    const value = mend(list, last, text);
-    const lineStart = text.lastIndexOf("\n", list.offset - 1) + 1;
-    const indent = /^[ \t]*/.exec(text.slice(lineStart))![0];
-    const json = layout(value, indent);
-    /**
-     * Where the list is: as the parse read it, or by layout -- from its
-     * `[` to the `]` at the indent of the line it opens on -- because a
-     * string left open by the damage swallows what follows, and the parse
-     * then reads the list as ending somewhere else entirely.
-     */
-    const close = text.indexOf(`\n${indent}]`, list.offset);
-    const spans = [
-      { offset: list.offset, length: list.length },
-      ...(text[list.offset] === "[" && close > list.offset ? [{ offset: list.offset, length: close + indent.length + 2 - list.offset }] : []),
-    ];
-    for (const at of spans) {
-      /**
-       * Only a rewrite that leaves the whole text reading cleanly. A broken
-       * list can be read as running on to the end of the file, and
-       * replacing that span would take the document's closing brace too.
-       */
-      const after = text.slice(0, at.offset) + json + text.slice(at.offset + at.length);
-      const projectionAfter = project(after, "json");
-      if (projectionAfter.root === undefined || projectionAfter.problems.length > 0) continue;
-      // ...and keeps every keyed list the document had: a span read too long takes the next list with it.
-      if (keyedLists.some((other) => nodeAt(lastGood, other) !== undefined && nodeAt(projectionAfter, other) === undefined)) continue;
-      return { offset: at.offset, length: at.length, json };
-    }
-  }
-  return undefined;
-};
-
 /**
  * A field of the document left with no value at all (`"matrix": ,`), and what
  * to put there: its value as this client last read it. Settling keeps one of
@@ -268,7 +164,8 @@ export const listRewrite = (
  * one client drops A for B, another B for C, and the one who set A had just
  * replaced C -- and every value is dropped by somebody. Only where at least
  * three people's values were deleted, so a person half-way through retyping a
- * value by hand is not written over.
+ * value by hand is not written over. It only ever puts something in where there
+ * is nothing.
  */
 export const missingValue = (sharedText: Y.Text, text: string, lastGood: Projection): (Span & { json: string }) | undefined => {
   const { deletions, visible } = deletionsIn(sharedText);

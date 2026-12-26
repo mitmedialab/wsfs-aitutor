@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradeTogether, holdsUp, inTurn, together, tutorUndo } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -296,6 +296,22 @@ declare namespace DECK {
     [
       [args: [people: 1, sessions: 40], expected: { letters: 0; commas: 0; first: "" }],
       [args: [people: 2, sessions: 40], expected: { letters: 0; commas: 0; first: "" }],
+    ]
+  >>;
+
+  /**
+   * what one person begins in the text and leaves, just after two typed in one
+   * place of another card and ten minutes later: nobody's browser takes it out
+   */
+  export type HalfDone = Configure<{ timeout: 30_000 }, Table<
+    typeof halfDone,
+    [
+      [args: ["an id to type again", minutes: 0], expected: ""],
+      [args: ["an id to type again", minutes: 10], expected: ""],
+      [args: ["a new card", minutes: 0], expected: ""],
+      [args: ["a new card", minutes: 10], expected: ""],
+      [args: ["a line in place of another", minutes: 0], expected: ""],
+      [args: ["a line in place of another", minutes: 10], expected: ""],
     ]
   >>;
 

@@ -37,6 +37,8 @@
  * FOR A MINUTE. What a crossing left can come to light with a later edit, also
  * in a text that reads by now. Were it forgotten as soon as the text reads, five
  * people at once would lose bonds and letters (`MoleculeFile.Soak`, `DECK.Loss`).
+ * After that it no longer counts, whatever has happened to the text since: what
+ * somebody begins ten minutes later is theirs (`DECK.HalfDone`).
  */
 import type * as Y from "yjs";
 
@@ -50,11 +52,10 @@ const A_WHILE = 60_000;
 
 export class Crossings {
   #isAsFound = true;
-  #lastCrossedAt = -Infinity;
   #lastWrittenAt = -Infinity;
   #lastHeardAt = -Infinity;
-  /** The ids, `client:clock`, of the first characters of insertions that crossed. */
-  readonly #crossed = new Set<string>();
+  /** When insertions crossed, by the ids, `client:clock`, of their first characters. */
+  readonly #crossed = new Map<string, number>();
   /** What was deleted, by the client that had typed it: what an undo brings back. */
   readonly #removed = new Map<number, { clock: number; text: string }[]>();
   readonly #observe = (_event: unknown, transaction: Y.Transaction) => this.#note(transaction);
@@ -71,12 +72,13 @@ export class Crossings {
     this.text.unobserve(this.#observe);
   }
 
-  /** Whether anything crossed that may not be settled yet. */
+  /** Whether anything crossed just now. */
   get any(): boolean {
+    for (const [id, at] of this.#crossed) if (!isRecent(at)) this.#crossed.delete(id);
     return this.#crossed.size > 0;
   }
 
-  /** Whether nobody has changed the text since this copy was opened, and it hasn't been settled. */
+  /** Whether nobody has changed the text since this copy was opened. */
   get isAsFound(): boolean {
     return this.#isAsFound;
   }
@@ -88,23 +90,14 @@ export class Crossings {
 
   /** Whether this person and somebody else have both changed the text just now. */
   get areSeveral(): boolean {
-    return Date.now() - Math.min(this.#lastWrittenAt, this.#lastHeardAt) < A_WHILE;
+    return isRecent(Math.min(this.#lastWrittenAt, this.#lastHeardAt));
   }
 
-  /** Whether any of an item's characters came with an insertion that crossed. */
+  /** Whether any of an item's characters came with an insertion that crossed just now. */
   has({ id, length }: Item): boolean {
-    if (this.#crossed.size === 0) return false;
+    if (!this.any) return false;
     for (let clock = id.clock; clock < id.clock + length; clock += 1) if (this.#crossed.has(`${id.client}:${clock}`)) return true;
     return false;
-  }
-
-  /**
-   * The text reads, and there is nothing in it to settle: what crossed a while
-   * ago is forgotten.
-   */
-  noteSettled() {
-    this.#isAsFound = false;
-    if (Date.now() - this.#lastCrossedAt > A_WHILE) this.#crossed.clear();
   }
 
   get #clients() {
@@ -122,10 +115,7 @@ export class Crossings {
         (deleteSet.clients.get(client) ?? []).some((one) => clock >= one.clock && clock < one.clock + one.len);
       for (const [client, structs] of this.#clients)
         for (const item of this.#itemsIn(client, beforeState.get(client) ?? 0, endOf(structs.at(-1)!)))
-          if (this.#hasCrossed(item, isKnown, isJustGone)) {
-            this.#crossed.add(`${client}:${item.id.clock}`);
-            this.#lastCrossedAt = Date.now();
-          }
+          if (this.#hasCrossed(item, isKnown, isJustGone)) this.#crossed.set(`${client}:${item.id.clock}`, Date.now());
     }
     this.#noteRemoved(deleteSet);
   }
@@ -185,6 +175,7 @@ export class Crossings {
   }
 }
 
+const isRecent = (at: number) => Date.now() - at < A_WHILE;
 const endOf = ({ id, length }: Item) => id.clock + length;
 const holds = (item: Item, id: ID | null) => id !== null && item.id.client === id.client && id.clock >= item.id.clock && id.clock < endOf(item);
 

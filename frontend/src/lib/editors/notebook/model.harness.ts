@@ -1,7 +1,7 @@
 /** What `model.ts`'s tests call. Imported by `model.ts` as a type only. */
 import * as Y from "yjs";
 import { Ledger, countLost, total, type Account } from "../../json/ledger.harness";
-import { exchange, hearAll, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
+import { exchange, hearAll, hearSome, leaveHalfDone, openTogether, settleAll as settle, tryPairs, type ByHand, type Person as PersonWith } from "../../json/people.harness";
 
 import { random } from "../../json/parse.harness";
 import { NotebookText, type Cell } from "./model";
@@ -201,7 +201,8 @@ const storm = (one: { doc: Y.Doc; text: Y.Text }, write: (text: Y.Text) => void)
  * A copy of a cell left after the list's `]`, with a comma on its own -- a
  * browser storm's stored file, four people: `]{ ...a copy of "plot", its
  * source emptied... }, ,` before `"metadata"`. Settling keeps it (it is a
- * cell); the last resort, once things are quiet, puts the file right.
+ * cell), and nothing writes the file again: whether the copy is all still
+ * there to be put right by hand, beside the cells as they were.
  */
 export const strandedCopy = () => {
   const [one] = people(1);
@@ -213,26 +214,19 @@ export const strandedCopy = () => {
     shared.delete(close + 3 + copy.length, 1);
   });
   const brokenText = one.text.toString();
-  const repaired = one.notebook.repair();
-  const after = one.text.toString();
-  let readable = true;
-  try {
-    JSON.parse(after);
-  } catch {
-    readable = false;
-  }
+  for (let n = 0; n < 5; n++) one.notebook.flush();
   return {
     broken: brokenText.includes(" ]{"),
-    repaired,
-    readable,
+    isAsItWas: one.text.toString() === brokenText,
     cells: one.notebook.cells.map((cell) => `${cell.id}: ${cell.source}`),
   };
 };
 
 /**
  * Ways a storm leaves a file that no deletion between cells puts right,
- * each written over the starting notebook, then settled and, once quiet,
- * repaired as the clients do: whether Jupyter would open it, and the cells.
+ * each written over the starting notebook, then settled as the clients do:
+ * whether Jupyter would open it, the cells, and which of the storm's lines
+ * and cells are gone from the text.
  */
 export const leftovers = () => {
   const cells = START.slice(START.indexOf('"cells": [') + 10, START.indexOf("\n ],\n"));
@@ -256,17 +250,13 @@ export const leftovers = () => {
         shared.insert(0, text);
       });
       for (let n = 0; n < 5; n++) one.notebook.flush();
-      one.notebook.repair();
-      for (let n = 0; n < 5; n++) one.notebook.flush();
       const after = one.text.toString();
       return [
         name,
         {
-          before: valid(text) !== undefined,
-          after: valid(after) ?? "ok",
+          opens: valid(after) === undefined,
           ids: one.notebook.cells.map((cell) => cell.id).join(" "),
-          /** What follows the file's closing brace. */
-          ending: after.slice(after.lastIndexOf("}")),
+          gone: text.split("\n").filter((line) => /\w/.test(line) && !after.includes(line.trim())),
         },
       ];
     }),
@@ -750,13 +740,12 @@ export const readOnly = () => {
   notebook.moveCell("plot", -1);
   notebook.setKind("load", "markdown");
   notebook.setOutputs("plot", [], 3);
-  notebook.repair();
   return { unchanged: text.toString() === START, cells: notebook.cells.map((cell) => cell.id) };
 };
 
 /**
  * One person writes in a notebook's text and stops half-way: whether it is all
- * still there once the notebook has settled and the last resort has had its turn.
+ * still there once the notebook has settled.
  */
 export const halfWritten = () => {
   const [one, other] = people(2);
@@ -764,10 +753,23 @@ export const halfWritten = () => {
   one.text.insert(at, "2");
   hearAll([one, other]);
   const typed = one.text.toString();
-  for (const { notebook } of [one, other]) {
-    notebook.flush();
-    notebook.repair();
-  }
+  for (const { notebook } of [one, other]) notebook.flush();
   hearAll([one, other]);
   return one.text.toString() === typed;
 };
+
+/** What one person begins in a notebook's text, and leaves. */
+const HALF_DONE = {
+  "an id to type again": [{ find: '"id": "load"', skip: 6, remove: 6 }],
+  "a new cell": [{ find: '"cells": [', skip: 10, type: '\n  {\n   "cell_type": "code",\n   "id": "mine",\n   "source": [\n    "a long line = 1\\n",\n    "and ano' }],
+  "a line in place of another": [
+    { find: '"id": "load",\n', skip: 12, remove: 1 },
+    { find: '"x = 1\\n"', type: '"x = 2\\n",\n    ' },
+    { find: '"x = 1\\n"', remove: 10 },
+    { find: '  "x = 2\\n"', remove: 2 },
+  ],
+} satisfies Record<string, ByHand[]>;
+
+/** That, `minutes` after two people typed in one line of another cell at once: what isn't as they left it (`leaveHalfDone`). */
+export const halfDone = (what: keyof typeof HALF_DONE, minutes: number) =>
+  leaveHalfDone(START, "Some words", minutes, HALF_DONE[what], (text) => ({ notebook: new NotebookText(text, { schedule: () => {} }) }), (one) => one.notebook);

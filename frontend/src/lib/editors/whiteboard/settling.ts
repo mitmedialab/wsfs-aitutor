@@ -6,9 +6,10 @@
  * `settle` is the one entry: the shared rules (`json/settle.ts`'s
  * `settlement`), judged for a board (`matters`, `shouldDrop`) with values two
  * people glued together pulled apart (`unglue`); then, when nothing is left
- * for those, a comma where one is missing (`separate`), a record that is
- * there twice made one (`dropEarlierCopies`), and
- * the last resort, a damaged record written out again (`rewriteDamaged`).
+ * for those, a comma where one is missing (`separate`), and a record that is
+ * there twice made one (`dropEarlierCopies`). A record that is still damaged
+ * then stays so, and the board shows it as it was: it may be what somebody is
+ * typing in the text beside it, and anybody can mend it there.
  * Where the records are is `board-file.ts`'s `Look`.
  */
 import type * as Y from "yjs";
@@ -154,8 +155,6 @@ export type Board = {
   text: Y.Text;
   /** The text each record was last read from or written as: one whose text is still that has nothing new to settle. */
   raw: ReadonlyMap<string, string>;
-  /** Every record as the board last read or wrote it: what a damaged record is written back as. */
-  current: ReadonlyMap<string, unknown>;
   /** What reached this copy from somebody who had not heard what was done there: only then is there anything to settle. */
   crossings: Crossings;
   /** Whose writes settlements are: read back like anybody else's change. */
@@ -193,11 +192,7 @@ export const settle = (look: Look, board: Board): boolean => {
     spared: (clearing) => recordsTaken(look.text, clearing),
     extra: () => unglue(look, board),
   }, board.crossings);
-  if (edits.length === 0) {
-    if (separate(look, board) || dropEarlierCopies(look, board) || (board.crossings.any && rewriteDamaged(look, board))) return true;
-    if (look.projection === undefined && damagedIn(look, board).length === 0) board.crossings.noteSettled();
-    return false;
-  }
+  if (edits.length === 0) return separate(look, board) || dropEarlierCopies(look, board);
   write(board.text, edits, board.origin);
   board.onWrite();
   return true;
@@ -217,9 +212,8 @@ export const settle = (look: Look, board: Board): boolean => {
  * is kept, as with any two values set at once. Deletions, chosen from the
  * shared structure: the same on every client.
  *
- * Left glued, the record would be rewritten whole (`rewriteDamaged`), and
- * a record is a whole shape: every step of a derivation, and whatever
- * somebody had just typed into one.
+ * Left glued, the record would not read, and a record is a whole shape: every
+ * step of a derivation.
  */
 const unglue = (look: Look, board: Board): Edit[] => {
   const edits: Edit[] = [];
@@ -328,53 +322,6 @@ const dropEarlierCopies = (look: Look, board: Board): boolean => {
   }
   if (edits.length === 0) return false;
   write(board.text, edits, board.origin);
-  board.onWrite();
-  return true;
-};
-
-/** The records that don't read. As it was last read or written, one does: not parsed again. */
-const damagedIn = (look: Look, board: Board) =>
-  (look.shape?.records?.entries ?? []).filter((entry) => {
-    const raw = look.text.slice(entry.value.offset, end(entry.value));
-    return board.raw.get(entry.key) !== raw && !parsesAs(entry.key, raw);
-  });
-
-/**
- * THE LAST RESORT, once every rule above has had its say: a record that
- * still does not parse, with signs of more than one person inside it, is
- * written out whole again as this client last knew it.
- *
- * Merges of three or more people's edits to one record, some having seen
- * some of the others, can leave damage no deletion-only rule can tell from
- * somebody's typing. Rewriting is not deletion-only -- but every client
- * replaces the SAME span from the SAME place, so their rewrites land as one
- * conflict of whole values, settled on the next read like any other.
- *
- * SIGNS OF MORE THAN ONE PERSON: a conflict, a fork or a stray inside the
- * record. A record broken by one person typing into it has none, and is
- * left to them -- held, and shown as it was, until they finish.
- */
-const rewriteDamaged = (look: Look, board: Board): boolean => {
-  if (!look.shape?.exact || look.status !== "board") return false;
-  const damagedEntries = damagedIn(look, board).filter((entry) => board.current.has(entry.key));
-  if (damagedEntries.length === 0) return false;
-  const signs: Span[] = [...conflictsIn(board.text), ...forksIn(board.text), ...straysIn(board.text)];
-  const rewrites = damagedEntries.filter((entry) => signs.some((sign) => overlaps(sign, entry.value)));
-  if (rewrites.length === 0) return false;
-  /**
-   * INSERTED BEFORE the damaged value, then the value deleted -- not the
-   * other way round. Typed after the character before the value, which is
-   * live and nobody's run, rather than after the damaged value's last
-   * character, which is somebody's: a rewrite typed against a run that
-   * then loses would be taken for an edit of it and dropped (`deleteBuiltOn`).
-   */
-  board.text.doc!.transact(() => {
-    for (const entry of [...rewrites].sort((a, b) => b.value.offset - a.value.offset)) {
-      const json = JSON.stringify(board.current.get(entry.key));
-      board.text.insert(entry.value.offset, json);
-      board.text.delete(entry.value.offset + json.length, entry.value.length);
-    }
-  }, board.origin);
   board.onWrite();
   return true;
 };
@@ -503,9 +450,8 @@ const shouldDrop = (look: Look, stray: Conflict): boolean => {
    * NOT LOOKED FOR HERE: the remains of an edit to something removed from
    * INSIDE a record that stayed -- a step of worked steps, a paragraph of a
    * label. The scan of the board looks no deeper than the records, so it
-   * finds the file clean and those are kept; the record no longer parses, and
-   * is left to the last resort (`rewriteDamaged`), which writes it whole from
-   * one client's copy.
+   * finds the file clean and those are kept. If the record no longer parses, a
+   * person mends it in the text.
    */
   /**
    * Kept too: whole records, such as one added next to a record somebody
@@ -519,9 +465,8 @@ const shouldDrop = (look: Look, stray: Conflict): boolean => {
   );
   if (holdsRecords) return false;
   /**
-   * And a whole record VALUE for the key it sits under -- a record written
-   * out whole (`rewriteDamaged`) where earlier rounds left deleted text
-   * behind: Yjs types an insertion after deleted text, so its neighbors
+   * And a whole record VALUE for the key it sits under, where earlier rounds
+   * left deleted text behind: Yjs types an insertion after deleted text, so its neighbors
    * on both sides can be deleted ones, and it looks stranded. It is the
    * one part of that record nobody should drop.
    */

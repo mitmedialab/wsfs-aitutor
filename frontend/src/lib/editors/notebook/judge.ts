@@ -158,7 +158,7 @@ export const notebookJudge = (
       /**
        * Inside a broken cell's list of lines, where `sourceOf` reads it as
        * a line of its own -- typing whose quotes somebody else erased --
-       * kept: the last resort writes the cell back with it.
+       * kept.
        */
       if (units.some((one) => !whole(one) && inSource(text, one, stray)))
         return false;
@@ -172,9 +172,9 @@ export const notebookJudge = (
       /**
        * Touching no cell that parses -- between cells, or inside a broken
        * one -- it is the remains of an edit to something removed. (Inside a
-       * broken cell, dropping it can leave the cell more broken; the last
-       * resort then writes that cell out whole again. Keeping such pieces
-       * instead leaves debris that nothing ever clears, which is worse.)
+       * broken cell, dropping it can leave the cell more broken, for a person
+       * to mend. Keeping such pieces instead leaves debris that nothing ever
+       * clears, which is worse.)
        */
       return true;
     },

@@ -503,14 +503,13 @@ export const soak = (seeds: number, rounds: number, hear: number, crowd: number,
 };
 
 /** How a soak ends: none diverged, no more than `most` sessions invalid, and nothing typed lost without a reason. */
-export const holdsUp = (seeds: number, rounds: number, hear: number, most: number, crowd: number, lose?: number) => {
+export const holdsUp = (seeds: number, rounds: number, hear: number, most: number, crowd: number) => {
   const { endings, account } = soak(seeds, rounds, hear, crowd);
-  const unexplained = account.unexplained + account.misplaced;
   return {
     diverged: endings.filter((one) => one.hasDiverged).length,
     fewInvalid: endings.filter((one) => one.why !== undefined).length <= most,
-    /** How many characters went with no reason -- or, given `lose`, whether no more than that many. */
-    unexplained: lose === undefined ? unexplained : unexplained <= lose,
+    /** How many characters went with no reason. */
+    unexplained: account.unexplained + account.misplaced,
   };
 };
 
@@ -566,7 +565,7 @@ export const traceLoss = (seed: number, rounds: number, hear: number, crowd: num
     });
   }
   settleAll(all);
-  check("the end: everybody settles, and repairs");
+  check("the end: everybody settles");
   const final = now(all[0]);
   const out: string[] = [];
   for (const [char, where] of ledger.typed) {

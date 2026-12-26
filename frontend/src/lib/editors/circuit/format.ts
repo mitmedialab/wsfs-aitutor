@@ -319,8 +319,8 @@ declare namespace CircuitFile {
    * two, three and five people doing anything for 30 rounds: nobody
    * diverges, the file stays a circuit, and every character typed is still
    * there unless somebody erased it or removed its part. (Five people
-   * hearing each other half the time lose a few to the last-resort repair --
-   * about 4 in 1,100 typed; that row allows them.)
+   * hearing each other half the time lose nothing either, but leave letters
+   * between two parts now and then, which a person has to delete.)
    */
   /** Heavy on purpose: many sessions, many rounds. */
   export type Soak = Configure<
@@ -330,7 +330,7 @@ declare namespace CircuitFile {
       [
         [args: [seeds: 30, rounds: 30, hear: 0.95, most: 0, crowd: 2], expected: { diverged: 0; fewInvalid: true; unexplained: 0 }],
         [args: [seeds: 30, rounds: 30, hear: 0.5, most: 0, crowd: 3], expected: { diverged: 0; fewInvalid: true; unexplained: 0 }],
-        [args: [seeds: 30, rounds: 30, hear: 0.5, most: 1, crowd: 5, lose: 10], expected: { diverged: 0; fewInvalid: true; unexplained: true }],
+        [args: [seeds: 30, rounds: 30, hear: 0.5, most: 2, crowd: 5], expected: { diverged: 0; fewInvalid: true; unexplained: 0 }],
       ]
     >
   >;

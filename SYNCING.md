@@ -429,13 +429,20 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     brackets, not by the parse (`whole-objects.ts`), and `settlement` in
     `settle.ts` leaves them alone (`Judge.spared`, and `recordsTaken` in the
     whiteboard's `settling.ts`). Where only the comma between two is missing, or
-    one is there twice, whoever has the file open puts that right.
+    one is there twice, whoever has the file open puts that right. A file that
+    still doesn't read after that is left as it is. No browser writes a list, a
+    cell or a shape again from what it last read, because what it can't recognize
+    would be lost: a card whose `id` somebody is typing again looks just like a
+    card that was removed. The editor says that the text doesn't read, and
+    somebody puts it right there. One thing is filled in: a value that three
+    people set at once, when settling has taken all three (`missingValue`).
     *Tests:* `TextRecords.AddedBesideLeftovers`, `TextRecords.ComingBack`,
     `TextRecords.Soak`, `TextRecords.MissingCommas` and `TextRecords.SaidTwice`
     (`editors/whiteboard/text-records.ts`), `DECK.Loss`
-    (`editors/cards/format.ts`). A test's items must be written as the editor
-    writes them. The whiteboard's once had their `id` first, which real shapes
-    don't, and the rule passed its tests and did nothing on a real board.
+    (`editors/cards/format.ts`) and `MATRIX.Crowd` (`editors/matrix/format.ts`).
+    A test's items must be written as the editor writes them. The whiteboard's
+    once had their `id` first, which real shapes don't, and the rule passed its
+    tests and did nothing on a real board.
     *Not covered:* the tree view of a plain JSON file, which has nothing to say
     what an item is, can lose one when several people change a list at once.
     The notebook has the rule too, but its tests pass without it.
@@ -560,8 +567,9 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     one person or several.** Somebody who types a line above an old one and then
     deletes the old one leaves the same traces in Yjs as two people of whom one
     typed into what the other removed. So a browser takes out what is left of
-    something removed only after it saw something **cross** (`crossings.ts`): an
-    insertion arrived whose author had not heard what had been done just there.
+    something removed only within a minute of seeing something **cross**
+    (`crossings.ts`): an insertion arrived whose author had not heard what had
+    been done just there. The minute is each crossing's own.
     Yjs lets a browser be sure of that. The browser of whoever removed it sees it,
     does the settling, and the others hear of that as of any change. A property
     that didn't cross stays, whatever else is being settled.
@@ -571,16 +579,21 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     A file opened with something broken in it stays as it is, since it may be one
     person's unfinished line. Only two values typed into one gap are settled then.
     *Tests:* `settlement.OnePersonsLine`, `settlement.OnePersonsEdits`,
-    `settlement.InTurn`, `settlement.LeftHalfWritten`, `settlement.LeftBroken`
+    `settlement.InTurn`, `settlement.LeftHalfWritten`,
+    `settlement.LeftOpenAbove`, `settlement.LeftBroken`
     and `settlement.InAnyOrder` (`json/settle.ts`), `Crossings.AfterEdits`
-    (`json/crossings.ts`), `DECK.InTurn` and `DECK.EveryPair`
-    (`editors/cards/format.ts`), `NotebookText.HalfWritten`
-    (`editors/notebook/model.ts`).
+    and `Crossings.RememberedAfter` (`json/crossings.ts`), `DECK.InTurn`,
+    `DECK.HalfDone` and `DECK.EveryPair` (`editors/cards/format.ts`),
+    `NotebookText.HalfWritten`, `NotebookText.HalfDone` and
+    `NotebookText.Leftovers` (`editors/notebook/model.ts`), and
+    `TextRecords.HalfDone` (`editors/whiteboard/text-records.ts`).
     *Not covered:* if the person who removed something closes the file before the
     other's typing arrives, nobody sees it cross, and what was typed stays where
-    it landed. For a minute after something did cross, a piece of somebody's
-    unfinished line can still be taken out while the text doesn't read, as it
-    could before at any time.
+    it landed. In the minute after something did cross, a piece of somebody's
+    unfinished line can still be taken out while the text doesn't read. And when
+    people change and move the same few cards faster than they hear each other, a
+    few letters can be left between two cards that nothing takes out (`DECK.Soak`,
+    `CircuitFile.Soak`). The text then doesn't read until somebody deletes them.
 
 ## The six files
 
