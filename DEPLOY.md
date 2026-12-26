@@ -318,7 +318,9 @@ It keeps every backup of the last day, and the last of each day for two weeks;
 and for two weeks each one that `prod.sh` and `restore.sh` make before what
 they do.
 A term's work (a database of 1.2 GB, two million saves) took 10 seconds to
-dump, while the app ran, and 89 MB; allow 5 GB for the backups of such a term.
+dump, while the app ran, and 89 MB. That was without the files' documents, which
+make a dump half as large again, or twice as large where much is drawn on
+whiteboards. Allow 8 GB for the backups of such a term.
 
 **Get them off this host**, or one lost disk takes the work and its backups.
 Name a command in `backend/.env`, and each backup is copied as it is made:

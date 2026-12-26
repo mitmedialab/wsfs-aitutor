@@ -167,6 +167,13 @@ saves (a page saves about 27 times for each minute somebody works in it), run
 through the routes for their shape and multiplied in SQL. It came to about
 1.0 GB, or **3.3 MB for each student**, with their files' whole history.
 
+That was before the database held each file's document (`wsfs/documents.py`).
+A save now has its change of the document beside it, and every hundred of them
+are stored again as one piece. Measured apart, on made-up typing, that adds
+about 60 bytes for each save of code, and 260 for one made while a shape is
+dragged on a whiteboard. For the semester above it comes to between 1.1 and
+1.3 GB, or some 4 MB for each student. The shares are of the 1.0 GB:
+
 | What | Share |
 |---|---|
 | the save log (`wsfs_text_content`), about 370 bytes a save, a quarter of it indexes | 70% |
