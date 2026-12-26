@@ -172,9 +172,8 @@ export class JsonDocument<T> {
   }
 
   /** Take back the tutor's last change, and nothing of anybody else's. */
-  undoTutor() {
-    this.#tutorUndo.undo();
-    this.options.onWrite?.();
+  undoTutor(): Outcome {
+    return this.structuredEditor.undo(this.#tutorUndo);
   }
 
   /**

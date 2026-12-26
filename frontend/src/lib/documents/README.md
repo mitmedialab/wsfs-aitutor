@@ -38,7 +38,10 @@ history tracks only its own writes: a structured editor's (`undoerFor` in
 `lib/json/shared.ts`), the tutor's ("Undo the tutor's change"), and the text
 editor's beside it, whose Ctrl+Z goes through `lib/editors/code/undo.ts` rather
 than Monaco's own stack, which undoes at stale offsets once anything lands
-above the caret. So what a tidy took out never comes back by an undo.
+above the caret. So what a tidy took out never comes back by an undo. An item
+that somebody has written in since it was added or moved is not taken back
+either, and the editor says so: it would go from around their words, and leave a
+file that no program reads (`StructuredEditor.undo`).
 
 Which service shares a document live, and what a replacement for it has to
 provide, is in `COLLABORATION.md` at the top of the repository; how a room

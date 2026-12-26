@@ -584,6 +584,7 @@ import type {
   keystrokeInLayout,
   leftovers,
   makeMarkdown,
+  newCellTogether,
   readOnly,
   removeToTheLast,
   strandedCopy,
@@ -615,6 +616,9 @@ declare namespace NotebookText {
       [args: ["5", 1], expected: { same: true; valid: true; source: "5" }],
     ]
   >;
+
+  /** two people begin in one new cell at once, one of them with Enter: the letters are kept, and nobody's keys are refused */
+  export type NewCellTogether = Expect<Invoke<typeof newCellTogether, []>, "=", { same: true; valid: true; refused: 0; letters: "abcdefghxyz" }>;
 
   /** a cell made markdown loses its outputs and run count, and a run finishing afterwards writes none back */
   export type CellMadeMarkdown = Expect<

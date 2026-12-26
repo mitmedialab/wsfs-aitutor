@@ -189,6 +189,32 @@ export const undoMove = (by: "tutor" | "person") => {
   return { moved, undone, again: order() };
 };
 
+/**
+ * A card added or moved, somebody else typing in it, and undo pressed: what
+ * undo answers, whether everybody has one deck that reads, what the card's
+ * back says, and whether a card can still be added.
+ */
+export const undoWhatWasTypedIn = (by: "tutor" | "person", what: "insert" | "move", { isAtOnce = false } = {}) => {
+  const all = people(2);
+  const [one, other] = all;
+  const added = { id: "n1", front: "New", back: "Yes", hint: "", box: 1, seen: 0, missed: 0, by: "" };
+  one.deck.edit([what === "insert" ? { op: "insert", path: "cards", index: 0, value: added } : { op: "move", path: "cards", from: 0, to: 1 }], by);
+  const id = what === "insert" ? "n1" : "a";
+  if (!isAtOnce) settleAll(all);
+  perform(other, { type: "!!", card: id, field: "back", at: 0 });
+  settleAll(all);
+  const undone = by === "tutor" ? one.deck.undoTutor() : one.deck.undo();
+  settleAll(all);
+  const texts = all.map(({ text }) => text.toString());
+  return {
+    undone: undone.ok || undone.why,
+    same: texts[0] === texts[1],
+    valid: valid(texts[0]) ?? true,
+    back: now(one).cards.find((card) => card.id === id)?.back,
+    goesOn: one.deck.edit([{ op: "insert", path: "cards", index: 0, value: { ...added, id: "n2" } }]).ok,
+  };
+};
+
 /** Things one person can do to `START`, covering each kind of act at either end. */
 const ACTS: Act[] = [
   { type: "xy", card: "a", field: "back", at: 0 },

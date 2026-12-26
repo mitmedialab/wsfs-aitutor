@@ -126,7 +126,10 @@
         variant="ghost"
         title="Undo the last change made here"
         disabled={!view.canUndo}
-        onclick={() => editor.undo()}
+        onclick={() => {
+          const outcome = editor.undo();
+          if (!outcome.ok) say(outcome.why);
+        }}
         data-region="json-undo"
       >
         <Undo />

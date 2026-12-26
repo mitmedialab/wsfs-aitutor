@@ -25,7 +25,7 @@ both shows one of the two, and the History dialog shows an old version as it
 | `blocks.ts` | which block of a new drawing is which of the last, and lines against heights |
 | `together.ts` | the text and the preview scrolled together, and the reader's place kept |
 | `pictures.ts` | the workspace's files as pictures |
-| `writing.ts` | Enter and Tab in a list, Ctrl/Cmd+B and Ctrl/Cmd+I, in the text editor. Each edits only what differs, so that a classmate's caret stays where it is. Pressed again at the end of what is bold, Ctrl/Cmd+B goes on past it |
+| `writing.ts` | Enter and Tab in a list, Ctrl/Cmd+B and Ctrl/Cmd+I, in the text editor. Each edits only what differs, so that a classmate's caret stays where it is. Pressed at the end of what is bold, Ctrl/Cmd+B goes on past it, and pressed again, back in |
 | `MarkdownView.svelte`, `preview.css` | the preview itself, and how it looks |
 
 All of it is loaded when the first Markdown file is opened, and the preview

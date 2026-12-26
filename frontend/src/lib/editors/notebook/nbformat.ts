@@ -78,9 +78,13 @@ export const sourceIn = (cell: Node): string | undefined => {
   return Array.isArray(value) && value.every((line) => typeof line === "string") ? value.join("") : undefined;
 };
 
-/** A source as Jupyter keeps it: lines, each but the last ending in its newline. */
+/**
+ * A source as Jupyter keeps it: lines, each but the last ending in its
+ * newline. But for none at all, which is one empty line, `""`: its quotes
+ * hold what two people type there at once.
+ */
 export const linesOf = (source: string): string[] => {
-  if (source === "") return [];
+  if (source === "") return [""];
   const lines = source
     .split("\n")
     .map((line, n, all) => (n < all.length - 1 ? `${line}\n` : line));
@@ -91,8 +95,8 @@ export const linesOf = (source: string): string[] => {
 /**
  * `source` as lines, where it was `lines` before a change: the lines the
  * change is in split again (`linesOf`), the others kept as they are. For
- * lines as Jupyter keeps them, the same as `linesOf(source)`; for lines a
- * text editor or a merge left otherwise -- one not ending in its newline,
+ * lines as Jupyter keeps them, the same as `linesOf(source)`, but for a last
+ * line taken out; for lines a text editor or a merge left otherwise -- one not ending in its newline,
  * in the middle -- the change still touches only its own lines, rather
  * than joining the others and writing them again.
  *
@@ -116,8 +120,8 @@ export const linesAfter = (lines: string[], source: string): string[] => {
   const sliceChangedSource = () => source.slice(start, source.length - (oldSource.length - stop));
   // A newline taken out joins the next line to these.
   while (last < lines.length - 1 && lines[last].endsWith("\n") && !sliceChangedSource().endsWith("\n")) stop += lines[++last].length;
-  const changed = linesOf(sliceChangedSource());
-  if (changed.length === 0 && lines.length > 0 && last >= lines.length - 1) changed.push("");
+  const words = sliceChangedSource();
+  const changed = words === "" && last < lines.length - 1 ? [] : linesOf(words);
   return [...lines.slice(0, first), ...changed, ...lines.slice(last + 1)];
 };
 
@@ -211,7 +215,7 @@ export const emptyNotebook = (id = newId()) =>
           id,
           metadata: {},
           outputs: [],
-          source: [],
+          source: [""],
         },
       ],
       metadata: {

@@ -101,7 +101,8 @@ const withoutSpace = (text: string, from: number, to: number) => {
 /**
  * `mark` put around what is selected in `text`, or taken off if it is there,
  * just outside or just inside. With nothing selected, two marks to type
- * between; and at the end of what has them, on past the one that closes it.
+ * between; at the end of what has them, on past the one that closes it; and
+ * just after that, back before it, to go on.
  */
 export const toggleMark = (text: string, first: number, last: number, mark: string): Change => {
   const size = mark.length;
@@ -122,8 +123,17 @@ export const toggleMark = (text: string, first: number, last: number, mark: stri
   });
   if (isAround(from, to)) return takeOff(from, to);
   if (to - from > 2 * size && isAround(from + size, to - size)) return takeOff(from + size, to - size);
-  const isAtEnd = from === to && /\S/.test(text[to - 1] ?? "") && marksIn(starsAt(text, to, to), mark) > 0 && isOpenAt(text, to, mark);
-  if (isAtEnd) return { edits: [], selected: [to + size, to + size] };
+  if (from === to) {
+    const space = /[ \t]*$/.exec(text.slice(0, to))![0];
+    if (marksIn(starsAt(text, to, to), mark) > 0 && isOpenAt(text, to - space.length, mark)) {
+      const past = [to + size, to + size] as const;
+      if (space === "") return { edits: [], selected: past };
+      // Nothing ends with a space before its mark, so that comes after it.
+      return { edits: [{ from: to - space.length, to, words: "" }, { from: to + size, to: to + size, words: space }], selected: past };
+    }
+    const isJustAfter = text.startsWith(mark, to - size) && marksIn(starsAt(text, to, 0, to), mark) > 0 && isOpenAt(text, to - size, mark);
+    if (isJustAfter) return { edits: [], selected: [to - size, to - size] };
+  }
   return { edits: [from, to].map((at) => ({ from: at, to: at, words: mark })), selected: [from + size, to + size] };
 };
 
@@ -253,6 +263,9 @@ declare namespace helpWriting {
       [args: [text: "a [w] b", keys: ["Ctrl+B", "Ctrl+B"]], expected: "a [w] b"],
       [args: [text: "a word[]\nnext", keys: ["Ctrl+I", "Ctrl+I"]], expected: "a word[]\nnext"],
       [args: [text: "**one**[]", keys: ["Ctrl+B", "Ctrl+B"]], expected: "**one**[]"],
+      [args: [text: "**one[]**", keys: ["Ctrl+B", "Ctrl+B"]], expected: "**one[]**"],
+      [args: [text: "*one*[]", keys: ["Ctrl+I", "Ctrl+I"]], expected: "*one*[]"],
+      [args: [text: "***one***[]", keys: ["Ctrl+B", "Ctrl+B"]], expected: "***one***[]"],
       [args: [text: "**a[]b**", keys: ["Ctrl+I", "Ctrl+I"]], expected: "**a[]b**"],
       /** selected from its end to its start, and still so */
       [args: [text: "a ]word[ here", keys: ["Ctrl+B"]], expected: "a **]word[** here"],
@@ -262,6 +275,11 @@ declare namespace helpWriting {
       [args: [text: "* say []", keys: ["Ctrl+I", "hello", "Ctrl+I", " next"]], expected: "* say *hello* next[]"],
       [args: [text: "[]", keys: ["Ctrl+B", "Ctrl+I", "both", "Ctrl+I", " bold", "Ctrl+B", "."]], expected: "***both* bold**.[]"],
       [args: [text: "`*` or \\* or 2 * 3, *so[]*", keys: ["Ctrl+I"]], expected: "`*` or \\* or 2 * 3, *so*[]"],
+      /** on again right after it: more of the same */
+      [args: [text: "**one**[]", keys: ["Ctrl+B", " two", "Ctrl+B", "."]], expected: "**one two**.[]"],
+      /** a space typed before it ends comes after the mark, since nothing ends with one */
+      [args: [text: "say []", keys: ["Ctrl+B", "hello ", "Ctrl+B", "next"]], expected: "say **hello** next[]"],
+      [args: [text: "say []", keys: ["Ctrl+I", "hello  ", "Ctrl+I", "next"]], expected: "say *hello*  next[]"],
       /** a mark that opens something isn't passed, nor one of another kind */
       [args: [text: "**one** and[]**two**", keys: ["Ctrl+B"]], expected: "**one** and**[]****two**"],
       [args: [text: "*one\n\ntwo[]*", keys: ["Ctrl+I"]], expected: "*one\n\ntwo*[]**"],

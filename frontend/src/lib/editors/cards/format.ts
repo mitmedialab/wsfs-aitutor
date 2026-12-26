@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo, undoMove } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo, undoMove, undoWhatWasTypedIn } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -285,6 +285,18 @@ declare namespace DECK {
     [
       [args: ["tutor"], expected: { moved: "b c a"; undone: "a b c"; again: "a b c" }],
       [args: ["person"], expected: { moved: "b c a"; undone: "a b c"; again: "a b c" }],
+    ]
+  >;
+
+  /** a card that somebody has typed in since is not taken back: their words would be left between the cards, and no program could read the deck */
+  export type UndoWhatWasTypedIn = Table<
+    typeof undoWhatWasTypedIn,
+    [
+      [args: ["tutor", "insert"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Yes"; goesOn: true }],
+      [args: ["tutor", "move"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Mitochondria"; goesOn: true }],
+      [args: ["person", "insert"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Yes"; goesOn: true }],
+      [args: ["person", "move"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Mitochondria"; goesOn: true }],
+      [args: ["tutor", "move", { isAtOnce: true }], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Mitochondria"; goesOn: true }],
     ]
   >;
 

@@ -197,11 +197,21 @@ export class StructuredEditor {
     return { ok: true };
   }
 
-  undo(): Outcome {
-    if (this.options.readonly || !this.undoer.canUndo()) return { ok: false, why: "nothing to undo" };
-    this.undoer.undo();
+  /**
+   * Take back the last step of this editor's, or of `undoer`'s, a history of
+   * somebody else's writes to the same text. Not where the text would no
+   * longer read: undoing an item somebody has typed in since takes the item
+   * from around their words. The step is then made again, and stays the last.
+   */
+  undo(undoer = this.undoer): Outcome {
+    if (this.options.readonly || !undoer.canUndo()) return { ok: false, why: "nothing to undo" };
+    const reads = () => this.state.projection.root !== undefined && this.state.projection.problems.length === 0;
+    const hasRead = reads();
+    undoer.undo();
+    const isBroken = hasRead && !reads();
+    if (isBroken) undoer.redo();
     this.options.onWrite?.();
-    return { ok: true };
+    return isBroken ? { ok: false, why: "something was written in it since" } : { ok: true };
   }
 
   redo(): Outcome {

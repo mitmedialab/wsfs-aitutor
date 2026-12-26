@@ -132,7 +132,7 @@ const complete = (look: Look, context: RepairContext): boolean => {
     }
     if (!has("cell_type")) missingFields.push(["cell_type", "code"]);
     if (!has("metadata")) missingFields.push(["metadata", {}]);
-    if (!has("source")) missingFields.push(["source", []]);
+    if (!has("source")) missingFields.push(["source", [""]]);
     if (code && !has("outputs")) missingFields.push(["outputs", []]);
     if (code && !has("execution_count")) missingFields.push(["execution_count", null]);
     if (missingFields.length === 0) continue;

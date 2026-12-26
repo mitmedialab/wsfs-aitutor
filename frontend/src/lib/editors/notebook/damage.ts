@@ -17,8 +17,8 @@ import { parsesAsCell } from "./nbformat";
  * list is, brackets included.
  *
  * Lines are strings in a list, and two people editing one cell break that
- * list in a few ways that lose nothing if read sensibly: one person erases a
- * line's last character (its quotes go) while another types into it, leaving
+ * list in a few ways that lose nothing if read sensibly: one person takes a
+ * line out, and its quotes with it, while another types into it, leaving
  * the typing bare between the brackets -- `[丝]`; one joins two lines while
  * another types, leaving two strings with no comma between them. Every
  * string in the list is a line, and bare text between them is a line too.

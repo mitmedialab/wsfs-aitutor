@@ -433,8 +433,8 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     what is left of the shape beside it. Where only the comma between two is
     missing, or one is there twice, whoever has the file open puts that right.
     In a notebook they also write the lines of a cell again where one lost its
-    quotes: from the text, all of it. Clearing a cell leaves its last line's
-    quotes, which hold what somebody else is typing there (`linesAfter`). A
+    quotes: from the text, all of it. An empty cell keeps the quotes of one line,
+    which hold what people type there at once (`linesOf`, `linesAfter`). A
     file that still doesn't read after that is left as it is. No browser writes
     a list, a cell or a shape again from what it last read, because what it
     can't recognize would be lost: a card whose `id` somebody is typing again
@@ -445,8 +445,8 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     *Tests:* `TextRecords.AddedBesideLeftovers`,
     `TextRecords.DraggedThenNeighborRemoved`, `TextRecords.ComingBack`,
     `TextRecords.Soak`, `TextRecords.MissingCommas` and `TextRecords.SaidTwice`
-    (`editors/whiteboard/text-records.ts`), `NotebookText.ClearedWhileTyped`
-    (`editors/notebook/model.ts`), `DECK.Loss` (`editors/cards/format.ts`) and
+    (`editors/whiteboard/text-records.ts`), `NotebookText.ClearedWhileTyped` and
+    `NotebookText.NewCellTogether` (`editors/notebook/model.ts`), `DECK.Loss` (`editors/cards/format.ts`) and
     `MATRIX.Crowd` (`editors/matrix/format.ts`).
     A test's items must be written as the editor writes them. The whiteboard's
     once had their `id` first, which real shapes don't, and the rule passed its

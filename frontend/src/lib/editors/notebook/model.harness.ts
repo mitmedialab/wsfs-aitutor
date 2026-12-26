@@ -725,6 +725,32 @@ export const clearedWhileTyped = (typed: string, clears: 0 | 1) => {
 };
 
 /**
+ * Two people type in a new cell, the second beginning before the first is
+ * heard, and settling comes only every third key: how many keys were refused,
+ * and the letters there at the end.
+ */
+export const newCellTogether = () => {
+  const all = people(2);
+  const id = all[0].notebook.addCell("load", "code")!;
+  settleAll(all);
+  let refused = 0;
+  const press = (one: Person, key: string) => {
+    const { source } = one.notebook.cells.find((cell) => cell.id === id)!;
+    if (!one.notebook.setSource(id, source + key, source)) refused++;
+  };
+  [..."abcdefgh"].forEach((key, n) => {
+    press(all[0], key);
+    if (n < 4) press(all[1], "\nxyz"[n]);
+    hearAll(all);
+    if (n % 3 === 2) settleAll(all);
+  });
+  settleAll(all);
+  const texts = all.map((one) => one.text.toString());
+  const { source } = all[0].notebook.cells.find((cell) => cell.id === id)!;
+  return { same: texts[0] === texts[1], valid: valid(texts[0]) ?? true, refused, letters: [...source.replace(/\W/g, "")].sort().join("") };
+};
+
+/**
  * A code cell made markdown, then a run of it finishing: what the file's
  * cell then holds, and whether the run's outputs were written.
  */

@@ -27,9 +27,9 @@ writes into it kept without what the run left stranded in it, and lines whose
 quotes or comma went with somebody's deletion written as lines again. Each reads
 only the text. A cell that is still broken then is shown as it last read, until
 somebody mends it in the text. It is never written again from what one browser
-remembers. Clearing a cell leaves an empty line in it, `""`, where Jupyter leaves
-none, so that what somebody else is typing there keeps its quotes (`linesAfter`
-in `nbformat.ts`).
+remembers. An empty cell, new or cleared, has an empty line in it, `""`, where
+Jupyter writes none: what two people type there at once then has quotes around it
+from the first key (`linesOf` and `linesAfter` in `nbformat.ts`).
 
 **Outputs.** A run's outputs are written whole when it finishes, and marked
 with the kernel that made them (`metadata.wsfs.ran`). Every browser runs its
