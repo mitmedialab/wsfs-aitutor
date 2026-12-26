@@ -2,15 +2,16 @@
  * What is typed in a room, saved to its file: what `Room.send` does, and
  * whoever has the room open seeing to it that the file says what the room does.
  *
- * A save carries what the document took in since the last one, by anybody
+ * A save carries what the document has that no save had, whoever typed it
  * (`Workspace.save`). The server puts it in its own copy of the document, and
  * the file says what that does, so a save is never out of date and never takes
  * out what this document has not heard of. All there is to get right here is
- * that nothing the document took in is left out of every save.
+ * that nothing the document has is left out of every save.
  *
  * WHAT IS UNSAVED is what the document has beyond what the backend is known to
  * have of it, and nothing else decides it: not the file's text, which comes
- * later, and not what became of a save.
+ * later, and not what became of a save. It is worked out each time it is asked
+ * for, which takes a millisecond in a megabyte of text.
  *
  * One per room, made by the room (`room.svelte.ts`).
  */
@@ -32,14 +33,14 @@ import { CONTENT } from "./room-text";
 const QUIET_MS = 2_000;
 /** The most `#askAgainLater` waits, before its up to as much again. */
 const LONGEST_ASK_MS = 15_000;
-/** How long a save may wait for its answer: a day away from a network. */
-const ANSWERED_WITHIN_MS = 24 * 60 * 60 * 1000;
-/** How many updates are held one by one. `Y.mergeUpdates` takes the square of how many it is given: ten people typing for an hour held a page up for half a minute. */
-const PACK = 200;
-
 const NOTHING = new Uint8Array([0, 0]);
-const asOne = (updates: Uint8Array[]): Uint8Array =>
-  updates.length > 1 ? Y.mergeUpdates(updates) : (updates[0] ?? NOTHING);
+
+/** What two who have the same document have of it together. */
+const together = (one: Y.Snapshot, other: Y.Snapshot): Y.Snapshot => {
+  const state = new Map(one.sv);
+  for (const [client, clock] of other.sv) state.set(client, Math.max(clock, state.get(client) ?? 0));
+  return Y.createSnapshot(Y.mergeDeleteSets([one.ds, other.ds]), state);
+};
 
 /** One room's saving. See `Room.send`. */
 export class RoomStore {
@@ -47,18 +48,14 @@ export class RoomStore {
 
   /** What the backend is known to have of the document: what it answered when asked for it, and what each write it told of since has changed. */
   #stored = new Y.Doc();
-  /** What the document took in from anybody else, but for what the backend turned out to have (`#letGo`) and what a save is on its way with. */
-  #unsaved: Uint8Array[] = [];
-  /** How many of those, the newest, are held one by one. */
-  #loose = 0;
-  /** What the saves with no answer yet carried. */
-  readonly #unanswered = new Map<contract.Transaction, Uint8Array>();
-  /** What the last save said, until the server is known to have taken it. If it doesn't, that text is kept (`Mutations.keepTextOf`). */
-  #untaken: string | undefined;
-  /** The text the server last refused: it is not asked to take that twice. */
-  #offered: string | undefined;
-  /** Since when the server has refused what is here. */
-  #refusedAt: number | undefined;
+  /** What this document had as it was last saved, until the backend has told of that, or what became of it is not known. */
+  #sent: { had: Y.Snapshot; transaction: contract.Transaction } | undefined;
+  /**
+   * What the last save said, until the server is known to have taken it: if it
+   * doesn't, that text is kept (`Mutations.keepTextOf`). `refusedAt`: since when
+   * it has refused what is here. It isn't asked to take the same text twice.
+   */
+  #untaken: { text: string; refusedAt?: number } | undefined;
 
   /** When the document last took in what the backend may lack. Undefined while that is nothing, or only what this machine's copy had, which has it still. */
   #changedAt: number | undefined;
@@ -82,14 +79,13 @@ export class RoomStore {
   }
 
   /**
-   * All that the backend has was heard, and this document has it too: what this
-   * has beyond it is unsaved. That is what a page that died had not saved, what
-   * reached the room and no file, and what a refused save had carried.
+   * All that the backend has was heard, and this document has it too. What this
+   * has beyond it is unsaved: what a page that died had not saved, what reached
+   * the room and no file, and what a save had carried of which nobody heard again.
    */
   begin(): void {
-    this.#unsaved = [Y.encodeStateAsUpdate(this.room.doc, this.state)];
+    this.#sent = undefined;
     this.#changedAt ??= Date.now();
-    this.#letGo();
   }
 
   /**
@@ -104,11 +100,8 @@ export class RoomStore {
     return true;
   }
 
-  /** The document took `update` in, from anybody but the backend. */
-  noteUpdate(update: Uint8Array): void {
-    this.#unsaved.push(update);
-    this.#loose += 1;
-    if (this.#loose === PACK) this.#pack();
+  /** The document took something in, from anybody but the backend. */
+  noteChange(): void {
     this.#changedAt = Date.now();
     this.#lookOnceQuiet();
   }
@@ -118,20 +111,17 @@ export class RoomStore {
     this.#changedAt = undefined;
   }
 
-  #pack(): void {
-    if (this.#loose > 1) this.#unsaved.push(asOne(this.#unsaved.splice(-this.#loose)));
-    this.#loose = 0;
-  }
-
-  /** Let go of what the backend has by now, whoever saved it. */
-  #letGo(): void {
-    if (this.#unsaved.length === 0) return;
-    this.#pack();
+  /**
+   * What the document has beyond the backend's, or beyond that and `sent`, if it
+   * has anything. As Yjs writes one, an update has every deletion there ever was
+   * in the document: 3 KB after somebody's hour of typing, 21 KB after ten
+   * people's in one long text. The backend stores only those it hasn't got.
+   */
+  #beyond(sent?: Y.Snapshot): Uint8Array | undefined {
     const stored = Y.snapshot(this.#stored);
-    this.#unsaved = this.#unsaved.filter((update) => !Y.snapshotContainsUpdate(stored, update));
-    if (this.#unsaved.length > 0) return;
-    this.#asks = 0;
-    this.#untaken = this.#offered = this.#refusedAt = this.#changedAt = undefined;
+    const known = sent === undefined ? stored : together(stored, sent);
+    const update = Y.encodeStateAsUpdate(this.room.doc, Y.encodeStateVector(known.sv));
+    return Y.snapshotContainsUpdate(known, update) ? undefined : update;
   }
 
   /** For a room on its way out. */
@@ -161,31 +151,37 @@ export class RoomStore {
 
   /**
    * Save what is unsaved now, whoever typed it, unless there is still something
-   * to wait for. Where that can't be saved, by somebody who may only read or
-   * since the server refuses it, the backend is asked: nobody may have said
-   * that the file has another document.
+   * to wait for. Where no save is to be made of it the backend is asked what it
+   * has: of a save it hasn't told of, of what it refuses, and by somebody who may
+   * only read. Nobody may have said that the file has another document.
    */
   look(): void {
     const { room } = this;
     if (!room.ready || room.replacement !== undefined || room.isClosing) return;
     if (room.rooms.workspace.unansweredSince(room.entry) !== undefined || !room.isCaughtUp) return this.#lookOnceQuiet();
-    this.#letGo();
-    if (this.#unsaved.length === 0) return;
-    if (this.#toSend().length > 0) return void this.send();
-    void room.catchUp();
+    if (this.#beyond() === undefined) {
+      this.#sent = this.#untaken = this.#changedAt = undefined;
+      this.#asks = 0;
+      return;
+    }
+    if (this.#isToBeSent()) this.send();
+    else void room.catchUp();
     this.#askAgainLater();
   }
 
-  /** What is unsaved, but for what the server has refused already. */
-  #toSend(): Uint8Array[] {
-    return this.unsavedSince() === undefined || this.#offered === this.room.text.toString() ? [] : this.#unsaved;
+  /** Whether anything is unsaved but what the server has refused already. */
+  #isToBeSent(): boolean {
+    return this.unsavedSince() !== undefined && !this.#isRefused();
+  }
+
+  #isRefused(): boolean {
+    return this.#untaken?.refusedAt !== undefined && this.#untaken.text === this.room.text.toString();
   }
 
   /** Since when this room has held what the backend isn't known to have, and no save is on its way with, or the server refused. */
   unsavedSince(): number | undefined {
-    if (this.room.rooms.readonly || this.room.replacement !== undefined) return undefined;
-    this.#letGo();
-    return this.#refusedAt ?? (this.#unsaved.length > 0 ? this.#changedAt : undefined);
+    if (this.room.rooms.readonly || this.room.replacement !== undefined || this.#changedAt === undefined) return undefined;
+    return this.#beyond(this.#sent?.had) === undefined ? undefined : (this.#untaken?.refusedAt ?? this.#changedAt);
   }
 
   /** What `Room.send` does. */
@@ -194,68 +190,49 @@ export class RoomStore {
     if (room.replacement !== undefined) return this.#keepAsDraft();
     const askedAt = Date.now();
     const text = room.text.toString();
-    const update = asOne(this.#unsaved);
-    this.#unsaved = [];
-    this.#loose = 0;
-    const { transaction, settled } = room.rooms.workspace.save(room.entry, room.document!, update, text);
-    this.#unanswered.set(transaction, update);
-    this.#untaken = text;
+    const submission = room.rooms.workspace.save(room.entry, room.document!, this.#beyond(this.#sent?.had) ?? NOTHING, text);
+    this.#sent = { had: Y.snapshot(room.doc), transaction: submission.transaction };
+    const untaken = (this.#untaken = { text, refusedAt: this.#untaken?.refusedAt });
     /** Taken note of here rather than by whoever awaits, who may not. */
-    void settled.then(
+    void submission.settled.then(
       (answer) => {
-        this.#unanswered.delete(transaction);
         if (!answer.rejected) {
-          this.#refusedAt = undefined;
-          if (this.#untaken === text) this.#untaken = undefined;
+          if (this.#untaken === untaken) this.#untaken = undefined;
           return;
         }
-        this.#putBack(update, askedAt);
-        if (answer.reason !== INCOMPLETE) {
-          this.#refusedAt ??= askedAt;
-          this.#offered = text;
-        }
+        // Nor will a later save be taken that builds on it.
+        this.#sent = undefined;
+        untaken.refusedAt = answer.reason === INCOMPLETE ? undefined : (untaken.refusedAt ?? askedAt);
         if (isUnread(answer.reason)) void room.catchUp();
         this.#lookOnceQuiet();
       },
-      async (reason) => {
-        // Sent again by itself until it is answered, with nobody told what the answer was.
-        if (!(reason instanceof NotStored)) await room.rooms.workspace.answered(transaction, ANSWERED_WITHIN_MS);
-        this.#unanswered.delete(transaction);
-        this.#putBack(update, askedAt);
+      (reason) => {
+        // Otherwise it is sent again by itself until it is answered, with nobody told what the answer was.
+        if (reason instanceof NotStored) this.#sent = this.#untaken = undefined;
         this.#askAgainLater();
       },
     );
-    return { transaction, settled };
-  }
-
-  /** A save made at `askedAt` was not taken, or nobody knows. */
-  #putBack(update: Uint8Array, askedAt: number): void {
-    this.#unsaved.unshift(update);
-    this.#changedAt ??= askedAt;
+    return submission;
   }
 
   /** The room is being put down, or the page is going: nobody here will look again. */
   sendWhatIsLeft(): void {
-    if (this.room.replacement === undefined && this.#toSend().length > 0) this.send();
+    if (this.room.replacement === undefined && this.#isToBeSent()) this.send();
   }
 
   /**
    * The page is going, with typing the server has not answered for: all of it
    * is sent once more in a request that outlives the page, and noted on this
-   * machine for the next visit (`Workspace.rescue`).
+   * machine for the next visit (`Workspace.rescue`). As the last save, if nothing
+   * was typed since: the server takes that once, however often it arrives.
    */
   rescue(): void {
-    const { document, replacement } = this.room;
-    if (document === undefined || replacement !== undefined) return;
-    const unsaved = this.#toSend();
-    if (this.#unanswered.size + unsaved.length === 0) return;
-    const [only] = this.#unanswered.keys();
-    this.room.rooms.workspace.rescue(
-      this.room.entry,
-      document,
-      asOne([...this.#unanswered.values(), ...unsaved]),
-      this.#unanswered.size === 1 && unsaved.length === 0 ? only : undefined,
-    );
+    const { document, replacement, rooms, entry } = this.room;
+    if (document === undefined || replacement !== undefined || rooms.readonly || this.#changedAt === undefined || this.#isRefused()) return;
+    const update = this.#beyond();
+    if (update === undefined) return;
+    const isAllSent = this.#sent !== undefined && this.#beyond(this.#sent.had) === undefined;
+    rooms.workspace.rescue(entry, document, update, isAllSent ? this.#sent?.transaction : undefined);
   }
 
   /** The file is not this room's text any more, so what is typed can go nowhere but its history. */
@@ -271,7 +248,7 @@ export class RoomStore {
   keepUnless(file: string): void {
     const text = this.room.text.toString();
     if (this.room.rooms.readonly || text === file) return;
-    if (this.#untaken !== text) void this.#keepAsDraft().settled.catch(() => undefined);
+    if (this.#untaken?.text !== text) void this.#keepAsDraft().settled.catch(() => undefined);
     this.room.rooms.wentToHistory(this.room.entry);
   }
 

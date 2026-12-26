@@ -380,11 +380,6 @@ export const connect = (options: Options): Workspace => {
      */
     at: readAt,
 
-    answered: async (transaction, within = 30_000) => {
-      if (queue.find(transaction) === undefined) return;
-      await awaitAnswer(transaction, within);
-    },
-
     history: async (entry, page = {}) => {
       /**
        * Queued work is only in front of the FIRST page. Later pages reach

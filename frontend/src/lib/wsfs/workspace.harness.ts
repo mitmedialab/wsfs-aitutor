@@ -477,7 +477,7 @@ export const saveTurnedAwayAtFirst = async () => {
   const since = workspace.unansweredSince("MAIN");
   const otherFile = workspace.unansweredSince("LIB");
   isBusy = false;
-  await workspace.answered(transaction, 3_000);
+  while (workspace.unansweredSince("MAIN") !== undefined && Date.now() - from < 4_000) await new Promise((wake) => setTimeout(wake, 50));
   return {
     before,
     atOnce: atOnce !== undefined && atOnce >= from ? "since it was made" : atOnce,

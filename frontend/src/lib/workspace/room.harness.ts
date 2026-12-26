@@ -356,20 +356,23 @@ export const typeAfterTheServerWentBack = async ({ isCut = false }: { isCut?: bo
 /**
  * Something is typed, and half a second later the page goes: while the text of
  * what a classmate just saved is on its way, or as the backend, which went back
- * to a backup, has refused a save for what it lacks. Whether the page said that
- * something is unsaved, and the file in the end.
+ * to a backup, has refused a save for what it lacks, and says what it has at once
+ * or not for a while. Whether the page said that something is unsaved, the file
+ * soon after, and the file once it was opened again on this machine.
  */
-export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal") => {
+export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal" | "a refusal, and silence") => {
   const { server, service, file, openPage } = createWorld({ f: "a\n" });
-  const [mine, theirs] = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  const machine = createMachine();
+  const [mine, theirs] = [await openPage(machine), await openPage(undefined, { by: "classmate" })];
   await mine.open();
   await theirs.open();
   await pass(5_000);
   const before = Y.encodeStateAsUpdate(server.document("f"));
-  if (of === "a refusal") {
+  if (of !== "a classmate's save") {
     theirs.kill();
     mine.type("saved\n");
     await pass(5_000);
+    if (of === "a refusal, and silence") slowDown(mine.client.transport, "openDocument", 10_000);
     server.putBack("f", before);
     mine.type("mine\n");
   } else {
@@ -383,7 +386,10 @@ export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal") =
   const said = mine.room()!.unsavedSince() !== undefined || mine.workspace.unansweredSince("E-f") !== undefined;
   mine.leave();
   await pass(5_000);
-  return { said, file: file() };
+  const soon = file();
+  await (await openPage(machine)).open();
+  await pass(30_000);
+  return { said, file: soon, then: file() };
 };
 
 // ── a file that has another document ─────────────────────────────────────────

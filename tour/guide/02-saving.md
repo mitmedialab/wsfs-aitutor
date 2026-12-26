@@ -172,9 +172,9 @@ A save is never out of date, then, however late it comes and in whatever order. 
 
 ```snippet
 file: frontend/src/lib/workspace/room-store.ts
-from: begin(): void {
-to: this.#letGo();
-mark: Y.encodeStateAsUpdate(this.room.doc, this.state)
+from: #beyond(sent?: Y.Snapshot)
+to: return Y.snapshotContainsUpdate(
+mark: Y.encodeStateAsUpdate(this.room.doc
 ```
 
 **A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is put into the document as the change its writer made to the text they had read, line by line, beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:

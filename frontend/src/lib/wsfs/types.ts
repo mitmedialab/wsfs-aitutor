@@ -204,15 +204,6 @@ export type Workspace = {
   at: (entry: Id, version: Version) => Promise<Payload>;
 
   /**
-   * Settles once the server has answered `transaction`, when it is a write of
-   * this client's own still waiting for an answer -- or after `within`
-   * milliseconds, whichever is first. At once for any other transaction.
-   *
-   * For a save that is sent again by itself until it is answered, whose own
-   * promise has already said that the first try wasn't (`RoomStore.send`).
-   */
-  answered: (transaction: Transaction, within?: number) => Promise<void>;
-  /**
    * What this file has said, newest first: queued work, then what the server
    * holds -- everything it accepted, and this user's own drafts and refusals.
    *

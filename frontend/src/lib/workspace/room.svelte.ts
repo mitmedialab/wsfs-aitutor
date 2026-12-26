@@ -116,8 +116,8 @@ export class Room {
     opened?: contract.OpenedDocument,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
-    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
-      if (origin !== THE_FILE) this.#roomStore.noteUpdate(update);
+    this.doc.on("update", (_: Uint8Array, origin: unknown) => {
+      if (origin !== THE_FILE) this.#roomStore.noteChange();
     });
     if (opened === undefined) return;
     this.#takeIn(opened);
@@ -550,8 +550,9 @@ declare namespace Room {
   export type LeftInTheMiddle = Table<
     typeof leaveInTheMiddle,
     [
-      [args: ["a classmate's save"], expected: { said: true; file: "a\ntheirs\nmine\n" }],
-      [args: ["a refusal"], expected: { said: true; file: "a\nsaved\nmine\n" }],
+      [args: ["a classmate's save"], expected: { said: true; file: "a\ntheirs\nmine\n"; then: "a\ntheirs\nmine\n" }],
+      [args: ["a refusal"], expected: { said: true; file: "a\nsaved\nmine\n"; then: "a\nsaved\nmine\n" }],
+      [args: ["a refusal, and silence"], expected: { said: true; file: "a\n"; then: "a\nsaved\nmine\n" }],
     ]
   >;
 

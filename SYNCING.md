@@ -357,9 +357,11 @@ backend in five ways and checks that it notices (`test_it_notices`).
 9. **Whatever the document has and the backend hasn't is unsaved, and gets
    saved.** `RoomStore` keeps a second document beside the room's: what the
    backend is known to have, which is what it answered when it was asked and what
-   the stream said of each version since. An update from anybody else is unsaved
-   until that has it, whoever saved it, and nothing else decides it. A save that
-   is refused, or that nobody knows the fate of, puts what it carried back. If the
+   the stream said of each version since. What the room's document has beyond
+   that is unsaved, whoever typed it, and nothing else decides it. It is worked out
+   each time, so a save that is refused, or that nobody knows the fate of, has
+   nothing to put back. While a save is on its way, what it had isn't sent again
+   (`RoomStore.#sent`), and if nobody tells of it, the backend is asked. If the
    backend turns out to lack what it was known to have, it was set back: it is
    asked for everything (`RoomStore.forgetsAfter`). Whoever made an edit saves it,
    and that alone can leave the file short: a page may die with its typing in the
@@ -370,7 +372,12 @@ backend in five ways and checks that it notices (`test_it_notices`).
    `Room.HeardAfterAnOutage` (`room.svelte.ts`),
    `Rooms.ClosedWithSomethingUnsaved`, `Rooms.OpenWhatNobodySaved` and
    `Rooms.OpenAfterTypingOffline` (`rooms.ts`).
-   *Not covered:* a file closed on every page has no editor on it, so nothing
+   *Not covered:* an update has every deletion there ever was in its document, as
+   Yjs writes one. A save made in a file that was edited in some fourteen thousand
+   separate places is too long for a request that outlives its page (rule 21). It
+   is then sent the ordinary way, and otherwise by the next visit from that
+   computer.
+   A file closed on every page has no editor on it, so nothing
    settles what two people did to a JSON file at once. A whiteboard can say
    something no program can read until somebody opens it, which puts it right
    with nothing lost.
