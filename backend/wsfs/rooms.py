@@ -13,6 +13,7 @@ browser's editor binds to.
 from __future__ import annotations
 
 import os.path
+import re
 import time
 from bisect import bisect_left, bisect_right
 from collections import deque
@@ -211,10 +212,13 @@ def build_carry_update(live: bytes, change: Change) -> bytes:
 # of the room's own changes that touch it. Where only the writer changed
 # anything the room simply gets it. Where both did:
 #
-# NOTHING TYPED IS EVER REMOVED. A deletion takes the characters of the
-# writer's own `before` that are still in the room, one by one, and never a
-# span between two of them. Text typed inside a deleted paragraph stays, as it
-# would had both people been in the room.
+# NOTHING TYPED IS EVER REMOVED, AND NO LINE IS MADE OF TWO PEOPLE'S. A line
+# the writer took out goes if the room still has it as it was. One that was
+# typed in stays, whole, and so does every line the writer put there. Inside a
+# line both changes are made only where they touch different words of it
+# (`_merge_line`); otherwise both people's lines are there. By letters alone,
+# `assert` typed over `pass` was found to hold the old word's `ass`, which went
+# when a program replaced the line, and the two lines were run into one.
 #
 # That holds however bad the comparisons are, which is what lets them stop
 # at `MERGE_SECONDS`. One that ran out of time calls more of the text removed
@@ -302,19 +306,156 @@ def _merge_passage(passage: _Passage, ends_at: float) -> list[Edit]:
     if _is_typed_further((before, room, after), drift, written, rest, ends_at):
         return _to_edits(rest, after)
 
-    if any(step.op == "-" for step in drift):
-        # The room's lines were rewritten too. Without tidying, bits of the
-        # old ones are found by chance in what was typed instead, and removed.
-        drift = _compare(before, room, ends_at, tidied=True)
-    kept = [step for step in drift if step.op == "="]
-    edits: list[Edit] = []
-    for step in _compare(before, after, ends_at, tidied=True):
+    return _merge_lines(before, after, room, ends_at)
+
+
+@dataclass(frozen=True)
+class _Run:
+    """Units `start` to `end` of `before`, and what one person has in their
+    place, which begins at unit `at` of theirs."""
+
+    start: int
+    end: int
+    now: Sequence[str]
+    at: int
+
+
+def _find_runs(before: Sequence[str], text: Sequence[str], ends_at: float) -> list[_Run]:
+    """What takes `before` to `text`, in whole units (lines, or words), in
+    order. As many units as were replaced are taken for each one made another."""
+    different = dict.fromkeys(chain(before, text))
+    if len(different) > _LETTERS:
+        return [_Run(0, len(before), text, at=0)]
+    letters = {unit: chr(_FIRST_LETTER + number) for number, unit in enumerate(different)}
+    steps = _compare("".join(map(letters.__getitem__, before)), "".join(map(letters.__getitem__, text)), ends_at)
+    runs: list[_Run] = []
+    start = end = at = 0
+    for step in [*steps, _Step("=", len(before), len(text), 0)]:
         if step.op == "-":
-            edits.extend(_remove_kept(kept, step.x, step.x + step.length))
-        elif step.op == "+":
-            inserted = after[step.y : step.y + step.length]
-            edits.append(Edit(at=_find_end_of_kept(kept, step.x), insert=inserted))
-    return edits
+            end = step.x + step.length
+        elif step.op == "=":
+            now = text[at : step.y]
+            if len(now) == end - start:
+                runs += [_Run(start + n, start + n + 1, [unit], at + n) for n, unit in enumerate(now)]
+            elif now or end > start:
+                runs.append(_Run(start, end, now, at))
+            start = end = step.x + step.length
+            at = step.y + step.length
+    return runs
+
+
+class _Drift:
+    """What became of the units of `before` in the room."""
+
+    def __init__(self, before: Sequence[str], room: Sequence[str], ends_at: float) -> None:
+        self.runs = _find_runs(before, room, ends_at)
+        self.starts = list(accumulate(map(len, room), initial=0))
+        """Where in the room each of its units starts, and the last ends."""
+        self.kept: list[int | None] = []
+        """Which unit of the room each unit of `before` is; None if it is gone."""
+        self.gaps: list[int] = []
+        """Which unit of the room what is put before each unit of `before` goes
+        before: ahead of what was typed at that very place, and after what was
+        typed over the units above it."""
+        ahead = 0
+        for run in [*self.runs, _Run(len(before), len(before), (), len(room))]:
+            self.kept += range(len(self.kept) + ahead, run.start + ahead)
+            self.gaps += range(len(self.gaps) + ahead, run.start + 1 + ahead)
+            after = run.at + len(run.now)
+            self.kept += [None] * (run.end - run.start)
+            self.gaps += [after] * (run.end - run.start)
+            ahead = after - run.end
+
+    def find_touching(self, run: _Run) -> Sequence[_Run]:
+        first = bisect_left(self.runs, run.start, key=lambda one: one.end)
+        return self.runs[first : bisect_right(self.runs, run.end, key=lambda one: one.start)]
+
+    def put(self, run: _Run) -> Iterator[Edit]:
+        """The writer's `run` as edits of the room: what they put there, in one
+        piece, and what they took out that the room still has.
+
+        Unless the room has it, typed at the same place: the typing of one
+        person, who also saved it. A few letters may be two people's."""
+        typed = "".join(run.now)
+        held = "\n" + "".join(chain.from_iterable(one.now for one in self.find_touching(run)))
+        is_held = len(typed.strip()) >= SMALLEST_PIECE and "\n" + typed.strip("\r\n") in held
+        if typed and not is_held:
+            yield Edit(at=self.starts[self.gaps[run.start]], insert=typed)
+        for unit in self.kept[run.start : run.end]:
+            if unit is not None:
+                yield Edit(at=self.starts[unit], remove=self.starts[unit + 1] - self.starts[unit])
+
+
+def _merge_lines(before: str, after: str, room: str, ends_at: float) -> list[Edit]:
+    """A passage both changed, by whole lines."""
+    # The last line of a file may have no break. Each text is given one more
+    # meanwhile, so that every line has its own.
+    is_at_end = any(text and not text.endswith("\n") for text in (before, after, room))
+    if is_at_end:
+        before, after, room = before + "\n", after + "\n", room + "\n"
+    lines, now = before.splitlines(keepends=True), room.splitlines(keepends=True)
+    drift = _Drift(lines, now, ends_at)
+    remade = {run.start: run for run in drift.runs if run.end - run.start == len(run.now) == 1}
+    edits: list[Edit] = []
+    for run in _find_runs(lines, after.splitlines(keepends=True), ends_at):
+        within = None
+        if run.end - run.start == len(run.now) == 1:
+            old, new = lines[run.start], run.now[0]
+            unit = drift.kept[run.start]
+            if unit is not None:
+                within = _to_edits(_compare(old, new, ends_at, tidied=True), new)
+            elif run.start in remade:
+                unit = remade[run.start].at
+                within = _merge_line(old, new, now[unit], ends_at)
+            if within is not None and unit is not None:
+                edits += [replace(edit, at=drift.starts[unit] + edit.at) for edit in within]
+                continue
+        edits += drift.put(run)
+    edits.sort(key=lambda edit: edit.at)
+    return _drop_last_break(edits, room) if is_at_end else edits
+
+
+_WORDS = re.compile(r"\w+|\s+|[^\w\s]")
+
+LONG_LINE = 200
+"""A line of more characters than this is a paragraph, or a whole file with no
+line breaks. Two versions of it, one after the other, would be harder to put
+right than both people's words side by side."""
+
+
+def _merge_line(old: str, new: str, line: str, ends_at: float) -> list[Edit] | None:
+    """The edits that make in `line`, which is the room's version of `old`, the
+    change from `old` to `new`; None if both changed the same words of it."""
+    words = _WORDS.findall(old)
+    drift = _Drift(words, _WORDS.findall(line), ends_at)
+    written = _find_runs(words, _WORDS.findall(new), ends_at)
+    if len(old) <= LONG_LINE and any(map(drift.find_touching, written)):
+        return None
+    return list(chain.from_iterable(map(drift.put, written)))
+
+
+def _drop_last_break(edits: Sequence[Edit], room: str) -> list[Edit]:
+    """`edits` of `room`, whose last break was only lent to it, as edits of the
+    text without it, that make what they made without its last break."""
+    lent, kept = len(room) - 1, len(room)
+    changed = list(edits)
+    index = len(changed)
+    while index and changed[index - 1].at + changed[index - 1].remove == kept:
+        index -= 1
+        last = changed[index]
+        if last.insert:
+            changed[index] = replace(last, insert=last.insert[:-1])
+            break
+        kept = last.at
+    else:
+        if kept:
+            changed.insert(index, Edit(at=kept - 1, remove=1))
+    return [
+        Edit(at=lent, insert="\n" + edit.insert)
+        if edit.at > lent
+        else replace(edit, remove=min(edit.remove, lent - edit.at))
+        for edit in changed
+    ]
 
 
 def _is_typed_further(
@@ -393,26 +534,6 @@ def _to_edits(steps: Sequence[_Step], y: str) -> list[Edit]:
         for step in steps
         if step.op != "="
     ]
-
-
-def _remove_kept(kept: Sequence[_Step], start: int, end: int) -> Iterator[Edit]:
-    """The characters of `before[start:end]` still in the room, removed."""
-    for run in kept[max(0, bisect_right(kept, start, key=lambda run: run.x) - 1) :]:
-        if run.x >= end:
-            return
-        first, last = max(start, run.x), min(end, run.x + run.length)
-        if first < last:
-            yield Edit(at=run.y + first - run.x, remove=last - first)
-
-
-def _find_end_of_kept(kept: Sequence[_Step], at: int) -> int:
-    """Where in the room the text before `at` in `before` ends. Not where
-    `at` itself has moved to, which is past anything typed just there."""
-    index = bisect_left(kept, at, key=lambda run: run.x) - 1
-    if index < 0:
-        return 0
-    run = kept[index]
-    return run.y + min(at - run.x, run.length)
 
 
 def _compare(x: str, y: str, ends_at: float, *, tidied: bool = False) -> list[_Step]:

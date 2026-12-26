@@ -233,9 +233,15 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 5. **A write from outside is carried in once, and takes out nothing that others
    typed.** `merge` in `rooms.py`, and `Keeper._make`, which looks again before it
    sends.
+   It works by whole lines. A line the writer took out goes, unless somebody
+   typed in it since: then it stays, whole, beside what the writer put there. Two
+   people's changes to one line are both made in it only when they touch different
+   words (`_merge_line`). Compared letter by letter, `assert` typed over `pass`
+   holds the old word's `ass`, and lost it when the tutor replaced that line.
    What the room holds already isn't put in again, even half typed. A line that
    is only spelled across two others is not held already (`_is_line_taken_apart`).
-   *Tests:* `test_nothing_anybody_typed_is_ever_lost` and
+   *Tests:* `test_nothing_anybody_typed_is_ever_lost`,
+   `test_two_people_who_write_over_the_same_lines_have_each_line_whole` and
    `test_a_line_spelled_across_two_of_the_room_s_is_still_carried` (`rooms.py`),
    `test_the_same_text_typed_while_a_change_is_worked_out_is_said_once`
    (`keeper.py`).

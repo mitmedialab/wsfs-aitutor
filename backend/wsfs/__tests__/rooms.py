@@ -185,10 +185,10 @@ def test_two_people_s_lines_that_begin_alike_are_both_whole() -> None:
     )
 
 
-def test_a_paragraph_deleted_around_somebody_s_typing_leaves_the_typing() -> None:
+def test_a_paragraph_deleted_around_somebody_s_typing_leaves_the_line_they_typed_in() -> None:
     before = "keep\none\ntwo\nthree\nkeep\n"
     live = "keep\none\ntwo TYPED\nthree\nkeep\n"
-    assert _after(_room(live), Change(before=before, after="keep\nkeep\n")) == "keep\n TYPEDkeep\n"
+    assert _after(_room(live), Change(before=before, after="keep\nkeep\n")) == "keep\ntwo TYPED\nkeep\n"
 
 
 # -- over made-up edits ----------------------------------------------------------------
@@ -364,9 +364,11 @@ def test_a_room_that_holds_the_change_already_is_left_alone(
     assert wrong <= 400 * most_wrong
 
 
-def test_but_for_the_room_s_own_typing_it_says_what_was_stored() -> None:
-    """Whatever the writer did, and wherever the member typed. The few it
-    gets wrong are lines that are there twice, taken one for the other."""
+def test_but_for_the_lines_the_member_typed_in_it_says_what_was_stored() -> None:
+    """Whatever the writer did, and wherever the member typed: every line the
+    writer stored is there, in order, and any other is one the member typed in.
+    The few it gets wrong are lines that are there twice, taken one for the
+    other."""
     chance = random.Random(8)
     wrong = 0
     for _ in range(400):
@@ -378,8 +380,63 @@ def test_but_for_the_room_s_own_typing_it_says_what_was_stored() -> None:
             live = live[:at] + "".join(chance.choices(MEMBER, k=chance.randint(1, 6))) + live[at:]
         said = _after(_room(live), Change(before=before, after=after))
         assert re.findall(f"[{MEMBER}]", said) == re.findall(f"[{MEMBER}]", live)
-        wrong += re.sub(f"[{MEMBER}]", "", said) != after
+        stored = after.split("\n")
+        found = {0}  # how many of the stored lines may have been met so far
+        for line in said.split("\n"):
+            as_stored = re.sub(f"[{MEMBER}]", "", line)
+            met = {count + 1 for count in found if stored[count : count + 1] == [as_stored]}
+            found = met if as_stored == line else met | found
+        wrong += len(stored) not in found
     assert wrong <= 400 * 0.01
+
+
+STARTER = ["def solve(values):\n", "    # your code here\n", "    pass\n", "\n", "print(solve([1, 2]))\n"]
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("assert values", "    total = sum(values)\n    return total\n"),
+        ("print(values)", "    return sum(values)\n"),
+        ("names = [n", "    result = []\n    result += values\n"),
+    ],
+)
+def test_a_line_typed_over_the_one_the_tutor_replaces_stays_whole(typed: str, stored: str) -> None:
+    """`assert` was found to hold the `ass` of the `pass` it was typed over,
+    which went when the tutor replaced that line."""
+    live = "".join([*STARTER[:2], f"    {typed}\n", *STARTER[3:]])
+    after = "".join([STARTER[0], stored, *STARTER[3:]])
+    said = _after(_room(live), Change("".join(STARTER), after))
+    assert said == "".join([STARTER[0], stored, f"    {typed}\n", *STARTER[3:]])
+
+
+def test_two_people_who_write_over_the_same_lines_have_each_line_whole() -> None:
+    """In the words of ordinary code, which both use. One is still typing: what
+    a stored line begins with could be that line, on its way."""
+    chance = random.Random(10)
+
+    def write(count: int) -> list[str]:
+        names = "total count value values i x names result".split()
+        return [
+            chance.choice(
+                ["{} = {} + 1", "{} += {}", "return {} * {}", "print({}, {})", "for {} in {}:", "assert {} == {}"]
+            ).format(*chance.choices(names, k=2))
+            for _ in range(count)
+        ]
+
+    for _ in range(1000):
+        theirs = [f"    {line}\n" for line in write(chance.randint(1, 3))]
+        *whole, last = write(chance.randint(1, 3))
+        mine = [f"    {line}\n" for line in [*whole, last[: chance.randint(5, 14)].rstrip()]]
+        after, live = (
+            [*STARTER[: chance.choice([1, 2])], *lines, *STARTER[3:]] for lines in (theirs, mine)
+        )
+        said = _after(_room("".join(live)), Change("".join(STARTER), "".join(after)))
+        there = said.splitlines(keepends=True)
+        if any(line.startswith(mine[-1][:-1]) for line in theirs):
+            del mine[-1]
+        assert not {*theirs, *mine} - {*there}, (after, live, said)
+        assert not {*there} - {*after, *live}, (after, live, said)
 
 
 def test_a_word_typed_among_ordinary_code_stays_in_one_piece() -> None:
