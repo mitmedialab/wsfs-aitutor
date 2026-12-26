@@ -1,8 +1,8 @@
 <!--
   @component
   What a file said at one moment, drawn as the file itself is: in its own
-  editor when its kind has one, or as what is drawn beside its text (a
-  Markdown file's preview; both in `documents/views.ts`), as colored text when
+  editor when its kind has one, or as what stands for its text (a Markdown
+  file's preview; both in `documents/views.ts`), as colored text when
   not or when `asText`, as a picture or a download when it is not text.
 
   READ-ONLY AND NOBODY ELSE'S: the text goes in a document of its own, never
@@ -78,7 +78,7 @@
     {#await view.editor() then DocumentEditor}
       <DocumentEditor {entry} {path} {text} readonly preview />
     {:catch}{@render plain()}{/await}
-  {:else if beside}
+  {:else if beside?.standsForText}
     {#await beside.view() then BesideText}
       <BesideText {path} {text} readonly {workspace} />
     {:catch}{@render plain()}{/await}

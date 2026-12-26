@@ -86,9 +86,12 @@
     it. Hidden rather than removed, so the row is the same width at every
     size, and `visibility` rather than opacity so a reader is not offered
     "100%" by a screen reader when nothing is shown.
+
+    On a strip with no room for it (the strip is a `@container`) there is no
+    readout at any size. The title says it.
   -->
   <span
-    class="text-muted-foreground w-8 shrink-0 text-right tabular-nums text-(length:--text-2xs)"
+    class="text-muted-foreground w-8 shrink-0 text-right tabular-nums text-(length:--text-2xs) @max-sm:hidden"
     class:invisible={!size.hasChanged}
     data-region="text-size-percent"
     data-changed={size.hasChanged}

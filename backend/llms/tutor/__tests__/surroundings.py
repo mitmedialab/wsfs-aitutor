@@ -29,7 +29,7 @@ async def test_every_question_says_where_the_student_works_whatever_is_switched_
 
 
 def test_it_names_what_students_meet():
-    for name in (*NEED_ONLY_AN_IMPORT, *NOT_HERE, "try/catch", "32 bits", "include_str!", "micropip"):
+    for name in (*NEED_ONLY_AN_IMPORT, *NOT_HERE, "try/catch", "32 bits", "include_str!", "micropip", "`.md`"):
         assert name in surroundings.SYSTEM, name
 
 

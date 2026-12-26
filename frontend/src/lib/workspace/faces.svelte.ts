@@ -37,9 +37,10 @@ const keep = (kind: string, face: Face) => {
 /**
  * One open file's: `shown` is what is on screen, reactive.
  *
- * IN A PANEL TOO NARROW FOR BOTH only one of the two is shown, the text to
- * begin with, and turning to the other does not forget that both were wanted:
- * they are side by side again as soon as there is room.
+ * IN A PANEL TOO NARROW FOR BOTH, where what is drawn can stand for the text
+ * (`standsForText`), only one of the two is shown, the text to begin with.
+ * Turning to the other does not forget that both were wanted: they are side by
+ * side again as soon as there is room.
  */
 export class Faces {
   readonly #kind: string;

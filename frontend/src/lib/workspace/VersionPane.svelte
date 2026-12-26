@@ -6,8 +6,8 @@
 
   The older of the two is always on the left. Text is compared line by line.
   A file with an editor of its own (a board, a deck) is drawn twice, side by
-  side, until somebody asks for its text. One that is text with something drawn
-  from it (a Markdown file) is drawn to look at, and compared as text.
+  side, until somebody asks for its text. One that is text with something that
+  stands for it (a Markdown file) is drawn to look at, and compared as text.
 -->
 <script lang="ts">
   import Columns from "@lucide/svelte/icons/columns-2";
@@ -53,7 +53,7 @@
 
   /** Files drawn by an editor of their own have two faces: the drawing and its text. */
   const isDrawn = $derived(viewFor(path) !== undefined);
-  const hasTwoFaces = $derived(isDrawn || (look.mode === "view" && besideFor(path) !== undefined));
+  const hasTwoFaces = $derived(isDrawn || (look.mode === "view" && besideFor(path)?.standsForText));
 
   /** What it is compared with; never itself. */
   const comparedWith = $derived(look.against === version.transaction ? "now" : look.against);

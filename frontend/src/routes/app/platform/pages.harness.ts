@@ -12,5 +12,5 @@ export const packages = [...supported].map((name) => name.toLowerCase());
 
 export const NEED_ONLY_AN_IMPORT = ["numpy", "pandas", "scipy", "scikit-learn", "matplotlib", "sympy", "pytest"];
 export const NOT_AVAILABLE = ["flask", "torch", "tensorflow", "tkinter", "turtle"];
-export const LIMITS = ["subprocess", "threads", "pygame", "requests", "micropip", "32 bits", "include_str!"];
+export const LIMITS = ["subprocess", "threads", "pygame", "requests", "micropip", "32 bits", "include_str!", ".md"];
 export const SETTINGS = ["never", "offer", "offer_or_apply", "runs_code", "notes", "changes"];

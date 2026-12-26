@@ -20,14 +20,14 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
-import remarkAlert from "remark-github-blockquote-alert";
 import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { VFile } from "vfile";
 import { ID_PREFIX, leadAddresses } from "./addresses";
-import { setMathInPlace, touchingDollars } from "./math";
+import { remarkAlerts } from "./alerts";
+import { dollars, setMathInPlace } from "./math";
 
 /** One heading, paragraph, list, table and so on: what stands by itself in the file. */
 export type Block = {
@@ -102,8 +102,8 @@ const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
-  .use(touchingDollars)
-  .use(remarkAlert)
+  .use(dollars)
+  .use(remarkAlerts)
   .use(() => cutShort)
   // The schema puts the prefix on every id; put here as well, notes would have it twice.
   .use(remarkRehype, { allowDangerousHtml: true, clobberPrefix: "" })
@@ -123,9 +123,18 @@ const stands = (node: RootContent) => (node.type === "element" ? STANDING.has(no
 
 const LEFT_OUT = '<p class="left-out">The rest of this file is too much to show here. All of it is in its text.</p>';
 
+/** What some files begin with, for programs: `title: ...` between two lines of `---`. */
+const FRONT_MATTER = /^---[ \t]*(\r?\n)(?=[\w-]+[ \t]*:)([^]*?\n)---[ \t]*(?=\r?\n|$)/;
+
+/** It is shown as the YAML it is; as Markdown it would be a heading. On the same lines, so that every line is still where it was. */
+const asCode = (source: string) => {
+  const fence = "`".repeat(20);
+  return source.replace(FRONT_MATTER, (_, end: string, yaml: string) => `${fence}yaml${end}${yaml}${fence}`);
+};
+
 /** `source`, a Markdown file, as the blocks it is made of, in order. */
 export const render = (source: string): Block[] => {
-  const file = new VFile(source);
+  const file = new VFile(asCode(source));
   const { children } = processor.runSync(processor.parse(file), file) as Root;
   const groups: RootContent[][] = [];
   for (const node of children) {
@@ -148,7 +157,7 @@ export const render = (source: string): Block[] => {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests. See `render.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { drawn, extentOf, linesOf, reachOf, saidIn } from "./render.harness";
+import type { drawn, extentOf, formulasIn, linesOf, reachOf, saidIn } from "./render.harness";
 
 declare namespace render {
   /** What GitHub adds to Markdown, and the HTML it lets through, as GitHub draws them. */
@@ -159,7 +168,13 @@ declare namespace render {
       [args: [source: "- [x] done\n- [ ] not yet\n  - deeper"], expected: '<ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" checked disabled> done</li><li class="task-list-item"><input type="checkbox" disabled> not yet<ul><li>deeper</li></ul></li></ul>'],
       [args: [source: "~~gone~~, H<sub>2</sub>O, <kbd>Esc</kbd><br>next"], expected: "<p><del>gone</del>, H<sub>2</sub>O, <kbd>Esc</kbd><br>next</p>"],
       [args: [source: "www.example.com"], expected: '<p><a href="http://www.example.com/" target="_blank" rel="noopener noreferrer">www.example.com</a></p>'],
-      [args: [source: "> [!TIP]\n> Do *this*."], expected: '<div class="markdown-alert markdown-alert-tip" dir="auto"><p class="markdown-alert-title" dir="auto">TIP</p><p>Do <em>this</em>.</p></div>'],
+      [args: [source: "> [!TIP]\n> Do *this*."], expected: '<div class="markdown-alert markdown-alert-tip"><p class="markdown-alert-title">Tip</p><p>Do <em>this</em>.</p></div>'],
+      [args: [source: "> [!note]  \n> **So**\n\n> [!NOTE]\n>\n> - it is"], expected: '<div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><p><strong>So</strong></p></div><div class="markdown-alert markdown-alert-note"><p class="markdown-alert-title">Note</p><ul><li>it is</li></ul></div>'],
+      /** with more on the line, a quote */
+      [args: [source: "> [!NOTE] A title\n> Words.\n\n> [!TIP] **Bold**"], expected: "<blockquote><p>[!NOTE] A title\nWords.</p></blockquote><blockquote><p>[!TIP] <strong>Bold</strong></p></blockquote>"],
+      [args: [source: "---\ntitle: A plan\n---\n# Plan"], expected: '<pre><code class="hljs language-yaml"><span class="hljs-attr">title:</span> <span class="hljs-string">A</span> <span class="hljs-string">plan</span></code></pre><h1 id="user-content-plan">Plan</h1>'],
+      /** a line across and a heading are not that */
+      [args: [source: "---\n\nWords\n---"], expected: '<hr><h2 id="user-content-words">Words</h2>'],
       [args: [source: "<details>\n<summary>More</summary>\n\nIn **here**.\n\n</details>"], expected: "<details><summary>More</summary><p>In <strong>here</strong>.</p></details>"],
       [args: [source: "## A *part*\n## A part"], expected: '<h2 id="user-content-a-part">A <em>part</em></h2><h2 id="user-content-a-part-1">A part</h2>'],
       [args: [source: "```py\nreturn 1\n```"], expected: '<pre><code class="hljs language-py"><span class="hljs-keyword">return</span> <span class="hljs-number">1</span></code></pre>'],
@@ -177,6 +192,29 @@ declare namespace render {
     Invoke<typeof saidIn, [source: '<pre>a<code class="language-math">x</code>b<code class="language-math">y</code>c</pre>\n\nAfter.']>,
     "=",
     ["axbyc", "After."]
+  >;
+
+  /**
+   * What is a formula, and where it ends: `block` on lines of its own, `line`
+   * within one. What comes after it is there.
+   */
+  export type Formulas = Table<
+    typeof formulasIn,
+    [
+      [args: [source: "$$\nx\n$$\nAfter."], expected: [["block", "x"], "After."]],
+      [args: [source: "$$E = mc^2$$\nAfter."], expected: [["block", "E = mc^2"], "After."]],
+      [args: [source: "Before.\n$$x = 1\n+ 2$$\n\nAfter."], expected: ["Before.", ["block", "x = 1\n+ 2"], "After."]],
+      [args: [source: "$$\\begin{aligned}\n  x &= 1 \\\\\n- y &= 2\n\\end{aligned}$$\n# After"], expected: [["block", "\\begin{aligned}\nx &= 1 \\\\\n- y &= 2\n\\end{aligned}"], "After"]],
+      [args: [source: "> $$x\n> + 1$$\n\n- $$y\n  = 2$$\n\nAfter."], expected: [["block", "x\n+ 1"], ["block", "y\n= 2"], "After."]],
+      [args: [source: "So $`a_b`$ and $c$."], expected: [["line", "a_b"], ["line", "c"], "So  and ."]],
+      /** closed by nothing, it is what was written */
+      [args: [source: "$$x = 1\n\nAfter."], expected: ["$$x = 1", "After."]],
+      [args: [source: "$$x\n  \n+ 1$$"], expected: ["$$x", "1$$"]],
+      [args: [source: "$$\nx\n\nAfter."], expected: ["$$\nx", "After."]],
+      [args: [source: "$$$ is a lot\n\nAfter."], expected: ["$$$ is a lot", "After."]],
+      [args: [source: "$$x$$ in words"], expected: [["line", "x"], "in words"]],
+      [args: [source: "> $$x\nout of it$$"], expected: [["line", "x\nout of it"]]],
+    ]
   >;
 
   /**
@@ -207,9 +245,9 @@ declare namespace render {
 
   /** Where each block is in the file, which is how the two sides scroll together. HTML in a line is one block with its line. */
   export type Lines = Expect<
-    Invoke<typeof linesOf, [source: "# A\n\nTwo\nlines\n\n<b>a</b> and <i>b</i>\n\n<!-- unseen -->\n\n- x\n- y"]>,
+    Invoke<typeof linesOf, [source: "---\na: b\n---\n# A\n\nTwo\nlines\n\n<b>a</b> and <i>b</i>\n\n<!-- unseen -->\n\n- x\n- y"]>,
     "=",
-    [[1, 1], [3, 4], [6, 6], [10, 11]]
+    [[1, 3], [4, 4], [6, 7], [9, 9], [13, 14]]
   >;
 
   /**

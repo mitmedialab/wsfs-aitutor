@@ -22,6 +22,9 @@
   import type { Node } from "./parse";
   import { dialectOf } from "./dialect";
   import type { ActiveEdit } from "./editing";
+  import type Self from "./JsonTree.svelte";
+  import type { Test, Widen } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
+  import type * as harness from "./JsonTree.harness";
 
   type Props = {
     /** The file's text, in its room. */
@@ -34,9 +37,11 @@
     onWrite?: () => void;
     /** Show this offset in the text editor. */
     reveal?: (offset: number) => void;
+    /** Whether it is on screen. Out of sight it stays as it was, and catches up when it is looked at. */
+    shown?: boolean;
   };
 
-  let { text, path, readonly = false, onWrite, reveal }: Props = $props();
+  let { text, path, readonly = false, onWrite, reveal, shown = true }: Props = $props();
 
   const editor = new StructuredEditor(text, {
     dialect: dialectOf(path) ?? "json",
@@ -47,11 +52,8 @@
     settles: !readonly,
   });
   let view = $state.raw(editor.state);
-  const unsubscribe = editor.subscribe((next) => (view = next));
-  onDestroy(() => {
-    unsubscribe();
-    editor.destroy();
-  });
+  $effect(() => (shown ? editor.subscribe((next) => (view = next)) : undefined));
+  onDestroy(() => editor.destroy());
 
   /** The last thing refused, said once and then let go of. */
   let notice = $state<string>();
@@ -218,6 +220,25 @@
       </div>
     {/if}
   </div>
+{/snippet}
+
+<!-- Out of sight it reads nothing again while the text is typed in, and says what the text says once it is looked at. -->
+{#snippet restsOutOfSight(JsonTree: typeof Self, pocket: { root: HTMLElement; isHidden: Widen<false> }, h: typeof harness, test: Test)}
+  {@const text = h.sharedText('{"a": "one"}')}
+  <div bind:this={pocket.root}><JsonTree {text} path="plan.tree.json" shown={!pocket.isHidden} /></div>
+  {test(async ({ expect }) => {
+    const said = () => pocket.root.querySelector('[data-region="json-body"]')?.textContent;
+    await h.drawn();
+    expect(said()).toContain("one");
+    pocket.isHidden = true;
+    await h.drawn();
+    text.insert(10, " more");
+    await h.drawn();
+    expect(said()).not.toContain("more");
+    pocket.isHidden = false;
+    await h.drawn();
+    expect(said()).toContain("one more");
+  })}
 {/snippet}
 
 <style>

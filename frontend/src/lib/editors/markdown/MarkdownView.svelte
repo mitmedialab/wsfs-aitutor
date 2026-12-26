@@ -136,7 +136,7 @@
     clearTimeout(noticeTimer);
   });
 
-  /** Said once and then let go of: a link that leads to no file. */
+  /** Said once and then let go of: a link that leads nowhere. */
   let notice = $state<string>();
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   const say = (message: string) => {
@@ -148,7 +148,10 @@
   const goTo = (id: string) => {
     const name = CSS.escape(`${ID_PREFIX}${id}`);
     const target = page?.querySelector<HTMLElement>(`[id="${name}"], [name="${name}"]`);
-    if (!target || !scroller) return;
+    if (!scroller) return;
+    if (!target && !["", "top"].includes(id)) return say(`There is no heading here called ${id}.`);
+    if (!target) return void (scroller.scrollTop = 0);
+    for (let around = target.closest("details"); around; around = around.parentElement?.closest("details") ?? null) around.open = true;
     scroller.scrollTop += target.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     // The keyboard goes on from there, as it does after a link to a part of any page.
     target.tabIndex = -1;
@@ -230,14 +233,14 @@
 
 <!--
   A link to a file of the workspace opens it, found from where this one is.
-  One to nothing says so, one to a heading takes the keyboard there, and none
-  of them moves the page.
+  One to nothing says so. One to a heading takes the keyboard there, opening
+  the `<details>` it is in. None of them moves the page.
 -->
 {#snippet linksAreFollowedHere(MarkdownView: typeof Self, pocket: { root: HTMLElement }, h: typeof harness, test: Test)}
   {@const fixture = h.fixture(h.LINKS)}
   <div bind:this={pocket.root}><MarkdownView {...fixture.props} /></div>
   {test(async ({ expect, waitFor }) => {
-    await waitFor(() => expect(pocket.root.querySelectorAll("a")).toHaveLength(4));
+    await waitFor(() => expect(pocket.root.querySelectorAll("a")).toHaveLength(6));
     const click = (text: string) => {
       const link = [...pocket.root.querySelectorAll("a")].find((one) => one.textContent === text)!;
       return link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -248,6 +251,11 @@
     await waitFor(() => expect(pocket.root.querySelector('[data-region="markdown-notice"]')?.textContent).toContain("notes/gone.md"));
     expect(click("the end")).toBe(false);
     expect(document.activeElement?.textContent).toBe("The end");
+    expect(click("the hidden")).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Hidden");
+    expect([...pocket.root.querySelectorAll("details")].map((one) => one.open)).toEqual([true, true]);
+    expect(click("no part")).toBe(false);
+    await waitFor(() => expect(pocket.root.querySelector('[data-region="markdown-notice"]')?.textContent).toContain("no heading here called nowhere"));
     expect(location.hash).toBe("");
     const outside = [...pocket.root.querySelectorAll("a")].at(-1)!;
     expect([outside.target, outside.rel, outside.href]).toEqual(["_blank", "noopener noreferrer", "https://example.com/"]);

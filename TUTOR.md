@@ -35,9 +35,9 @@ is answered by the same tutor, briefed in the same order
 1. what every tutor is (`SYSTEM` in `tutor.py`): neutral, with no subject
    and no way of teaching of its own;
 2. where the student is working (`surroundings.py`): a web page with no command
-   line, what a program can't do in the browser, and that some tools come and go
-   with what is open. Every line was tried in the app's kernels. People read the
-   same facts at `/app/platform/`
+   line, what a program can't do in the browser, that notes have a preview, and
+   that some tools come and go with what is open. Every line was tried in the
+   app's kernels. People read the same facts at `/app/platform/`
    (`frontend/src/routes/app/platform/platform.md`): change the two together;
 3. its **kits** (`kit.py`), each a few paragraphs and the tools that go with
    them:

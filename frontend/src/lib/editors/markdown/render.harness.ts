@@ -19,6 +19,19 @@ export const saidIn = (source: string) =>
     return body.textContent;
   });
 
+/** Each formula, as it was given to KaTeX, and what is said around them, block by block. */
+export const formulasIn = (source: string) =>
+  render(source).flatMap(({ html }) => {
+    const { body } = new DOMParser().parseFromString(html, "text/html");
+    const formulas = [...body.querySelectorAll(".katex")].map((one) => {
+      const found = [one.closest(".katex-display") ? "block" : "line", one.querySelector("annotation")?.textContent];
+      one.remove();
+      return found;
+    });
+    const said = body.textContent.trim();
+    return [...formulas, ...(said === "" ? [] : [said])];
+  });
+
 const words = (count: number) =>
   Array.from({ length: count }, (_, n) => `## Part ${n}\n\nSome **bold** words, \`code\`, a [link](https://example.com) and $x^2$, over and over.\n`).join("\n");
 

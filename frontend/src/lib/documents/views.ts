@@ -92,6 +92,14 @@ export type BesideView = {
   matches: (path: string) => boolean;
   /** Loaded the first time it is looked at. */
   view: () => Promise<Component<BesideProps>>;
+  /**
+   * It can stand for the text: somebody who only reads the file needs nothing
+   * else. So an old version is shown as it, a panel too narrow for both shows
+   * one of the two, and Ctrl/Cmd+Shift+V turns from one to the other. Without
+   * this it is a help beside the text, there at any width, and an old version
+   * is its text.
+   */
+  standsForText?: boolean;
   /** What the text editor is taught for such a file, loaded with the first one opened. */
   helpWriting?: () => Promise<(editor: editor.IStandaloneCodeEditor) => { dispose(): void }>;
 };
@@ -134,6 +142,7 @@ export const BESIDE: readonly BesideView[] = [
   {
     name: "markdown",
     noun: "preview",
+    standsForText: true,
     matches: endsIn(".md", ".markdown"),
     view: () => component(import("../editors/markdown/MarkdownView.svelte")),
     helpWriting: () => import("../editors/markdown/writing").then((loaded) => loaded.helpWriting),

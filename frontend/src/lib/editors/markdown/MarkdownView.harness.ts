@@ -11,7 +11,9 @@ import { sleep } from "$lib/harness";
 export { sleep };
 
 export const NOTES = "# Notes\n\nSome words.\n\n<details><summary>More</summary>\n\nThis is hidden.\n\n</details>\n";
-export const LINKS = "Read [the plan](plan.md), [gone](./gone.md) or [the end](#the-end), or [a site](https://example.com).\n\n## The end\n";
+export const LINKS =
+  "Read [the plan](plan.md), [gone](./gone.md), [the end](#the-end), [the hidden](#hidden) or [no part](#nowhere), or [a site](https://example.com).\n\n" +
+  "## The end\n\n<details><summary>More</summary>\n<details><summary>And more</summary>\n\n## Hidden\n\n</details>\n</details>\n";
 /** What the stand-in for the worker can't get through. */
 export const UNDRAWABLE = "UNDRAWABLE";
 

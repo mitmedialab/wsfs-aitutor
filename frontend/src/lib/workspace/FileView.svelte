@@ -48,6 +48,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { dialectOf } from "../json/dialect";
   import { toShown } from "../line-ends";
+  import { isCommand } from "../command-key";
   import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
   import { documents } from "../documents/registry.svelte";
   import { besideFor, viewFor } from "../documents/views";
@@ -282,26 +283,42 @@
   const shown = $derived(faces && params.openFile.sharedText?.room?.ready ? faces.shown : "text");
   /** Made the first time it is looked at, and then only put out of sight: coming back to it is coming back to a place. */
   let isDrawn = $state(false);
-  let textPane = $state<HTMLElement>();
+  let panelElement = $state<HTMLElement>();
   let drawnPane = $state<HTMLElement>();
   let panelWidth = $state(0);
   $effect.pre(() => {
     if (shown !== "text") isDrawn = true;
   });
 
-  /** Ctrl/Cmd+Shift+V turns from the text to what is drawn, and back, with the keyboard going along. */
-  const flipOnKeys = async (event: KeyboardEvent) => {
-    if (!faces || event.code !== "KeyV" || !event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const isFrom = (pane: HTMLElement | undefined) => pane?.contains(document.activeElement) ?? false;
-    const wasIn = isFrom(textPane) || isFrom(drawnPane);
-    faces.flip();
-    await tick();
-    if (!wasIn) return;
+  const focusOnShown = () => {
     if (shown === "drawn") (drawnPane?.querySelector<HTMLElement>("[tabindex='0']") ?? drawnPane)?.focus({ preventScroll: true });
     else params.openFile.sharedText?.editor?.focus();
   };
+
+  /**
+   * Ctrl/Cmd+Shift+V turns from the text to what stands for it, and back,
+   * with the keyboard going along. From those two only: in a field (the
+   * search in the text, say) it pastes without its look, as everywhere.
+   */
+  const flipOnKeys = async (event: KeyboardEvent) => {
+    if (!faces || !beside?.standsForText || event.key.toLowerCase() !== "v" || !event.shiftKey || !isCommand(event)) return;
+    if (!params.openFile.sharedText?.editor?.hasTextFocus() && !drawnPane?.contains(document.activeElement)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    faces.flip();
+    await tick();
+    focusOnShown();
+  };
+
+  /** When the side the keyboard is in goes out of sight, or the button it is on goes away, it goes to what is shown. */
+  $effect.pre(() => {
+    void [shown, faces?.isNarrow];
+    const from = document.activeElement;
+    if (!from || !untrack(() => panelElement)?.contains(from)) return;
+    void tick().then(() => {
+      if (!from.isConnected || from.closest("[inert]")) focusOnShown();
+    });
+  });
 
   /** What the text editor knows of how such a file is written. */
   $effect(() => {
@@ -317,8 +334,6 @@
       help?.dispose();
     };
   });
-
-  let panelElement = $state<HTMLElement>();
 
   /** A JSON file settles its conflicts, and the tutor can read and edit it. See `structured.svelte.ts`. */
   settleJson({
@@ -352,7 +367,7 @@
 
   /** Room for the text and what is drawn from it side by side, at the size they are read at. */
   $effect.pre(() => {
-    if (faces) faces.isNarrow = panelWidth > 0 && panelWidth < WIDE_ENOUGH * textSize.scale;
+    if (faces && panelWidth > 0) faces.isNarrow = beside?.standsForText === true && panelWidth < WIDE_ENOUGH * textSize.scale;
   });
 
   /**
@@ -403,7 +418,6 @@
 <div
   bind:this={panelElement}
   bind:clientWidth={panelWidth}
-  onkeydowncapture={flipOnKeys}
   class="panel"
   data-region="file"
   data-text-scale
@@ -689,10 +703,11 @@
          `size` comes after it because the panel's slider outranks whatever
          the workspace configured every editor with. -->
     {@const room = params.openFile.sharedText.room}
-    <div class="document" data-face={shown}>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="document" data-face={shown} onkeydowncapture={flipOnKeys}>
       <!-- Put out of sight rather than taken away: the caret, the place, what
            Ctrl+Z takes back and what is still to be sent are all the editor's. -->
-      <div class="text-editor" bind:this={textPane} inert={shown === "drawn"}>
+      <div class="text-editor" inert={shown === "drawn"}>
         <Editor.Component
           {...params.openFile.sharedText.props}
           file={params.openFile.sharedText.file}

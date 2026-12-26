@@ -22,6 +22,7 @@
   import SyncState from "./SyncState.svelte";
   import TextSizeSlider from "./shell/TextSizeSlider.svelte";
   import { Button } from "../components/ui/button";
+  import { COMMAND_KEY } from "../command-key";
   import type { BesideView, DocumentView } from "../documents/views";
   import type { Face, Faces } from "./faces.svelte";
   import type { Maximization } from "./maximized.svelte";
@@ -71,7 +72,7 @@
 <!-- Chrome: this row is about the file rather than part of it, and a
      history offer at 35px would take the rows the code needs. -->
 <div
-  class="flex shrink-0 items-center gap-1 border-b pr-2"
+  class="@container flex shrink-0 items-center gap-1 border-b pr-2"
   data-region="file-toolbar"
   data-text-scale="chrome"
 >
@@ -132,7 +133,7 @@
       {#if !faces.isNarrow}
         {@render faceButton("both", `The text and its ${beside.noun} side by side`, Columns)}
       {/if}
-      {@render faceButton("drawn", `The ${beside.noun} only (Ctrl+Shift+V, or Cmd on a Mac, and again to go back)`, Eye)}
+      {@render faceButton("drawn", `The ${beside.noun} only${beside.standsForText ? ` (${COMMAND_KEY}+Shift+V, and again to go back)` : ""}`, Eye)}
     </div>
   {/if}
   {#if (opensIn || form) && openFile.sharedText}

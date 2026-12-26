@@ -28,14 +28,15 @@ export type Preview = {
 };
 
 /** The line at the top of the editor, and how far through it: 12.5 is halfway through line 12. */
-const lineAtTop = (editor: TextEditor) => {
+export const lineAtTop = (editor: TextEditor) => {
   const top = editor.getScrollTop();
   const line = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
   const [from, to] = [editor.getTopForLineNumber(line), editor.getBottomForLineNumber(line)];
   return line + Math.min(1, Math.max(0, (top - from) / (to - from || 1)));
 };
 
-const scrollToLine = (editor: TextEditor, place: number) => {
+/** The other way: `place` at the top. */
+export const scrollToLine = (editor: TextEditor, place: number) => {
   const line = Math.floor(place);
   const [from, to] = [editor.getTopForLineNumber(line), editor.getBottomForLineNumber(line)];
   editor.setScrollTop(from + (place - line) * (to - from));
@@ -51,6 +52,14 @@ export const keepTogether = ({ scroller, page, lines, isBehind }: Preview, edito
   let held: { block: HTMLElement; above: number } | undefined;
   /** The text was scrolled before the preview had caught up with it. */
   let isOwed = true;
+  /**
+   * The dock takes a panel out of the page while another tab is in front.
+   * Everything in it is then no size at all, and comes back scrolled to the
+   * top. That is nobody's scrolling, and nothing can be measured until `stay`
+   * has put back what was held. (The text's own place: `writing.ts`.)
+   */
+  let isAway = false;
+  const isNowhere = () => (isAway ||= scroller.clientHeight === 0);
 
   const blocks = () => [...page.children] as HTMLElement[];
   /** Measured once for each drawing and size: a long file has thousands. */
@@ -76,14 +85,14 @@ export const keepTogether = ({ scroller, page, lines, isBehind }: Preview, edito
   };
 
   const followText = () => {
-    if (!editor) return;
+    if (!editor || isNowhere()) return;
     isOwed = isBehind();
     if (isOwed) return;
     put(across(marks(), 0, 1, lineAtTop(editor)));
     hold();
   };
   const followPreview = () => {
-    if (Math.abs(scroller.scrollTop - putPreview) < 1) return;
+    if (isNowhere() || Math.abs(scroller.scrollTop - putPreview) < 1) return;
     putPreview = scroller.scrollTop;
     hold();
     if (!editor || isBehind()) return;
@@ -95,6 +104,8 @@ export const keepTogether = ({ scroller, page, lines, isBehind }: Preview, edito
   /** After the preview is drawn, or anything in it changes its size. */
   const stay = () => {
     measured = undefined;
+    isAway = false;
+    if (isNowhere()) return;
     if (isOwed) followText();
     else if (held?.block.isConnected) put(held.block.offsetTop + Math.min(held.above, held.block.offsetHeight));
   };

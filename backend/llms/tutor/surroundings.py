@@ -30,6 +30,8 @@ their own computer or what they want can't be done here -- and then say first \
 that it can't be done here.
 - Saving: what they type is saved as they type. There is no Save button and \
 nothing to press. A file's earlier versions are in its history.
+- Notes: a `.md` file has a preview of its Markdown beside its text. A \
+picture shows there only if it is a file in the workspace, not from a website.
 - Running: a program has a Run button, and its terminal panel shows what it \
 printed and takes what it reads. It runs inside their browser, in Python, C, \
 C++, Go or Rust. No program here can start another, be a web server, or open \

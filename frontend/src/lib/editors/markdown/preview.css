@@ -60,14 +60,9 @@
   cursor: pointer;
 }
 
-/* "NOTE", as it arrives, is "Note" on GitHub. */
 .markdown-preview .markdown-body .markdown-alert .markdown-alert-title {
   display: block;
   font-weight: 600;
-  text-transform: lowercase;
-}
-.markdown-preview .markdown-body .markdown-alert .markdown-alert-title::first-letter {
-  text-transform: uppercase;
 }
 
 /* A picture somewhere else, which is linked to rather than loaded. */

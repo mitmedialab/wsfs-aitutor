@@ -73,7 +73,7 @@ list everything.
 | Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
 | Math | `katex` | MIT |
 | Markdown in the tutor's answers | `streamdown-svelte`, `@streamdown-svelte/math` | Apache-2.0 |
-| The preview of a Markdown file | `unified`, `remark-*`, `rehype-*`, `hast-util-to-html`, `unist-util-visit-parents` | MIT |
+| The preview of a Markdown file | `unified`, `remark-*`, `rehype-*`, `hast-util-to-html`, `unist-util-visit-parents`, `vfile` | MIT |
 | Its look, and the colors of its code | `github-markdown-css`; `highlight.js` (through `lowlight`) | MIT; BSD-3-Clause |
 | Markdown highlighting | `@codingame/monaco-vscode-markdown-basics-default-extension` | MIT |
 | File trees | `@pierre/trees`, `@pierre/theme` | Apache-2.0 |
