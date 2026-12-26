@@ -34,7 +34,7 @@ import type { contract, Submission } from "../wsfs";
 import { fromBase64, toBase64 } from "../wsfs/bytes";
 import { jitter } from "../wsfs/loop";
 import { record } from "./room-record";
-import { RoomStore } from "./room-store";
+import { LONGEST_ASK_MS, RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
 import type { Copy, Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
@@ -47,7 +47,7 @@ export type { Enter, Persist, Provider, Replacement } from "./room-types";
  * even though every open file on every page asks at this pace while the
  * backend is away.
  */
-const ASK_AGAIN = { minMs: 1_000, maxMs: 15_000 };
+const ASK_AGAIN = { minMs: 1_000, maxMs: LONGEST_ASK_MS };
 
 /** How long the backend may take to answer before a file is opened on this machine's own copy of it, though it says something else. */
 const COPY_AFTER_MS = 1_500;

@@ -48,7 +48,7 @@ import {
   type Version,
   type Write,
 } from "./contract";
-import { jitter } from "./loop";
+import { DEFAULTS, jitter } from "./loop";
 import { offset } from "./minted";
 import {
   asSent,
@@ -110,8 +110,8 @@ export type Wiring = {
   retry?: { minMs: number; maxMs: number };
 };
 
-/** From half a second to thirty, like the sync loop's own ladder. */
-export const RETRY = { minMs: 500, maxMs: 30_000 };
+/** As the sync loop does. */
+export const RETRY = { minMs: DEFAULTS.minBackoffMs, maxMs: DEFAULTS.maxBackoffMs };
 
 export type Pump = {
   /**

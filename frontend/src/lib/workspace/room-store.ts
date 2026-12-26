@@ -31,8 +31,8 @@ import { CONTENT } from "./room-text";
  * toolbar calls late (`saved.ts`).
  */
 const QUIET_MS = 2_000;
-/** The most `#askAgainLater` waits, before its up to as much again. */
-const LONGEST_ASK_MS = 15_000;
+/** The most that is left between two questions to the backend about an open file. `#askAgainLater` waits up to as much again at random. */
+export const LONGEST_ASK_MS = 15_000;
 const NOTHING = new Uint8Array([0, 0]);
 
 /** What two who have the same document have of it together. */
