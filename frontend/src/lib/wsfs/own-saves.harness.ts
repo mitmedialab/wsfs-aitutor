@@ -241,3 +241,30 @@ export const badAfternoons = async () => {
   );
   return lost.flat();
 };
+
+/**
+ * More made with no connection than one request may carry, each of it a size
+ * that is taken: what the server has once the workspace is opened again, how
+ * many times it was asked, and whether it was all sent.
+ */
+export const openWithMoreThanOneRequestCarries = async () => {
+  const server = judgingServer({ f: "title\n" });
+  const me = server.client();
+  const bytes = inMemory();
+  const disk = createInMemoryStorage();
+  const before = await visit(me.transport, { bytes, outboxStore: disk.outboxStore });
+  me.online(false);
+  const names = ["a", "b", "c"];
+  for (const name of names) void before.create(name, "1,2,3,4\n".repeat(3 * 2 ** 20)).settled.catch(() => undefined);
+  await until(() => disk.restoreOutbox().entries.length === names.length);
+  before.stop();
+
+  const again = server.client();
+  again.way.mostBytes = 70_000_000;
+  let asked = 0;
+  const { initialize } = again.transport;
+  again.transport.initialize = (...given) => ((asked += 1), initialize(...given));
+  const after = await visit(again.transport, { bytes, outboxStore: disk.outboxStore, restoredOutbox: disk.restoreOutbox() });
+  await until(() => after.index().paths().length > names.length && disk.restoreOutbox().entries.length === 0);
+  return { files: server.names(), asked, waiting: disk.restoreOutbox().entries.length };
+};

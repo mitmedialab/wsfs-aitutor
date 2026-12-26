@@ -430,8 +430,11 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     `connect.ownSaves.Reopened`, `connect.ownSaves.CutBetween` and
     `connect.ownSaves.BadAfternoons` (`workspace.ts`), `connect.rescue.AfterTheirs` (`rescue.ts`).
 23. **A write that got no answer is sent again until it gets one.** `retryLater`
-    in `writes.ts`.
-    *Test:* `RetryAlone` (`writes.ts`).
+    in `writes.ts`. When the connection returns, the queue is presented in as
+    many requests as it needs (`presentQueue` in `outbox.ts`): one that is too
+    large is refused every time, and the workspace would never open again.
+    *Tests:* `RetryAlone` (`writes.ts`),
+    `connect.ownSaves.MoreThanOneRequestCarries` (`workspace.ts`).
 24. **Whatever is in the queue can be read again.** A write is stored as a
     difference only behind one that this page queued. One whose bytes couldn't be
     stored is taken out. One that is about to lose the write in front of it is

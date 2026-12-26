@@ -237,78 +237,90 @@ export const connect = (options: Options): Workspace => {
     merge: options.merge,
   });
 
+  /**
+   * One Initialize: gives the server what waits here, as much as fits in a
+   * request, and takes its answers and what it says of every entry.
+   */
+  const initialize = async () => {
+    /**
+     * What cannot be read is dropped BEFORE the batch goes, not after.
+     * Its bytes are gone, so it can never be sent however many times this
+     * comes round -- and leaving it in place used to stop everything
+     * behind it from being sent either.
+     */
+    const { requests: presented, unreadable, isRest } = await outbox.presentQueue(
+      queue.entries(),
+      queue,
+      bytes,
+    );
+    if (unreadable.length > 0) {
+      bytes.forget(
+        queue.evict(unreadable.map(({ transaction }) => transaction)),
+      );
+      options.onLoss?.(unreadable);
+    }
+    /**
+     * WHAT THE SNAPSHOT SHOWS LEAVES THE QUEUE, presented or not. The
+     * stream begins after the snapshot, so nothing else would ever take
+     * it off, and the last of a file's saves left there is what every
+     * later one is sent after, and refused for.
+     *
+     * Only the first of a file's saves is presented. Those behind it land
+     * by themselves when the server is back before the stream is: they
+     * were answered before this asks, or the snapshot stands at the last
+     * of them.
+     */
+    const answeredBefore = queue
+      .entries()
+      .map(({ request }) => request.transaction)
+      .filter((transaction) => answeredTransactions.has(transaction));
+    const snapshot = await transport.initialize(workspace, presented);
+    const shown = snapshot.entries.flatMap(({ id, content_version }) => {
+      const saves = queue.chain(id).map(({ request }) => request.transaction);
+      return saves.slice(0, saves.findIndex((transaction) => transaction === content_version) + 1);
+    });
+    const applied = new Set([...snapshot.applied_transactions, ...answeredBefore, ...shown]);
+    /**
+     * Replay is an answer like any other, and it used to be the one that
+     * was not written down. A draft sent during Initialize left the queue
+     * and was recorded nowhere, so a client that had reloaded called its
+     * own landed work unsettled for ever -- which is exactly the question
+     * a consumer asks before handing a snapshot to anybody else.
+     */
+    const ruled = [
+      ...applied,
+      ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
+    ];
+    ruled.forEach(recordAnswer);
+    for (const transaction of applied) {
+      const { draft = false } = (queue.find(transaction)?.request ?? {}) as { draft?: boolean };
+      flight.settle(transaction, { rejected: false, draft });
+    }
+    for (const { transaction, reason, version } of snapshot.rejected_transactions)
+      flight.settle(transaction, { rejected: true, reason, version });
+    bytes.forget(queue.evict(applied, { landed: true }));
+    bytes.forget(queue.evict(ruled));
+    map = confirmed.snapshot(snapshot.entries);
+    map.forEach(letGoOfOthers);
+    recompute();
+    // The other door `map` changes by, so anybody waiting to hear that
+    // their entry exists has to be let go here as well as in `applyEvent` --
+    // a reconnect that arrives as a snapshot is otherwise a wait that only
+    // its timeout ends.
+    arrivals();
+    snapshot.entries.forEach(warmEntry);
+    // Asked again only when that took something off the queue, or it would never end.
+    const hasMoved = presented.some(({ transaction }) => queue.find(transaction) === undefined);
+    return { token: snapshot.token, isRest: isRest && hasMoved };
+  };
+
   const sync = loop.run(
     {
       reconcile: async () => {
-        /**
-         * What cannot be read is dropped BEFORE the batch goes, not after.
-         * Its bytes are gone, so it can never be sent however many times this
-         * comes round -- and leaving it in place used to stop everything
-         * behind it from being sent either.
-         */
-        const { requests: presented, unreadable } = await outbox.presentQueue(
-          queue.entries(),
-          queue,
-          bytes,
-        );
-        if (unreadable.length > 0) {
-          bytes.forget(
-            queue.evict(unreadable.map(({ transaction }) => transaction)),
-          );
-          options.onLoss?.(unreadable);
-        }
-        /**
-         * WHAT THE SNAPSHOT SHOWS LEAVES THE QUEUE, presented or not. The
-         * stream begins after the snapshot, so nothing else would ever take
-         * it off, and the last of a file's saves left there is what every
-         * later one is sent after, and refused for.
-         *
-         * Only the first of a file's saves is presented. Those behind it land
-         * by themselves when the server is back before the stream is: they
-         * were answered before this asks, or the snapshot stands at the last
-         * of them.
-         */
-        const answeredBefore = queue
-          .entries()
-          .map(({ request }) => request.transaction)
-          .filter((transaction) => answeredTransactions.has(transaction));
-        const snapshot = await transport.initialize(workspace, presented);
-        const shown = snapshot.entries.flatMap(({ id, content_version }) => {
-          const saves = queue.chain(id).map(({ request }) => request.transaction);
-          return saves.slice(0, saves.findIndex((transaction) => transaction === content_version) + 1);
-        });
-        const applied = new Set([...snapshot.applied_transactions, ...answeredBefore, ...shown]);
-        /**
-         * Replay is an answer like any other, and it used to be the one that
-         * was not written down. A draft sent during Initialize left the queue
-         * and was recorded nowhere, so a client that had reloaded called its
-         * own landed work unsettled for ever -- which is exactly the question
-         * a consumer asks before handing a snapshot to anybody else.
-         */
-        const ruled = [
-          ...applied,
-          ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
-        ];
-        ruled.forEach(recordAnswer);
-        for (const transaction of applied) {
-          const { draft = false } = (queue.find(transaction)?.request ?? {}) as { draft?: boolean };
-          flight.settle(transaction, { rejected: false, draft });
-        }
-        for (const { transaction, reason, version } of snapshot.rejected_transactions)
-          flight.settle(transaction, { rejected: true, reason, version });
-        bytes.forget(queue.evict(applied, { landed: true }));
-        bytes.forget(queue.evict(ruled));
-        map = confirmed.snapshot(snapshot.entries);
-        map.forEach(letGoOfOthers);
-        recompute();
-        // The other door `map` changes by, so anybody waiting to hear that
-        // their entry exists has to be let go here as well as in `applyEvent` --
-        // a reconnect that arrives as a snapshot is otherwise a wait that only
-        // its timeout ends.
-        arrivals();
-        snapshot.entries.forEach(warmEntry);
+        let answer = await initialize();
+        while (answer.isRest) answer = await initialize();
         flight.resume();
-        return snapshot.token;
+        return answer.token;
       },
       follow: (token, alive, until) =>
         new Promise<void>((resolve) => {
@@ -485,7 +497,7 @@ export const connect = (options: Options): Workspace => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { appendTwice, badAfternoons, cutBetweenSaves, reopenWithASaveWaiting } from "./own-saves.harness";
+import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting } from "./own-saves.harness";
 import type {
   saveAfterAnOutage,
   savesTypedWhileAClassmateStored,
@@ -544,6 +556,19 @@ declare namespace connect.ownSaves {
       [args: ["the connection"], expected: { file: "1\n2\n3\n"; refused: 0 }],
       [args: ["the page"], expected: { file: "1\n2\n3\n"; refused: 0 }],
     ]
+  >;
+
+  /**
+   * MORE THAN ONE REQUEST MAY CARRY goes in two. In one it was refused for
+   * its size every time, and the workspace never opened again in that browser.
+   */
+  export type MoreThanOneRequestCarries = Configure<
+    { timeout: 40_000 },
+    Expect<
+      Invoke<typeof openWithMoreThanOneRequestCarries, []>,
+      "=",
+      { files: ["f", "a", "b", "c"]; asked: 2; waiting: 0 }
+    >
   >;
 
   /**

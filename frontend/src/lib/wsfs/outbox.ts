@@ -407,7 +407,17 @@ export const encodeDelta = (before: string, after: string): string =>
 export type Unreadable = { transaction: Transaction; why: string };
 
 
-export type Presentation = { requests: SubmittedRequest[]; unreadable: Unreadable[] };
+/** `isRest`: there was more than one request may carry, and what is left goes in the next. */
+export type Presentation = { requests: SubmittedRequest[]; unreadable: Unreadable[]; isRest: boolean };
+
+/**
+ * The most text one request may carry, in bytes as JSON. The server's proxy
+ * refuses a request over 70 MB (`backend/Caddyfile`). As much as a file of
+ * bytes may be (`backend/wsfs/backend.py`).
+ */
+export const MOST_TEXT = 64 * 2 ** 20;
+
+export const sizeInJson = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 /**
  * What Initialize is given: the requests themselves, in the order they were
@@ -426,26 +436,42 @@ export type Presentation = { requests: SubmittedRequest[]; unreadable: Unreadabl
  * unreadable transaction stopped every OTHER queued transaction from ever
  * being sent -- turning a single lost write into a queue that never drains
  * again. What cannot be read is named and left for the caller to evict.
+ *
+ * AS MUCH AS ONE REQUEST MAY CARRY (`limit`), from the front, and always the
+ * first: a day's work offline can come to more, and a request that is refused
+ * for its size is refused every time, so the workspace would not open again
+ * in this browser. The caller asks again once these are answered.
  */
 export const presentQueue = async (
   items: Entry[],
   queue: Queue,
   bytes: Store,
+  limit = MOST_TEXT,
 ): Promise<Presentation> => {
   const writeIds = new Set<Id>();
   const submissions: SubmittedRequest[] = [];
   const unreadable: Unreadable[] = [];
+  let size = 0;
+  /** Whether it goes with the others, or is where the next request begins. */
+  const add = (request: SubmittedRequest) => {
+    size += sizeInJson(request);
+    if (submissions.length > 0 && size > limit) return false;
+    submissions.push(request);
+    return true;
+  };
   for (const item of items) {
     if (isWrite(item.request as SubmittedRequest)) {
       if (writeIds.has(item.request.id)) continue;
       writeIds.add(item.request.id);
     }
     if (!isElided(item.request)) {
-      submissions.push(item.request as SubmittedRequest);
+      if (!add(item.request as SubmittedRequest)) return { requests: submissions, unreadable, isRest: true };
       continue;
     }
     try {
       const text = await textOf(item, queue, bytes);
+      const request = { ...(item.request as ElidedWrite), content: { type: "text" as const, content: text } };
+      if (!add(request)) return { requests: submissions, unreadable, isRest: true };
       /**
        * PROMOTED, as the pump promotes what it sends. A head that is a
        * delta -- the write in front of it left already -- is going out
@@ -458,10 +484,6 @@ export const presentQueue = async (
         const whole = await bytes.put(text);
         await bytes.forget(queue.promote(item.request.transaction, whole));
       }
-      submissions.push({
-        ...(item.request as ElidedWrite),
-        content: { type: "text", content: text },
-      });
     } catch (reason) {
       /**
        * The transaction the READ blames, which for a broken chain is not the
@@ -477,7 +499,7 @@ export const presentQueue = async (
       });
     }
   }
-  return { requests: submissions, unreadable };
+  return { requests: submissions, unreadable, isRest: false };
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

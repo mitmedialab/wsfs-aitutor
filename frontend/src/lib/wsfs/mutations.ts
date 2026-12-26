@@ -10,7 +10,7 @@
  * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
  * and `flight` itself.
  */
-import { asBytes, digestOf, type Store } from "./bytes";
+import { digestOf, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
 import type { Content } from "./content";
 import {
@@ -29,6 +29,7 @@ import { mint } from "./identity";
 import { jitter } from "./loop";
 import { offset } from "./minted";
 import type * as outbox from "./outbox";
+import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
 import { NotStored, type Transport } from "./transport";
 import type { Creation, Options, Submission, Workspace } from "./types";
@@ -43,16 +44,14 @@ const isText = (content: string | Uint8Array): content is string =>
   typeof content === "string";
 
 /**
- * The most a text can come to as JSON, in bytes. The server's proxy refuses a
- * request over 70 MB (`backend/Caddyfile`), and one that was queued first
- * would be in every `initialize` after it: the workspace would not open again
- * in this browser. As much as a file of bytes may be (`backend/wsfs/backend.py`).
+ * Whether a text is more than one request may carry (`MOST_TEXT`). Queued, it
+ * would be first in every `initialize` after it, and refused in each.
+ *
+ * A character takes six bytes at most (`\u0007`), so a short text needs no measuring.
  */
-const MOST_TEXT = 64 * 2 ** 20;
-/** A character takes six bytes at most (`\u0007`), so a short text needs no measuring. */
 const isTooLong = (text: string) =>
   text.length > MOST_TEXT ||
-  (text.length > MOST_TEXT / 6 && asBytes(JSON.stringify(text)).byteLength > MOST_TEXT);
+  (text.length > MOST_TEXT / 6 && sizeInJson(text) > MOST_TEXT);
 
 /** What the operations read and send through, lent by `connect`. */
 export type Wiring = {
