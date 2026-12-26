@@ -4,7 +4,7 @@
  * only.
  */
 import * as Y from "yjs";
-import { caretAfter, carryIn, editsInPlace, merge } from "./room-text";
+import { become, caretAfter, carryIn, editsInPlace, merge } from "./room-text";
 
 /**
  * What a room that says `theirs` says once typing done in an editor that
@@ -16,6 +16,27 @@ export const carryIntoRoom = (base: string, ours: string, theirs: string) => {
   text.insert(0, theirs);
   carryIn(text, base, ours);
   return text.toString();
+};
+
+/** What a room says that is made to say `next`, all that was put into it on the way, and how much was taken out. */
+export const makeItSay = (before: string, next: string) => {
+  const text = new Y.Doc().getText("content");
+  text.insert(0, before);
+  const [put, took]: [string[], number[]] = [[], []];
+  text.observe(({ delta }) => {
+    for (const one of delta) {
+      if (typeof one.insert === "string") put.push(one.insert);
+      if (one.delete !== undefined) took.push(one.delete);
+    }
+  });
+  const isChanged = become(text, next);
+  return { isChanged, says: text.toString(), put: put.join(""), took: took.reduce((sum, one) => sum + one, 0) };
+};
+
+/** Each different text that a room with line feeds has, of forty times that `ours` is carried into it. */
+export const carryFromWindows = (ours: string) => {
+  const base = "a = 1\r\nb = 2\r\nc = 3\r\n";
+  return [...new Set(Array.from({ length: 40 }, () => carryIntoRoom(base, ours, base.replaceAll("\r", ""))))];
 };
 
 /**

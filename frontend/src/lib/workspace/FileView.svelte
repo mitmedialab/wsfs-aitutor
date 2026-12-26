@@ -45,6 +45,7 @@
   import { TextSize } from "./textsize.svelte";
   import { onDestroy, onMount, untrack } from "svelte";
   import { dialectOf } from "../json/dialect";
+  import { toShown } from "../line-ends";
   import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
   import { documents } from "../documents/registry.svelte";
   import { isAllowed, viewFor } from "../documents/views";
@@ -290,12 +291,12 @@
   /** Every write this tab makes into a drawn file's text is stored. See `structured.svelte.ts`. */
   storeLocalWrites({ openFile: () => params.openFile, visual: () => visual });
 
-  /** Put the text editor's cursor at `offset` and show it -- where the tree says to look. */
+  /** Put the text editor's cursor at `offset` in the file's text and show it -- where the tree says to look. */
   const revealInText = (offset: number) => {
     const editor = params.openFile.sharedText?.editor;
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const position = model.getPositionAt(offset);
+    const position = model.getPositionAt(toShown(params.openFile.sharedText?.room?.text.toString() ?? "", offset));
     editor.setPosition(position);
     editor.revealPositionInCenter(position);
     editor.focus();

@@ -9,6 +9,7 @@
  * `Workspace.svelte` hands the one it builds to the editor (`provider`) and
  * to both kernels (`kernels.ts`).
  */
+import { lineFeeds } from "../line-ends";
 import type { Workspace } from "../wsfs";
 import type { FileOverride } from "../wsfs/adapters";
 import type { Id, Model as FileTreeModel } from "./tree-model";
@@ -46,9 +47,10 @@ export const openFilesOverride = ({
      * Taken and dropped rather than passed on, because there is nothing
      * in it: it is a copy of what this panel is holding. A write that
      * says something new -- a script's, an assistant's -- is not this,
-     * and goes on down.
+     * and goes on down. Nor is one that says the same with other line
+     * ends: what this panel shows has line feeds, whatever its file has.
      */
-    if (sharedText !== undefined && value === sharedText.source)
+    if (sharedText !== undefined && lineFeeds(value) === lineFeeds(sharedText.source))
       return true;
     /**
      * A room that has not said what it holds is not a room this write can
@@ -105,3 +107,24 @@ export const openFilesOverride = ({
     return true;
   },
 });
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `override.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { writeFromAProgram } from "./override.harness";
+
+declare namespace openFilesOverride {
+  /**
+   * Python's `csv` ends its rows with "\r\n". In a file somebody has open they
+   * end with "\n", which is what the program reads back. Writing the same rows
+   * again is no change, and nor is a file from Windows written back as it is
+   * shown: neither stores a version.
+   */
+  export type RowsFromAProgram = Expect<
+    Invoke<typeof writeFromAProgram, ["x,y\n", ["x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n3,4\r\n"]]>,
+    "=",
+    { readBack: ["x,y\n1,2\n", "x,y\n1,2\n", "x,y\n1,2\n3,4\n"]; stores: 2 }
+  >;
+  export type WrittenBackAsShown = Expect<Invoke<typeof writeFromAProgram, ["x,y\r\n", ["x,y\n"]]>, "=", { readBack: ["x,y\r\n"]; stores: 0 }>;
+}

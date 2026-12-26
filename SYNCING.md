@@ -518,7 +518,7 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
 
 ### The editor and the text
 
-28. **An editor says what its shared text says, after every change to either.**
+29. **An editor says what its shared text says, after every change to either.**
     `EditorBinding` in `binding.ts` looks, and puts right what differs. The two
     are matched by offsets, so once they differ by one character, all that is
     typed after it goes into the file beside where it was typed on the screen.
@@ -528,6 +528,30 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     then reported a second time.
     *Tests:* `EditorBinding.MovedCard` and `EditorBinding.AnsweredWhileTyping`
     (`editors/code/binding.ts`).
+30. **What a browser writes into a shared text ends its lines with `\n`, and an
+    editor shows `\n` whatever the text says** (`line-ends.ts`). Python's `csv`
+    and files from Windows end them with `\r\n`, and Monaco ends all lines of a
+    model alike. One `\r` in the text and everything typed below it goes in a
+    character too early, and a file compared with itself is different in every
+    line. So `become` and `merge` in `room-text.ts` take each `\r` out of what
+    they are given, and `EditorBinding` counts across those in the text. They
+    can still come in with a file that has them or from the backend, which
+    writes a file's text as it is.
+    They are taken out of the text when somebody next types in the editor or a
+    program next writes the file, and never because somebody looks at it. A
+    person who may only read may not write, and a person who types nothing
+    would have a version stored in their name.
+    A program that writes `\r\n` into a file somebody has open reads `\n` back,
+    and a smaller size. Writing the same rows again is no change. A file that
+    nobody has open is stored as it was written.
+    *Tests:* `EditorBinding.OtherLineEnds` and `EditorBinding.KeepsLineFeeds`
+    (`editors/code/binding.ts`), `showPresence.OtherLineEnds` (`presence.ts`),
+    `become.LineEnds` and `CarryIn.FromWindows` (`room-text.ts`),
+    `openFilesOverride.RowsFromAProgram` (`override.ts`), `useLineFeeds.AtOnce`
+    (`line-ends.ts`).
+    *Not covered:* a `\r` alone, which hardly any file has, is replaced and not
+    only deleted. Two people who type at the same moment, both the first to,
+    leave an empty line too many there.
 
 ## The six files
 

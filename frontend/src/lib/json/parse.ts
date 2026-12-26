@@ -360,9 +360,12 @@ export type Format = { insertSpaces: boolean; tabSize: number; eol: string };
  * Tabs if any line is indented with one; otherwise the smallest step between
  * the indentation of consecutive lines. Two spaces when there is nothing to
  * go on, which is what a one-line file gets.
+ *
+ * Not how its lines end: whatever is written into an open file ends them with a
+ * line feed (`line-ends.ts`).
  */
 export const formatOf = (text: string): Format => {
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = "\n";
   const lines = text.split(/\r?\n/);
   let step = 0;
   let previous = 0;
@@ -437,7 +440,7 @@ declare namespace formatOf {
     [
       [args: [text: '{\n    "a": {\n        "b": 1\n    }\n}'], expected: { insertSpaces: true; tabSize: 4; eol: "\n" }],
       [args: [text: '{\n\t"a": 1\n}'], expected: { insertSpaces: false; tabSize: 1; eol: "\n" }],
-      [args: [text: '{\r\n  "a": 1\r\n}'], expected: { insertSpaces: true; tabSize: 2; eol: "\r\n" }],
+      [args: [text: '{\r\n  "a": 1\r\n}'], expected: { insertSpaces: true; tabSize: 2; eol: "\n" }],
       [args: [text: '{"a":1}'], expected: { insertSpaces: true; tabSize: 2; eol: "\n" }],
     ]
   >;

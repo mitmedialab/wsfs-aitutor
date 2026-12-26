@@ -3,10 +3,14 @@
  * possible (`become`), two people's changes to one text merged as Yjs merges
  * them (`merge`), and what a person typed before their editor was bound
  * carried into the room (`carryIn`, which `open-file.svelte.ts` calls).
+ *
+ * All of them end lines with a line feed, whatever the texts they are given do:
+ * see `line-ends.ts`.
  */
 import * as Y from "yjs";
 
 import { commonEnds } from "../common-ends";
+import { lineFeeds, useLineFeeds } from "../line-ends";
 import { deltaBetween, deltaByLine, editsFor, type Edit } from "../wsfs";
 
 /** The name a room's text has in its document. */
@@ -19,8 +23,17 @@ export const CONTENT = "content";
  * type in one paragraph at once, and clearing the text throws every one of
  * them away -- so a "replace" between two clients is how one of them silently
  * undoes the other.
+ *
+ * A `next` that says the same with other line ends is no change. Answers
+ * whether there was one.
  */
-export const become = (text: Y.Text, next: string) => edit(text, editsFor(deltaBetween(text.toString(), next)));
+export const become = (text: Y.Text, next: string): boolean => {
+  const wanted = lineFeeds(next);
+  if (lineFeeds(text.toString()) === wanted) return false;
+  useLineFeeds(text);
+  edit(text, editsFor(deltaBetween(text.toString(), wanted)));
+  return true;
+};
 
 const edit = (text: Y.Text, edits: Edit[]) => {
   if (edits.length === 0) return;
@@ -97,7 +110,7 @@ export const caretAfter = (edits: Edit[], caret: number): number => {
 
 const isOneLine = (text: string) => text !== "" && text.indexOf("\n") === text.length - 1;
 
-const trimBreaks = (text: string) => text.replace(/^[\r\n]+|[\r\n]+$/g, "");
+const trimBreaks = (text: string) => text.replace(/^\n+|\n+$/g, "");
 
 /** Whether nothing but blank lines is left between two changes to `base`, once `others` are made. */
 const isSamePlace = (base: string, one: Replaced, other: Replaced, others: Replaced[]): boolean => {
@@ -171,14 +184,18 @@ const toEdits = (base: string, mine: Replaced, all: Replaced[], others: Replaced
  * changes are known only as texts: the difference from `base` to each is
  * what each person did. The last line of each text is given a break
  * meanwhile, so that it is a line like the others.
+ *
+ * BY LINES THAT END ALIKE. A page can have a file as Windows wrote it and the
+ * room the same file with line feeds: compared as they are, every line of it
+ * was changed by somebody.
  */
-export const merge = (base: string, ours: string, theirs: string): string => {
+export const merge = (...texts: [base: string, ours: string, theirs: string]): string => {
+  const [base, ours, theirs] = texts.map(lineFeeds);
   const baseDoc = new Y.Doc();
-  const ending = [base, ours, theirs].some((text) => text.includes("\r\n")) ? "\r\n" : "\n";
-  const began = base + ending;
+  const began = `${base}\n`;
   baseDoc.getText(CONTENT).insert(0, began);
   const start = Y.encodeStateAsUpdate(baseDoc);
-  const [mine, others] = [findReplaced(began, ours + ending), findReplaced(began, theirs + ending)];
+  const [mine, others] = [findReplaced(began, `${ours}\n`), findReplaced(began, `${theirs}\n`)];
   const createDoc = (changes: Replaced[], beside: Replaced[], isFirst: boolean) => {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, start);
@@ -188,7 +205,7 @@ export const merge = (base: string, ours: string, theirs: string): string => {
   };
   const [ourDoc, theirDoc] = [createDoc(mine, others, false), createDoc(others, mine, true)];
   Y.applyUpdate(ourDoc, Y.encodeStateAsUpdate(theirDoc, Y.encodeStateVector(ourDoc)));
-  const out = ourDoc.getText(CONTENT).toString().slice(0, -ending.length);
+  const out = ourDoc.getText(CONTENT).toString().slice(0, -1);
   for (const doc of [baseDoc, ourDoc, theirDoc]) doc.destroy();
   return out;
 };
@@ -209,8 +226,8 @@ export const merge = (base: string, ours: string, theirs: string): string => {
  * NOTHING TYPED IS ADDED TWICE: a room that already says `ours` is left
  * alone.
  */
-export const carryIn = (text: Y.Text, base: string, ours: string) => {
-  const theirs = text.toString();
+export const carryIn = (text: Y.Text, ...texts: [base: string, ours: string]) => {
+  const [base, ours, theirs] = [...texts, text.toString()].map(lineFeeds);
   if (ours === base || theirs === ours) return;
   become(text, theirs === base ? ours : merge(base, ours, theirs));
 };
@@ -219,7 +236,24 @@ export const carryIn = (text: Y.Text, base: string, ours: string) => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `room-text.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { carryInWhileSomebodyTypes, carryIntoRoom, mergeALongFile, typeOnAsTheRoomOpens, typeOverTheSameWords } from "./room-text.harness";
+import type { carryFromWindows, carryInWhileSomebodyTypes, carryIntoRoom, makeItSay, mergeALongFile, typeOnAsTheRoomOpens, typeOverTheSameWords } from "./room-text.harness";
+
+declare namespace become {
+  /**
+   * What a program writes goes into a room with line feeds, whatever the room
+   * had, and changes only what differs. The same text with other line ends is
+   * no change at all.
+   */
+  export type LineEnds = Table<
+    typeof makeItSay,
+    [
+      [args: [before: "x,y\n1,2\n", next: "x,y\r\n1,2\r\n3,4\r\n"], expected: { isChanged: true; says: "x,y\n1,2\n3,4\n"; put: "3,4\n"; took: 0 }],
+      [args: [before: "x,y\n1,2\n", next: "x,y\r\n1,2\r\n"], expected: { isChanged: false; says: "x,y\n1,2\n"; put: ""; took: 0 }],
+      [args: [before: "x,y\r\n1,2\r\n", next: "x,y\r\n1,2\r\n3,4\r\n"], expected: { isChanged: true; says: "x,y\n1,2\n3,4\n"; put: "3,4\n"; took: 2 }],
+      [args: [before: "x,y\r\n1,2\r\n", next: "x,y\n1,2\n"], expected: { isChanged: false; says: "x,y\r\n1,2\r\n"; put: ""; took: 0 }],
+    ]
+  >;
+}
 
 declare namespace CarryIn {
   /**
@@ -255,10 +289,10 @@ declare namespace CarryIn {
         args: [base: "a = 1\nb = 2", ours: "a = 1\nb = 2\nprint(a)\n", theirs: "# sums\na = 1\n\nprint(a)\n"],
         expected: "# sums\na = 1\n\nprint(a)\n",
       ],
-      /** its lines end as Windows ends them, but for the last, which had no end: still the same */
+      /** its lines end as Windows ends them, but for the last, which had no end: still the same, with line feeds */
       [
         args: [base: "a = 1", ours: "a = 1\r\nprint(a)\r\nprint(b)", theirs: "a = 1\r\nprint(a)"],
-        expected: "a = 1\r\nprint(a)\r\nprint(b)",
+        expected: "a = 1\nprint(a)\nprint(b)",
       ],
       /** the same line typed in two places is two lines */
       [
@@ -277,6 +311,22 @@ declare namespace CarryIn {
       [args: [base: "x\nprint(1)\ny\n", ours: "x\nprint(2)\ny\n", theirs: "x\ny\n"], expected: "x\nprint(2)\ny\n"],
       /** nothing was typed: the room is left as it is */
       [args: [base: "a = 1\n", ours: "a = 1\n", theirs: "a = 1\nb = 2\n"], expected: "a = 1\nb = 2\n"],
+    ]
+  >;
+
+  /**
+   * A file from Windows whose room has line feeds, as it does once somebody
+   * typed in it, and this page still has the file as it was. A line edited or
+   * added before the room opened is the only change, forty times out of forty:
+   * which side goes first is by Yjs's random client ids. The line went to the
+   * top of the file, with the old one still in its place.
+   */
+  export type FromWindows = Table<
+    typeof carryFromWindows,
+    [
+      [args: [ours: "a = 1\r\nb = 20\r\nc = 3\r\n"], expected: ["a = 1\nb = 20\nc = 3\n"]],
+      [args: [ours: "a = 1\r\nb = 2\r\nc = 3\r\nd = 4\r\n"], expected: ["a = 1\nb = 2\nc = 3\nd = 4\n"]],
+      [args: [ours: "a = 1\r\nb = 2\r\nc = 3\r\n"], expected: ["a = 1\nb = 2\nc = 3\n"]],
     ]
   >;
 

@@ -22,6 +22,7 @@
   import { afterTheFirst, servicesAreUp } from "./services";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { EditorBinding } from "./binding";
+  import { toShown } from "../../line-ends";
   import { SharedUndo } from "./undo";
   import { showPresence } from "./presence";
 
@@ -31,32 +32,6 @@
   ) => monaco.IDisposable;
 
   type Attachable = Pick<EditableFile, "path" | "source" | "sourceSync">;
-
-  /**
-   * Y.Text and the monaco model must agree on every offset, and they only do
-   * when a line break is the same width in both.
-   *
-   * Monaco normalizes line breaks to ONE sequence per model, so a Y.Text that
-   * mixes "\r\n" and "\n" (or that is "\r\n" in a model that has been told
-   * otherwise) is one character longer per odd line break than the model
-   * showing it. y-monaco translates between the two with `getOffsetAt` /
-   * `getPositionAt`, so every edit after the first odd break lands a character
-   * away from where it was made: the screen is right, the shared text is not,
-   * and the run executes the shared text.
-   *
-   * Carriage returns are dropped rather than the line feeds rewritten because
-   * deleting a character is idempotent across collaborators doing it at once,
-   * where re-inserting one is not.
-   */
-  const stripCarriageReturns = (text: NonNullable<Attachable["sourceSync"]>) => {
-    const value = text.toString();
-    if (!value.includes("\r")) return;
-    text.doc?.transact(() => {
-      for (let at = value.length - 1; at >= 0; at--)
-        if (value[at] === "\r") text.delete(at, 1);
-    });
-  };
-
 
   /**
    * Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Cmd on a Mac) in a bound editor step
@@ -82,7 +57,7 @@
       const at = step === "undo" ? history.undo() : history.redo();
       const model = editor.getModel();
       if (at === undefined || !model) return;
-      const position = model.getPositionAt(at);
+      const position = model.getPositionAt(toShown(history.text.toString(), at));
       editor.setPosition(position);
       editor.revealPositionInCenterIfOutsideViewport(position);
     });
@@ -376,15 +351,7 @@
     const { sourceSync } = file;
     const editor = editorInstance;
     if (!sourceSync || !editor || !model) return;
-    /**
-     * Only by someone who may write: stripping is a write to a document that
-     * may be somebody else's, and a read-only viewer has no business making
-     * one. A viewer of a file that still has carriage returns can still see
-     * it drift until somebody who may write opens it.
-     */
-    if (!untrack(() => readonlyOverride || file.readonly)) stripCarriageReturns(sourceSync);
     const binding = new EditorBinding(sourceSync, model, editor);
-    model.setEOL(monaco.editor.EndOfLineSequence.LF);
     const history = new SharedUndo(sourceSync, binding);
     const keys = undoThrough(editor, history);
     file.syncBinding = binding;

@@ -16,6 +16,7 @@ import { placeOf, TUTOR_ORIGIN, type ApplyResult, type CodeHands } from "../tuto
 import type { Id, Model as FileTreeModel } from "./tree-model";
 import { runOutOfSight, type KernelPool } from "./kernels";
 import type { OpenFile, SharedTextFile } from "./open-file.svelte";
+import { lineFeeds } from "../line-ends";
 import { nameOf } from "./paths";
 import type { EntrySnapshot, Snapshot, SnapshotOptions } from "./snapshot";
 
@@ -300,7 +301,7 @@ export const codeHands = ({
         const sharedText = room.text;
         sharedText.doc?.transact(() => {
           sharedText.delete(at, find.length);
-          sharedText.insert(at, replace);
+          sharedText.insert(at, lineFeeds(replace));
         }, TUTOR_ORIGIN);
       }
       /** A programmatic change, which `UserEdits` rightly does not count as typing: stored by saying so. */

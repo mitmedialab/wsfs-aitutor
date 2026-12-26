@@ -12,6 +12,7 @@ import * as Y from "yjs";
 import { JsonDocument, layout } from "../../json/document";
 import { DECK, type Deck } from "../cards/format";
 import { EditorBinding, type BoundModel } from "./binding";
+import { SharedUndo } from "./undo";
 
 const createBuffer = (text: string) => {
   const builder = new PieceTreeTextBufferBuilder();
@@ -35,9 +36,13 @@ export const createEditor = (source: string) => {
       tell({ changes: [{ rangeOffset: 0, rangeLength, text }] });
     },
     getEOL: () => buffer.getEOL(),
-    setEOL: () => {
-      buffer.setEOL("\n");
-      tell({ changes: [], isEolChange: true });
+    setEOL: (sequence: 0 | 1) => {
+      const next = sequence === 0 ? "\n" : "\r\n";
+      if (buffer.getEOL() === next) return;
+      const rangeLength = model.getValueLength();
+      buffer.setEOL(next);
+      // As Monaco tells of it: all of the text, replaced.
+      tell({ changes: [{ rangeOffset: 0, rangeLength, text: model.getValue() }], isEolChange: true });
     },
     getOffsetAt: ({ lineNumber, column }: { lineNumber: number; column: number }) => buffer.getOffsetAt(lineNumber, column),
     getPositionAt: (offset: number) => buffer.getPositionAt(offset),
@@ -143,4 +148,56 @@ export const answerTyping = () => {
   pane.select(pane.model.getValueLength());
   pane.type("b");
   return { screen: pane.model.getValue(), file: text.toString() };
+};
+
+/**
+ * A text whose lines end as Windows ends them, and once as an old Mac did,
+ * seen in an editor that has its caret after "three": filled so before it was
+ * bound, or made so by somebody else after. What it shows, and what it has
+ * written into the text by then. Then what the file and the screen say once a
+ * "!" is typed there, once a classmate takes a line out above, and once this
+ * person presses Ctrl+Z.
+ */
+export const typeAmongOtherLineEnds = (when: "before it is bound" | "while it is open") => {
+  const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
+  const [text, classmates] = [mine.getText("content"), theirs.getText("content")];
+  const from = (one: Y.Doc, other: Y.Doc) => Y.applyUpdate(other, Y.encodeStateAsUpdate(one, Y.encodeStateVector(other)), "remote");
+  const arrive = () => {
+    classmates.delete(0, classmates.length);
+    classmates.insert(0, "zero\r\none\r\ntwo\rthree\r\nfour\r\n");
+    from(theirs, mine);
+  };
+  if (when === "before it is bound") arrive();
+  else text.insert(0, "one\nthree");
+  from(mine, theirs);
+  let writes = 0;
+  text.observe((_event, transaction) => void (writes += transaction.local ? 1 : 0));
+  const pane = bind(text);
+  const history = new SharedUndo(text, pane.binding);
+  if (when === "while it is open") arrive();
+  const caretToThree = () => pane.select(pane.model.getValue().indexOf("three") + "three".length);
+  caretToThree();
+  classmates.insert(0, "# ");
+  from(theirs, mine);
+  const look = () => ({ screen: pane.show(), isInStep: pane.model.getValue() === text.toString() });
+  const seen = { screen: pane.show(), writes };
+  pane.type("!");
+  const typed = look();
+  from(mine, theirs);
+  classmates.delete(classmates.toString().indexOf("two"), "two\n".length);
+  from(theirs, mine);
+  const thinned = look();
+  history.undo();
+  return { seen, typed, thinned, undone: look() };
+};
+
+/** An editor told to end its lines as Windows does: what it does, and how often it writes into the text. */
+export const changeLineEnds = () => {
+  const text = new Y.Doc().getText("content");
+  text.insert(0, "one\ntwo\n");
+  const pane = bind(text);
+  let writes = 0;
+  text.observe(() => void (writes += 1));
+  pane.model.setEOL(1);
+  return { screen: pane.model.getValue(), file: text.toString(), writes };
 };

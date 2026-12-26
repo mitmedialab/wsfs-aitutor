@@ -11,8 +11,10 @@
  */
 import type { Output } from "../kernels/python";
 import { Editor } from "../editors/code";
+import { LINE_FEED } from "../editors/code/binding";
 import type { Awareness } from "../editors/code/presence";
 import { chosenName } from "../call/name.svelte";
+import { lineFeeds } from "../line-ends";
 import { nameOf, holderOf } from "./paths";
 import { MappedDebouncer, type Workspace } from "../wsfs";
 import {
@@ -345,9 +347,13 @@ export class SharedTextFile {
    */
   showUntouched(content: string) {
     if (this.room !== undefined || this.dirty || this.source === content) return;
-    this.#early.base = content;
-    if (this.editor?.getModel()) this.#showInPlace(content);
-    else this.file.source = content;
+    if (this.editor?.getModel()) {
+      this.#showInPlace(content);
+      this.#early.base = lineFeeds(content); // as the editor says it now
+    } else {
+      this.#early.base = content;
+      this.file.source = content;
+    }
   }
 
   /**
@@ -358,12 +364,16 @@ export class SharedTextFile {
    *
    * The caret is put there, and not left to the editor: one that stands just
    * where a line goes in could be on either side of it. See `caretAfter`.
+   *
+   * With line feeds from here on, as the binding has it (`line-ends.ts`). Set
+   * first, since the carets are counted in characters.
    */
   #showInPlace(next: string) {
     const { editor } = this;
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const edits = editsInPlace(model.getValue(), next);
+    model.setEOL(LINE_FEED);
+    const edits = editsInPlace(model.getValue(), lineFeeds(next));
     const selections = editor.getSelections()?.map((selection) => ({
       from: model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn }),
       to: model.getOffsetAt(selection.getPosition()),
@@ -496,12 +506,15 @@ export class SharedTextFile {
    *
    * Instead, this is for cases when a user's local environment wants to update
    * their content (and thus they are responsible for it -- e.g. python writes, monaco refactors)
+   *
+   * False when it says so already, or says the same with other line ends:
+   * Python's `csv` writes "\r\n", and an open file has line feeds.
    */
   forceReplace(value: string): boolean {
-    if (this.source === value) return false;
     const yText = this.file.sourceSync;
-    if (yText) become(yText, value);
-    else if (this.editor) this.editor.getModel()?.setValue(value);
+    if (yText) return become(yText, value);
+    if (this.source === value) return false;
+    this.editor?.getModel()?.setValue(value);
     return true;
   }
 

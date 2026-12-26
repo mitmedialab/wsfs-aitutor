@@ -18,6 +18,7 @@ import * as Y from "yjs";
 import type { editor, IDisposable, IPosition } from "monaco-editor";
 
 import { COLORS, colorIndexOf, colorOf } from "../people";
+import { fromShown, toShown } from "../../line-ends";
 import { placesOf } from "./places";
 
 /**
@@ -181,7 +182,8 @@ export const showPresence = (
     const selection = codeEditor.getSelection();
     const model = codeEditor.getModel();
     if (ended || !selection || !model) return;
-    const at = (lineNumber: number, column: number) => model.getOffsetAt({ lineNumber, column });
+    const said = text.toString();
+    const at = (lineNumber: number, column: number) => fromShown(said, model.getOffsetAt({ lineNumber, column }));
     const anchor = at(selection.selectionStartLineNumber, selection.selectionStartColumn);
     const head = at(selection.positionLineNumber, selection.positionColumn);
     // By the binding's own rule, or somebody typing at this caret would send it again with every key.
@@ -198,7 +200,9 @@ export const showPresence = (
     scheduled = false;
     const model = codeEditor.getModel();
     if (stopped || !model) return;
-    const people = othersIn(awareness, text);
+    const said = text.toString();
+    // Where they are on the screen, which has line feeds whatever the text has.
+    const people = othersIn(awareness, text).map((one) => ({ ...one, anchor: toShown(said, one.anchor), head: toShown(said, one.head) }));
     carets.set(
       people.flatMap(({ client, anchor, head }) => {
         const shade = `remote-${colorIndexOf(client)}`;
@@ -293,6 +297,7 @@ import type {
   closeReopenAndLeave,
   nothingSentForSomebodyElsesTyping,
   onlyCaretsInThisText,
+  selectAmongOtherLineEnds,
 } from "./presence.harness";
 
 declare namespace showPresence {
@@ -318,6 +323,13 @@ declare namespace showPresence {
       before: ["caret 2:8 remote-1", "name Ada 2:8 remote-1"];
       after: ["caret 3:8 remote-1", "name Ada 3:8 remote-1"];
     }
+  >;
+
+  /** Lines that end in two characters in the text, and in one on the screen, put nobody's caret beside where it is. */
+  export type OtherLineEnds = Expect<
+    Invoke<typeof selectAmongOtherLineEnds, []>,
+    "=",
+    { sent: "bye"; shown: ["selection 3:8-3:11 remote-1", "caret 3:11 remote-1", "name Ada 3:11 remote-1"] }
   >;
 
   /**
