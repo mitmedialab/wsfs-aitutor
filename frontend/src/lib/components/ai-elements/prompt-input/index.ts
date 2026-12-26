@@ -24,18 +24,4 @@ export {
 	Submit as PromptInputSubmit,
 };
 
-export {
-	AttachmentsContext,
-	getAttachmentsContext,
-	setAttachmentsContext,
-} from "./context/attachments.svelte.js";
-
-export type {
-	FileUIPart,
-	PromptInputAttachment as PromptInputAttachmentData,
-	PromptInputUploadStatus,
-	FileWithId,
-	Message,
-	Message as PromptInputMessage,
-	ChatStatus,
-} from "./context/types.js";
+export type { Message as PromptInputMessage, ChatStatus } from "./context/types.js";

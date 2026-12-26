@@ -142,10 +142,28 @@ export const enter = (panel: HTMLElement) =>
 export const press = (panel: HTMLElement, label: "Submit" | "Stop") =>
   panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
 
-/** What the panel shows: the bubbles, the box, and why the last question was refused. */
+/** What a drag or the clipboard brings: `files` by name, and perhaps text. Answers whether the panel took the event from the browser. */
+const bring = (panel: HTMLElement, type: "drop" | "paste", carriedBy: "dataTransfer" | "clipboardData", names: string[], text = "") => {
+  const files = names.map((name) => new File(["made up"], name, { type: "image/png" }));
+  const items = files.map((file) => ({ kind: "file", type: file.type, getAsFile: () => file }));
+  const types = [...(text ? ["text/plain"] : []), ...(files.length ? ["Files"] : [])];
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, carriedBy, { value: { files, items, types, getData: () => text } });
+  boxIn(panel).dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+/** Drop files on the question box. */
+export const drop = (panel: HTMLElement, names: string[]) => bring(panel, "drop", "dataTransfer", names);
+
+/** Paste into it. Cells copied from a spreadsheet are text and a picture of them. */
+export const paste = (panel: HTMLElement, names: string[], text?: string) => bring(panel, "paste", "clipboardData", names, text);
+
+/** What the panel shows: the bubbles, the box, why the last question was refused, and what it says of files put in the box. */
 export const describe = (panel: HTMLElement) => ({
   button: panel.querySelector("[data-prompt-input-submit]")?.getAttribute("aria-label"),
   turns: [...panel.querySelectorAll<HTMLElement>("[data-turn]")].map((one) => one.textContent?.trim()),
   box: boxIn(panel).value,
   refused: panel.querySelector('[data-region="question-refused"]')?.textContent?.trim() ?? null,
+  files: panel.querySelector('[data-region="files-not-taken"]')?.textContent?.trim().replace(/\s+/g, " ") ?? null,
 });

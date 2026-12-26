@@ -15,5 +15,5 @@ Use this order:
 How it shows:
 
 - `PromptInputHeader`: top area for chips, context, or status
-- `PromptInputBody`: main content area for attachments and textarea
+- `PromptInputBody`: main content area, with the textarea
 - `PromptInputToolbar`: bottom action row for tools and submit

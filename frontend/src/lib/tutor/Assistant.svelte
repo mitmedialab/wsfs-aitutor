@@ -116,7 +116,15 @@
 
   const openers = ["Explain this file", "Why did it fail?", "Write a test"];
 
-  const ask = (text: string) => onAsk?.(text);
+  /** The names of files just put in the question box, which it can't carry. */
+  let filesNotTaken = $state<string[]>([]);
+
+  const ask = (text: string) => {
+    filesNotTaken = [];
+    onAsk?.(text);
+  };
+
+  const inWords = new Intl.ListFormat("en", { type: "conjunction" });
 
   /** What is in the question box. */
   let draft = $state("");
@@ -310,7 +318,16 @@
         {conversation.refused.sentence}
       </p>
     {/if}
-    <PromptInput onSubmit={(message: PromptInputMessage) => ask(message.text)}>
+    {#if filesNotTaken.length > 0}
+      <p class="text-destructive text-xs wrap-anywhere" role="status" data-region="files-not-taken">
+        A question can't carry files. Add {inWords.format(filesNotTaken)} to your files, and the tutor can read
+        {filesNotTaken.length === 1 ? "it" : "them"} there.
+      </p>
+    {/if}
+    <PromptInput
+      onSubmit={(message: PromptInputMessage) => ask(message.text)}
+      onFiles={(files) => (filesNotTaken = files.map(({ name }) => name))}
+    >
       <PromptInputHeader class="border-b px-3 py-2">
         <FilesOnScreen files={filesOnScreen} />
       </PromptInputHeader>
@@ -373,6 +390,44 @@
     h.press(pocket.panel, "Submit");
     await h.sleep(20);
     expect(h.describe(pocket.panel)).toMatchObject({ turns: ["why?", "Because."], box: "", refused: null });
+  })}
+{/snippet}
+
+<!--
+  A question carries words only. A file dropped on the box, or a picture
+  pasted, is not taken in silence: the panel says where the tutor can read it.
+  The browser never gets the drop, which would open the file in place of the
+  app. Text that was copied with a picture of itself is pasted as text.
+-->
+{#snippet aFilePutInTheBoxIsToldWhereToGo(
+  Assistant: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const conversation = h.makeLimited()}
+  <div bind:this={pocket.panel}><Assistant {conversation} filesOnScreen={[]} /></div>
+  {test(async ({ expect }) => {
+    expect(h.paste(pocket.panel, ["image.png"], "a\tb")).toBe(false);
+    await h.sleep(10);
+    expect(h.describe(pocket.panel).files).toBe(null);
+
+    expect(h.drop(pocket.panel, ["cat.png", "data.csv"])).toBe(true);
+    await h.sleep(10);
+    expect(h.describe(pocket.panel).files).toBe(
+      "A question can't carry files. Add cat.png and data.csv to your files, and the tutor can read them there.",
+    );
+
+    h.type(pocket.panel, "what is this?");
+    h.press(pocket.panel, "Submit");
+    await h.sleep(20);
+    expect(h.describe(pocket.panel)).toMatchObject({ files: null, box: "" });
+
+    expect(h.paste(pocket.panel, ["image.png"])).toBe(true);
+    await h.sleep(10);
+    expect(h.describe(pocket.panel).files).toBe(
+      "A question can't carry files. Add image.png to your files, and the tutor can read it there.",
+    );
   })}
 {/snippet}
 

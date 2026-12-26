@@ -1,60 +1,22 @@
 <script lang="ts">
 	import { cn } from "../../../../ui-utils";
-	import { watch } from "runed";
-	import { onDestroy } from "svelte";
-	import { AttachmentsContext, setAttachmentsContext } from "../context/attachments.svelte.js";
 	import {
 		setPromptInputTextRegistration,
 		type PromptInputTextHandle,
 	} from "../context/text-registration.svelte.js";
-	import type { FileUIPart, Message, PromptInputAttachment } from "../context/types.js";
+	import type { Message } from "../context/types.js";
 
 	interface Props {
 		class?: string;
-		attachments?: PromptInputAttachment[];
-		accept?: string;
-		multiple?: boolean;
-		globalDrop?: boolean;
-		syncHiddenInput?: boolean;
-		clearOnSubmit?: boolean;
-		resetFormOnSubmit?: boolean;
-		maxFiles?: number;
-		maxFileSize?: number; // bytes
-		onError?: (err: {
-			code: "max_files" | "max_file_size" | "accept";
-			message: string;
-		}) => void;
-		onFileAdd?: (added: PromptInputAttachment[], attachments: PromptInputAttachment[]) => void;
-		onFileRemove?: (
-			removed: PromptInputAttachment[],
-			attachments: PromptInputAttachment[]
-		) => void;
 		onSubmit: (message: Message, event: SubmitEvent) => void | Promise<void>;
+		/** Files dropped on the box or pasted into it. A message carries none: whoever draws the box says so. */
+		onFiles: (files: File[]) => void;
 		children?: import("svelte").Snippet;
 	}
 	// indexing
 
-	let {
-		class: className,
-		attachments = $bindable<PromptInputAttachment[] | undefined>(undefined),
-		accept,
-		multiple,
-		globalDrop,
-		syncHiddenInput,
-		clearOnSubmit = true,
-		resetFormOnSubmit = false,
-		maxFiles,
-		maxFileSize,
-		onError,
-		onFileAdd,
-		onFileRemove,
-		onSubmit,
-		children,
-		...props
-	}: Props = $props();
+	let { class: className, onSubmit, onFiles, children, ...props }: Props = $props();
 
-	let formRef = $state<HTMLFormElement | null>(null);
-	let attachmentsContext = new AttachmentsContext();
 	let promptTextHandle = $state<PromptInputTextHandle | null>(null);
 
 	setPromptInputTextRegistration({
@@ -68,217 +30,47 @@
 		},
 	});
 
-	$effect(() => {
-		attachmentsContext.configure({
-			accept,
-			multiple,
-			maxFiles,
-			maxFileSize,
-			onError,
-			onFileAdd,
-			onFileRemove,
-		});
-	});
-
-	$effect(() => {
-		let syncAttachments = (next: PromptInputAttachment[]) => {
-			if (attachments !== next) {
-				attachments = next;
-			}
-		};
-
-		attachmentsContext.onAttachmentsChange = syncAttachments;
-		syncAttachments(attachmentsContext.attachments);
-
-		return () => {
-			if (attachmentsContext.onAttachmentsChange === syncAttachments) {
-				attachmentsContext.onAttachmentsChange = undefined;
-			}
-		};
-	});
-
-	$effect(() => {
-		if (attachments !== undefined && attachmentsContext.attachments !== attachments) {
-			attachmentsContext.replace(attachments);
-		}
-	});
-
-	// Attach drop handlers on nearest form
-	watch(
-		() => formRef,
-		(formRef) => {
-			if (!formRef) return;
-
-			let onDragOver = (e: DragEvent) => {
-				if (e.dataTransfer?.types?.includes("Files")) {
-					e.preventDefault();
-				}
-			};
-
-			let onDrop = (e: DragEvent) => {
-				if (e.dataTransfer?.types?.includes("Files")) {
-					e.preventDefault();
-				}
-				if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-					attachmentsContext.add(e.dataTransfer.files);
-				}
-			};
-
-			formRef.addEventListener("dragover", onDragOver);
-			formRef.addEventListener("drop", onDrop);
-
-			return () => {
-				formRef?.removeEventListener("dragover", onDragOver);
-				formRef?.removeEventListener("drop", onDrop);
-			};
-		}
-	);
-
-	// Global drop handlers
-	watch(
-		() => globalDrop,
-		(globalDrop) => {
-			if (!globalDrop) return;
-
-			let onDragOver = (e: DragEvent) => {
-				if (e.dataTransfer?.types?.includes("Files")) {
-					e.preventDefault();
-				}
-			};
-
-			let onDrop = (e: DragEvent) => {
-				if (e.dataTransfer?.types?.includes("Files")) {
-					e.preventDefault();
-				}
-				if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-					attachmentsContext.add(e.dataTransfer.files);
-				}
-			};
-
-			document.addEventListener("dragover", onDragOver);
-			document.addEventListener("drop", onDrop);
-
-			return () => {
-				document.removeEventListener("dragover", onDragOver);
-				document.removeEventListener("drop", onDrop);
-			};
-		}
-	);
-
-	// Note: File input cannot be programmatically set for security reasons
-	// The syncHiddenInput prop is no longer functional
-	watch(
-		() => attachmentsContext.attachments,
-		() => {
-			if (syncHiddenInput && attachmentsContext.fileInputRef) {
-				// Clear the input when items are cleared
-				if (attachmentsContext.attachments.length === 0) {
-					attachmentsContext.fileInputRef.value = "";
-				}
-			}
-		}
-	);
-
-	let handleChange = (event: Event) => {
-		let target = event.currentTarget as HTMLInputElement;
-		if (target.files) {
-			attachmentsContext.add(target.files);
-		}
-		target.value = "";
+	// Kept from the browser, which would open the file in place of the app.
+	let handleDragOver = (event: DragEvent) => {
+		if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
 	};
 
-	let convertFileToDataUrl = (file: File): Promise<string> =>
-		new Promise((resolve, reject) => {
-			let reader = new FileReader();
-			reader.onload = () => resolve(reader.result as string);
-			reader.onerror = () => reject(reader.error ?? new Error("Failed to read file."));
-			reader.readAsDataURL(file);
-		});
+	let handleDrop = (event: DragEvent) => {
+		if (!event.dataTransfer?.types.includes("Files")) return;
+		event.preventDefault();
+		if (event.dataTransfer.files.length > 0) onFiles([...event.dataTransfer.files]);
+	};
 
-	let createFiles = async (
-		attachments: PromptInputAttachment[]
-	): Promise<FileUIPart[] | undefined> => {
-		if (attachments.length === 0) {
-			return undefined;
-		}
-
-		let files = await Promise.all(
-			attachments.map(async (attachment) => {
-				let url = attachment.remoteUrl
-					? attachment.remoteUrl
-					: await convertFileToDataUrl(attachment.file);
-
-				return {
-					type: "file" as const,
-					url,
-					mediaType:
-						attachment.mediaType || attachment.file.type || "application/octet-stream",
-					filename: attachment.filename || attachment.file.name,
-				};
-			})
-		);
-
-		return files.length > 0 ? files : undefined;
+	// Cells copied from a spreadsheet, and words from Word, come with a picture
+	// of themselves: where there is text, the text is what was meant.
+	let handlePaste = (event: ClipboardEvent) => {
+		let pasted = event.clipboardData;
+		if (!pasted || pasted.files.length === 0 || pasted.types.includes("text/plain")) return;
+		event.preventDefault();
+		onFiles([...pasted.files]);
 	};
 
 	let handleSubmit = async (event: SubmitEvent) => {
 		event.preventDefault();
-
 		let form = event.currentTarget as HTMLFormElement;
 		let text =
 			promptTextHandle?.getValue() ?? ((new FormData(form).get("message") as string) || "");
-		let submittedAttachments = attachmentsContext.attachments.map((attachment) => ({
-			...attachment,
-		}));
-		let files = await createFiles(attachmentsContext.attachments);
-
 		try {
-			let result = onSubmit(
-				{
-					text,
-					files,
-					attachments: submittedAttachments,
-				},
-				event
-			);
-
-			// Handle both sync and async onSubmit
-			if (result && typeof result === "object" && "then" in result) {
-				await result;
-			}
-
-			// Only clear if submission was successful
-			if (clearOnSubmit) {
-				attachmentsContext.clear();
-				promptTextHandle?.clear();
-
-				if (resetFormOnSubmit) {
-					form.reset();
-				}
-			}
+			await onSubmit({ text }, event);
+			promptTextHandle?.clear();
 		} catch (error) {
-			// Don't clear on error - user may want to retry
+			// Not cleared: somebody may want to send it again.
 			console.error("Submit failed:", error);
 		}
 	};
-
-	onDestroy(() => attachmentsContext.destroy());
-
-	setAttachmentsContext(attachmentsContext);
 </script>
 
-<input
-	{accept}
-	class="hidden"
-	{multiple}
-	onchange={handleChange}
-	bind:this={attachmentsContext.fileInputRef}
-	type="file"
-/>
 <form
-	bind:this={formRef}
 	class={cn("bg-background w-full overflow-hidden rounded-xl border shadow-sm", className)}
 	onsubmit={handleSubmit}
+	ondragover={handleDragOver}
+	ondrop={handleDrop}
+	onpaste={handlePaste}
 	{...props}
 >
 	{#if children}

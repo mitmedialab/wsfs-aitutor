@@ -1,7 +1,6 @@
 <script lang="ts">
   import { cn } from "../../../../ui-utils";
   import { Textarea } from "../../../ui/textarea/index";
-  import { getAttachmentsContext } from "../context/attachments.svelte.js";
   import { getPromptInputTextRegistration } from "../context/text-registration.svelte.js";
 
   interface Props {
@@ -23,7 +22,6 @@
     ...props
   }: Props = $props();
 
-  let attachments = getAttachmentsContext();
   let promptTextRegistration = getPromptInputTextRegistration();
 
   let promptTextHandle = {
@@ -94,30 +92,6 @@
     value = nextValue;
     oninput?.(event);
   };
-
-  let handlePaste = (e: ClipboardEvent) => {
-    let items = e.clipboardData?.items;
-
-    if (!items) {
-      return;
-    }
-
-    let files: File[] = [];
-
-    for (let item of items) {
-      if (item.kind === "file") {
-        let file = item.getAsFile();
-        if (file) {
-          files.push(file);
-        }
-      }
-    }
-
-    if (files.length > 0) {
-      e.preventDefault();
-      attachments.add(files);
-    }
-  };
 </script>
 
 <Textarea
@@ -130,7 +104,6 @@
     className,
   )}
   oninput={handleInput}
-  onpaste={handlePaste}
   name="message"
   {onchange}
   onkeydown={handleKeyDown}
