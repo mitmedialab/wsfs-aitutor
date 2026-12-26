@@ -38,6 +38,12 @@ export type Options = {
   /** How to reach the server; `http` for a real one. */
   transport: Transport;
   /**
+   * What the notes this client leaves in the browser are kept under: this
+   * workspace and the person in it (`keepUnder` in `kept.ts`), as for
+   * `startPersistence`. The workspace alone if left out.
+   */
+  keptUnder?: Id;
+  /**
    * Where queued payloads are kept, by digest. In memory if left out; pass
    * the store `startPersistence` hands back to keep them across reloads.
    */
@@ -170,6 +176,8 @@ export type Workspace = {
    * wrong workspace, or for none.
    */
   id: Id;
+  /** What is left in this browser for a later visit is kept under this: {@link Options.keptUnder}. */
+  keptUnder: Id;
   /**
    * Every entry by id, as this client shows it: confirmed, with queued work
    * laid over. Includes deleted entries (`deleted: true`), which keep their

@@ -1,6 +1,6 @@
 /** What `api.ts`'s tests call: a page that opens, and a server that answers it in each of these ways. */
 import { onTestFinished, vi } from "vitest";
-import { authorizeOnceAnswered } from "./api";
+import { authorizeOnceAnswered, base64Encode, signedInAs } from "./api";
 import { ApiError, DefaultService, OpenAPI } from "./client";
 
 /** `answers`: a status, or what a browser throws for no answer at all. The last one is given ever after. */
@@ -26,3 +26,7 @@ export const openThePage = async ({ answers }: { answers: (number | "no answer")
   await vi.advanceTimersByTimeAsync(60_000);
   return { said, asked };
 };
+
+/** Who is signed in with a token of these claims, or with something that is none. */
+export const whoSignedInWith = (claims: { sub?: string } | "no token") =>
+  signedInAs(claims === "no token" ? claims : ["header", base64Encode(JSON.stringify(claims)), "signature"].join("."));

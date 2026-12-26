@@ -46,7 +46,7 @@ const openBrowser = () => {
   const recorded: Recorded[] = [];
   const transactions: string[] = [];
   const workspace = {
-    id: "WS",
+    keptUnder: "WS",
     recordExecution: (
       _entry: string,
       _snapshot: string,
@@ -142,7 +142,7 @@ export const closeOnManyLoudPrograms = async (workspaces: number) => {
   const printed = Array.from({ length: 3_000 }, (_, i) => line(`${i} ${"x".repeat(100)}\n`));
   const recordExecution = () => ({ transaction: "", settled: Promise.resolve({ rejected: false } as never) });
   for (let i = 0; i < workspaces; i += 1) {
-    const page = createGoingRuns({ id: `WS-${i}`, recordExecution }, { locks });
+    const page = createGoingRuns({ keptUnder: `WS-${i}`, recordExecution }, { locks });
     page.begin({ entry: "E", snapshot: `S-${i}`, outputs: () => printed });
     await vi.advanceTimersByTimeAsync(10);
     page.leave();

@@ -15,6 +15,11 @@
  * the user comes back. Every record here is scoped to a workspace for exactly
  * that reason.
  *
+ * AND BY PERSON (`keepUnder`). A lab's computer is used by one student after
+ * another. What one of them left waiting was sent by the next to open the
+ * workspace, under the wrong name, or thrown away where that person may only
+ * read. It waits for whoever made it.
+ *
  * ROWS, NOT A DOCUMENT. Each queued item is its own record under its own
  * transaction. Two tabs on one workspace share this storage, and appending and
  * removing single rows is something they can both do without either of them
@@ -22,8 +27,15 @@
  * work.
  */
 import type { Digest } from "./bytes";
-import type { Transaction } from "./contract";
+import type { Id, Transaction } from "./contract";
 import type { Entry } from "./outbox";
+
+/**
+ * What a person's unsent work in a workspace is kept under in this browser:
+ * the `keptUnder` of `connect`, and what `startPersistence` is given.
+ */
+export const keepUnder = (workspace: Id, person: string | undefined): Id =>
+  person === undefined ? workspace : `${workspace}:${person}`;
 
 /**
  * The queue is not being written down.
@@ -149,8 +161,20 @@ export const collectDigests = (entries: Iterable<Entry>): Set<Digest> => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { keepAcrossALoad, collectFromRows } from "./kept.harness";
+import type { takeTurns } from "./shared-computer.harness";
+
+declare namespace keepUnder {
+  /** What Ada left in a browser waits there through Ben's visit, and is saved as Ada's. */
+  export type SharedComputer = Table<
+    typeof takeTurns,
+    [
+      [args: ["a save waiting"], expected: { inBetween: "start\n"; file: "start\nAda's\n"; savedBy: "ada" }],
+      [args: ["typing as the page went"], expected: { inBetween: "start\n"; file: "start\nAda's\n"; savedBy: "ada" }],
+    ]
+  >;
+}
 
 declare namespace createInMemoryStorage {
   /**

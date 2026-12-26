@@ -461,6 +461,15 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     the lines stored in between would be taken out of the room as well.
     *Tests:* `connect.recover.EveryKind` and
     `connect.recover.WhileAClassmateStores` (`rescue.ts`).
+28. **What waits in a browser is for the person who typed it.** In a lab, one
+    student after another uses the same computer. The outbox and the notes are
+    kept under the workspace and the person (`keepUnder` in `kept.ts`), and the
+    copies of documents under the person (`keepCopiesOf` in `collaborator.ts`).
+    What waits is sent when that person opens the workspace there again. The
+    next student to open it would have sent it as their own, or lost it where
+    they may only read.
+    *Tests:* `keepUnder.SharedComputer` (`kept.ts`),
+    `keepCopiesOf.SharedComputer` (`collaborator.ts`).
 
 ## The six files
 
@@ -586,10 +595,10 @@ Caddy's log (`backend/caddy_logs`) has every request, and shares its
 
 **Then the browser, if you have it.** Developer tools, Application:
 
-- IndexedDB `wsfs:<file>`, or `wsfs:<generation>:<file>` after a reset of the
-  rooms: this computer's copy of the document.
-- IndexedDB `wsfs`: the outbox, for every workspace. `wsfs:aside`: notes of what
-  was typed with no room.
+- IndexedDB `wsfs:<person>:<file>`, or `wsfs:<person>:<generation>:<file>` after
+  a reset of the rooms: this computer's copy of the document.
+- IndexedDB `wsfs`: the outbox, for every workspace and person that used this
+  browser. `wsfs:aside`: notes of what was typed with no room.
 - Local storage `wsfs:…:last:…`: a closed page's last words.
   `wsfs:stash:…`: a note of text, from a page with no room for the file.
 - The console: `room … did not open; trying again`, and `this machine's copy was

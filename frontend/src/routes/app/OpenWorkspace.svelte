@@ -38,10 +38,11 @@
     type StorageTrouble,
     type Reclamation,
     type Workspace as Client,
+    keepUnder,
     startPersistence,
     anythingUnsaved,
   } from "$lib/wsfs";
-  import { authorizedHeaders, reauthorize, request } from "$lib/api";
+  import { authorizedHeaders, reauthorize, request, signedInAs } from "$lib/api";
   import { setHeaders } from "$lib/workspace/headers";
   import { merge, type Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
@@ -180,7 +181,8 @@
       allowEditors(response.editors);
 
       at("connecting");
-      const persistence = await startPersistence(response.raw_workspace_id, (issue, roomIssue) => {
+      const keptUnder = keepUnder(response.raw_workspace_id, signedInAs());
+      const persistence = await startPersistence(keptUnder, (issue, roomIssue) => {
         storage = issue;
         room = roomIssue;
       });
@@ -201,6 +203,7 @@
           });
       const client = connect({
         workspace: response.raw_workspace_id,
+        keptUnder,
         transport,
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,

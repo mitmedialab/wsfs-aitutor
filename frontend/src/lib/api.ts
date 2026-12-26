@@ -540,11 +540,23 @@ export const authorizeOrRedirect = async ({
   return isAuthorized;
 };
 
+/**
+ * Who is signed in, as the server names them, which is in the access token.
+ * Undefined with no token, or one that can't be read.
+ */
+export const signedInAs = (token: unknown = OpenAPI.TOKEN): string | undefined => {
+  try {
+    return (JSON.parse(base64Decode((token as string).split(".")[1]!)) as { sub?: string }).sub;
+  } catch {
+    return undefined;
+  }
+};
+
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Table } from "../../suede.nests/dsl.import.meta.vitest.ts";
-import type { openThePage } from "./api.harness";
+import type { openThePage, whoSignedInWith } from "./api.harness";
 
 declare namespace authorizeOnceAnswered {
   /**
@@ -584,6 +596,18 @@ declare namespace base64Decode {
       [args: [encodedText: "L2FwcC8_dz0x"], expected: "/app/?w=1"],
       [args: [encodedText: "Pj4-Pw"], expected: ">>>?"],
       [args: [encodedText: "L2FwcC8_bmFtZT3DqQ"], expected: "/app/?name=é"],
+    ]
+  >;
+}
+
+declare namespace signedInAs {
+  /** the claims of a token name its person; what is not a token names nobody */
+  export type Token = Table<
+    typeof whoSignedInWith,
+    [
+      [args: [claims: { sub: "U-1" }], expected: "U-1"],
+      [args: [claims: {}], expected: undefined],
+      [args: [claims: "no token"], expected: undefined],
     ]
   >;
 }

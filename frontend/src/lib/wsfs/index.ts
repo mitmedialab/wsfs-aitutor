@@ -82,7 +82,7 @@ export {
 export { CROWDED_SHARE, isCrowded, headroom } from "./reclaim";
 export type { Headroom, Reclamation } from "./reclaim";
 export type { Persistence } from "./indexed";
-export { nothing, nowhere, createInMemoryStorage } from "./kept";
+export { nothing, nowhere, createInMemoryStorage, keepUnder } from "./kept";
 export type { StorageTrouble, OutboxStore, RestoredOutbox } from "./kept";
 export type { Unreadable } from "./outbox";
 

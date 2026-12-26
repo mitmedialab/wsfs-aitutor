@@ -106,9 +106,7 @@ export const inMintOrder = async () => {
 
 /**
  * Two workspaces on one origin, using the SAME transaction id and the same
- * bytes: neither reads the other's rows, answers or payloads, and `listWaitingWorkspaces`
- * names every workspace that still has rows -- and stops naming one once
- * they are gone.
+ * bytes: neither reads the other's rows, answers or payloads.
  */
 export const useTwoWorkspaces = async () => {
   disk();
@@ -120,7 +118,6 @@ export const useTwoWorkspaces = async () => {
   two.outboxStore.recordAnswers(["TX-B"]);
   const digest = await two.bytes.put("only in W-2");
   await Promise.all([one.flush(), two.flush()]);
-  const waitingWorkspaces = (await one.listWaitingWorkspaces()).sort();
   two.outboxStore.recordChange({ removals: ["TX-1"] });
   await two.flush();
   const again = await persistenceMechanism("W-1");
@@ -128,8 +125,6 @@ export const useTwoWorkspaces = async () => {
     entries: again.restoredOutbox.entries.map((entry) => (entry.request as { id: string }).id),
     answeredTransactions: again.restoredOutbox.answeredTransactions,
     othersBytes: await again.bytes.text(digest),
-    waitingWorkspaces,
-    waitingAfterDrain: await again.listWaitingWorkspaces(),
   };
 };
 

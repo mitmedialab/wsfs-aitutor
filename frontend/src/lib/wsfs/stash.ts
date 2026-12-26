@@ -59,7 +59,7 @@ export type StashedNote = {
 
 const PREFIX = "wsfs:stash:";
 
-const toKey = (workspace: Id, entry: Id) => `${PREFIX}${workspace}:${entry}`;
+const toKey = (keptUnder: Id, entry: Id) => `${PREFIX}${keptUnder}:${entry}`;
 
 /** A note older than this is not worth acting on without being asked. */
 export const STALE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -74,18 +74,18 @@ const store = (): Storage | undefined => {
 };
 
 /** Writes the note. Synchronous, and quiet about every way it can fail. */
-export const stash = (workspace: Id, one: StashedNote): void => {
+export const stash = (keptUnder: Id, one: StashedNote): void => {
   try {
-    store()?.setItem(toKey(workspace, one.entry), JSON.stringify(one));
+    store()?.setItem(toKey(keptUnder, one.entry), JSON.stringify(one));
   } catch {
     /* Full, forbidden, or absent. Nothing here is worth a thrown page. */
   }
 };
 
 /** Drops the note for one entry, once somebody has taken responsibility. */
-export const forget = (workspace: Id, entry: Id): void => {
+export const forget = (keptUnder: Id, entry: Id): void => {
   try {
-    store()?.removeItem(toKey(workspace, entry));
+    store()?.removeItem(toKey(keptUnder, entry));
   } catch {
     /* As above. */
   }
@@ -98,10 +98,10 @@ export const forget = (workspace: Id, entry: Id): void => {
  * here is a version of this app that wrote a different shape, and refusing to
  * open the workspace over it would turn a lost paragraph into a lost session.
  */
-export const listStashed = (workspace: Id): StashedNote[] => {
+export const listStashed = (keptUnder: Id): StashedNote[] => {
   const storage = store();
   if (!storage) return [];
-  const prefix = `${PREFIX}${workspace}:`;
+  const prefix = `${PREFIX}${keptUnder}:`;
   const stashes: StashedNote[] = [];
   try {
     /**

@@ -68,6 +68,26 @@ export const acrossGenerations = async () => {
   return { first, next, nextAgain, back };
 };
 
+/**
+ * Ada types in a file, Ben has it open on the same computer, and Ada comes
+ * back; then the service changes. What each finds, and whether each had typed
+ * in an old room.
+ */
+export const twoPeople = async () => {
+  disk();
+  keepCopiesOf(null, "ada");
+  await visit("E-1", "Ada's");
+  keepCopiesOf(null, "ben");
+  const ben = await visit("E-2");
+  const benInAdas = await visit("E-1");
+  keepCopiesOf(null, "ada");
+  const ada = await visit("E-1");
+  keepCopiesOf("G-2", "cleo");
+  const cleoTyped = await wasInAnOldRoom("E-1");
+  keepCopiesOf("G-2", "ada");
+  return { ben: ben + benInAdas, ada, cleoTyped, adaTyped: await wasInAnOldRoom("E-1") };
+};
+
 /** Whether a file typed in before a change of service is in an old room: before it, after it, and once typed in again. */
 export const inAnOldRoom = async () => {
   disk();

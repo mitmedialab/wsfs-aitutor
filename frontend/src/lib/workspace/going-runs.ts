@@ -50,7 +50,7 @@ const SEND_LIMIT = 30_000;
 type Note = { entry: Id; snapshot: string; transaction: string; outputs: unknown[]; ok: boolean };
 
 const PREFIX = "wsfs:run:";
-const toKey = (workspace: Id, transaction: string) => `${PREFIX}${workspace}:${transaction}`;
+const toKey = (keptUnder: Id, transaction: string) => `${PREFIX}${keptUnder}:${transaction}`;
 
 const says = (text: string) => ({ output_type: "stream", name: "stderr", text });
 
@@ -110,7 +110,7 @@ export type GoingRuns = {
 
 /** The runs of one open workspace. `leave` is the caller's to call. */
 export const createGoingRuns = (
-  workspace: Pick<Workspace, "id" | "recordExecution">,
+  workspace: Pick<Workspace, "keptUnder" | "recordExecution">,
   { storage = findStorage(), locks = findLocks() }: { storage?: Storage; locks?: Locks } = {},
 ): GoingRuns => {
   const going = new Map<string, { note: (limit: number) => Note; stop: () => void }>();
@@ -118,7 +118,7 @@ export const createGoingRuns = (
   const write = (one: Note) => {
     try {
       if (storage === undefined) return;
-      const key = toKey(workspace.id, one.transaction);
+      const key = toKey(workspace.keptUnder, one.transaction);
       const said = JSON.stringify(one);
       makeRoom(storage, key, said.length);
       storage.setItem(key, said);
@@ -163,7 +163,7 @@ export const createGoingRuns = (
       }, LOOK_EVERY_MS);
 
       let gone = () => {};
-      void locks?.request(toKey(workspace.id, transaction), () => new Promise<void>((resolve) => (gone = resolve)));
+      void locks?.request(toKey(workspace.keptUnder, transaction), () => new Promise<void>((resolve) => (gone = resolve)));
 
       /* At once, with nothing printed: that it was started is worth keeping too. */
       write(note(NOTE_LIMIT));
@@ -186,7 +186,7 @@ export const createGoingRuns = (
         forget: () => {
           stop();
           try {
-            storage?.removeItem(toKey(workspace.id, transaction));
+            storage?.removeItem(toKey(workspace.keptUnder, transaction));
           } catch {
             /* It is replayed, and the server has it already. */
           }
@@ -209,7 +209,7 @@ export const createGoingRuns = (
 
 /** Record the runs that pages which are gone left written down here. */
 export const recoverRuns = async (
-  workspace: Pick<Workspace, "id" | "recordExecution">,
+  workspace: Pick<Workspace, "keptUnder" | "recordExecution">,
   { storage = findStorage(), locks = findLocks() }: { storage?: Storage; locks?: Locks } = {},
 ): Promise<void> => {
   const recover = async (key: string) => {
@@ -222,7 +222,7 @@ export const recoverRuns = async (
     }
     storage?.removeItem(key);
   };
-  const keys = Object.keys(storage ?? {}).filter((key) => key.startsWith(toKey(workspace.id, "")));
+  const keys = Object.keys(storage ?? {}).filter((key) => key.startsWith(toKey(workspace.keptUnder, "")));
   await Promise.all(
     keys.map((key) =>
       locks

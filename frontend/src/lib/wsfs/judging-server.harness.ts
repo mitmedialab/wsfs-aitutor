@@ -121,6 +121,8 @@ export const judgingServer = (starters: Record<string, string>) => {
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),
+    /** Who made the version it is at. */
+    savedBy: (name: string) => head(named(name)).by,
     names: () => [...files.values()].map((one) => one.name),
     /** Somebody else saves. */
     store: (name: string, text: string) => {

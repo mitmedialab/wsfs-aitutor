@@ -1,5 +1,7 @@
 /**
- * The durable outbox: IndexedDB, one database, everything scoped by workspace.
+ * The durable outbox: IndexedDB, one database, everything scoped by workspace,
+ * and in the app by person too: `workspace` here is what `keepUnder` answers
+ * (`kept.ts`).
  *
  * Three stores, and the split is the point. `queued` holds the rows of
  * pointers -- what was asked for and has not been answered. `answers` holds
@@ -248,15 +250,6 @@ export type Persistence = {
   reclamation: () => Reclamation;
   /** Make room now. Answers what it found; one pass at a time, per origin. */
   reclaim: () => Promise<Reclamation>;
-  /**
-   * Every workspace with unsent work written down here.
-   *
-   * A queue is drained by the stream of the workspace it belongs to, and a
-   * client follows one workspace at a time -- so work queued somewhere the
-   * user has navigated away from waits, correctly, for them to come back.
-   * This is what lets a consumer say so rather than leaving it silent.
-   */
-  listWaitingWorkspaces: () => Promise<Id[]>;
 };
 
 /**
@@ -781,9 +774,6 @@ export const persistenceMechanism = async (
       entries: queuedRows.map((row) => row.entry),
       answeredTransactions: answers.map((row) => row.transaction),
     },
-    listWaitingWorkspaces: async () => [
-      ...new Set((await readAll<QueuedRow>(QUEUED_STORE)).map((row) => row.workspace)),
-    ],
   };
 };
 
@@ -905,10 +895,7 @@ declare namespace persistenceMechanism {
 
   /**
    * Scoped by construction. One transaction id in two workspaces is two
-   * rows; neither workspace reads the other's queue, answers or bytes. But
-   * `listWaitingWorkspaces` looks at the whole origin -- it exists to say where unsent work
-   * is that the client is not following -- and stops naming a workspace once
-   * its last row is gone.
+   * rows; neither workspace reads the other's queue, answers or bytes.
    */
   export type WorkspaceScope = Expect<
     Invoke<typeof useTwoWorkspaces, []>,
@@ -917,8 +904,6 @@ declare namespace persistenceMechanism {
       entries: ["E-1"];
       answeredTransactions: ["TX-A"];
       othersBytes: undefined;
-      waitingWorkspaces: ["W-1", "W-2"];
-      waitingAfterDrain: ["W-1"];
     }
   >;
 

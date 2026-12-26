@@ -3,7 +3,7 @@
  * `persist`, this machine's own copy of each room's document, in IndexedDB,
  * with the last words of a page that is going in `localStorage`; and
  * `createHost`, the backend's routes about rooms (`Host`). Also which
- * generation of rooms the copies are of (`keepCopiesOf`), and `warmRoom`.
+ * generation of rooms the copies are of, and whose (`keepCopiesOf`), and `warmRoom`.
  *
  * The room itself is `room.svelte.ts`, which is written against the types of
  * these (`room-types.ts`), so that its tests can answer in memory.
@@ -34,29 +34,37 @@ export const warmRoom = async (
  * old copy says everything twice. So each generation's copies have names of
  * their own, and a copy from another generation is never opened.
  *
- * Empty for the first generation, whose copies keep the names they always
- * had: putting this in place costs nobody their copies.
+ * Empty for the first generation, which has no name.
  */
 let generation = "";
+/**
+ * Whose copies they are. On a computer that is shared, what somebody typed and
+ * the server never had is in their copy: the next person to sign in would hand
+ * it over as their own, or lose it where they may only read.
+ */
+let person = "";
 
-/** Keep copies of this generation's rooms from now on (see `generation`). */
-export const keepCopiesOf = (current: string | null | undefined) => {
+/** What the names of this person's copies begin with. */
+const prefixOf = () => (person ? `wsfs:${person}:` : "wsfs:");
+
+/** Keep copies of this generation's rooms, for this person, from now on. */
+export const keepCopiesOf = (current: string | null | undefined, who?: string) => {
   generation = current ?? "";
+  person = who ?? "";
 };
 
 /** The name of this machine's copy of one room, in the current generation. */
-export const copyName = (entry: string) =>
-  generation ? `wsfs:${generation}:${entry}` : `wsfs:${entry}`;
+export const copyName = (entry: string) => `${prefixOf()}${generation ? `${generation}:` : ""}${entry}`;
 
 /**
- * Whether this file was typed in here in a room of another generation: this
- * machine has a copy of that one, and none of today's. No, where the browser
+ * Whether this person typed in this file here in a room of another generation:
+ * this machine has a copy of that one, and none of today's. No, where the browser
  * can't list its databases.
  */
 export const wasInAnOldRoom = async (entry: string): Promise<boolean> => {
   try {
     const names = (await indexedDB.databases()).map(({ name }) => name ?? "");
-    const copies = names.filter((name) => name.startsWith("wsfs:") && name.endsWith(`:${entry}`));
+    const copies = names.filter((name) => name.startsWith(prefixOf()) && name.endsWith(`:${entry}`));
     return copies.length > 0 && !copies.includes(copyName(entry));
   } catch {
     return false;
@@ -107,7 +115,7 @@ const PATIENCE_MS = 5_000;
 const RETRY_MS = 5_000;
 
 /**
- * This machine's own copy, kept under the entry's id (and the generation's).
+ * This machine's own copy, kept under the entry's id (and the person's and the generation's).
  *
  * Keyed by entry rather than by session so that the next tab to open the same
  * file finds it -- which is the whole point: work reaches here the moment it
@@ -210,7 +218,7 @@ export const createHost = (workspace: Pick<Workspace, "room">): Host => ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { acrossGenerations, clearUnderACopy, closeBeforeTheDisk, inAnOldRoom, namesOf, openWithoutADisk, stopTwice } from "./collaborator.harness";
+import type { acrossGenerations, clearUnderACopy, closeBeforeTheDisk, inAnOldRoom, namesOf, openWithoutADisk, stopTwice, twoPeople } from "./collaborator.harness";
 
 declare namespace keepCopiesOf {
   /**
@@ -226,6 +234,15 @@ declare namespace keepCopiesOf {
   >;
 }
 
+declare namespace keepCopiesOf {
+  /** One computer, two people: neither is given what the other typed. */
+  export type SharedComputer = Expect<
+    Invoke<typeof twoPeople, []>,
+    "=",
+    { ben: ""; ada: "Ada's"; cleoTyped: false; adaTyped: true }
+  >;
+}
+
 declare namespace wasInAnOldRoom {
   export type AcrossAReset = Expect<
     Invoke<typeof inAnOldRoom, []>,
@@ -235,7 +252,7 @@ declare namespace wasInAnOldRoom {
 }
 
 declare namespace copyName {
-  /** the first generation's copies keep the names they had before generations */
+  /** the first generation has no name */
   export type First = Expect<Invoke<typeof namesOf, [generation: null]>, "=", "wsfs:E-1">;
 
   /** a later generation's never meet them */

@@ -36,9 +36,9 @@ const NOTES = "notes";
 const PATIENCE_MS = 2_000;
 
 /** One page's note about one file: two tabs on a file keep one each. */
-type Row = { key: string; workspace: Id; session: string; note: StashedNote };
+type Row = { key: string; keptUnder: Id; session: string; note: StashedNote };
 
-const toKey = (workspace: Id, entry: Id, page: string) => `${workspace}:${entry}:${page}`;
+const toKey = (keptUnder: Id, entry: Id, page: string) => `${keptUnder}:${entry}:${page}`;
 
 const promisify = <T>(request: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -101,29 +101,29 @@ const livePages = async (): Promise<Set<string>> => {
 };
 
 /** Write down `note`, in place of this page's last one about the same file. */
-export const setAside = async (workspace: Id, note: StashedNote): Promise<void> => {
+export const setAside = async (keptUnder: Id, note: StashedNote): Promise<void> => {
   claim();
-  const row: Row = { key: toKey(workspace, note.entry, session), workspace, session, note: { ...note, session } };
+  const row: Row = { key: toKey(keptUnder, note.entry, session), keptUnder, session, note: { ...note, session } };
   try {
     await inStore("readwrite", (store) => store.put(row));
   } catch {
-    stash(workspace, row.note);
+    stash(keptUnder, row.note);
   }
 };
 
 /** Take a page's note about one file back out: its text is somewhere better. */
-export const takeBack = async (workspace: Id, entry: Id, page: string = session): Promise<void> => {
-  await inStore("readwrite", (store) => store.delete(toKey(workspace, entry, page))).catch(() => undefined);
-  if (listStashed(workspace).some((note) => note.entry === entry && note.session === page)) forget(workspace, entry);
+export const takeBack = async (keptUnder: Id, entry: Id, page: string = session): Promise<void> => {
+  await inStore("readwrite", (store) => store.delete(toKey(keptUnder, entry, page))).catch(() => undefined);
+  if (listStashed(keptUnder).some((note) => note.entry === entry && note.session === page)) forget(keptUnder, entry);
 };
 
 /** What pages that are gone left about this workspace's files. */
-export const listAside = async (workspace: Id): Promise<StashedNote[]> => {
+export const listAside = async (keptUnder: Id): Promise<StashedNote[]> => {
   try {
     const rows = (await inStore("readonly", (store) => store.getAll())) as Row[];
     const live = await livePages();
     return rows
-      .filter((row) => row.workspace === workspace && row.session !== session && !live.has(lockName(row.session)))
+      .filter((row) => row.keptUnder === keptUnder && row.session !== session && !live.has(lockName(row.session)))
       .map((row) => row.note);
   } catch {
     return [];

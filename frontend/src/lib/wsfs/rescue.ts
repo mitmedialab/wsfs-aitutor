@@ -24,6 +24,8 @@ import type { Options, Recovery, Workspace } from "./types";
 /** What rescue and recovery read and write through, lent by `connect`. */
 export type Wiring = {
   workspace: Id;
+  /** See `Options.keptUnder`. */
+  keptUnder: Id;
   transport: Transport;
   content: Content;
   /** What an entry said at a version, a write still queued here included. */
@@ -75,7 +77,7 @@ type Fate = "replayed" | "landed" | "refused" | "contested" | "dropped" | "later
 export const rescueAndRecovery = (
   wiring: Wiring,
 ): Pick<Workspace, "rescue" | "setAside" | "takeBack" | "recover"> => {
-  const { workspace, transport, content, readAt, view, queue, toFollow, unheard, merge } = wiring;
+  const { workspace, keptUnder, transport, content, readAt, view, queue, toFollow, unheard, merge } = wiring;
 
   /**
    * `text` as the file should have it: with `base` known, the typing alone,
@@ -242,21 +244,21 @@ export const rescueAndRecovery = (
        * the certain thing before the uncertain one is what makes the text
        * survive the cases `keepalive` cannot reach.
        */
-      stash(workspace, note);
+      stash(keptUnder, note);
       if (next !== undefined) void sendRescue(note, { keepalive: fitsKeepalive(note.text) }).catch(() => undefined);
     },
 
     setAside: (entry, text, base) => {
       const version = view().get(entry)?.content_version;
       if (version == null) return;
-      void aside.setAside(workspace, { entry, basis: version, text, base, at: Date.now() });
+      void aside.setAside(keptUnder, { entry, basis: version, text, base, at: Date.now() });
     },
 
-    takeBack: (entry) => aside.takeBack(workspace, entry),
+    takeBack: (entry) => aside.takeBack(keptUnder, entry),
 
     recover: async () => {
       const answer: Recovery = { replayedEntries: [], landedEntries: [], contestedNotes: [] };
-      const notes = [...listStashed(workspace), ...(await aside.listAside(workspace))];
+      const notes = [...listStashed(keptUnder), ...(await aside.listAside(keptUnder))];
       for (const note of newestOfEach(notes)) {
         const fate = await actOn(note);
         if (fate === "later") continue;
@@ -265,9 +267,9 @@ export const rescueAndRecovery = (
           answer.contestedNotes.push({ entry: note.entry, text: note.text, inHistory });
         if (fate === "contested") continue;
         // `stash.ts` has room for one note a file, and it may be another page's by now.
-        if (listStashed(workspace).some(({ entry, session }) => entry === note.entry && session === note.session))
-          forget(workspace, note.entry);
-        if (note.session !== undefined) void aside.takeBack(workspace, note.entry, note.session);
+        if (listStashed(keptUnder).some(({ entry, session }) => entry === note.entry && session === note.session))
+          forget(keptUnder, note.entry);
+        if (note.session !== undefined) void aside.takeBack(keptUnder, note.entry, note.session);
         if (fate === "replayed") answer.replayedEntries.push(note.entry);
         if (fate === "landed") answer.landedEntries.push(note.entry);
       }

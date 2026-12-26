@@ -46,7 +46,7 @@ export const leaveNote = async (page: string, note: StashedNote, workspace = "WS
   const transaction = database.transaction("notes", "readwrite");
   transaction
     .objectStore("notes")
-    .put({ key: `${workspace}:${note.entry}:${page}`, workspace, session: page, note: { ...note, session: page } });
+    .put({ key: `${workspace}:${note.entry}:${page}`, keptUnder: workspace, session: page, note: { ...note, session: page } });
   await new Promise((resolve) => (transaction.oncomplete = resolve));
   database.close();
 };

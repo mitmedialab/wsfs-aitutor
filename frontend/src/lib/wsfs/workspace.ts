@@ -67,7 +67,7 @@ export type {
  * workspace.watch(() => render(workspace.index()));
  */
 export const connect = (options: Options): Workspace => {
-  const { workspace, transport } = options;
+  const { workspace, transport, keptUnder = workspace } = options;
   const bytes = options.bytes ?? inMemory();
   const store = options.outboxStore ?? nowhere;
   const restoredOutbox = options.restoredOutbox ?? nothing;
@@ -227,6 +227,7 @@ export const connect = (options: Options): Workspace => {
 
   const rescuer = rescueAndRecovery({
     workspace,
+    keptUnder,
     transport,
     content,
     readAt,
@@ -339,6 +340,7 @@ export const connect = (options: Options): Workspace => {
 
   return {
     id: workspace,
+    keptUnder,
     entries: () => effectiveView.view,
     index: () => index,
     watch: (listener) => (
