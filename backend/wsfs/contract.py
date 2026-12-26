@@ -345,9 +345,9 @@ class Save(TransactionRequest):
     this is refused (`Refusal.OTHER_DOCUMENT`), or all of the text would be in
     the file twice."""
     update: str
-    """A Yjs update, in base64: everything the document took in since the last
-    save the server acknowledged, whoever typed it. More than that does no
-    harm. Less is answered `Refusal.INCOMPLETE`, and nothing is stored."""
+    """A Yjs update, in base64: all that the document has beyond what the server
+    is known to have, whoever typed it. More than that does no harm. Less is
+    answered `Refusal.INCOMPLETE`, and nothing is stored."""
 
 
 class SeenEntry(BaseModel):

@@ -129,8 +129,8 @@ Meanwhile, in the browser that was typed in:
    key, and at least every two seconds.
 5. `SharedTextFile.store` asks `Room.send`, which asks `RoomStore.send` in
    [`room-store.ts`](frontend/src/lib/workspace/room-store.ts). It sends all that
-   the document took in since the last save, whoever typed it, with
-   `Workspace.save`.
+   the document has beyond what the backend is known to have and what is on its
+   way, whoever typed it (`#beyond`), with `Workspace.save`.
 6. `save` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) mints the
    transaction and gives the save to `Pump.write` in
    [`writes.ts`](frontend/src/lib/wsfs/writes.ts), which puts it in the outbox and

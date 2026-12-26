@@ -285,8 +285,7 @@ export class SharedTextFile {
     this.userEdits = userEdits;
     userEdits.subscribe({
       edit: (edit) => {
-        this.dirty = true;
-        typingDebouncer.enqueue(this.id, () => void this.store().catch(() => undefined));
+        this.reportWrite();
         announce?.(edit);
       },
     });
@@ -294,14 +293,13 @@ export class SharedTextFile {
   }
 
   /**
-   * Something other than the editor wrote into the shared text: the
-   * structured JSON editor (`lib/json`).
+   * This person changed the shared text, and it is to be saved.
    *
-   * A keystroke in Monaco is noticed by `UserEdits`, which marks the file
-   * dirty and queues a store. A write straight into the `Y.Text` is,
-   * correctly, "programmatic" to `UserEdits` -- it is not somebody typing
-   * -- so whatever makes one has to say so here. Otherwise it reaches
-   * everybody's screen through the room and is never stored as a version.
+   * A keystroke in Monaco is noticed by `UserEdits`. A write straight into the
+   * `Y.Text`, as the structured JSON editor makes (`lib/json`), is, correctly,
+   * "programmatic" to `UserEdits` -- it is not somebody typing -- so whatever
+   * makes one has to say so here. Otherwise it is saved only once the document
+   * has been still for some seconds (`RoomStore.look`).
    */
   reportWrite() {
     this.dirty = true;

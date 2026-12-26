@@ -168,7 +168,7 @@ mark: _take_in(submission, document, request)
 mark: document.text
 ```
 
-A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then, and says what it has, and the browser asks for all of that, and sends what its own document has beyond it:
+A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then. The browser asks what the server has, and sends all that its own document has beyond that:
 
 ```snippet
 file: frontend/src/lib/workspace/room-store.ts

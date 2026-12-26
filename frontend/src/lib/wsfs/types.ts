@@ -377,9 +377,9 @@ export type Workspace = {
   /**
    * Record this without making it the file's content.
    *
-   * For a client whose text has reached nobody else. The token it presents is
-   * not consumed and nothing rebases under it, so the write that eventually
-   * shares the work presents the same one.
+   * For what an editor showed when its file was deleted, became bytes or got
+   * another document, or when its save couldn't be read. The token it presents
+   * is not consumed.
    *
    * BY ENTRY, NOT BY PATH, and that is the case it exists for: a file being
    * deleted underneath somebody is exactly when their unstored work needs
@@ -398,10 +398,11 @@ export type Workspace = {
    * Never out of date, whoever saved meanwhile: the server puts the update in
    * its own copy of the document, and the file says what that does. An update
    * may say more than it needs to. One that builds on characters no save
-   * brought is answered {@link INCOMPLETE}, with how much the server has: save
-   * all that is beyond it. One of another `document` than the file has is
-   * answered {@link OTHER_DOCUMENT}, and its text is kept as a draft. BY ENTRY, because the document holds an id and the
-   * file may have been renamed under it since.
+   * brought is answered {@link INCOMPLETE}: ask for the document
+   * (`openDocument`), and save all that is beyond it. One of another `document`
+   * than the file has is answered {@link OTHER_DOCUMENT}, and its text is kept
+   * as a draft. BY ENTRY, because the document holds an id and the file may
+   * have been renamed under it since.
    */
   save: (entry: Id, document: Id, update: Uint8Array, text: string) => Submission;
   /**
