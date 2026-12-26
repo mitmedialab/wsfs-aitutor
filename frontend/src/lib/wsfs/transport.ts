@@ -10,8 +10,8 @@ import type { Payload } from "./content";
 import type {
   History,
   Id,
+  OpenedDocument,
   Response,
-  RoomWholeness,
   Snapshot,
   StreamEvent,
   SubmittedRequest,
@@ -120,8 +120,6 @@ export type Transport = {
     bytes: Uint8Array,
     mime: string,
   ) => Promise<void>;
-  /** Tell the server these drafts' work has since reached everybody else. */
-  clearDrafts: (workspace: Id, transactions: Transaction[]) => Promise<void>;
   /**
    * Bytes that belong to the workspace without being a FILE in it: a picture
    * on a whiteboard, a figure the tutor drew. Stored like any blob (by hash,
@@ -138,52 +136,10 @@ export type Transport = {
   /** Bytes stored with {@link storeAsset}, by their sha256. */
   fetchAsset: (workspace: Id, digest: string) => Promise<Blob>;
   /**
-   * The collaboration room for one entry, as this host serves it.
-   *
-   * ON THE TRANSPORT, with everything else that talks to the server. These
-   * were bare `fetch` calls to a path built by hand, which is how they went
-   * on calling routes that had moved -- and, once found, how they went on
-   * calling them without the caller's authorization. One door, one base URL,
-   * one auth story.
-   *
-   * Makes the room exist and fills it if it has to. Resolves to the version
-   * of the file the room now holds, or null for a file no room can hold
-   * (bytes, or a deleted entry).
+   * A file's Yjs document, or what somebody at `state` (a state vector, in
+   * base64) lacks of it. Rejects for a file that is no text, or is deleted.
    */
-  settleRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
-
-  /** `settleRoom` for somebody about to join: the server reads the room itself, and puts back what the service lost. */
-  openRoom: (workspace: Id, entry: Id) => Promise<Version | null>;
-
-  /**
-   * Whether the room has all that its file says: the server reads it. False
-   * while the browser that stored the file last has still to bring the room
-   * what it stored; the server gives up on that one after a while.
-   */
-  isRoomWhole: (workspace: Id, entry: Id) => Promise<boolean>;
-  /**
-   * Ask the server to fill this entry's room in the background, so the first
-   * open is quick. Resolves once the server has accepted the job, not once
-   * the room is full.
-   */
-  warmRoom: (workspace: Id, entry: Id) => Promise<void>;
-  /**
-   * Tell the server a member of this room just wrote the file at `version`,
-   * so other members settling afterwards find nothing to do.
-   */
-  reportRoomStore: (workspace: Id, entry: Id, version: Version) => Promise<void>;
-  /**
-   * Have the server put this client's own Yjs update into the room, for when
-   * the server is reachable and the collaboration service is not. Safe to
-   * send more than once: an update merges once however it arrives. `keepalive`
-   * as for {@link submit}.
-   */
-  handOver: (
-    workspace: Id,
-    entry: Id,
-    update: Uint8Array,
-    options?: { keepalive?: boolean },
-  ) => Promise<void>;
+  openDocument: (workspace: Id, entry: Id, state: string) => Promise<OpenedDocument>;
   /** What this file has said, newest first, as far back as `before`. */
   history: (
     workspace: Id,
@@ -270,7 +226,7 @@ const TOO_MANY = 429;
 const GONE = 410;
 /** Bytes the server won't keep: a file too large, or a day's allowance used up. */
 const TOO_LARGE = 413;
-/** This page was opened before the rooms were made anew (`backend/utils/old_pages.py`). */
+/** This page was opened under another collaboration service (`backend/utils/old_pages.py`). */
 const OLD_PAGE = 412;
 
 /** Bytes the server refused to keep. Its message is for the person whose they are. */
@@ -526,7 +482,7 @@ const readWhileAlive = async function* (body: ReadableStream<Uint8Array>, silent
  *   are retried. Only GET, HEAD, PUT and the POSTs marked replayable are
  *   retried; 500 never is.
  * @param onOldPage Called when a request is refused because this page was
- *   opened under an earlier generation of rooms (412): nothing it asks will
+ *   opened under another collaboration service (412): nothing it asks will
  *   be done, so it should be opened again.
  *
  * @example
@@ -710,56 +666,8 @@ export const http = (
       );
     },
 
-    clearDrafts: async (workspace, transactions) => {
-      await post(
-        `${workspaces(workspace)}/drafts/cleared`,
-        { transactions },
-        REPLAYABLE,
-      );
-    },
-
-    settleRoom: async (workspace, entry) =>
-      (
-        await json<{ base: Version | null }>(
-          await post(`${workspaces(workspace)}/rooms/${entry}`, {}, REPLAYABLE),
-        )
-      ).base,
-
-    openRoom: async (workspace, entry) =>
-      (
-        await json<{ base: Version | null }>(
-          await post(`${workspaces(workspace)}/rooms/${entry}/open`, {}, REPLAYABLE),
-        )
-      ).base,
-
-    isRoomWhole: async (workspace, entry) =>
-      (
-        await json<RoomWholeness>(
-          await post(`${workspaces(workspace)}/rooms/${entry}/whole`, {}, REPLAYABLE),
-        )
-      ).whole,
-
-    warmRoom: async (workspace, entry) => {
-      await post(`${workspaces(workspace)}/rooms/${entry}/warm`, {}, REPLAYABLE);
-    },
-
-    reportRoomStore: async (workspace, entry, version) => {
-      await post(
-        `${workspaces(workspace)}/rooms/${entry}/stored`,
-        { version },
-        REPLAYABLE,
-      );
-    },
-
-    handOver: async (workspace, entry, update, { keepalive = false } = {}) => {
-      await send(`${workspaces(workspace)}/rooms/${entry}/updates`, {
-        ...REPLAYABLE,
-        keepalive,
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: update as BodyInit,
-      });
-    },
+    openDocument: async (workspace, entry, state) =>
+      json<OpenedDocument>(await post(`${workspaces(workspace)}/documents/${entry}`, { state }, REPLAYABLE)),
 
     /**
      * REPLAYABLE, because the question carries its own id: the server has it
@@ -1214,37 +1122,8 @@ declare namespace http {
        * it as this workspace's.
        */
       [args: [call: "fetchAsset"], expected: GetRequest<"/wsfs/workspaces/WS-1/blobs/D-1">],
-      /** Cleared drafts are named by transaction, under `transactions`, as `ClearedDrafts` reads them. */
-      [args: [call: "clearDrafts"], expected: Json<"/wsfs/workspaces/WS-1/drafts/cleared", { transactions: ["TX-1"] }>],
-      /**
-       * Settling a room is a POST with an empty JSON body: the route takes
-       * nothing but the path, and the body is only there because `post`
-       * always sends one.
-       */
-      [args: [call: "settleRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1", {}>],
-      /** Opening is the same, at `/open`, and so are asking whether it is whole, at `/whole`, and warming, at `/warm`. */
-      [args: [call: "openRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/open", {}>],
-      [args: [call: "isRoomWhole"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/whole", {}>],
-      [args: [call: "warmRoom"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/warm", {}>],
-      /** Telling the host where a room's file now stands is `{ version }`, as `StoredVersion` reads it. */
-      [args: [call: "reportRoomStore"], expected: Json<"/wsfs/workspaces/WS-1/rooms/E-1/stored", { version: "V-1" }>],
-      /**
-       * A document update is handed over as raw bytes, not JSON: the route
-       * forwards the body to the collaboration server uninterpreted. No
-       * `content-length` is set here, unlike `store` -- the browser declares
-       * it for a byte body, and the route refuses one that arrives without.
-       */
-      [
-        args: [call: "handOver"],
-        expected: {
-          requests: 1;
-          method: "POST";
-          url: "/wsfs/workspaces/WS-1/rooms/E-1/updates";
-          headers: { authorization: "Bearer T"; "Content-Type": "application/octet-stream" };
-          body: [7, 8, 9];
-          keepalive: false;
-        },
-      ],
+      /** A file's document is asked for with what this browser has of it, as `DocumentRequest` reads it. */
+      [args: [call: "openDocument"], expected: Json<"/wsfs/workspaces/WS-1/documents/E-1", { state: "AA==" }>],
       /** A question is the `UserQuery` it was given, verbatim, at `/chat`. */
       [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message_id: "M-1"; text: "why?" }>],
       /** The answer is heard with a GET at `/chat/stream`, the token in the query. */
@@ -1359,63 +1238,26 @@ declare namespace http {
     ]
   >;
 
-  /**
-   * Rooms: the four calls that keep an entry's collaboration room in step
-   * with its file, all replayable POSTs.
-   */
-  export type Rooms = Table<
+  /** Documents, and the calls beside them that may be sent twice though they are POSTs. */
+  export type Documents = Table<
     typeof answerWith,
     [
-      /** the stored write the room's text descends from */
       [
-        args: [call: "settleRoom", script: [{ status: 200; json: { base: "V-9" } }]],
-        expected: { requests: 1; result: "V-9" },
+        args: [call: "openDocument", script: [{ status: 200; json: { version: "V-9"; state: "AA=="; update: "AAA=" } }]],
+        expected: { requests: 1; result: { version: "V-9"; state: "AA=="; update: "AAA=" } },
       ],
       /**
-       * A null base is an answer, not a failure: it is what a file a room
-       * cannot hold says -- bytes, or a deletion -- and is handed back as null.
-       */
-      [
-        args: [call: "settleRoom", script: [{ status: 200; json: { base: null } }]],
-        expected: { requests: 1; result: null },
-      ],
-      /**
-       * An entry that is not this workspace's (404) is thrown at once: being
+       * An entry that is not this workspace's, or no text (404), is thrown at once: being
        * let into one workspace does not make another's entry yours.
        */
-      [args: [call: "settleRoom", script: [404]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 404" }],
-      /**
-       * Busy is asked again, though it is a POST: settling is idempotent, so
-       * the call site says so with `REPLAYABLE`.
-       */
+      [args: [call: "openDocument", script: [404]], expected: { requests: 1; error: "POST /workspaces/WS-1/documents/E-1: 404" }],
+      /** Busy is asked again, though it is a POST: it changes nothing, so the call site says so with `REPLAYABLE`. */
       [
-        args: [call: "settleRoom", script: [503, { status: 200; json: { base: "V-9" } }]],
-        expected: { requests: 2; result: "V-9" },
+        args: [call: "openDocument", script: [503, { status: 200; json: { version: "V-9" } }]],
+        expected: { requests: 2; result: { version: "V-9" } },
       ],
-      /** warming is answered 202 before the work starts, and nothing is read from it */
-      [args: [call: "warmRoom", script: [202]], expected: { requests: 1; result: null }],
-      /** a busy warm is asked again, and the second is free */
-      [args: [call: "warmRoom", script: [503, 202]], expected: { requests: 2; result: null }],
-      /** the host told where the file stands: 204, nothing to read */
-      [args: [call: "reportRoomStore", script: [204]], expected: { requests: 1; result: null }],
-      /** a busy one is told again: the version is the client's, and saying it twice says the same thing */
-      [args: [call: "reportRoomStore", script: [503, 204]], expected: { requests: 2; result: null }],
-      /** handed over: 204 */
-      [args: [call: "handOver", script: [204]], expected: { requests: 1; result: null }],
-      /**
-       * Sent again if it never arrived: the update carries its own
-       * identities, so it merges exactly once however many times it lands.
-       */
-      [args: [call: "handOver", script: ["unreachable", 204]], expected: { requests: 2; result: null }],
-      /** from a page of an earlier generation of rooms (412): thrown, and the page is told, once a request */
-      [args: [call: "handOver", script: [412]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1/updates: 412"; oldPage: 1 }],
-      /** too large for the route (413) is thrown, and not sent again */
-      [
-        args: [call: "handOver", script: [413]],
-        expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1/updates: 413" },
-      ],
-      /** cleared drafts are named by id, so a busy one is told again too */
-      [args: [call: "clearDrafts", script: [503, 204]], expected: { requests: 2; result: null }],
+      /** from a page opened under another collaboration service (412): thrown, and the page is told, once a request */
+      [args: [call: "openDocument", script: [412]], expected: { requests: 1; error: "POST /workspaces/WS-1/documents/E-1: 412"; oldPage: 1 }],
     ]
   >;
 
@@ -1483,13 +1325,13 @@ declare namespace http {
        * With nobody to ask for a new token, a 401 stands, and is thrown
        * rather than presented again.
        */
-      [args: [call: "settleRoom", script: [401]], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 401" }],
+      [args: [call: "openDocument", script: [401]], expected: { requests: 1; error: "POST /workspaces/WS-1/documents/E-1: 401" }],
       /** asked and refused, the same */
-      [args: [call: "settleRoom", script: [401], reauthorizes: false], expected: { requests: 1; error: "POST /workspaces/WS-1/rooms/E-1: 401" }],
+      [args: [call: "openDocument", script: [401], reauthorizes: false], expected: { requests: 1; error: "POST /workspaces/WS-1/documents/E-1: 401" }],
       /** asked and given, the request is sent once more and the answer read */
       [
-        args: [call: "settleRoom", script: [401, { status: 200; json: { base: "V-9" } }], reauthorizes: true],
-        expected: { requests: 2; result: "V-9" },
+        args: [call: "openDocument", script: [401, { status: 200; json: { version: "V-9" } }], reauthorizes: true],
+        expected: { requests: 2; result: { version: "V-9" } },
       ],
       /**
        * EVEN A QUESTION TO THE TUTOR, which is never sent twice for being

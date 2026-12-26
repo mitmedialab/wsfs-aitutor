@@ -37,6 +37,15 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const bytesOf = (content: Uint8Array | string) =>
   typeof content === "string" ? encoder.encode(content) : content;
 
+/** Bytes, as JSON carries them. */
+export const toBase64 = (bytes: Uint8Array): string => {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+};
+
+export const fromBase64 = (text: string): Uint8Array => Uint8Array.from(atob(text), (one) => one.charCodeAt(0));
+
 const hex = (buffer: ArrayBuffer) =>
   [...new Uint8Array(buffer)]
     .map((byte) => byte.toString(16).padStart(2, "0"))

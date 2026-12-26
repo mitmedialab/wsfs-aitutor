@@ -48,7 +48,7 @@ try {
     authorization ??= route.request().headers().authorization;
     workspace ??= url.match(/\/workspaces\/([^/]+)\//)[1];
     const kind = url.endsWith("/initialize") ? "initialize" : JSON.parse(route.request().postData() ?? "{}").op;
-    if (failing && kind === "write") {
+    if (failing && (kind === "write" || kind === "save")) {
       log.push(`${at()} ${kind} -> dropped`);
       return route.abort("failed");
     }

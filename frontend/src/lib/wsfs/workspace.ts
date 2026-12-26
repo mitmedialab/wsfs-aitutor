@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, INCOMPLETE, isSave, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -31,7 +31,7 @@ import * as outbox from "./outbox";
 import * as paths from "./paths";
 import { rescueAndRecovery } from "./rescue";
 import { createRecorder } from "./snapshots";
-import type { ChangeListener, Options, Workspace } from "./types";
+import type { ChangeListener, DocumentListener, Options, Workspace } from "./types";
 import { countQueue } from "./unsaved";
 import { createAnswers, createArrivals } from "./waiting";
 import { createWarmer } from "./warming";
@@ -40,8 +40,6 @@ export type {
   ChangeListener,
   Creation,
   Options,
-  Recovery,
-  SharedWriteOptions,
   SnapshotBasis,
   Submission,
   Workspace,
@@ -73,6 +71,7 @@ export const connect = (options: Options): Workspace => {
   const restoredOutbox = options.restoredOutbox ?? nothing;
   const queue = outbox.queue(restoredOutbox.entries, store);
   const listeners = new Set<ChangeListener>();
+  const documentListeners = new Set<DocumentListener>();
 
   let map = confirmed.empty();
   let effectiveView = effective.of(map, []);
@@ -145,10 +144,22 @@ export const connect = (options: Options): Workspace => {
 
   const { releaseArrived: arrivals, awaitArrival: knownToTheServer } = createArrivals((entry) => map.has(entry));
 
+  const tellOfDocument = (write: Parameters<DocumentListener>[0]) => documentListeners.forEach((listener) => listener(write));
+
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
-    // One of this client's own, whose answer was lost on the way: this is it.
-    if (queue.find(event.transaction) !== undefined) recordAnswer(event.transaction);
+    if (event.type === "write") tellOfDocument({ entry: event.id, version: event.transaction, update: event.update ?? undefined });
+    const own = queue.find(event.transaction)?.request;
+    /**
+     * One of this client's own, whose answer was lost on the way: this is it.
+     * But a save's answer also says whether the file says more after it than
+     * its author's document did, so the file is asked.
+     */
+    if (own !== undefined) {
+      if (isSave(own) && !answeredTransactions.has(own.transaction) && !flight.awaits(own.transaction))
+        content.forget(event.id, event.transaction);
+      recordAnswer(event.transaction);
+    }
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
     bytes.forget(queue.evict([event.transaction], { landed: true }));
@@ -190,6 +201,7 @@ export const connect = (options: Options): Workspace => {
     recompute: recompute,
     answers,
     nudge: () => sync.nudge(),
+    warm: (entry) => warmEntry(map.get(entry)),
   });
   const { submit, writeEntry, unheard, flight } = mutator;
 
@@ -210,7 +222,8 @@ export const connect = (options: Options): Workspace => {
    * The outbox first, because it holds versions the server has never heard
    * of. Asking the wire for one of those gets a 404, which is the right
    * answer to the wrong question: this client is the only place that write
-   * exists, and it is right here.
+   * exists, and it is right here. But for a save the server has taken: what
+   * the file says after it is the server's to say.
    *
    * Safe for every caller. A room reconciling asks about versions it read off
    * the STREAM, and those are applied by definition -- they cannot be sitting
@@ -218,25 +231,15 @@ export const connect = (options: Options): Workspace => {
    */
   const readAt: Workspace["at"] = async (entry, version) => {
     const queuedItem = queue.find(version);
-    if (queuedItem?.content !== undefined) {
+    const isTaken = queuedItem !== undefined && isSave(queuedItem.request) && answeredTransactions.has(version);
+    if (queuedItem?.content !== undefined && !isTaken) {
       const text = await outbox.textOf(queuedItem, queue, bytes);
       return { kind: "text", text };
     }
     return transport.content(workspace, entry, version);
   };
 
-  const rescuer = rescueAndRecovery({
-    workspace,
-    keptUnder,
-    transport,
-    content,
-    readAt,
-    view: () => effectiveView.view,
-    queue,
-    toFollow: flight.toFollow,
-    unheard,
-    merge: options.merge,
-  });
+  const rescuer = rescueAndRecovery({ workspace, keptUnder, transport });
 
   /**
    * One Initialize: gives the server what waits here, as much as fits in a
@@ -292,17 +295,25 @@ export const connect = (options: Options): Workspace => {
       ...applied,
       ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
     ];
-    ruled.forEach(recordAnswer);
     for (const transaction of applied) {
-      const { draft = false } = (queue.find(transaction)?.request ?? {}) as { draft?: boolean };
+      const request = queue.find(transaction)?.request;
+      const { draft = false } = (request ?? {}) as { draft?: boolean };
+      // Said to be applied, and not what the file says after it: see `applyEvent`.
+      if (request !== undefined && isSave(request) && !answeredTransactions.has(transaction))
+        content.forget(request.id, transaction);
       flight.settle(transaction, { rejected: false, draft });
     }
-    for (const { transaction, reason, version } of snapshot.rejected_transactions)
-      flight.settle(transaction, { rejected: true, reason, version });
+    ruled.forEach(recordAnswer);
+    for (const { transaction, reason, version, state } of snapshot.rejected_transactions) {
+      const item = queue.find(transaction);
+      if (item !== undefined && reason === INCOMPLETE) await mutator.keepTextOf(item);
+      flight.settle(transaction, { rejected: true, reason, version, state });
+    }
     bytes.forget(queue.evict(applied, { landed: true }));
     bytes.forget(queue.evict(ruled));
     map = confirmed.snapshot(snapshot.entries);
     map.forEach(letGoOfOthers);
+    for (const { id, content_version: version } of snapshot.entries) if (version) tellOfDocument({ entry: id, version });
     recompute();
     // The other door `map` changes by, so anybody waiting to hear that
     // their entry exists has to be let go here as well as in `applyEvent` --
@@ -438,39 +449,26 @@ export const connect = (options: Options): Workspace => {
       get: (digest) => transport.fetchAsset(workspace, digest),
     },
 
-    room: {
-      /**
-       * WAITS FOR THE ENTRY TO EXIST before asking for its room. A room is
-       * opened the moment a file is opened, and a file made seconds ago may
-       * still be ahead of the server -- see `awaitArrival` in `waiting.ts`.
-       */
-      settle: async (entry) => {
-        await knownToTheServer(entry);
-        return transport.settleRoom(workspace, entry);
-      },
-      open: async (entry) => {
-        await knownToTheServer(entry);
-        return transport.openRoom(workspace, entry);
-      },
-      isWhole: (entry) => transport.isRoomWhole(workspace, entry),
-      warm: (entry) => transport.warmRoom(workspace, entry),
-      reportStore: (entry, version) => transport.reportRoomStore(workspace, entry, version),
-      handOver: (...given) => transport.handOver(workspace, ...given),
+    /**
+     * WAITS FOR THE ENTRY TO EXIST before asking for its document. A file is
+     * opened the moment it is made, and may still be ahead of the server --
+     * see `awaitArrival` in `waiting.ts`.
+     */
+    openDocument: async (entry, state) => {
+      await knownToTheServer(entry);
+      return transport.openDocument(workspace, entry, state);
     },
+    followDocuments: (listener) => (documentListeners.add(listener), () => void documentListeners.delete(listener)),
 
     snapshot: recorder.snapshot,
     recordExecution: recorder.recordExecution,
     restore: mutator.restore,
     write: mutator.write,
+    save: mutator.save,
     rescue: rescuer.rescue,
-    setAside: rescuer.setAside,
-    takeBack: rescuer.takeBack,
     recover: rescuer.recover,
 
-    clearDrafts: (transactions) => transport.clearDrafts(workspace, transactions),
-
     keep: mutator.keep,
-    writeShared: mutator.writeShared,
     create: mutator.create,
     folder: mutator.folder,
     move: mutator.move,
@@ -480,7 +478,7 @@ export const connect = (options: Options): Workspace => {
     unansweredSince: (entry) => {
       // Oldest first, so the first one unanswered is the answer.
       const waiting = unanswered().find(({ request }) => (request as { id?: string }).id === entry);
-      const transaction = waiting?.request.transaction ?? unheard(entry)?.transaction;
+      const transaction = waiting?.request.transaction ?? unheard(entry);
       return transaction === undefined ? undefined : readMintTime(transaction)?.getTime();
     },
 
@@ -515,11 +513,10 @@ import type {
   readAcrossWrites,
   moveAndRefuse,
   replayOnReconnect,
-  roomAfterAReconnect,
-  roomCalls,
-  roomForANewFile,
-  settleWithoutTheEntry,
-  writeAroundShared,
+  openAfterAReconnect,
+  hearOfDocuments,
+  openANewFile,
+  openWithoutTheEntry,
   countRestarts,
   callTheTutor,
   hearWatchedFromTheStream,
@@ -626,17 +623,6 @@ declare namespace connect {
       answer: true;
       retractions: ["reparent"];
     }
-  >;
-
-  /**
-   * Rule one, enforced: content from an editor moves as a CRDT update, so
-   * writing text around an open shared document would say the same work
-   * twice. The error names the method that is not obvious.
-   */
-  export type SharedRefusesWrite = Expect<
-    Invoke<typeof writeAroundShared, []>,
-    "=",
-    "main.py has a shared document open"
   >;
 }
 
@@ -859,58 +845,57 @@ declare namespace connect.reconnect {
   ];
 }
 
-declare namespace connect.room {
+declare namespace connect.openDocument {
   /**
    * WAITS FOR THE ENTRY TO EXIST. A file made a moment ago may still be
-   * ahead of the server, and asking for its room then gets a truthful 404
-   * that nothing retries. The wait ends on the stream event that confirms
+   * ahead of the server, and asking for its document then gets a truthful
+   * 404. The wait ends on the stream event that confirms
    * the create -- which the change feed does not announce, because it
    * changes nothing anybody can see.
    */
   export type WaitsForTheEntry = Expect<
-    Invoke<typeof roomForANewFile, []>,
+    Invoke<typeof openANewFile, []>,
     "=",
-    { beforeTheStream: 0; answer: "V-ROOM"; settleCalls: [["WS-1", true]] }
+    { beforeTheStream: 0; answer: "V-DOC"; asked: [["WS-1", true]] }
   >;
 
   /** a reconnect that arrives as a snapshot is the other door, and lets the wait go too */
   export type OrTheSnapshot = Expect<
-    Invoke<typeof roomAfterAReconnect, []>,
+    Invoke<typeof openAfterAReconnect, []>,
     "=",
-    { beforeTheSnapshot: 0; answer: "V-ROOM" }
+    { beforeTheSnapshot: 0; answer: "V-DOC" }
   >;
 
   /**
    * IT GIVES UP AND GOES ANYWAY. A refused create is never confirmed, and a
-   * room hanging in "opening" for ever is worse than one 404, logged, once.
+   * file hanging in "opening" for ever is worse than a 404.
    */
   export type GivesUp = Expect<
-    Invoke<typeof settleWithoutTheEntry, []>,
+    Invoke<typeof openWithoutTheEntry, []>,
     "=",
-    { justBefore: 0; atThirtySeconds: 1; answer: "V-ROOM" }
+    { justBefore: 0; atThirtySeconds: 1; answer: "V-DOC" }
   >;
 
-  /** an entry the server holds is asked about at once; the rest of the host is scoped to this workspace */
-  export type Host = Expect<
-    Invoke<typeof roomCalls, []>,
+  /**
+   * Each write is told of with what it changed, before anybody hears that the
+   * file was written; one too long to send comes without, and so does whatever
+   * was missed while the connection was away.
+   */
+  export type Told = Expect<
+    Invoke<typeof hearOfDocuments, []>,
     "=",
     {
-      settledVersion: "V-ROOM";
-      calls: [
-        ["settleRoom", "WS-1", "MAIN"],
-        ["openRoom", "WS-1", "MAIN"],
-        ["isRoomWhole", "WS-1", "MAIN"],
-        ["warmRoom", "WS-1", "MAIN"],
-        ["reportRoomStore", "WS-1", "MAIN", "V-2"],
-        ["handOver", "WS-1", "MAIN", [1, 2, 3]],
-      ];
+      onTheStream: ["MAIN TX-1 AAA=", "MAIN TX-2 ask"];
+      toldBefore: true;
+      afterAReconnect: ["MAIN TX-3 ask"];
+      afterStopping: [];
     }
   >;
 }
 
 declare namespace connect.passThrough {
-  /** an asset is named by its sha256, which `put` returns; drafts are cleared on the server, not here */
-  export type AssetsAndClearedDrafts = Expect<
+  /** an asset is named by its sha256, which `put` returns */
+  export type Assets = Expect<
     Invoke<typeof forwardCalls, []>,
     "=",
     {
@@ -926,7 +911,6 @@ declare namespace connect.passThrough {
           "whiteboard",
         ],
         ["fetchAsset", "WS-1", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"],
-        ["clearDrafts", "WS-1", ["TX-1", "TX-2"]],
       ];
     }
   >;

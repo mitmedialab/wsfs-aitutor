@@ -216,7 +216,6 @@ async def populate_for_development():
             files={activity.starter_path: activity.starter},
             user=admin_user.id,
             overwrite=False,
-            warm=False,
         )
         starter_file_path = f"/activity/{activity.starter_path}"
 

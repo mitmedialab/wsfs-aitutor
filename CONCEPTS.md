@@ -172,7 +172,7 @@ workspace can give its link to others in the course.
 - Students may join one another's work only where the activity is
   peer-to-peer.
 - The owner can make the workspace **read-only for others**: joined people
-  then read but do not write. What they type is kept as **drafts**.
+  then read but do not write: their editors take no typing.
 - Course staff may join any student's work in their course.
 - Everyone in it must still be able to open the activity, so leaving the
   course, or being blocked, ends it for them.
@@ -252,23 +252,27 @@ what it would have written, so nothing anyone typed is lost. The usual reason
 is that somebody else changed the same thing first.
 
 **Draft.** A write the client asks to have recorded, not applied (`draft:
-true`, `Refusal.NOT_SHARED`): the client saying "not yet". It is kept beside
-the refusals.
+true`, `Refusal.NOT_SHARED`): what an editor was showing when its file was
+deleted, or became bytes. It is kept beside the refusals.
 
 **Snapshot.** The versions of the files a person had on screen when they did
 something: asking the tutor a question, or running code. It lets the tutor
 read exactly what they saw, even after the files have changed.
 
-**Room** (`wsfs/rooms.py`, [COLLABORATION.md](COLLABORATION.md)). A shared
-Yjs document for one open text file in the **collaboration service**. People
-editing the same file type into the room, and the server keeps the file in
-step with it. A room is not a second copy of the truth: the file in wsfs is.
+**Document** (`wsfs/documents.py`, [SYNCING.md](SYNCING.md)). The Yjs document of
+one text file, kept in the database beside the file's versions, and what an editor
+is bound to. A save is what was typed, as an update to it.
+
+**Room** ([COLLABORATION.md](COLLABORATION.md)). What the browsers that have one
+text file open share, in the **collaboration service**, so that each other's
+typing and carets reach them at once. The file's document is the truth; the room
+only carries it.
 
 **Collaboration service.** What carries rooms:
 
 - `liveblocks` (hosted);
 - `y-sweet` (self-hosted);
-- `none`, where the backend keeps the rooms in its own database (development only).
+- `none`, where the backend keeps the rooms in its memory (development only).
 
 It is one setting, `COLLABORATION`.
 

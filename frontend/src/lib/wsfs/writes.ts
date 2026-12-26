@@ -27,15 +27,21 @@
  * Waiting for the answer, rather than the stream event, is what makes the
  * queue affordable: only the head of a chain holds whole text, and the rest
  * are deltas against it, so the wait costs a diff rather than a document.
+ *
+ * A SAVE of an open file's document goes in the same chain, in its turn, and
+ * presents nothing: it can't be too late (`Save` in `backend/wsfs/contract.py`).
  */
 import { digestOf, type Digest, type Store } from "./bytes";
 import type { Payload } from "./content";
 import {
+  INCOMPLETE,
   isKept,
+  isSave,
   UNSOUND,
   type Body,
   type Id,
   type Response,
+  type Save,
   type SubmittedRequest,
   type Transaction,
   type Version,
@@ -44,9 +50,12 @@ import {
 import { jitter } from "./loop";
 import { offset } from "./minted";
 import {
+  asSent,
   encodeDelta,
+  hasText,
   isElided,
   LostBytes,
+  makeWhole,
   textOf,
   type Entry,
   type Made,
@@ -63,6 +72,13 @@ export type Wiring = {
   announce: () => void;
   /** The server answered this write, on whichever attempt. Told before its caller is, who may have given up. */
   answered?: (transaction: Transaction) => void;
+  /**
+   * The server took this save, and the file says something else after it than
+   * its author's document did, or may: others had typed too.
+   */
+  saysMore?: (entry: Id, transaction: Transaction) => void;
+  /** The server can't read this save (`INCOMPLETE`), so it kept nothing of it. Awaited before its text is let go. */
+  incomplete?: (item: Entry) => Promise<void>;
   /** The confirmed content token for an entry: what the stream last said. */
   token: (entry: Id) => Version | null;
   /** This client's state cannot be reconciled by rebasing; start over. */
@@ -98,13 +114,14 @@ export const RETRY = { minMs: 500, maxMs: 30_000 };
 
 export type Pump = {
   /**
-   * Queue a write and return the server's answer to it. The transaction is
+   * Queue a write or a save, whose text is `payload`, and return the server's
+   * answer to it. The transaction is
    * the caller's already -- it minted it -- because the change is announced
    * before this promise has anything to say.
    */
   write: (
     entry: Id,
-    request: Write,
+    request: Write | Save,
     payload: string | Uint8Array,
   ) => Promise<Response>;
   /**
@@ -127,6 +144,8 @@ export type Pump = {
    * from here that would be answered.
    */
   settle: (transaction: Transaction, answer: Response) => void;
+  /** Whether this page has sent it, and still waits to be answered. */
+  awaits: (transaction: Transaction) => boolean;
   /** Cancel every retry this is waiting to make. */
   stop: () => void;
 };
@@ -271,7 +290,7 @@ export const pump = (wiring: Wiring): Pump => {
     if (
       !isText(payload) ||
       tail === undefined ||
-      !isElided(tail.request) ||
+      !hasText(tail) ||
       !ours.has(tail.request.transaction)
     )
       return whole();
@@ -322,7 +341,7 @@ export const pump = (wiring: Wiring): Pump => {
    */
   const captureWrite = async (
     entry: Id,
-    request: Write,
+    request: Write | Save,
     payload: string | Uint8Array,
   ): Promise<void> => {
     for (;;) {
@@ -366,7 +385,11 @@ export const pump = (wiring: Wiring): Pump => {
    * leaving -- so it is written out whole while the bytes it needs are still
    * there, and whatever that frees is handed back to the store.
    */
-  const materialize = async (item: Entry, ahead: Entry | undefined) => {
+  const materialize = async (item: Entry, ahead: Entry | undefined): Promise<SubmittedRequest> => {
+    if (isSave(item.request)) {
+      await makeWhole(item, queue, bytes);
+      return asSent(item.request);
+    }
     const request = item.request as Write;
     let body: Body = request.content;
 
@@ -507,6 +530,8 @@ export const pump = (wiring: Wiring): Pump => {
            * here so that what is behind it cannot overtake it.
            */
           abandon(error);
+          // The stream brought it meanwhile, and its answer would have said what the file says since.
+          if (queue.find(transaction) === undefined && isSave(item.request)) wiring.saysMore?.(entry, transaction);
           retryLater(entry);
           return;
         }
@@ -527,10 +552,12 @@ export const pump = (wiring: Wiring): Pump => {
 
         if (!answer.rejected) {
           acceptedTransactions.add(transaction);
+          if (answer.digest != null && answer.digest !== item.content) wiring.saysMore?.(entry, transaction);
           continue;
         }
 
         if (answer.reason === UNSOUND) wiring.unsound();
+        if (answer.reason === INCOMPLETE) await wiring.incomplete?.(item);
         /**
          * Refused at the very version this client was told of, so those in
          * front of it, which the server took, are behind that version, and
@@ -556,6 +583,8 @@ export const pump = (wiring: Wiring): Pump => {
       );
       for (const entry of entries) void drain(entry);
     },
+
+    awaits: (transaction) => inFlight.has(transaction) && !acceptedTransactions.has(transaction),
 
     toFollow: (made) => {
       let one = made;

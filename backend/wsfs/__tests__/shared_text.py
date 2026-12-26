@@ -102,9 +102,9 @@ async def test_workspaces_given_the_same_starter_text_store_it_once(
     for space in spaces:
         assert space.user_id is not None
         placement = await place(
-            workspace=space.id, files={"pset/main.py": starter}, user=space.user_id, warm=False
+            workspace=space.id, files={"pset/main.py": starter}, user=space.user_id
         )
-        entries.extend(placement.files)
+        entries.extend(file.entry for file in placement.entries if file.type is wsfs.Type.FILE)
     assert len(entries) == WORKSPACES
 
     digest = digest_of(starter)
@@ -210,19 +210,19 @@ async def test_a_clone_of_a_seeded_file_reads_correctly(
     starter = _starter()
     await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
     placement = await place(
-        workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id, warm=False
+        workspace=test_workspace.id, files={"main.py": starter}, user=test_student.id
     )
     # The copy is the student's work in another activity: one work each.
     other = await CourseActivity(name=f"copy {uuid4()}", course_id=test_activity.course_id).create(test_session)
     target = await Workspace(name="copy", user_id=test_student.id, activity_id=other.id).create(test_session)
     copy = await _student_in(test_session, test_client, test_student, test_student_header, target.id)
 
-    clone_result = await clone(source=test_workspace.id, target=target.id, user=test_student.id, warm=False)
+    clone_result = await clone(source=test_workspace.id, target=target.id, user=test_student.id)
 
-    [copy_entry] = clone_result.files
+    [copy_entry] = [one.entry for one in clone_result.entries]
     newest = await test_client.get(f"{copy.at}/entries/{copy_entry}/content", headers=[test_student_header])
     assert newest.json()["content"] == starter
-    [source] = await _rows(test_session, placement.files[0])
+    [source] = await _rows(test_session, placement.entries[0].entry)
     assert source.seed == digest_of(starter)
     [copy_row] = await _rows(test_session, copy_entry)
     assert copy_row.seed == digest_of(starter)

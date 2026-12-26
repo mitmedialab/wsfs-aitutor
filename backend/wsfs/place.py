@@ -255,23 +255,6 @@ class PlacementResult:
         return not self.refused_paths
 
 
-    @property
-    def files(self) -> list[UUID]:
-        """The files whose text this call moved -- what there is to warm.
-
-        Created AND written, unlike a clone's, which are all new. A room that
-        already exists still has to be told the file changed under it, and
-        `keeper.ensure` is how; the unchanged ones are left alone because
-        nothing about them moved.
-        """
-        return [
-            entry.entry
-            for entry in self.entries
-            if entry.type is Type.FILE
-            and entry.change in (Change.CREATED, Change.WRITTEN)
-        ]
-
-
 def find_created_texts(
     placement: PlacementResult, events: Iterable[CommittedEvent], targets: Mapping[Segments, Content]
 ) -> Iterator[tuple[UUID, int, str]]:

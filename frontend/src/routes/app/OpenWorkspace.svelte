@@ -44,11 +44,8 @@
   } from "$lib/wsfs";
   import { authorizedHeaders, openAgainWith, reauthorize, request, signedInAs } from "$lib/api";
   import { setHeaders } from "$lib/workspace/headers";
-  import { merge, type Enter } from "$lib/workspace/room.svelte";
+  import type { Enter } from "$lib/workspace/room.svelte";
   import { collaboration } from "$lib/workspace/collaboration";
-  import { createHost, persist, wasInAnOldRoom } from "$lib/workspace/collaborator";
-  import { Rooms } from "$lib/workspace/rooms";
-  import { handOverUnsent, keptInHistoryOnly, lastUnsentTyping, storeWhatRoomsHold, withOldRoomsSaves } from "$lib/workspace/unsent-rooms";
   import { reopener } from "$lib/workspace/old-page";
   import { setDesmosAvailable, setDesmosScript } from "$lib/editors/whiteboard/desmos";
   import { allowEditors } from "$lib/documents/views";
@@ -194,28 +191,16 @@
       const openAgain = reopener();
       openAgainWith(openAgain);
       const transport = http(BACKEND, authorizedHeaders, reauthorize, undefined, openAgain);
-      // Before `connect`, which sends the saves these rooms made.
-      // Asked first: handing over looks for today's copies, and leaves empty ones behind.
-      const restoredOutbox = await withOldRoomsSaves(persistence.database.restoredOutbox, wasInAnOldRoom);
-      const withoutCopy = readonly
-        ? []
-        : await handOverUnsent(persistence.database.restoredOutbox, {
-            persist,
-            handOver: (entry, update) => transport.handOver(response.raw_workspace_id, entry, update),
-          });
       const client = connect({
         workspace: response.raw_workspace_id,
         keptUnder,
         transport,
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,
-        restoredOutbox,
+        restoredOutbox: persistence.database.restoredOutbox,
         onLoss: (entries) => cannotBeSent(entries.length),
-        merge,
       });
       workspace = client;
-      if (!readonly) void storeWhatRoomsHold(lastUnsentTyping(restoredOutbox), new Rooms(client, enter, createHost(client), persist));
-      void keptInHistoryOnly(withoutCopy, client).then((count) => count && wentToHistory(count));
       recoverWhatTheLastSessionLeft(client);
       if (onchange) unhear = client.watch(() => onchange());
     } catch (reason) {
@@ -234,18 +219,7 @@
     }
   };
 
-  /**
-   * The notes the last visit left behind, acted on once the snapshot is in.
-   *
-   * ON THE FIRST CHANGE, because every question `recover` asks is about
-   * what the server currently holds, and until the first snapshot lands this
-   * client believes the workspace is empty -- so a note would look like it
-   * belonged to a file that no longer exists, and be thrown away for it.
-   *
-   * The watch is dropped immediately afterwards: this is a question with one
-   * answer per session, and asking it again on every later change would keep
-   * re-reading a store that is by then empty.
-   */
+  /** What the last visit had still to save, sent once the workspace is here. */
   const recoverWhatTheLastSessionLeft = (client: Client) => {
     let hasAsked = false;
     const stop = client.watch(() => {
@@ -254,52 +228,19 @@
       stop();
       void client
         .recover()
-        .then(({ replayedEntries, contestedNotes }) => {
-          if (replayedEntries.length) couldBeSaved(replayedEntries.length);
-          const inHistory = contestedNotes.filter((note) => note.inHistory).length;
-          if (inHistory) wentToHistory(inHistory);
-          if (contestedNotes.length > inHistory) couldNotBeSaved(contestedNotes.length - inHistory);
-        })
+        .then(({ inHistory }) => void (inHistory.length && wentToHistory(inHistory.length)))
         .catch(() => undefined);
       void recoverRuns(client).catch(() => undefined);
     });
   };
 
-  /**
-   * Said, rather than done quietly, because it is evidence of something the
-   * app got wrong: this text should have been sent when it was typed.
-   */
-  const couldBeSaved = (count: number) =>
-    toast.success(count === 1 ? "Recovered unsaved work" : `Recovered ${count} unsaved files`, {
-      description: "Typing from your last visit had not reached the server. It has been sent now.",
-    });
-
-  /** The file had moved on, so the server kept the text as a version of it that did not become its content. */
+  /** The person may only read by now, or the file was deleted: the server kept the text in their history of the file. */
   const wentToHistory = (count: number) =>
     toast.warning(count === 1 ? "Some unsaved work is in its file's history" : `Unsaved work is in the history of ${count} files`, {
       description:
-        "The file had changed since you typed it, so it didn't replace the newer work. Open the file's history to read it or put it back: it is marked “not accepted”.",
+        "What you typed last time could not be saved to the file. Open the file's history to read it: it is marked “not accepted”.",
       duration: Number.POSITIVE_INFINITY,
     });
-
-  /**
-   * The case where nothing can be done on the user's behalf.
-   *
-   * The file has moved on since this text was typed, so putting it back would
-   * take away whatever replaced it -- which might be their own work from
-   * another tab. It stays where it is; this says so rather than choosing.
-   */
-  const couldNotBeSaved = (count: number) =>
-    toast.warning(
-      count === 1
-        ? "Some unsaved work could not be restored"
-        : `${count} files have unsaved work that could not be restored`,
-      {
-        description:
-          "The file changed after it was typed, so restoring it would overwrite newer work. Nothing has been lost -- ask for it before clearing this browser's data.",
-        duration: Number.POSITIVE_INFINITY,
-      },
-    );
 
   /**
    * THE HALF `beforeunload` CANNOT SEE.

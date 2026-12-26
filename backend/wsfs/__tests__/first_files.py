@@ -60,7 +60,7 @@ async def _one_by_one(*_: object) -> None:
 
 async def _place(workspace: _Work, files: dict[str, placing.Content], source: UUID | None = None):
     return await place(
-        workspace=workspace.id, files=files, user=workspace.owner, overwrite=False, copied_from=source, warm=False
+        workspace=workspace.id, files=files, user=workspace.owner, overwrite=False, copied_from=source
     )
 
 

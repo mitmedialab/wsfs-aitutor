@@ -9,7 +9,7 @@
  * truthful 404. Waiting for an entry gives up in the end and goes anyway;
  * waiting for an answer does only when it is given a limit. `connect`
  * (`workspace.ts`) makes one of each and lets them go as answers and events
- * arrive; they are tested through it (`connect.snapshot`, `connect.room`).
+ * arrive; they are tested through it (`connect.snapshot`, `connect.openDocument`).
  */
 import type { Id, Transaction } from "./contract";
 import type { OutboxStore } from "./kept";
@@ -101,17 +101,13 @@ export type Arrivals = {
    * WHAT THIS IS FOR. An entry is minted here and shows in the tree at once,
    * and the transaction that tells the server about it goes out through the
    * outbox. Anything that asks the SERVER about that entry in the gap between
-   * those two gets a truthful 404, and opening a room is exactly such a thing:
-   * `POST /rooms/{entry}` answers "no such entry in this workspace", `open`
-   * rejects, and nothing ever tries again -- so a file made a moment ago is
-   * stuck unshared for as long as it stays open, while its content saves
-   * perfectly well through the ordinary route.
+   * those two gets a truthful 404, and asking for its document or its room's
+   * token is exactly such a thing.
    *
    * IT GIVES UP AND GOES ANYWAY rather than waiting for ever. An entry whose
    * create was refused is never confirmed, and a promise that never settles
-   * would swap a visible failure for a room that hangs in "opening" with
-   * nothing in the console. Going ahead after the wait means the worst case is
-   * exactly the behavior this replaced: one 404, logged, once.
+   * would swap a visible failure for one that hangs in "opening" with nothing
+   * in the console.
    */
   awaitArrival: (entry: Id, within?: number) => Promise<void>;
 };

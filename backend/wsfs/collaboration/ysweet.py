@@ -11,16 +11,15 @@ A Yjs server that can be self-hosted: `COLLABORATION=y-sweet` with
                                                         so does one it does
                                                         not have, which this
                                                         makes)
-  send      POST /doc/{room}/update   the update's bytes
   token     POST /doc/{room}/auth   {"authorization": "full"} -> a client token
                                     for `@y-sweet/client` in the browser
 
 A ROOM WHOSE FILE IT CAN'T READ, cut short by a power cut or a full disk, is
 answered 500 to all of these but the token, for good: it neither repairs the
 file nor lets anybody replace it. So that room goes on under another name, in
-a new room (`YSweet.begin_anew`), and its file is left as it is. The name is
-kept with the room (`Names`), and nobody else needs to know: the browser goes
-where its token says.
+a new room (`YSweet._begin_anew`), and its file is left as it is. The name is
+kept (`Names`), and nobody else needs to know: the browser goes where its token
+says.
 
 ONE CLIENT, KEPT, per event loop, exactly as `Liveblocks` keeps its own.
 """
@@ -35,8 +34,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 import httpx
 
-from .asking import REFUSED, ServiceAway, ask
-from .protocol import RefusedUpdate, UnreadableRoom
+from .asking import ServiceAway, ask
 
 _log = logging.getLogger(__name__)
 
@@ -82,9 +80,8 @@ class YSweet:
     `parse_connection_string`). `names` is where a room's other name is kept;
     without it, only for as long as this object is. `transport` replaces the
     network, for tests. Every method raises `ServiceAway` when Y-Sweet can't be
-    reached, `UnreadableRoom` when it answers 500, and `RuntimeError` at any
-    other 4xx or 5xx, but for `document`, which reads a 404 as an empty room,
-    and `send`, which raises `RefusedUpdate` for an update it won't take.
+    reached, and `RuntimeError` at any other 4xx or 5xx, but for `document`,
+    which reads a 404 as an empty room.
     """
 
     def __init__(
@@ -128,7 +125,7 @@ class YSweet:
             self._other_names = await self._names.read()
         return self._other_names.get(room, room)
 
-    async def begin_anew(self, room: str) -> None:
+    async def _begin_anew(self, room: str) -> None:
         """Have this room go on in a new one, if Y-Sweet really can't read it.
 
         A 500 is also what it answers for every room while its own store is out
@@ -153,9 +150,6 @@ class YSweet:
         self._other_names[room] = new
         _log.error("room %s: y-sweet can't read what it stored of %s; that is left as it is, and the room goes on in %s", room, old, new)
 
-    async def create(self, room: str) -> None:
-        await self._send(room, "POST", "/doc/new", json={"docId": await self._name(room)})
-
     async def document(self, room: str) -> bytes:
         """The room's whole document, as one Yjs update.
 
@@ -166,44 +160,34 @@ class YSweet:
         answer = await self._read(await self._name(room))
         if answer.status_code == 404:
             return b""
-        self._raise_unless_done(room, answer)
+        self._raise_unless_done(answer)
         return b"" if answer.content == b"\x00\x00" else answer.content
 
     async def _read(self, name: str) -> httpx.Response:
         return await ask(self._connection(), "GET", f"/doc/{name}/as-update")
 
-    async def send(self, room: str, update: bytes) -> None:
-        path = f"/doc/{await self._name(room)}/update"
-        headers = {"content-type": "application/octet-stream"}
-        answer = await ask(self._connection(), "POST", path, content=update, headers=headers)
-        if answer.status_code in REFUSED:
-            raise RefusedUpdate(f"y-sweet {path}: {answer.status_code} {answer.text[:200]} ({len(update)} bytes)")
-        self._raise_unless_done(room, answer)
-
-    async def token(self, room: str, *, writable: bool = True) -> dict[str, Any]:
+    async def token(self, room: str, *, user: str, writable: bool = True) -> dict[str, Any]:
         """A client token for this one room, for the browser's provider.
 
         Full access, or with `writable=False` read-only: the server refuses
         that browser's updates. Who may have which is the caller's decision
-        (`routes/collaboration.py`)."""
-        answer = await self._send(
-            room,
-            "POST",
-            f"/doc/{await self._name(room)}/auth",
-            json={"authorization": "full" if writable else "read-only"},
-        )
-        return answer.json()
+        (`routes/collaboration.py`).
 
-    async def _send(self, room: str, method: str, path: str, **carrying) -> httpx.Response:
-        answer = await ask(self._connection(), method, path, **carrying)
-        self._raise_unless_done(room, answer)
-        return answer
+        The room is made first, which also reads it: nobody is sent to one that
+        Y-Sweet can't read."""
+        if (await self._create(room)).status_code == 500:
+            await self._begin_anew(room)
+            self._raise_unless_done(await self._create(room))
+        body = {"authorization": "full" if writable else "read-only"}
+        answer = await ask(self._connection(), "POST", f"/doc/{await self._name(room)}/auth", json=body)
+        self._raise_unless_done(answer)
+        return {"client_token": answer.json()}
 
-    def _raise_unless_done(self, room: str, answer: httpx.Response) -> None:
-        if answer.status_code < 400:
-            return
-        request = answer.request
-        message = f"y-sweet {request.method} {request.url.path}: {answer.status_code} {answer.text[:200]}"
-        if answer.status_code == 500:
-            raise UnreadableRoom(message, lambda: self.begin_anew(room))
-        raise RuntimeError(message)
+    async def _create(self, room: str) -> httpx.Response:
+        return await ask(self._connection(), "POST", "/doc/new", json={"docId": await self._name(room)})
+
+    @staticmethod
+    def _raise_unless_done(answer: httpx.Response) -> None:
+        if answer.status_code >= 400:
+            request = answer.request
+            raise RuntimeError(f"y-sweet {request.method} {request.url.path}: {answer.status_code} {answer.text[:200]}")

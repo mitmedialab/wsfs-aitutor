@@ -83,7 +83,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is still the record: the browser stores what its person typed through the same outbox as always, and a write that came from elsewhere (a script, a restore, a tutor's applied change) is carried into the room by the server. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists six rules that are easy to break from outside the room code. The first two:
+When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is the record: it has each file's document, which is what an editor opens and saves to, through the same outbox as always. A write that came from elsewhere (a script, a restore, a tutor's applied change) goes into the document too, and every browser is told what it added. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists six rules that are easy to break from outside the room code. The first two:
 
 ```snippet
 file: COLLABORATION.md
@@ -95,17 +95,16 @@ Somebody else can also rename, move or delete the file you have open. Your edito
 
 ### When the service goes away, or is changed for another
 
-The file is what is durable; the service only carries it. A room that was open goes on taking what is typed while its service is out of reach, the file goes on being saved, and with each save the service has not confirmed the browser hands its document to the backend, for whoever opens the file next. A room the service lost is filled again when its file is opened ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
-
-So the code has to know what the service has confirmed. Each provider answers that in its own way. For Liveblocks it is worked out here, because the answer from their own client comes a fifth of a second late, which is too late for a tab that is being closed:
+The database has every file's document; the service only carries it. Files open, are saved, and hear what others saved while the service is out of reach, and the browsers bring a room the service lost what it lacks ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)). A browser gets the document from this backend, and joins the room after:
 
 ```snippet
-file: frontend/src/lib/workspace/collaboration/liveblocks.ts
-from: * NOT THE PROVIDER'S OWN
-to: */
+file: frontend/src/lib/workspace/room.svelte.ts
+from: async #open(): Promise<void> {
+to: this.attach();
+mark: await this.catchUp();
 ```
 
-Moving a deployment from one service to another makes every room anew from its file: a new **generation** of rooms ([the steps](COLLABORATION.md#changing-service)). A tab left open through the move is still in the old rooms. Before it was told so, it said "Synced", and its saves and everybody else's undid each other. Now each request says which generation the page was opened under, and a page of an earlier one is refused. It keeps what was typed on this computer's disk, reloads, and sends it:
+So moving a deployment from one service to another is a change of settings ([the steps](COLLABORATION.md#changing-service)). A tab left open through the move is still in the old rooms, where nobody else is any more. Each request says which service the page joined, and a page of another one is refused. It keeps what was typed on this computer's disk, reloads, and sends it:
 
 ```snippet
 file: backend/utils/old_pages.py

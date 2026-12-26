@@ -14,9 +14,8 @@ export type Write = {
     op?: string;
     content_version: string;
     content: (TextBody | BinaryBody);
+    made_from?: (string | null);
     draft?: boolean;
-    shared?: boolean;
-    room_state?: (string | null);
     predecessor?: (string | null);
 };
 

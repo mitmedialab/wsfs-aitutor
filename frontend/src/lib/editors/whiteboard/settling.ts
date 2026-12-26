@@ -277,9 +277,8 @@ const separate = (look: Look, board: Board): boolean => {
 /**
  * Where one whole record runs on into the next with no comma. Mended whoever
  * left it so, unlike inside a record: nobody can add or remove a shape on
- * such a board, and no half-typed thing looks like this. The backend can
- * leave it so, when it has put back by its text what a room lost and the
- * browsers bring the same again (`Keeper._bring_forward`).
+ * such a board, and no half-typed thing looks like this. Two writes that each
+ * put a record at the end, merged as text, leave it so.
  */
 const commasMissingBetweenRecords = (look: Look): number[] => {
   if (look.shape?.clean) return [];

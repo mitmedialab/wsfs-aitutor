@@ -23,18 +23,14 @@
  *     come from this person. This half is public, stable Yjs API, and it
  *     catches remote edits even if the first signal ever goes away.
  *
- * The Y.Text is optional and attachable later, because the interesting case is
- * an editor that opens on server content and only joins the shared document
- * once the provider has synced. Before it is attached, signal 1 does the work
- * alone and every edit is reported with `shared: false` -- the person is still
- * editing, their edits just are not going anywhere yet. They go when the room
- * is joined: the workspace carries what was typed into it (`carryIn` in
- * `room-text.ts`), and stores it.
+ * The Y.Text is optional and attachable later, because an editor is on screen
+ * before its file's document is here. Without one, signal 1 does the work alone
+ * and every edit is reported with `shared: false`.
  *
  * WATCH FROM THE MOMENT THE EDITOR EXISTS. Being reported here is how an edit
- * comes to be carried in and stored at all; one nobody was watching for is
- * neither, even though the binding may already have put it in the room. So
- * `Editor.svelte` hands the editor out before it binds it or anybody can type.
+ * comes to be saved half a second later; of one nobody was watching for, only
+ * the document knows. So `Editor.svelte` hands the editor out before it binds it
+ * or anybody can type.
  *
  * Undo and redo in a bound editor are a Yjs transaction too, by the editor's
  * own `SharedUndo` (`lib/editors/code/undo.ts`) rather than Monaco's stack. A
@@ -288,10 +284,8 @@ export class UserEdits extends WithEvents<Events> {
   /**
    * Starts using the shared document as a second opinion on who edited.
    *
-   * Made separate from construction because the editor is worth watching
-   * before the room has answered -- the person can type into server content
-   * while the provider is still syncing, and those keystrokes are theirs.
-   * Attaching later is the same call.
+   * Separate from construction, because an editor may be on screen before
+   * its file's document is here.
    */
   attach(text: Text) {
     if (this.#disposed || this.#text === text) return this;
@@ -458,12 +452,12 @@ export class UserEdits extends WithEvents<Events> {
  * Watches one editor and reports what the person using it did.
  *
  * ```ts
- * const edits = watchEdits(editor);          // before the room has answered
+ * const edits = watchEdits(editor);          // its document may still be on its way
  * edits.subscribe({
  *   edit: (edit) => store(edit),
  *   pasted: (edit) => noticeThatMuchArrivedAtOnce(edit.insertedText),
  * });
- * provider.once("synced", () => edits.attach(text));   // and now it is shared
+ * edits.attach(text);                        // and now it is here
  * ```
  *
  * The return value disposes, so it can be handed straight back from `onEditor`.

@@ -21,14 +21,20 @@
  * under its digest, so the store bought nothing on the commonest payload
  * there is. `content: null` on a queued write means "the bytes are the store's
  * business", and `writes.ts` puts them back on the way out.
+ *
+ * What an open file's document saves (`Save`) stands in the same chain, and
+ * its text is kept in the same way, for whoever asks what the file said. What
+ * is sent of it is the update on the request, and never the text.
  */
 import type { Digest, Store } from "./bytes";
 import { nowhere, type OutboxStore } from "./kept";
 import { applyDelta, deltaBetween, type Delta } from "./delta";
 import {
+  isSave,
   isWrite,
   type Body,
   type Id,
+  type Save,
   type SubmittedRequest,
   type Transaction,
   type Version,
@@ -45,7 +51,14 @@ import { readMintTime } from "./minted";
  */
 export type ElidedWrite = Omit<Write, "content"> & { content: Body | null };
 
-export type HeldRequest = Exclude<SubmittedRequest, Write> | ElidedWrite;
+/** A save while it waits: with the version its file was at, for what is written after it (`Made`). */
+export type HeldSave = Save & { content_version: Version | null };
+
+export type HeldRequest = Exclude<SubmittedRequest, Write | Save> | ElidedWrite | HeldSave;
+
+/** Whether this is a version of a file's content, once the server has it. */
+export const isContent = (request: Pick<SubmittedRequest, "op">): request is ElidedWrite | HeldSave =>
+  isWrite(request as SubmittedRequest) || isSave(request);
 
 /**
  * What a chained write's stored bytes are a delta against.
@@ -102,7 +115,7 @@ export type Queue = {
    * be captured, and until then this is all that knows of it. `made` as it was
    * then, whatever is heard meanwhile. {@link Queue.drop} it if it never is captured.
    */
-  begin: (write: Pick<Write, "transaction" | "id" | "draft">, made: Made) => void;
+  begin: (write: { transaction: Transaction; id: Id; draft?: boolean | null }, made: Made) => void;
   drop: (transaction: Transaction) => void;
   /** What text made now, from what this client shows the file to say, is made from. `confirmed`: the version the server's word for the file is at. */
   makingOn: (entry: Id, confirmed: Version | null) => Made;
@@ -115,7 +128,7 @@ export type Queue = {
    * that did not land has all that one was made from, and its text besides.
    */
   evict: (transactions: Iterable<Transaction>, options?: { landed?: boolean }) => Digest[];
-  /** Every queued write for one entry, oldest first. */
+  /** Every queued write and save of one entry, oldest first. */
   chain: (entry: Id) => Entry[];
   find: (transaction: Transaction) => Entry | undefined;
   /**
@@ -144,13 +157,19 @@ const stampEntry = (
  * its body is ALREADY a pointer -- a hash, a size and a mime type -- so there
  * is no bulk on the request to take off it.
  */
-const elide = (request: SubmittedRequest): HeldRequest =>
-  isWrite(request) && request.content.type === "text"
-    ? { ...request, content: null }
-    : request;
+const elide = (request: SubmittedRequest): HeldRequest => {
+  if (isSave(request)) return { content_version: null, ...request };
+  return isWrite(request) && request.content.type === "text" ? { ...request, content: null } : request;
+};
 
 export const isElided = (request: HeldRequest): request is ElidedWrite =>
   isWrite(request as SubmittedRequest) && (request as ElidedWrite).content === null;
+
+/** Whether the text of this item is in the byte store, whole or as a delta. */
+export const hasText = ({ request }: Entry): boolean => isElided(request) || isSave(request);
+
+/** A save as the server is sent it. */
+export const asSent = ({ content_version: _, ...save }: HeldSave): Save => save;
 
 /**
  * `store` is told by the queue rather than by its callers.
@@ -168,9 +187,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
   const madeOn = (transaction: Transaction): Made | undefined => {
     const item = items.find(({ request }) => request.transaction === transaction);
     if (item === undefined) return begun.get(transaction)?.made;
-    return isWrite(item.request as SubmittedRequest)
-      ? { version: (item.request as Write).content_version, after: item.after }
-      : undefined;
+    return isContent(item.request) ? { version: item.request.content_version, after: item.after } : undefined;
   };
 
   /** Point what was made after `gone`, itself made from `made`, past it. Answers the items that changed. */
@@ -223,11 +240,9 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
     find: (transaction) =>
       items.find((item) => item.request.transaction === transaction),
     chain: (entry) =>
-      items.filter(
-        (item) => isWrite(item.request as SubmittedRequest) && item.request.id === entry,
-      ),
+      items.filter(({ request }) => isContent(request) && request.id === entry),
 
-    begin: ({ transaction, id, draft = false }, made) => void begun.set(transaction, { entry: id, draft, made }),
+    begin: ({ transaction, id, draft }, made) => void begun.set(transaction, { entry: id, draft: draft === true, made }),
     drop: (transaction) => {
       const made = madeOn(transaction);
       if (!begun.delete(transaction)) return;
@@ -235,7 +250,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
     },
     madeOn,
     makingOn: (entry, confirmed) => {
-      const queued = items.filter(({ request }) => isWrite(request as SubmittedRequest) && (request as Write).id === entry);
+      const queued = items.filter(({ request }) => isContent(request) && request.id === entry);
       const last =
         [...begun].findLast(([, one]) => one.entry === entry && !one.draft)?.[0] ??
         queued.findLast(({ request }) => !(request as Write).draft)?.request.transaction;
@@ -392,6 +407,20 @@ export const textOf = async (
   }
 };
 
+/**
+ * Store whole the text of a save that is about to leave, for what is chained
+ * behind it. One whose text is lost still goes: what it says is on its request.
+ */
+export const makeWhole = async (item: Entry, queue: Queue, bytes: Store): Promise<void> => {
+  if (item.basis === undefined) return;
+  try {
+    const whole = await bytes.put(await textOf(item, queue, bytes));
+    await bytes.forget(queue.promote(item.request.transaction, whole));
+  } catch (reason) {
+    console.warn(`the text of save ${item.request.transaction} could not be kept`, reason);
+  }
+};
+
 /** The edit script from one queued text to the next, ready to be stored. */
 export const encodeDelta = (before: string, after: string): string =>
   JSON.stringify(deltaBetween(before, after));
@@ -423,7 +452,7 @@ export const sizeInJson = (value: unknown): number => new TextEncoder().encode(J
  * What Initialize is given: the requests themselves, in the order they were
  * queued, with elided bodies filled back in.
  *
- * Only the FIRST queued write per entry is presented. The rest are chained
+ * Only the FIRST queued write or save per entry is presented. The rest are chained
  * behind it, and each one's token is the transaction of the one in front --
  * which is a token the server can only agree with after it has accepted that
  * one. Replay is a single batch with no answers in it, so there is nowhere for
@@ -460,9 +489,14 @@ export const presentQueue = async (
     return true;
   };
   for (const item of items) {
-    if (isWrite(item.request as SubmittedRequest)) {
+    if (isContent(item.request)) {
       if (writeIds.has(item.request.id)) continue;
       writeIds.add(item.request.id);
+    }
+    if (isSave(item.request)) {
+      if (!add(asSent(item.request))) return { requests: submissions, unreadable, isRest: true };
+      await makeWhole(item, queue, bytes);
+      continue;
     }
     if (!isElided(item.request)) {
       if (!add(item.request as SubmittedRequest)) return { requests: submissions, unreadable, isRest: true };

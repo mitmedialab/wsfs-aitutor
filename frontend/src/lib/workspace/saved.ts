@@ -8,9 +8,8 @@
  * longer than a healthy save ever does, it is "Not saved yet", and says what
  * to do about it.
  *
- * It used to be worked out from the file's room alone, and a room does not
- * hear that its connection died, nor that a save was turned away. So it said
- * "Synced" for as long as the server was gone.
+ * The collaboration service has no part in "Synced": it doesn't say that a
+ * connection died, nor does it save anything.
  */
 
 /**
@@ -29,9 +28,9 @@ export type Facts = {
    * typed; undefined when it has answered for all of it.
    */
   unansweredSince: number | undefined;
-  /** The file's room is open, so what is on screen is the file and not this browser's last copy of it. */
+  /** The file's document is here, so what is on screen is more than its text as this browser last read it. */
   isOpen: boolean;
-  /** The room has heard everything said while it was away. */
+  /** The document has all that this browser has heard of. */
   isCaughtUp: boolean;
   /** Since when nobody else's typing can arrive; undefined while it can. */
   cutOffSince: number | undefined;
@@ -76,7 +75,7 @@ const SAVING: State = {
 const OPENING: State = {
   look: "working",
   label: "Syncing",
-  why: "Still catching up with the server. What is on screen is the last copy this browser had, so it may change in a moment when the newer one arrives. That is this file's own history catching up, not somebody else's edit.",
+  why: "Getting this file from the server. What is on screen is its text as this browser last had it, and it may change in a moment. You can type once it is here.",
 };
 
 const CATCHING_UP: State = {

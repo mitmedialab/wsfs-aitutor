@@ -83,9 +83,8 @@ class _Here:
             workspace=here.course_files,
             files={"README.md": README, "skills/hints/SKILL.md": SKILL, "syllabus.md": SYLLABUS},
             user=here.staff.id,
-            warm=False,
         )
-        await wsfs.place(workspace=here.work.id, files={"main.py": MAIN}, user=here.student.id, warm=False)
+        await wsfs.place(workspace=here.work.id, files={"main.py": MAIN}, user=here.student.id)
         return here
 
     async def prepare_question(self, session: TestSession, asker: User | None = None, workspace: UUID | None = None):
@@ -367,7 +366,7 @@ async def test_a_run_is_sent_every_folder_and_a_copy_of_the_students_files(test_
     # Past the limit, what comes last is left out first -- the course's files,
     # then the student's largest -- and the run is told which, by whole path.
     # The tutor's own go first.
-    await wsfs.place(workspace=here.work.id, files={"data.csv": "1,2\n" * 50}, user=here.student.id, warm=False)
+    await wsfs.place(workspace=here.work.id, files={"data.csv": "1,2\n" * 50}, user=here.student.id)
     _, writer = await here.prepare_question(test_session)
     monkeypatch.setattr(mounts, "MOST_BYTES_RUN_WITH", len(check) + 22 + len(MAIN))
     run_input = (await writer.prepare_run({"path": "/tutor/check.py"}))["input"]
@@ -445,7 +444,7 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
     assert page["text"].splitlines()[1:] and "version 1:" in page["text"] and "version 2:" not in page["text"]
 
     # The student's own file: saved by the student, then by staff.
-    await wsfs.place(workspace=here.work.id, files={"main.py": MAIN + "# reviewed\n"}, user=here.staff.id, warm=False)
+    await wsfs.place(workspace=here.work.id, files={"main.py": MAIN + "# reviewed\n"}, user=here.staff.id)
     view, _ = await here.prepare_question(test_session)
     theirs = (await workspace_kit.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
     assert "version 2:" in theirs and "by course staff" in theirs.splitlines()[1]
@@ -467,9 +466,9 @@ async def test_another_activitys_folders_are_read_only_when_asked_for(test_sessi
     ).create(test_session)
     await ActivitySlug(activity_id=earlier.id, slug="week-0").create(test_session)
     work = await work_of(test_session, here.student, earlier)
-    await wsfs.place(workspace=work.id, files={"hello.py": "print('hi')\n"}, user=here.student.id, warm=False)
+    await wsfs.place(workspace=work.id, files={"hello.py": "print('hi')\n"}, user=here.student.id)
     notes = await filesystems.ensure_workspace(test_session, "tutor", for_workspace_id=work.id, user_id=here.student.id)
-    await wsfs.place(workspace=notes, files={"progress.md": "Can do: print (I saw)\n"}, user=here.student.id, warm=False)
+    await wsfs.place(workspace=notes, files={"progress.md": "Can do: print (I saw)\n"}, user=here.student.id)
 
     view, writer = await here.prepare_question(test_session)
     lazy = [m.at for m in view.folders if m.lazy]  # pyright: ignore[reportAttributeAccessIssue]
@@ -629,7 +628,6 @@ async def test_a_question_asks_the_database_no_more_in_a_course_with_more_in_it(
             workspace=here.course_files,
             files={f"notes/{uuid4().hex}.md": "a note on lists\n" for _ in range(more_files)},
             user=here.staff.id,
-            warm=False,
         )
 
     activities, files = 1, 1

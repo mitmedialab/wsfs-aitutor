@@ -5,10 +5,10 @@
  * persisted under the same entry, which is all a new tab is to this module.
  * Imported as a type only.
  */
-import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { onTestFinished } from "vitest";
 import * as Y from "yjs";
-import { copyName, keepCopiesOf, persist, wasInAnOldRoom } from "./collaborator";
+import { copyName, keepCopiesFor, persist } from "./collaborator";
 
 /** Put `value` where `name` was on `on`, and put the original back after the test. */
 const replaceProperty = (on: object, name: string, value: unknown) => {
@@ -22,11 +22,11 @@ const replaceProperty = (on: object, name: string, value: unknown) => {
 
 const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
-/** An empty IndexedDB of this test's own, and the first generation after it. */
+/** An empty IndexedDB of this test's own, and nobody's name on it after. */
 const disk = () => {
   replaceProperty(globalThis, "indexedDB", new IDBFactory());
   replaceProperty(globalThis, "IDBKeyRange", IDBKeyRange);
-  onTestFinished(() => keepCopiesOf(""));
+  onTestFinished(() => keepCopiesFor());
 };
 
 /**
@@ -50,63 +50,15 @@ const visit = async (entry: string, addedText = "") => {
   return textOnOpen;
 };
 
-/**
- * One machine across two changes of service: it types into the first
- * generation's room, the deployment is reset, it types into the second's,
- * and then -- as a deployment rolled back would -- the first comes back.
- */
-export const acrossGenerations = async () => {
-  disk();
-  keepCopiesOf(null);
-  await visit("E-1", "typed before ");
-  const first = await visit("E-1");
-  keepCopiesOf("G-2");
-  const next = await visit("E-1", "typed after");
-  const nextAgain = await visit("E-1");
-  keepCopiesOf(undefined);
-  const back = await visit("E-1");
-  return { first, next, nextAgain, back };
-};
-
-/**
- * Ada types in a file, Ben has it open on the same computer, and Ada comes
- * back; then the service changes. What each finds, and whether each had typed
- * in an old room.
- */
+/** Ada types in a file, Ben opens it on the same computer, and Ada comes back: what each finds. */
 export const twoPeople = async () => {
   disk();
-  keepCopiesOf(null, "ada");
+  keepCopiesFor("ada");
   await visit("E-1", "Ada's");
-  keepCopiesOf(null, "ben");
-  const ben = await visit("E-2");
-  const benInAdas = await visit("E-1");
-  keepCopiesOf(null, "ada");
-  const ada = await visit("E-1");
-  keepCopiesOf("G-2", "cleo");
-  const cleoTyped = await wasInAnOldRoom("E-1");
-  keepCopiesOf("G-2", "ada");
-  return { ben: ben + benInAdas, ada, cleoTyped, adaTyped: await wasInAnOldRoom("E-1") };
-};
-
-/** Whether a file typed in before a change of service is in an old room: before it, after it, and once typed in again. */
-export const inAnOldRoom = async () => {
-  disk();
-  onTestFinished(() => keepCopiesOf(""));
-  keepCopiesOf(null);
-  await visit("E-1", "typed before ");
-  const before = await wasInAnOldRoom("E-1");
-  keepCopiesOf("G-2");
-  const after = await wasInAnOldRoom("E-1");
-  const neverOpened = await wasInAnOldRoom("E-2");
-  await visit("E-1", "typed after");
-  return { before, after, neverOpened, typedAgain: await wasInAnOldRoom("E-1") };
-};
-
-/** The names copies are kept under, in the first generation and a later one. */
-export const namesOf = (generation: string | null) => {
-  keepCopiesOf(generation);
-  onTestFinished(() => keepCopiesOf(""));
-  return copyName("E-1");
+  keepCopiesFor("ben");
+  const ben = await visit("E-1");
+  keepCopiesFor("ada");
+  return { ben, ada: await visit("E-1") };
 };
 
 /**
@@ -175,26 +127,6 @@ export const clearUnderACopy = async () => {
   doc.destroy();
   await tick();
   return { reachedTheRoom, keptText: await visit("E-1") };
-};
-
-/**
- * A page that types, and closes before IndexedDB has taken any of it: what
- * the next two visits find, and what is left in `localStorage` after them.
- */
-export const closeBeforeTheDisk = async () => {
-  disk();
-  localStorage.clear();
-  await visit("E-1", "typed");
-  const doc = new Y.Doc();
-  const copy = persist("E-1", doc);
-  await copy.whenLoaded;
-  const confirmed = Y.encodeStateVector(doc);
-  const { add } = IDBObjectStore.prototype;
-  replaceProperty(IDBObjectStore.prototype, "add", () => ({})); // asked, and never answered
-  doc.getText("t").insert("typed".length, ", and last");
-  copy.keepAsThePageGoes?.(Y.encodeStateAsUpdate(doc, confirmed));
-  Object.assign(IDBObjectStore.prototype, { add });
-  return { onOpen: await visit("E-1"), again: await visit("E-1"), notesLeft: localStorage.length };
 };
 
 /** A room's copy where there is no IndexedDB: what is typed, as a provider hears it. */

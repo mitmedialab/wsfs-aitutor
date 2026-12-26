@@ -383,28 +383,27 @@ the app, but is in the dump it made (`...-before-restore.dump`).
 **On a new host,** do steps 1 to 3 of [First deployment](#first-deployment)
 with the `backend/.env` you kept, copy the backups to it, and run the two
 commands above in place of step 4. Rooms the collaboration service has lost
-need nothing: each is put back as its file is opened, from the copy in the
-database ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
-A backup from before the database kept such copies (December 2026) has none, and
-files could then open with their text in them twice. Where `Y_SWEET_STORE` names
-a folder on this host that is empty too, `restore.sh` makes the rooms anew by
-itself. Where Y-Sweet runs elsewhere and has lost its rooms, or on Liveblocks,
-give `restore.sh` `--new-rooms`. Then do steps 6 and 7 again: neither the crontab
+need nothing: each file's document is in the database, and browsers bring it to
+the room as they open the file
+([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
+Then do steps 6 and 7 again: neither the crontab
 nor what it runs came with the backup.
 
 **Moving from a host that still runs,** stop its backend first
 (`./backend/cli/prod-compose.sh stop app`), then back up there, so that nothing
 is saved after the backup. Restore on the new host, point the DNS name at it,
 and only then start (Caddy gets no certificate before). Never start the old one
-again: two backends with one collaboration service write into the same rooms.
+again: with one collaboration service, the browsers of both would be in the same
+rooms.
 
 **On the same host,** the collaboration service still has its rooms, and they
 are newer than the backup. As a file is opened, what was typed in it since
-comes back from its room, so less is lost than the backup lacks; a file first
-opened after the backup was made says what the backup says. If you restore to
-be rid of what was typed, say `restore.sh <the dump> --new-rooms`: every file
-is then as it is in the backup, and typing that was never stored is lost too.
-Either way, the dump the restore made has everything that was stored.
+comes back from its room, or from the browser it was typed in, so less is lost
+than the backup lacks. That can't be turned off: to be rid of
+something that was typed, restore an earlier version from the file's History.
+A file that nobody had opened yet when the backup was made, and that was written
+after it and then opened, can say its text twice: delete one of the two.
+The dump the restore made has everything that was stored.
 
 **Practice it** before the term, on another machine: a backup is only known to
 be good once it has been restored. That machine must not have the real
@@ -557,9 +556,8 @@ its size, and harms nothing else. If the database seems large for its saves,
 rebuild it between terms; the app can stay up: `REINDEX INDEX CONCURRENTLY
 wsfs_text_content_pkey`, in `psql`.
 
-To change collaboration service later (to Y-Sweet, say), follow
-[COLLABORATION.md](COLLABORATION.md#changing-service): it is more than a
-setting. Y-Sweet runs on a server of its own, from the files in
+To change collaboration service later (to Y-Sweet, say), see
+[COLLABORATION.md](COLLABORATION.md#changing-service). Y-Sweet runs on a server of its own, from the files in
 [`backend/docker/y-sweet-server/`](backend/docker/y-sweet-server/). `Y_SWEET_STORE`
 stays empty for it: the backups on this host cannot reach its rooms, and need
 not.
@@ -652,7 +650,7 @@ interrupted run is simply run again.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what
-  they typed is in the file's room, and each save that was refused is kept.
+  they typed is in that browser, and each save that was refused is kept.
   `health.sh` lists such files. Have them reload, and open the file: that
   stores it. (Versions before December 2026 could leave a file so whenever the
   backend restarted while somebody typed, and a reload did not help until the

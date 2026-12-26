@@ -37,7 +37,6 @@ from utils.frontend import Frontend
 from utils.jwt import JWT_Config
 from utils.logs import RequestLog, configure_logging
 from wsfs.collaboration import ServiceAway, read_collaboration_kind as collaboration_chosen
-from wsfs.collaboration import generation as rooms_generation
 
 from wsfs.main import router as wsfs_router
 from wsfs.backend import get_backend
@@ -69,17 +68,12 @@ from routes.workspace import guest_links as workspace_guest_links
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Refuse to start without what a deployment needs, connect, claim this
-    database's rooms for the chosen collaboration service, in development
-    seed a made-up class, and check the files the app acts on."""
+    """Refuse to start without what a deployment needs, connect, in
+    development seed a made-up class, and check the files the app acts on."""
     JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
     collaboration_chosen()  # and one that names no collaboration service
     db.connect()
-    # ...or another than the one this database's rooms are in (COLLABORATION.md,
-    # "Changing service").
-    async with db.session() as session:
-        await rooms_generation.claim(session, collaboration_chosen())
-        old_pages.serving = await rooms_generation.current(session)
+    old_pages.serving = collaboration_chosen()
     if dev_mode:
         from dev import populate_for_development
 

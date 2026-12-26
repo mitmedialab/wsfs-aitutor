@@ -495,12 +495,12 @@ export const authorizedHeaders = async (): Promise<HeadersInit> => {
 };
 
 /**
- * Have every request say which generation of rooms this page was opened under
- * (`collaboration/index.ts`). The server does nothing for a page of another
- * one (412): see `workspace/old-page.ts`.
+ * Have every request say which collaboration service this page was opened
+ * under (`collaboration/index.ts`). The server does nothing for a page of
+ * another one (412): see `workspace/old-page.ts`.
  */
-export const openedUnder = (generation: string | null | undefined): void => {
-  OpenAPI.HEADERS = { "X-Rooms-Generation": generation ?? "" };
+export const openedUnder = (service: string): void => {
+  OpenAPI.HEADERS = { "X-Collaboration-Service": service };
 };
 
 const encoder = new TextEncoder();

@@ -101,6 +101,9 @@
                     "$ref": "#/components/schemas/Write"
                   },
                   {
+                    "$ref": "#/components/schemas/Save"
+                  },
+                  {
                     "$ref": "#/components/schemas/Snapshot"
                   },
                   {
@@ -137,7 +140,7 @@
     "/wsfs/workspaces/{workspace_id}/files": {
       "post": {
         "summary": "Add Files",
-        "description": "Add these files, at these paths, with this text.\n\nTHE ADDITIVE HALF of `place`, and the only half with a URL. A client\nlogged in on behalf of a user putting files into that user's workspace\nis an ordinary thing to mean, and having to walk the tree, mint an id\nper folder and chain CAS tokens by hand to say it is a tax on saying\nsomething harmless. What it may NOT mean is the rest of `place`:\n`overwrite=False` is passed here and not read from the body, and\n`prune` has no field at all -- so nothing arriving over this route can\nchange text it did not write or delete anything whatsoever.\n\nA path already holding something else is refused, per path, rather\nthan written over, and everything that had nowhere to conflict still\nlands. That is the same shape every other refusal in this package has\nand the reason this answers 200 with a list rather than 409 with\nnothing: one occupied path is a fact about the workspace, not a\nmalformed call.\n\nREPEATABLE, like the function behind it. A path already holding\nexactly this text is `unchanged` -- no transaction, no event, no\nflicker for anybody with the file open -- so a client that cannot tell\nwhether its last attempt landed can simply send it again.\n\n400, and only 400, for `place.Unusable`: a path that is not a path,\none path spelled two ways, or one path asked to be both a file and the\nfolder above another. That is the CALL being wrong, it is caught\nbefore anything is written, and a workspace half-described by it would\nbe a state nobody asked for.\n\nANSWERED BEFORE THE ROOMS ARE FILLED. Filling is three calls to the\ncollaboration server per file, and a fresh workspace is nothing but\nnew files -- awaited here, a 29-file problem set took ten seconds to\nanswer, and five students arriving together forty. It is started\ninstead and left running (see `warm_later`), and files larger than\n`WARM_AHEAD_MOST_CHARS` are left for their first open.",
+        "description": "Add these files, at these paths, with this text.\n\nTHE ADDITIVE HALF of `place`, and the only half with a URL. A client\nlogged in on behalf of a user putting files into that user's workspace\nis an ordinary thing to mean, and having to walk the tree, mint an id\nper folder and chain CAS tokens by hand to say it is a tax on saying\nsomething harmless. What it may NOT mean is the rest of `place`:\n`overwrite=False` is passed here and not read from the body, and\n`prune` has no field at all -- so nothing arriving over this route can\nchange text it did not write or delete anything whatsoever.\n\nA path already holding something else is refused, per path, rather\nthan written over, and everything that had nowhere to conflict still\nlands. That is the same shape every other refusal in this package has\nand the reason this answers 200 with a list rather than 409 with\nnothing: one occupied path is a fact about the workspace, not a\nmalformed call.\n\nREPEATABLE, like the function behind it. A path already holding\nexactly this text is `unchanged` -- no transaction, no event, no\nflicker for anybody with the file open -- so a client that cannot tell\nwhether its last attempt landed can simply send it again.\n\n400, and only 400, for `place.Unusable`: a path that is not a path,\none path spelled two ways, or one path asked to be both a file and the\nfolder above another. That is the CALL being wrong, it is caught\nbefore anything is written, and a workspace half-described by it would\nbe a state nobody asked for.",
         "operationId": "add_files_wsfs_workspaces__workspace_id__files_post",
         "parameters": [
           {
@@ -638,91 +641,6 @@
         }
       }
     },
-    "/wsfs/workspaces/{workspace_id}/drafts": {
-      "get": {
-        "summary": "List Stranded Drafts",
-        "description": "Work that is still only where it was typed.\n\nUncleared drafts, which is the one question a client cannot answer for\nitself: the case worth reporting is the machine that never came back,\nand its own record of what it was holding went with it.",
-        "operationId": "list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/StrandedDrafts"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/drafts/cleared": {
-      "post": {
-        "summary": "Clear Drafts",
-        "description": "These drafts' work has since reached everybody else.\n\nCleared, not deleted. The row is still what that client had, and a\nsnapshot may still name it.",
-        "operationId": "clear_drafts_wsfs_workspaces__workspace_id__drafts_cleared_post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ClearedDrafts"
-              }
-            }
-          }
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/wsfs/workspaces/{workspace_id}/reconstruction": {
       "post": {
         "summary": "Reconstruct Entries",
@@ -825,213 +743,11 @@
         }
       }
     },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}": {
+    "/wsfs/workspaces/{workspace_id}/documents/{entry_id}": {
       "post": {
-        "summary": "Ensure Room",
-        "description": "Make this entry's room exist and say what the file says.\n\nIdempotent. It goes by this host's record of where the room stands;\nwhoever is about to join asks `/open`, which reads the room itself.\nNearly free when there is nothing to do, which is the common case by a\nwide margin: the common reason to ask is that somebody just saved and\nevery other client with the file open heard about it. So the file's text\nis read only when the version it is at is not where the room is known to\nstand.\n\nA null base is not a failure. It is what a file that is not text a\nroom can hold answers -- bytes written over it, or a deletion -- and\nthe caller's own read is the first moment anybody could know that.",
-        "operationId": "ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RoomStanding"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open": {
-      "post": {
-        "summary": "Open Room",
-        "description": "`ensure_room`, for somebody about to join: the room is READ, and what\nthe collaboration service lost of it is put back.\n\nAsked once for each file opened, never after a save. `ensure_room` goes by\nwhere this server remembers the room to stand, and a service that was\nrestarted makes exactly that wrong, so nothing remembered may answer this\none. See `Keeper.check`.",
-        "operationId": "open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RoomStanding"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole": {
-      "post": {
-        "summary": "Is Room Whole",
-        "description": "Whether this room has all that its file says, by reading the room.\n\nAsked by a browser that has the file open and sees that the two differ,\nbefore it stores what the room says. See `Keeper.is_whole`.",
-        "operationId": "is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RoomWholeness"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/warm": {
-      "post": {
-        "summary": "Warm Room",
-        "description": "Fill this room now, so that opening the file later is instant.\n\nCreating a room, asking what it holds and filling it is three calls to\nthe collaboration server and takes a second or two. Somebody opening a\nfile waits for all of it, because an editor bound to a room that has\nnot been filled shows an empty document and then saves that over the\nreal file.\n\nNobody is waiting when a file is CREATED, so that is where this\nbelongs -- whether a person made it or a workspace was cloned for one.\nAnswered before the work starts, because the answer is not the point.",
-        "operationId": "warm_room_wsfs_workspaces__workspace_id__rooms__entry_id__warm_post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored": {
-      "post": {
-        "summary": "Record Stored Version",
-        "description": "A member of this room wrote the file.\n\nFor a client that stores by some other way than a write marked `shared`,\nwhich says so itself. The app's own browser does not call this. One POST\nhere, and everybody else's settle finds nothing to do.",
-        "operationId": "record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post",
+        "summary": "Open Document",
+        "description": "A file's document, for a browser to open it with, or to be brought up to\ndate. It is asked nothing about the collaboration service, and waits for\nnone: that only carries typing between browsers.",
+        "operationId": "open_document_wsfs_workspaces__workspace_id__documents__entry_id__post",
         "parameters": [
           {
             "name": "workspace_id",
@@ -1059,58 +775,21 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/StoredVersion"
+                "$ref": "#/components/schemas/DocumentRequest"
               }
             }
           }
         },
         "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
+          "200": {
+            "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/OpenedDocument"
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/updates": {
-      "post": {
-        "summary": "Hand Over",
-        "description": "Put a client's own document update into the room for it.\n\nThe one thing a client cannot do for itself when it can reach this\nhost and not the collaboration server. Its work is already kept as a\ndraft and cannot be lost -- but nobody else would see it until that\nconnection came back, which can be a long time and is not a good\nenough reason.\n\nFORWARDED, NOT INTERPRETED. The update carries its own identities, so\nit merges exactly once however many routes it arrives by, including\nthis client's own connection when that returns. When this host cannot\nreach that server either, it is kept in this host's copy of the room, for\nwhoever joins next (`Keeper.hand_over`).\n\nSized like a blob, and for the same reason: this is the one route here\nwhose body a caller chooses the length of.",
-        "operationId": "hand_over_wsfs_workspaces__workspace_id__rooms__entry_id__updates_post",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Workspace Id"
-            }
-          },
-          {
-            "name": "entry_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Entry Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -1739,24 +1418,6 @@
         "title": "Change",
         "description": "What one path needed doing to it.\n\nUNCHANGED is the one worth having a word for. It is not a failure and not\na no-op the caller should ignore -- it is this function's whole claim to\nbeing safe to run repeatedly, and a caller watching for churn wants to see\nthat the second run was all of these."
       },
-      "ClearedDrafts": {
-        "properties": {
-          "transactions": {
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "type": "array",
-            "title": "Transactions"
-          }
-        },
-        "type": "object",
-        "required": [
-          "transactions"
-        ],
-        "title": "ClearedDrafts",
-        "description": "Drafts whose work has since reached everybody else."
-      },
       "Create": {
         "properties": {
           "transaction": {
@@ -1887,6 +1548,23 @@
         ],
         "title": "Delete",
         "description": "Delete an entry, if it is still the one `seen_versions` describes."
+      },
+      "DocumentRequest": {
+        "properties": {
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "title": "DocumentRequest"
       },
       "EditorView": {
         "properties": {
@@ -2148,6 +1826,9 @@
                   "$ref": "#/components/schemas/Write"
                 },
                 {
+                  "$ref": "#/components/schemas/Save"
+                },
+                {
                   "$ref": "#/components/schemas/Snapshot"
                 },
                 {
@@ -2163,6 +1844,7 @@
                   "move": "#/components/schemas/Move",
                   "rename": "#/components/schemas/Rename",
                   "reparent": "#/components/schemas/Reparent",
+                  "save": "#/components/schemas/Save",
                   "snapshot": "#/components/schemas/Snapshot",
                   "undelete": "#/components/schemas/Undelete",
                   "write": "#/components/schemas/Write"
@@ -2448,6 +2130,31 @@
         "title": "Occurrence",
         "description": "When one transaction happened, in both clocks that saw it.\n\nTwo clocks because they answer different questions and disagree for honest\nreasons. `minted_at` is the client's, and it is when the USER acted -- which,\nafter a week offline, is the only one that means anything to them. `accepted_at`\nis this server's, and it is when the change entered the workspace and became\nsomething other clients could see. An offline session makes the gap between\nthem days wide, and neither number is the other's approximation."
       },
+      "OpenedDocument": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Version"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "update": {
+            "type": "string",
+            "title": "Update"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "state",
+          "update"
+        ],
+        "title": "OpenedDocument",
+        "description": "A file's Yjs document (`documents.py`), for a browser to open or to be\nbrought up to date."
+      },
       "PlacedEntry": {
         "properties": {
           "path": {
@@ -2730,6 +2437,17 @@
               }
             ],
             "title": "Version"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
           }
         },
         "type": "object",
@@ -2848,41 +2566,50 @@
         "title": "Reparent",
         "description": "Put an entry in another folder (None: the workspace's top level), if\nits parent is still `parent_version`."
       },
-      "RoomStanding": {
+      "Save": {
         "properties": {
-          "base": {
+          "transaction": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Transaction"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "offset": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "uuid"
+                "type": "integer",
+                "maximum": 1439.0,
+                "minimum": -1439.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Base"
+            "title": "Offset"
+          },
+          "op": {
+            "type": "string",
+            "const": "save",
+            "title": "Op",
+            "default": "save"
+          },
+          "update": {
+            "type": "string",
+            "title": "Update"
           }
         },
         "type": "object",
         "required": [
-          "base"
+          "transaction",
+          "id",
+          "update"
         ],
-        "title": "RoomStanding",
-        "description": "Where a room's text stands, as this host remembers it."
-      },
-      "RoomWholeness": {
-        "properties": {
-          "whole": {
-            "type": "boolean",
-            "title": "Whole"
-          }
-        },
-        "type": "object",
-        "required": [
-          "whole"
-        ],
-        "title": "RoomWholeness",
-        "description": "Whether a room has all that its file says (`Keeper.is_whole`)."
+        "title": "Save",
+        "description": "What was typed into a file that is open, as the characters it is.\n\nA `Write` says the whole text a file is to have, and has to have read the\ntext it replaces. This says only what its author's document has that the\nserver's may not, so it presents no version, can't be out of date, and\ntakes out nothing but what somebody deleted. The file's text is read from\nthe document once the update is in it, so the version this makes may say\nmore than its author's screen did (`Acknowledgment.digest`)."
       },
       "SavedVersion": {
         "properties": {
@@ -3237,72 +2964,7 @@
           "refused"
         ],
         "title": "Standing",
-        "description": "Where one version of a file stands.\n\nThree, not two, because a draft is neither of the others: not what the\nworkspace holds, and not the system declining -- it is a client saying it\ncould not share this yet. Telling a user their own caution was a refusal\nwould report it as a failure."
-      },
-      "StoredVersion": {
-        "properties": {
-          "version": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Version"
-          }
-        },
-        "type": "object",
-        "required": [
-          "version"
-        ],
-        "title": "StoredVersion",
-        "description": "A member of this room wrote the file.\n\nTold rather than discovered: the room already holds the text, so the only\nthing that changed is where this host believes it stands. Knowing that is\nwhat makes every other client's settle cost nothing."
-      },
-      "StrandedDraft": {
-        "properties": {
-          "transaction": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Transaction"
-          },
-          "entry": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Entry"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "User Id"
-          },
-          "at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "transaction",
-          "entry",
-          "user_id",
-          "at"
-        ],
-        "title": "StrandedDraft",
-        "description": "A draft whose work is still only where it was typed."
-      },
-      "StrandedDrafts": {
-        "properties": {
-          "drafts": {
-            "items": {
-              "$ref": "#/components/schemas/StrandedDraft"
-            },
-            "type": "array",
-            "title": "Drafts"
-          }
-        },
-        "type": "object",
-        "required": [
-          "drafts"
-        ],
-        "title": "StrandedDrafts",
-        "description": "What one client had and nobody else ever got.\n\nThe question drafts exist to answer. A machine that never comes back\ncannot report its own, which is why the flag is the server's."
+        "description": "Where one version of a file stands.\n\nThree, not two, because a draft is neither of the others: not what the\nworkspace holds, and not the system declining -- it is what an editor was\nshowing when its file was deleted or became bytes, kept because the client\nasked for that. Called a refusal, it would be reported as a failure."
       },
       "StreamEvent": {
         "properties": {
@@ -3342,6 +3004,17 @@
               }
             ],
             "title": "Value"
+          },
+          "update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update"
           },
           "user": {
             "anyOf": [
@@ -4110,17 +3783,7 @@
               }
             }
           },
-          "draft": {
-            "type": "boolean",
-            "title": "Draft",
-            "default": false
-          },
-          "shared": {
-            "type": "boolean",
-            "title": "Shared",
-            "default": false
-          },
-          "room_state": {
+          "made_from": {
             "anyOf": [
               {
                 "type": "string"
@@ -4129,7 +3792,12 @@
                 "type": "null"
               }
             ],
-            "title": "Room State"
+            "title": "Made From"
+          },
+          "draft": {
+            "type": "boolean",
+            "title": "Draft",
+            "default": false
           },
           "predecessor": {
             "anyOf": [

@@ -33,7 +33,7 @@ export type TextBody = Schemas["TextBody"];
 export type BinaryBody = Schemas["BinaryBody"];
 export type Body = TextBody | BinaryBody;
 
-export type RoomWholeness = Schemas["RoomWholeness"];
+export type OpenedDocument = Schemas["OpenedDocument"];
 
 export type Create = Schemas["Create"];
 export type Delete = Schemas["Delete"];
@@ -42,6 +42,7 @@ export type Rename = Schemas["Rename"];
 export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
 export type Write = Schemas["Write"];
+export type Save = Schemas["Save"];
 export type SnapshotRequest = Schemas["Snapshot"];
 export type ExecutionRequest = Schemas["Execute"];
 export type SeenEntry = Schemas["SeenEntry"];
@@ -55,6 +56,7 @@ export type SubmittedRequest =
   | Reparent
   | Move
   | Write
+  | Save
   | SnapshotRequest
   | ExecutionRequest;
 
@@ -92,8 +94,8 @@ export type WatchedState = Schemas["WatchedState"];
  * {@link isRefused}, {@link isKept} and {@link UNSOUND}.
  */
 export type Response =
-  | { rejected: false; draft?: boolean }
-  | { rejected: true; reason: string; version?: Version | null };
+  | { rejected: false; draft?: boolean; digest?: string | null }
+  | { rejected: true; reason: string; version?: Version | null; state?: string | null };
 
 /**
  * The one refusal that is not a conflict. A token the server never issued
@@ -101,6 +103,13 @@ export type Response =
  * away and re-Initialize rather than rebase onto something and retry.
  */
 export const UNSOUND = "the version presented was never issued";
+
+/**
+ * What a save is answered that builds on characters the server never got. It
+ * keeps nothing of it, and says what it has (`state`): it is to be sent all
+ * the document holds beyond that.
+ */
+export const INCOMPLETE = "this save builds on characters the server doesn't have";
 
 /** Whether the server refused the transaction. */
 export const isRefused = (response: Response): response is Extract<Response, { rejected: true }> =>
@@ -129,6 +138,9 @@ export const isCreate = (request: SubmittedRequest): request is Create =>
 
 export const isWrite = (request: SubmittedRequest): request is Write =>
   request.op === "write";
+
+/** What was typed into a file that is open, as an update to its document. */
+export const isSave = (request: Pick<SubmittedRequest, "op">): request is Save => request.op === "save";
 
 /**
  * Neither of these is a version of anything.

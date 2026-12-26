@@ -51,13 +51,6 @@ const workspaceWith = (view: ReadonlyMap<string, Metadata>) => {
     folder: () => ({ ...createSubmission(), entry: "new" }) as never,
     move: createSubmission,
     remove: createSubmission,
-    room: {
-      settle: () => pending(),
-      open: () => pending(),
-      warm: () => pending(),
-      stored: () => pending(),
-      handOver: () => pending(),
-    },
   } as never;
 };
 

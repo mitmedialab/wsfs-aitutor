@@ -60,11 +60,11 @@ const elsewhere = async (browser, email) => {
 };
 
 const scenarios = {
-  /** The bug: settle lands after the write, before the note about it. */
+  /** The backend is slow to answer while somebody types: what a save says comes back into a text that has moved on. */
   race: async (browser) => {
     const { context, email } = await freshUser(browser);
-    await context.route(/\/rooms\/[^/]+(\/stored)?$/, async (route) => {
-      await new Promise((r) => setTimeout(r, route.request().url().endsWith("/stored") ? 1500 : 250));
+    await context.route(/\/(transactions|documents\/[^/]+)$/, async (route) => {
+      await new Promise((r) => setTimeout(r, 250));
       await route.continue();
     });
     const page = await open(context, email);
@@ -124,7 +124,7 @@ const scenarios = {
     const { context, email } = await freshUser(browser);
     const page = await open(context, email);
     let blocked = true;
-    await context.route(/\/backend\/wsfs\/workspaces\/[^/]+\/(transactions|rooms\/.*)$/, async (route) =>
+    await context.route(/\/backend\/wsfs\/workspaces\/[^/]+\/(transactions|documents\/.*)$/, async (route) =>
       blocked ? route.abort("connectionfailed") : route.continue());
     const first = lines("srv", 8), second = lines("srv", 8, 8);
     await focus(page); await clear(page); await type(page, first, 20);

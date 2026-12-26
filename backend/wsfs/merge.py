@@ -1,13 +1,10 @@
-"""What a shared room owes the file underneath it, and the updates that settle it.
+"""One writer's change made in a text that has moved on since they read it.
 
-The room is a Yjs document in the collaboration service; the file is wsfs.
-This decides which of the two is behind (`plan`) and builds the Yjs update
-that takes a room to what the file says (`build_carry_update`). What fills an
-empty one is `room_loss.build_first_update`. Pure: nothing here reaches a
-service or the database. `keeper.py` does that.
-
-The text lives in the document's `Text` named `CONTENT`, which is what the
-browser's editor binds to.
+The only place here where text is compared to find out what somebody did. A
+program, the tutor or a restored version says a whole new text, and the people
+who have the file open have typed since that text's start was read
+(`service._apply_write`). Everything they type themselves travels as the
+characters it is (`documents.py`), and is never compared with anything.
 """
 
 from __future__ import annotations
@@ -19,39 +16,9 @@ from bisect import bisect_left, bisect_right
 from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import accumulate, chain
-from typing import Any, Union
+from itertools import accumulate, chain, pairwise
 
 from fast_diff_match_patch import diff
-
-from pycrdt import Doc, Text
-
-CONTENT = "content"
-"""The name of the room document's shared `Text`."""
-
-
-@dataclass(frozen=True)
-class Standing:
-    """A room: what its document holds, and what this host remembers of it.
-
-    THE TEXT COMES FROM THE ROOM AND THE BASE DOES NOT. Keeping the base in
-    the document would be honest and ruinous: advancing it is a write, so
-    every store by anybody would cost a round trip to the collaboration
-    server for every client that heard about it. It is bookkeeping, this host
-    is the only thing that writes it, and this host has a much cheaper place
-    to put it.
-    """
-
-    text: str
-    base: str | None
-
-
-@dataclass(frozen=True)
-class StoredFile:
-    """A file, as wsfs reports it: its text, and the stored version that says it."""
-
-    text: str
-    version: str
 
 
 @dataclass(frozen=True)
@@ -60,148 +27,6 @@ class Change:
 
     before: str
     after: str
-
-
-@dataclass(frozen=True)
-class NothingToDo:
-    """The room stands where the file does: nothing to do."""
-
-
-@dataclass(frozen=True)
-class Seed:
-    """Nobody ever filled the room: put the file's whole text in it."""
-
-    text: str
-    version: str
-
-
-@dataclass(frozen=True)
-class Rebase:
-    """The room already says what the file says: only its base moves."""
-
-    version: str
-
-
-@dataclass(frozen=True)
-class Carry:
-    """The file moved on from the room's base: carry that change into the room."""
-
-    since: str
-    """The room's base, the stored version the change starts from."""
-    version: str
-    """Where the file stands now."""
-
-
-@dataclass(frozen=True)
-class Replacement:
-    """A room this host never filled that holds text already: brought to the
-    file's text by a diff, never seeded on top.
-
-    Left by a service used before on this database (switched away from and
-    back, after `generation.py` reset), or by a host that lost its table of
-    rooms. Seeded, it would say both its own text and the file's.
-    """
-
-    text: str
-    version: str
-
-
-Plan = Union[NothingToDo, Seed, Rebase, Carry, Replacement]
-"""What a room needs, as `plan` decides it."""
-
-
-# -- what a room owes ------------------------------------------------------------------
-
-
-def is_unseeded(room: Standing) -> bool:
-    """Nobody has ever filled this room.
-
-    Asked of the base and not of the text, because a file is allowed to be
-    empty. See `test_the_room_of_an_empty_file_is_not_seeded_again`.
-    """
-    return room.base is None
-
-
-def is_based_on_file(room: Standing, file: StoredFile) -> bool:
-    """The room's base is the file's current version."""
-    return room.base == file.version
-
-
-def already_says_it(room: Standing, file: StoredFile) -> bool:
-    """The same conclusion for a write whose bookkeeping has not arrived yet.
-
-    What was written may be in the room's text, which travels by the service,
-    before the room's row says so: nothing orders the two.
-    """
-    return room.text == file.text
-
-
-def plan(room: Standing, file: StoredFile) -> Plan:
-    """What `room` needs to say what `file` says, asked in this order:
-    `Seed` (or, for an unseeded room that holds text, `Rebase` or
-    `Replacement`), `NothingToDo`, `Rebase`, else `Carry`."""
-    if is_unseeded(room):
-        if not room.text:
-            return Seed(text=file.text, version=file.version)
-        if already_says_it(room, file):
-            return Rebase(version=file.version)
-        return Replacement(text=file.text, version=file.version)
-    if is_based_on_file(room, file):
-        return NothingToDo()
-    if already_says_it(room, file):
-        return Rebase(version=file.version)
-    assert room.base is not None
-    return Carry(since=room.base, version=file.version)
-
-
-# -- reading and writing a room --------------------------------------------------------
-
-
-def _open_doc(update: bytes) -> Doc[Any]:
-    doc = Doc()
-    doc[CONTENT] = Text()
-    if update:
-        doc.apply_update(update)
-    return doc
-
-
-def standing_of(update: bytes, base: str | None) -> Standing:
-    """What the room holds, put together with what this host remembers."""
-    return Standing(text=str(_open_doc(update)[CONTENT]), base=base)
-
-
-def build_seed_update(text: str) -> bytes:
-    """A whole new document saying `text`, as an update, in characters that are
-    new each time. What the tests make a room's document with.
-
-    NOT WHAT FILLS A ROOM: the keeper sends `room_loss.build_first_update`,
-    which is the same bytes each time. This one, sent to a room that already
-    says `text`, would say it twice."""
-    doc = _open_doc(b"")
-    doc[CONTENT] += text
-    return doc.get_update()
-
-
-def build_carry_update(live: bytes, change: Change) -> bytes:
-    """An update taking the room from what it holds to what the file now says.
-
-    Built on the room's LIVE state, because a Yjs update computed against a
-    stale one is dropped without a word.
-
-    TAKES UP TO `MERGE_SECONDS`, so call it off the event loop: the
-    comparisons let other threads run, and the document made here is this
-    call's own.
-    """
-    doc = _open_doc(live)
-    was = doc.get_state()
-    text = doc[CONTENT]
-    with doc.transaction():
-        for edit in _in_bytes(str(text), merge(str(text), change)):
-            if edit.remove:
-                del text[edit.at : edit.at + edit.remove]
-            if edit.insert:
-                text.insert(edit.at, edit.insert)
-    return doc.get_update(was)
 
 
 # -- carrying one writer's change into a room that has moved on ------------------------
@@ -228,7 +53,7 @@ def build_carry_update(live: bytes, change: Change) -> bytes:
 # already, or half of it: a page saved as it closed, a store that raced its
 # own note. See `_is_typed_further`.
 #
-# `__tests__/rooms.py` checks all of it, over thousands of made-up edits.
+# `__tests__/merge.py` checks all of it, over thousands of made-up edits.
 
 MERGE_SECONDS = 2.0
 """The longest one change is compared for. An edit takes milliseconds; two
@@ -611,7 +436,33 @@ def _find_passages(change: Change, live: str, ends_at: float) -> Iterator[_Passa
         )
 
 
-def _in_bytes(live: str, edits: Sequence[Edit]) -> list[Edit]:
+def join_nearest(live: str, edits: Sequence[Edit], most: int) -> list[Edit]:
+    """`edits` as no more than `most`: those with the least of `live` between
+    them are made one, which puts that back as it was.
+
+    A document takes each edit in the time of its length. A file rewritten from
+    end to end is tens of thousands of them, and took a minute. What is put back
+    is new characters, though: whatever somebody typed in it that isn't in `live`
+    ends up beside them. So no more are joined than must be."""
+    if len(edits) <= most:
+        return list(edits)
+    gaps = [after.at - (edit.at + edit.remove) for edit, after in pairwise(edits)]
+    closed = set(sorted(range(len(gaps)), key=gaps.__getitem__)[: len(edits) - most])
+    joined: list[Edit] = []
+    first, pieces = 0, list[str]()
+    for number, edit in enumerate(edits):
+        end = edit.at + edit.remove
+        pieces.append(edit.insert)
+        if number in closed:
+            pieces.append(live[end : edits[number + 1].at])
+            continue
+        at = edits[first].at
+        joined.append(Edit(at=at, remove=end - at, insert="".join(pieces)))
+        first, pieces = number + 1, []
+    return joined
+
+
+def in_bytes(live: str, edits: Sequence[Edit]) -> list[Edit]:
     """`edits`, latest first, placed and measured as pycrdt (0.14) does: by
     UTF-8 byte. Latest first, so that each earlier place stays true."""
     placed: list[Edit] = []

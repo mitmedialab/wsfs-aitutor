@@ -74,7 +74,7 @@
   import FolderTree from "@lucide/svelte/icons/folder-tree";
   import type { Enter } from "./room.svelte";
   import { Rooms } from "./rooms";
-  import { createHost, persist } from "./collaborator";
+  import { persist } from "./collaborator";
   import { InView } from "./inview.svelte";
   import PanelHeading from "./shell/PanelHeading.svelte";
   import TextSizeSlider from "./shell/TextSizeSlider.svelte";
@@ -357,7 +357,6 @@
     const rooms = new Rooms(
       workspace,
       enter,
-      createHost(workspace),
       persist,
       readonly,
     );

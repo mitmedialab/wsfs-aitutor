@@ -212,29 +212,7 @@ async def test_an_answer_slowly_taken_holds_up_nobody_elses_open():
     taken.set()
     await phone
     await gate(scope, nothing_comes, take_at_once)
-    assert statuses == [200] * 4 and gate.in_flight == 0
-
-
-async def test_the_gate_knows_how_many_are_waiting_for_an_answer():
-    """Those with a slot, those without one yet, and those waiting to open an
-    activity; not a file on its way in, and nobody once they are answered,
-    refused or gone."""
-    app, _ = _app(limit=1, wait_seconds=0.2, hold_seconds=0.1, opens_at_once=1)
-    async with _client(app) as client:
-        requests = [
-            asyncio.ensure_future(answer)
-            for answer in (
-                client.get("/slow"), client.get("/slow"), client.get("/slow"), client.get("/slow"),
-                client.get("/workspace/default"), client.put("/workspaces/x/blobs/abc"),
-            )
-        ]
-        await asyncio.sleep(0.05)
-        gate = Admission.latest
-        assert gate is not None and gate.in_flight == 5
-        requests[3].cancel()
-        answers = await asyncio.gather(*requests, return_exceptions=True)
-        assert 503 in [getattr(answer, "status_code", None) for answer in answers]
-        assert gate.in_flight == 0
+    assert statuses == [200] * 4
 
 
 async def test_files_on_their_way_in_keep_nobody_else_out():

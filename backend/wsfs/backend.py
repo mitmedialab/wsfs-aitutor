@@ -18,9 +18,8 @@ from typing import final
 from database.root import Database, db
 
 from .blobs import Blobs, FilesystemBlobs, S3Blobs
-from .collaboration import from_environment
+from .collaboration import ICollaboration, from_environment
 from .controller import ControllerRegistry
-from .keeper import Keeper, RememberedRooms, WsfsFiles
 from .service import Workspaces
 from .watch import Watcher
 
@@ -41,7 +40,7 @@ class Backend:
     registry: ControllerRegistry
     heartbeat_seconds: float
     max_blob_bytes: int
-    keeper: Keeper
+    collaboration: ICollaboration
     watcher: Watcher
 
 
@@ -86,11 +85,7 @@ def get_backend() -> Backend:
         registry=registry,
         heartbeat_seconds=HEARTBEAT_SECONDS,
         max_blob_bytes=MAX_BLOB_BYTES,
-        keeper=Keeper(
-            collaboration=from_environment(db),
-            files=WsfsFiles(schema, db),
-            standings=RememberedRooms(db),
-        ),
+        collaboration=from_environment(db),
         watcher=watcher,
     )
 

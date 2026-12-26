@@ -335,7 +335,7 @@ async def clone_activity(
 
     slug = await assign_slug(db, copy)
     copy_files = await filesystems.ensure_workspace(db, "activity", activity_id=copy.id)
-    await clone(source=source_files, target=copy_files, user=user_id, warm=False)
+    await clone(source=source_files, target=copy_files, user=user_id)
     # The copied settings file names the original; the copy's says what its
     # row holds now: the original's settings in effect, its own name,
     # release and slug.
@@ -343,7 +343,6 @@ async def clone_activity(
         workspace=copy_files,
         files={settings_files.SETTINGS: settings_files.text_of(await settings_files.activity_settings_now(db, copy))},
         user=user_id,
-        warm=False,
     )
     await get_backend().watcher.check(copy_files)
 

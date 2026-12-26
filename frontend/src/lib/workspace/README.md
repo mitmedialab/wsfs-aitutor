@@ -12,7 +12,6 @@ the shadcn-svelte components are `../components`.
 | `Documents.svelte` | the dock in the middle, its double-click-to-maximize tab and its empty state |
 | `tabs.ts` | the dock's tabs: opening a file in one, and following the tree and the dock after |
 | `open-file.svelte.ts` | one open file: its editor's model bound to its room, and when its text is stored |
-| `early-typing.ts` | what is typed into a file before its room has opened: kept, then put into the room once |
 | `snapshot.ts` | what the person is looking at, described, and submitted before a run or a question |
 | `recording.ts` | every run recorded against a snapshot, its plots stored beside it as blobs; the host's `Model` |
 | `going-runs.ts` | what a run has printed so far, kept should its page go before it ends |
@@ -70,15 +69,15 @@ upload and nothing more: nobody else is told about it. A read-only panel
 offers no Upload and takes no drop: nothing is marked and the pointer says
 "none".
 
-`room.svelte.ts` is one file's room: its shared document, joined and left,
-and the rule about when it may write the file back.
+`room.svelte.ts` is one open file's document: asked for, kept up to date, saved,
+and joined to its room.
 [SYNCING.md](../../../../SYNCING.md) says how all of it keeps what is typed, and
 what must stay true. Beside it:
 
 | file | what it holds |
 |---|---|
-| `rooms.ts` | every room a workspace holds: opened (and asked for until it is), put down, and told what the stream says |
-| `room-types.ts` | what a room is given (provider, host, this machine's copy) and what it answers |
-| `room-text.ts` | a shared text made to say something, and typing from before the editor was bound carried in |
-| `room-store.ts` | a room's text written back to its file, or kept as a draft when it may not be |
+| `rooms.ts` | every room a workspace holds: opened, put down, and told what the stream says |
+| `room-types.ts` | what a room is given (a provider, this machine's copy) and what it answers |
+| `room-text.ts` | a shared text made to say something |
+| `room-store.ts` | what is typed in a room saved to its file, and the file seen to say what the room does |
 | `room-record.ts` | every update to a room's document, logged for browser checks (development only) |

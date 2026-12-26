@@ -44,8 +44,8 @@ async def test_each_saved_version_says_who_saved_it(
     guest = await User(email=f"guest-{uuid4().hex}@guest.invalid", guest=True).create(test_session)
 
     entry, created_version = await me.create("main.py", "one")
-    await place(workspace=test_workspace.id, files={"main.py": "two"}, user=partner.id, warm=False)
-    await place(workspace=test_workspace.id, files={"main.py": "three"}, user=guest.id, warm=False)
+    await place(workspace=test_workspace.id, files={"main.py": "two"}, user=partner.id)
+    await place(workspace=test_workspace.id, files={"main.py": "three"}, user=guest.id)
     refused_version, answer = await me.write(entry, created_version, "four, against a stale token")
     assert answer["rejected"] is True, answer
 
@@ -79,7 +79,7 @@ async def test_somebody_in_by_a_guest_link_is_told_nobodys_name(
     guest = await User(email=f"guest-{uuid4().hex}@guest.invalid", guest=True).create(test_session)
     await WorkspaceSubscription(user_id=guest.id, workspace_id=test_workspace.id, by_guest_link=True).create(test_session)
     entry, _ = await me.create("main.py", "one")
-    await place(workspace=test_workspace.id, files={"main.py": "two"}, user=guest.id, warm=False)
+    await place(workspace=test_workspace.id, files={"main.py": "two"}, user=guest.id)
 
     guest_header = ("Authorization", f"Bearer {create_access_token(guest.id)}")
     response = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[guest_header])

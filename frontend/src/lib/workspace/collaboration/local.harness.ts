@@ -31,12 +31,11 @@ const server = (failures = 0) => {
   return { room, rooms };
 };
 
-const waitForSync = (provider: ReturnType<typeof provide>) =>
-  new Promise<void>((resolve) => provider.once("synced", resolve));
-
 const until = async (condition: () => boolean) => {
   for (let tries = 0; tries < 400 && !condition(); tries++) await later();
 };
+
+const waitForSync = (provider: ReturnType<typeof provide>) => until(() => provider.synced);
 
 export const twoTabsConverge = async () => {
   const { room, rooms } = server();
@@ -48,16 +47,28 @@ export const twoTabsConverge = async () => {
   const openedText = text(mine);
 
   mine.getText("content").insert(text(mine).length, "print(2)\n");
-  const aheadWhileSending = one.ahead();
-  await one.waitForHandOver();
-  const aheadOnceHandedOver = one.ahead();
+  await until(() => text(room) === text(mine));
 
   const theirs = new Y.Doc();
   const two = provide(rooms, "r", theirs, FAST);
   await waitForSync(two);
   one.destroy();
   two.destroy();
-  return { openedText, aheadWhileSending, aheadOnceHandedOver, other: text(theirs) };
+  return { openedText, other: text(theirs) };
+};
+
+export const readsOnly = async () => {
+  const { room, rooms } = server();
+  room.getText("content").insert(0, "from the room\n");
+  const mine = new Y.Doc();
+  mine.getText("content").insert(0, "from the file\n");
+  let sent = 0;
+  const provider = provide({ ...rooms, send: async () => void (sent += 1) }, "r", mine, FAST, undefined, true);
+  await waitForSync(provider);
+  mine.getText("content").insert(0, "and this\n");
+  await until(() => sent > 0);
+  provider.destroy();
+  return { document: text(mine).trim().split("\n").sort(), sent };
 };
 
 export const entersCarryingWhatTheRoomLacks = async () => {
@@ -67,18 +78,17 @@ export const entersCarryingWhatTheRoomLacks = async () => {
 
   const first = provide(rooms, "r", mine, FAST);
   await waitForSync(first);
-  const aheadOnceSynced = first.ahead();
-  await first.waitForHandOver();
+  await until(() => text(room) !== "");
   first.destroy();
 
   const again = provide(rooms, "r", mine, FAST);
   await waitForSync(again);
-  await again.waitForHandOver();
+  await until(() => false);
   again.destroy();
-  return { aheadOnceSynced, room: text(room), twice: text(room) !== "typed offline\n" };
+  return { room: text(room), twice: text(room) !== "typed offline\n" };
 };
 
-export const hearsTheServer = async () => {
+export const hearsSomebodyElse = async () => {
   const { room, rooms } = server();
   room.getText("content").insert(0, "x = 1\n");
   const mine = new Y.Doc();
@@ -98,41 +108,15 @@ export const keepsWhatItCouldNotSend = async () => {
   await waitForSync(provider);
 
   mine.getText("content").insert(0, "kept\n");
-  await later();
-  await later();
-  const aheadAfterFailure = provider.ahead();
-  await provider.waitForHandOver();
+  await until(() => text(room) !== "");
   provider.destroy();
-  return { aheadAfterFailure, landedText: text(room) };
+  return text(room);
 };
 
-/** Polling far too slowly to help: whatever a tab has heard by the time it
- *  stores came from handing over, not from the poll. */
+/** Polling far too slowly to help. */
 const SLOW = { every: 60_000, slowest: 60_000 };
 
-export const storesWhatTheRoomHolds = async () => {
-  const { room, rooms } = server();
-  room.getText("content").insert(0, "x = 41\n");
-  const a = new Y.Doc();
-  const b = new Y.Doc();
-  const fromA = provide(rooms, "r", a, SLOW);
-  const fromB = provide(rooms, "r", b, SLOW);
-  await Promise.all([waitForSync(fromA), waitForSync(fromB)]);
-
-  b.getText("content").insert(text(b).length, "y = x  # from B\n");
-  await fromB.waitForHandOver();
-  a.getText("content").insert(0, "# from A\n");
-  await fromA.waitForHandOver();
-  const storedText = text(a);
-
-  fromA.destroy();
-  fromB.destroy();
-  return { storedText, room: text(room) };
-};
-
-/** Two tabs typing: each hears the other a round trip after its own send,
- *  not a poll later -- so the one that types last, and stores last, holds
- *  both. Nothing here waits on handing over. */
+/** Two tabs typing: each hears the other a round trip after its own send, not a poll later. */
 export const hearsRightAfterSending = async () => {
   const { room, rooms } = server();
   room.getText("content").insert(0, "x = 41\n");

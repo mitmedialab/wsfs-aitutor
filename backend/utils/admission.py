@@ -48,23 +48,14 @@ holds several at once while occupying one slot. So the reserve has to cover
 the fan-out of whatever is in flight, not merely the work that arrives by
 some other door.
 
-The one fan-out that matters is room warming. `warm_entries` is awaited INSIDE
-a clone -- it is not background work, whatever its name suggests -- and it
-fills rooms several at a time, each reconstructing a file on its own session.
-That is bounded process-wide at 8 by `WARMING_GATE` rather than per call,
-precisely so a number can be written down here: with a per-call gate, five
-concurrent placements would want some forty-five connections against five
-slots, and the pool would empty with this gate wide open. The rooms nobody
-waits for (`wsfs/warming.py`) go through the same eight.
-
-Eight for that, plus a little for the genuinely uncounted: a stream's replay
-read, and whatever a lifespan does.
+What it covers: a request that holds a second one for a moment, a stream's
+replay read, work in the background, and whatever a lifespan does.
 
 WHAT THIS DOES NOT COVER is a reconnect herd. Streams are waved through and
 each still takes two short sessions, so sixty clients returning at once are
-sixty times two connections this gate never sees. Four of them fit here, not
-sixty. What actually bounds that shape is the client coalescing in
-`warming.ts`, not any reserve that would still leave room to serve anybody.
+sixty times two connections this gate never sees, and no reserve that would
+still leave room to serve anybody holds them all. They wait for the pool, and
+clients come back at times of their own (`frontend/src/lib/wsfs/loop.ts`).
 """
 
 WAIT_SECONDS = 2.0
@@ -234,9 +225,6 @@ class Admission:
         self._open_wait = open_wait_seconds
         self.opens_at_once = max(1, opens_at_once)
         self._open_turns = asyncio.Semaphore(self.opens_at_once)
-        self.in_flight = 0
-        """Requests sized as a connection that are waiting for a slot, or being
-        answered. What says whether anybody is waiting (`wsfs.main.warm_later`)."""
         self.admitted_count = 0
         self.shed_count = 0
         self.wait_count = 0
@@ -267,19 +255,13 @@ class Admission:
         if self.is_waved_through(path):
             return await self.app(scope, receive, send)
 
-        counted = 1 if self._slots_for(scope["method"], path)[0] is self._slots else 0
-        self.in_flight += counted
-        waiting = True
         has_turn = False
 
         def answered() -> None:
-            nonlocal waiting, has_turn
+            nonlocal has_turn
             if has_turn:
                 has_turn = False
                 self._open_turns.release()
-            if waiting:
-                waiting = False
-                self.in_flight -= counted
 
         try:
             if path == self._opens:

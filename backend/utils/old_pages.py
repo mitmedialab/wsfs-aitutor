@@ -1,15 +1,13 @@
-"""A page opened before the rooms were made anew touches no file and no room.
+"""A page opened under another collaboration service touches no file and no room.
 
-After a change of service (COLLABORATION.md) each file has a new room, made
-from its stored text. A tab left open through it is still in the old room. Its
-saves and everybody else's overwrote each other every few seconds, and the
-document it hands over, merged into the new room, says everything twice.
+After a change of `COLLABORATION` a tab left open through it is still connected
+to the old service. What it saves is as good as ever, but nobody else's typing
+would reach it, nor its own them, until each was saved.
 
-So a page says with each request which generation of rooms it was opened under
-(`openedUnder` in `frontend/src/lib/api.ts`), and one of another generation is
-answered 412. Nothing it sent is lost: its saves are queued in the browser,
-and the page reloads (`frontend/src/lib/workspace/old-page.ts`), which sends
-them.
+So a page says with each request which service it was opened under
+(`openedUnder` in `frontend/src/lib/api.ts`), and one of another is answered
+412. Nothing it sent is lost: its saves are queued in the browser, and the page
+reloads (`frontend/src/lib/workspace/old-page.ts`), which sends them.
 """
 
 from __future__ import annotations
@@ -20,16 +18,15 @@ from starlette import status
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-HEADER = "x-rooms-generation"
+HEADER = "x-collaboration-service"
 
 serving: str | None = None
-"""The generation this process started under. It can't change while the
-process runs: a reset is made with the backend stopped."""
+"""The service this process started under (`COLLABORATION`)."""
 
 
 @final
 class OldPages:
-    """412 for what a page of another generation asks of a file or a room."""
+    """412 for what a page opened under another service asks of a file or a room."""
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -49,6 +46,6 @@ class OldPages:
 def _about_files_or_rooms(scope: Scope) -> bool:
     path: str = scope["path"]
     if path == "/collaboration/token":
-        # Without a room it asks which generation this is, which any page may.
+        # Without a room it asks which service this is, which any page may.
         return b"room=" in scope["query_string"]
     return path.startswith(("/wsfs/", "/collaboration/"))

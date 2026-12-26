@@ -155,49 +155,6 @@ def test_a_file_whose_copying_back_was_cut_short_is_copied_by_the_next_restore(h
     assert (host.root / "backend" / "blobs" / digest).read_text() == "a photo"
 
 
-@pytest.mark.parametrize("asked", [(), ("--new-rooms",)])
-def test_rooms_are_forgotten_only_when_asked(host: _Host, asked: tuple[str, ...]):
-    """Y-Sweet's store is gone, and no backup has it: the backup of the
-    database holds a copy of each room, with what was typed and not stored. A
-    reset would forget those too."""
-    host.program("docker", _with_copies("t") + DOCKER.format(ask="exit 0", dump="exit 1"))
-    assert _restored_without_rooms(host, *asked) == bool(asked)
-
-
-@pytest.mark.parametrize(
-    "copies, anew", [("", True), ("f", True), ("exit 2", False)], ids=["no table", "none in it", "can't be told"]
-)
-def test_rooms_no_copy_was_ever_kept_of_are_begun_anew(host: _Host, copies: str, anew: bool):
-    """A backup from before the database kept copies of the rooms, and Y-Sweet's
-    store is gone. A room is then filled from its file's text, for whoever
-    opens the file first, and the browser it was typed in brings its own copy
-    of the lost room: every line twice. A reset has browsers drop those, and
-    there is no copy here for it to forget."""
-    host.program("docker", _with_copies(copies) + DOCKER.format(ask="exit 0", dump="exit 1"))
-    assert _restored_without_rooms(host) == anew
-
-
-def _with_copies(there_are: str) -> str:
-    """What the restored database says of its copies of rooms: `t` or `f`, or
-    nothing for one with no table of them."""
-    says = there_are if there_are.startswith("exit") else f"echo '{there_are and 'wsfs_room_copies'}'"
-    return f"""
-case "$*" in
-    *"to_regclass('public.wsfs_room_copies')"*) {says}; exit ;;
-    *"from wsfs_room_copies"*) echo {there_are}; exit ;;
-esac
-"""
-
-
-def _restored_without_rooms(host: _Host, *asked: str) -> bool:
-    """Whether a restore with Y-Sweet's store empty, and no rooms in the
-    backup, had every room begun anew."""
-    (host.root / "rooms").mkdir()
-    done = _restore(host, *asked, settings=f"COLLABORATION=y-sweet\nY_SWEET_STORE={host.root / 'rooms'}\n")
-    assert done.returncode == 0, done.stderr
-    return "collaboration.generation reset" in host.calls("docker")
-
-
 def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"status\":\"ok\"}'"):
     """prod.sh, of a version that brings the database to 0002. `site` is what
     asking for the site's own address does."""

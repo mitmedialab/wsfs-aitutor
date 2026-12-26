@@ -123,7 +123,6 @@ export type Snapshot = Directory["children"];
 
 type MinimalWorkspace = Pick<
   Workspace,
-  | "room"
   | "index"
   | "entries"
   | "move"

@@ -18,11 +18,10 @@ import { defaultIndexURL } from "../../kernels/python/pyodide/index-url";
 export { sleep } from "$lib/harness";
 
 /**
- * A file whose shared text is there before its editor is, as a file whose room
- * opened first is, and the editor's props: `onEditor` watches the person's
+ * A file whose shared text is there before its editor is, and the editor's props: `onEditor` watches the person's
  * edits the way the workspace does (`UserEdits`). `events` is the order the
  * editor was watched and bound in; `edits` what the watching reported. Not
- * `isShared`, it is a file whose room has not opened.
+ * `isShared`, it is a file with no shared text.
  */
 export const createSharedFile = (name: string, source = "print('hi')\n", { isShared = true } = {}) => {
   const doc = new Y.Doc();
@@ -52,7 +51,7 @@ export const createSharedFile = (name: string, source = "print('hi')\n", { isSha
 };
 
 /**
- * One whose room is open and one whose room is not. Made here rather than in
+ * One with a shared text and one without. Made here rather than in
  * the snippet: a path derived while a template is being drawn does not follow
  * its file's name afterwards.
  */

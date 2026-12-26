@@ -1,7 +1,7 @@
 /**
  * What a workspace is to whoever holds one: what `connect` takes
  * (`Options`), the `Workspace` it hands back, and what its calls answer --
- * `Submission`, `Creation`, `Recovery` and the rest. Types only; `connect` is
+ * `Submission`, `Creation` and the rest. Types only; `connect` is
  * in `workspace.ts`, which re-exports all of these as it always did.
  */
 import type { Store } from "./bytes";
@@ -16,6 +16,7 @@ import type {
   SentRead,
   Id,
   Response,
+  OpenedDocument,
   Transaction,
   Transcript,
   Version,
@@ -54,20 +55,6 @@ export type Options = {
    */
   timing?: loop.Timing;
   /**
-   * Whether a shared document here speaks for this entry.
-   *
-   * Answering yes closes `write` for it. Content that came out of an editor
-   * moves as a CRDT update and reaches the file through the document that
-   * holds it, because typing text in creates NEW characters and the same work
-   * arriving twice survives twice. That is rule one, and until now it was a
-   * convention -- nothing stopped a second route being added years later by
-   * somebody who had not read this.
-   *
-   * No CRDT is named here. A consumer holding documents is the only party
-   * that knows which entries have one.
-   */
-  isShared?: (entry: Id) => boolean;
-  /**
    * Where the queue is written down, and what it held when this client last
    * ran. Say nothing and the outbox lives and dies with the page, which loses
    * work and is the default only because a consumer must choose its storage.
@@ -87,13 +74,6 @@ export type Options = {
    * naming what the server has confirmed instead. See `snapshot`.
    */
   snapshotWaitMs?: number;
-  /**
-   * Two texts made from one, as one: how typing that no document holds is put
-   * into a file somebody else has written meanwhile. The consumer's, because
-   * its documents already merge this way and the two should agree. Without
-   * it, such typing is reported as contested rather than put in.
-   */
-  merge?: (base: string, ours: string, theirs: string) => string;
 };
 
 /**
@@ -119,6 +99,15 @@ export type SnapshotBasis = {
  * something did can keep ignoring the argument.
  */
 export type ChangeListener = changes.Watcher;
+/**
+ * Told of each version a file's text is given: the document's `update` for it, or none when it
+ * was too large to be told, or was missed.
+ */
+export type DocumentListener = (write: {
+  entry: Id;
+  version: Version;
+  update?: string;
+}) => void;
 
 /**
  * A submitted transaction: its id, available before anything is announced,
@@ -140,19 +129,6 @@ export type Submission = {
 
 /** A create also names the entry it is bringing into existence. */
 export type Creation = Submission & { entry: Id };
-
-/**
- * Whether the entry's room already holds the text being written.
- *
- * True only from the room itself. The server then moves the room's standing
- * with the write, so nothing settling in between carries the text back in.
- * A panel storing text the room has not got yet leaves it false.
- *
- * With it, `roomState` is what the room's document here held: its Yjs state
- * vector, in base64. A room that turns out to lack some of the text has then
- * either lost it or had it deleted, and the server can tell which.
- */
-export type SharedWriteOptions = { inRoom?: boolean; roomState?: string };
 
 /**
  * One workspace, open: its tree, its files, and every way to change them.
@@ -238,10 +214,8 @@ export type Workspace = {
    * this client's own still waiting for an answer -- or after `within`
    * milliseconds, whichever is first. At once for any other transaction.
    *
-   * For a room that hears of a write this tab made outside it (a restored
-   * version, a file a program wrote): asking the server to carry that write
-   * into the room before the server has it carries nothing, and nothing
-   * announces the answer when it comes. See `Room.hear`.
+   * For a save that is sent again by itself until it is answered, whose own
+   * promise has already said that the first try wasn't (`RoomStore.send`).
    */
   answered: (transaction: Transaction, within?: number) => Promise<void>;
   /**
@@ -276,35 +250,24 @@ export type Workspace = {
     get: (digest: string) => Promise<Blob>;
   };
   /**
-   * This file's collaboration room, as this host serves it.
-   *
-   * Here rather than reached for directly, because these calls are scoped by
-   * workspace and authorized like every other -- and a caller holding this
-   * object already has both.
+   * A file's Yjs document, or what somebody at `state` (a state vector, in
+   * base64) lacks of it. Waits first, up to 30s, for the server to have heard
+   * of an entry created here. Rejects for a file that is no text.
    */
-  room: {
-    /**
-     * Make the room exist and fill it, and resolve to the version of the file
-     * it holds (null for a file no room can hold). Waits first, up to 30s,
-     * for the server to have heard of an entry created here.
-     */
-    settle: (entry: Id) => Promise<Version | null>;
-    /** `settle`, for joining the room: whatever the service lost of it is put back first. See `Transport.openRoom`. */
-    open: (entry: Id) => Promise<Version | null>;
-    /** Whether the room has all that its file says. See `Transport.isRoomWhole`. */
-    isWhole: (entry: Id) => Promise<boolean>;
-    /** Have the server fill the room in the background. See `Transport.warmRoom`. */
-    warm: (entry: Id) => Promise<void>;
-    /** This room's member just wrote the file at `version`. See `Transport.reportRoomStore`. */
-    reportStore: (entry: Id, version: Version) => Promise<void>;
-    /** Put this client's own update into the room through the server. See `Transport.handOver`. */
-    handOver: (entry: Id, update: Uint8Array, options?: { keepalive?: boolean }) => Promise<void>;
-  };
+  openDocument: (entry: Id, state: string) => Promise<OpenedDocument>;
+  /**
+   * What the server says of the text of any file, from here on: that it is at
+   * `version`, with `update`, what that write changed in the file's document
+   * (base64), or without it where the document has to be asked for: at a long
+   * write, at one of bytes, and at every file once after a reconnect. Hears of
+   * a write before `watch` does.
+   */
+  followDocuments: (listener: DocumentListener) => () => void;
   /**
    * The tutor: ask it something, hear the answer, read back what was said.
    *
-   * Grouped like `room` and for the same reason -- these are scoped by
-   * workspace and authorized like everything else, and a caller holding this
+   * Grouped, and here rather than reached for directly, because these are
+   * scoped by workspace and authorized like everything else, and a caller holding this
    * object already has both.
    */
   tutor: {
@@ -409,9 +372,8 @@ export type Workspace = {
    * the same file still in front of it.
    *
    * A path nobody holds is a create (see `create`), under the parent the path
-   * names. Throws, without queueing anything, if a shared document speaks
-   * for the file (`Options.isShared`): text reaches that file through its
-   * document, or through `writeShared`.
+   * names. In a file somebody has open, the server makes the change in its
+   * document, beside what they typed.
    */
   write: (
     path: paths.Path,
@@ -435,83 +397,37 @@ export type Workspace = {
     mime?: string,
   ) => Submission;
   /**
-   * The write a shared document makes for the file it speaks for.
+   * What a file's shared document has that the server may not: a Yjs update,
+   * and the text the document says with it, which is what the file shows here
+   * from now on.
    *
-   * The same write `write` makes, minus the refusal -- this is the route rule
-   * one leaves open, and it takes an ENTRY because the document holds an id
-   * and the file may have been renamed under it since.
+   * Never out of date, whoever saved meanwhile: the server puts the update in
+   * its own copy of the document, and the file says what that does. An update
+   * may say more than it needs to. One that builds on characters no save
+   * brought is answered {@link INCOMPLETE}, with how much the server has: save
+   * all that is beyond it. BY ENTRY, because the document holds an id and the
+   * file may have been renamed under it since.
    */
-  writeShared: (
-    entry: Id,
-    content: string | Uint8Array,
-    mime?: string,
-    options?: SharedWriteOptions,
-  ) => Submission;
+  save: (entry: Id, update: Uint8Array, text: string) => Submission;
   /**
-   * THE LAST ATTEMPT, made as the page goes away.
+   * THE LAST ATTEMPT, made as the page goes: what no answered save of a file's
+   * document has. Every step of an ordinary save is an `await`, and a document
+   * being torn down does not run what comes after one. So this makes a note of
+   * it (`stash.ts`) and one request that outlives the page, before anything can
+   * yield. Nobody here learns whether that landed: `recover` asks, in the next
+   * page.
    *
-   * Every other write here is careful: it hashes the payload, puts the bytes
-   * in the durable outbox, records the transaction, and only then goes to the
-   * server -- so that a request lost to a flat battery or a closed lid is
-   * still on the machine when the person comes back. Each of those steps is
-   * an `await`, and that is exactly what makes them useless in the one moment
-   * this is for. A document being torn down does not run the continuation
-   * after an IndexedDB round trip, and the fetch at the end of it is
-   * canceled with the document even if it does.
-   *
-   * So this skips all of it. No hashing, no outbox, no bookkeeping: one
-   * `keepalive` POST, made before anything can yield, which is the only kind
-   * of request the browser promises to finish after the page is gone.
-   *
-   * WHAT IT GIVES UP. It is unacknowledged -- nothing here will ever learn
-   * whether it landed -- and it is not retried, because there is no longer
-   * anywhere to retry from. It can also lose to the 64KB the browser allows
-   * all keepalive bodies together. It is a strictly better last resort than
-   * an ordinary write, not a replacement for one: `store` remains what a
-   * panel closing and an idle keyboard both use, and this runs after it.
-   *
-   * A duplicate is harmless. The note beside it names its transaction, and
-   * the server answers a transaction it has seen with the first answer.
-   *
-   * `base` is for text no document holds: what the file said when the typing
-   * began. The typing is then added to what the file says now, not put in its
-   * place; and where that cannot be known without waiting, only the note is
-   * left.
-   *
-   * `inRoom` is for the text of the file's own document, which this computer
-   * keeps a copy of (`y-indexeddb`). It leaves no note: whoever opens the file
-   * next has the document, and stores it if this did not. And nothing is sent
-   * if the write already on its way says the same.
+   * `transaction` names the save that holds just this, if one is still on its
+   * way: the server takes it once however often it arrives.
    */
-  rescue: (entry: Id, text: string, options?: { base?: string; inRoom?: boolean }) => void;
+  rescue: (entry: Id, update: Uint8Array, transaction?: Transaction) => void;
 
   /**
-   * Keep text that no document holds yet on this computer's disk, in place of
-   * the last such note about this file. `base` is what the file said when the
-   * typing began. For a page that dies: `recover` acts on it in the next one.
-   * See `aside.ts`.
+   * Send what pages that are gone had still to save. Answers which files'
+   * saves the server would not take, and kept in their author's history.
    */
-  setAside: (entry: Id, text: string, base: string) => void;
-  /** Take that note back: a document has the text now. Never rejects. */
-  takeBack: (entry: Id) => Promise<void>;
+  recover: () => Promise<{ inHistory: Id[] }>;
 
-  /**
-   * Act on the notes the last session left behind. See `stash.ts` and `aside.ts`.
-   *
-   * Called once the first snapshot is in, because every question it asks is
-   * about what the server currently holds. Answers what it did, so a caller
-   * can say so.
-   */
-  recover: () => Promise<Recovery>;
-
-  /**
-   * These drafts' work has since reached everybody else.
-   *
-   * Told to the server rather than remembered here: the case worth reporting
-   * is a machine that never came back, and a note kept only on that machine
-   * goes with it.
-   */
-  clearDrafts: (transactions: Transaction[]) => Promise<void>;
   /**
    * Make a new file at `path`, under the folder the path names. It shows at
    * once, with a freshly minted id in `entry`; a write to it on the very next
@@ -578,23 +494,4 @@ export type Workspace = {
    * any backoff. Done here when the server says a token was never issued.
    */
   nudge: () => void;
-};
-
-/**
- * What became of the notes a previous session left. See `Workspace.recover`.
- *
- * `replayedEntries` is text that has been put back into the outbox and will arrive;
- * `landedEntries` was already on the server, so the note was only ever a spare copy;
- * `contestedNotes` is the one worth telling somebody about -- the entry moved on
- * without this text, so putting it back would take somebody else's work away,
- * and it has been left where it is instead.
- */
-export type Recovery = {
-  replayedEntries: Id[];
-  landedEntries: Id[];
-  /**
-   * `inHistory`: the server has the text, as a version of the file it did not
-   * take, so it can be read there and is not kept here.
-   */
-  contestedNotes: { entry: Id; text: string; inHistory: boolean }[];
 };

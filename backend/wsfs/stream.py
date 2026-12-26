@@ -8,6 +8,7 @@ comparing a row against its predecessor.
 
 from __future__ import annotations
 
+from base64 import b64encode
 from itertools import chain, groupby
 from operator import attrgetter
 from typing import TypeVar, final
@@ -31,6 +32,14 @@ from .models import (
     WorkspaceHead,
 )
 from .tree import HoldingWrite, Node, occurrence_of
+
+
+MOST_UPDATE = 64 * 1024
+"""The longest update, in bytes, that everybody in a workspace is sent with a
+write. Few of them have the file open; those ask for a longer one."""
+
+NOTHING = b"\x00\x00"
+"""The Yjs update with nothing in it."""
 
 
 @final
@@ -185,8 +194,9 @@ class Stream:
             return _one(rows, Parent).parent_entry_id
         if event is Event.DELETE:
             return _one(rows, Deletion).deleted
-        # A write is a PURE INVALIDATION SIGNAL: cached content and its kind
-        # are stale, and the next Content fetch reveals the rest.
+        # A write says nothing here: cached content and its kind are stale, and
+        # the next Content fetch reveals the rest. Those who have the file open
+        # get what changed in its document (`_update_in`).
         return None
 
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
@@ -245,6 +255,7 @@ class Stream:
                 id=first_row.entry_id,
                 transaction=first_row.id,
                 value=self._value(event, rows, entry),
+                update=_update_in(rows) if event is Event.WRITE else None,
                 user=first_row.user_id,
                 at=occurrence_of(first_row),
             ),
@@ -326,6 +337,15 @@ class Stream:
             )
         ).subquery()
         return (await session.exec(select(func.max(newest.c.position)))).one() or 0
+
+
+def _update_in(rows: list[TransactionRow]) -> str | None:
+    """See `StreamEvent.update`. A write that changed nothing brings an update
+    with nothing in it."""
+    [row] = rows
+    if not isinstance(row, TextContent) or len(row.update or b"") > MOST_UPDATE:
+        return None
+    return b64encode(row.update or NOTHING).decode()
 
 
 SHAPES = (Name, Parent, Deletion, ContentRow)

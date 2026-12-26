@@ -7,7 +7,6 @@
  * a consumer knows it has a buffer open, so preferring it is its rule to make.
  */
 export { connect } from "./workspace";
-export type { Recovery } from "./workspace";
 /**
  * Whether anything typed here is still only here.
  *
@@ -92,7 +91,7 @@ export type { Unreadable } from "./outbox";
  * CRDT document needs it, to turn "the file now says this" into the smallest
  * set of edits that makes it say that.
  */
-export { deltaBetween, deltaByLine, applyDelta, invertDelta, editsFor } from "./delta";
+export { deltaBetween, applyDelta, invertDelta, editsFor } from "./delta";
 export type { Delta, Operation, Edit } from "./delta";
 export type { Digest, Store } from "./bytes";
 
@@ -103,14 +102,6 @@ export type { View } from "./effective";
 export * as contract from "./contract";
 export { DEFAULTS as timing } from "./loop";
 export type { Timing } from "./loop";
-
-/**
- * Whether a shared document still speaks for the file underneath it. No CRDT
- * is named here -- the rule is small, easy to get subtly wrong, and worth
- * being able to test without a network.
- */
-export * as rooms from "./rooms";
-export type { Reach } from "./rooms";
 
 export { provider } from "./adapters/files";
 export type { FileProvider } from "./adapters/files";

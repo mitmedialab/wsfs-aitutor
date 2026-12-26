@@ -3,19 +3,17 @@
 
   create    POST /v2/rooms?idempotent=true   {"id": room, ...}
   document  GET  /v2/rooms/{room}/ydoc-binary
-  send      PUT  /v2/rooms/{room}/ydoc       the update's bytes
   token     POST /v2/authorize-user          one user, one room
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import final
+from typing import Any, final
 
 import httpx
 
-from .asking import REFUSED, ask
-from .protocol import RefusedUpdate
+from .asking import ask
 
 API = "https://api.liveblocks.io"
 
@@ -32,14 +30,12 @@ class Liveblocks:
     sending anything, which rules out a proxy's secret. `transport` replaces
     the network, for tests. Every method raises `ServiceAway` when Liveblocks
     can't be reached, and `RuntimeError` when it answers any other 4xx or 5xx,
-    but for `document`, which reads a 404 as an empty room, and `send`, which
-    raises `RefusedUpdate` for an update it won't take.
+    but for `document`, which reads a 404 as an empty room.
 
     ONE CLIENT, KEPT, rather than one per call. A fresh `httpx.AsyncClient`
     builds an SSL context (~20 ms of CPU, on the event loop) and opens a new
-    TCP + TLS connection -- per call, and setting up one file's room is three
-    calls. Measured on a 29-file problem set: 87 calls averaging 0.6 s each,
-    against ~0.03 s on a reused connection.
+    TCP + TLS connection -- per call. Measured on a 29-file problem set: 87
+    calls averaging 0.6 s each, against ~0.03 s on a reused connection.
     """
 
     def __init__(self, secret: str, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -75,15 +71,13 @@ class Liveblocks:
             await self._client.aclose()
         self._client = None
 
-    async def create(self, room: str) -> None:
+    async def _create(self, room: str) -> None:
         """Nobody may enter by default: a browser's token names the room and
         what it may do there. With a default of `room:write`, whoever had the
         project's public key could have opened any file."""
-        await self._send(
-            "POST",
-            "/v2/rooms?idempotent=true",
-            json={"id": room, "defaultAccesses": []},
-        )
+        answer = await self._ask("POST", "/v2/rooms?idempotent=true", json={"id": room, "defaultAccesses": []})
+        if answer.status_code >= 400:
+            raise RuntimeError(f"liveblocks room {room}: {answer.status_code} {answer.text[:200]}")
 
     async def document(self, room: str) -> bytes:
         """The room's whole document, as one Yjs update.
@@ -98,21 +92,14 @@ class Liveblocks:
             raise RuntimeError(f"liveblocks read of {room}: {answer.status_code} {answer.text[:200]}")
         return answer.content
 
-    async def send(self, room: str, update: bytes) -> None:
-        path = f"/v2/rooms/{room}/ydoc"
-        headers = {"content-type": "application/octet-stream"}
-        answer = await self._ask("PUT", path, content=update, headers=headers)
-        if answer.status_code in REFUSED:
-            raise RefusedUpdate(f"liveblocks {path}: {answer.status_code} {answer.text[:200]} ({len(update)} bytes)")
-        self._raise_unless_done(answer)
-
-    async def token(self, user: str, room: str, *, writable: bool = True) -> str:
+    async def token(self, room: str, *, user: str, writable: bool = True) -> dict[str, Any]:
         """A token for one person in one room, for the browser's provider.
 
         That room only: write access, or with `writable=False` read access
         and presence (Liveblocks' own read-only set), so the room refuses the
         browser's changes. Who may have which is the caller's decision
         (`routes/collaboration.py`)."""
+        await self._create(room)
         permissions = ["*:write"] if writable else READ_ONLY
         answer = await self._ask(
             "POST",
@@ -120,18 +107,9 @@ class Liveblocks:
             json={"userId": user, "userInfo": {}, "permissions": {room: permissions}},
         )
         if answer.status_code != 200:
-            raise RuntimeError(f"liveblocks token: {answer.status_code} {answer.text}")
-        return answer.json()["token"]
+            raise RuntimeError(f"liveblocks token: {answer.status_code} {answer.text[:200]}")
+        return {"token": answer.json()["token"]}
 
     async def _ask(self, method: str, path: str, **carrying) -> httpx.Response:
         headers = {**self._headers, **carrying.pop("headers", {})}
         return await ask(self._connection(), method, path, headers=headers, **carrying)
-
-    async def _send(self, method: str, path: str, **carrying) -> None:
-        self._raise_unless_done(await self._ask(method, path, **carrying))
-
-    @staticmethod
-    def _raise_unless_done(answer: httpx.Response) -> None:
-        if answer.status_code >= 400:
-            request = answer.request
-            raise RuntimeError(f"liveblocks {request.method} {request.url.path}: {answer.status_code} {answer.text}")

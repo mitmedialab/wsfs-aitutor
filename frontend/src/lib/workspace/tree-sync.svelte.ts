@@ -12,7 +12,6 @@
 import { toast } from "svelte-sonner";
 import { Tree } from "../filetree";
 import { NotStored, type Change, type Creation, type Submission } from "../wsfs";
-import { warmRoom } from "./collaborator";
 import type { ChosenFile } from "./transfer";
 import type { Model } from "./tree-model";
 import { depth, pathInWorkspace, type Id, type Path } from "./tree-paths";
@@ -216,28 +215,6 @@ export const syncTree = ({
    * the TREE what is already drawn rather than asking the mapping.
    */
   /**
-   * Fill this file's room, once the file is one the server has heard of.
-   *
-   * Warming names an entry the host has to look up, and a create is an id and
-   * an intention until it is accepted -- so asking straight away asks about a
-   * file that does not exist yet, and is answered as such.
-   *
-   * NOTHING DEPENDS ON IT. Warming early only makes opening the file instant
-   * later; a create that is refused, or a host that cannot be reached, costs
-   * whoever opens it the second they would have waited anyway. So this is the
-   * one call here that is allowed to fail quietly -- but not to fail loudly,
-   * which is what it did when it was left floating.
-   */
-  const warmOnceMade = async (submission: Submission & { entry: Id }) => {
-    try {
-      if ((await submission.settled).rejected) return;
-      await warmRoom(workspace, submission.entry);
-    } catch {
-      /* Opening the file is slower, and only the first time. */
-    }
-  };
-
-  /**
    * An upload whose bytes the server would not keep, or was never sent, is in
    * no workspace: its row is taken back and the person told why. A file only
    * waiting for its answer is in the workspace already, and stays.
@@ -273,12 +250,10 @@ export const syncTree = ({
     lastSubmission = submission;
     model.performAndDeferAnyAnnouncements(() => mapping.set(entry, path));
     if (isFolder) return;
-    // An uploaded file is neither opened nor warmed. A person naming a file
-    // is about to type into it, and one choosing forty of them is not -- and
-    // forty rooms nobody has asked for is forty round trips to the host.
+    // An uploaded file is not opened. A person naming a file is about to type
+    // into it, and one choosing forty of them is not.
     if (upload !== undefined) return void takeBackIfUnstored(submission);
     entriesToOpen.add(entry);
-    void warmOnceMade(submission);
   };
 
   const move = (from: string, to: string) => {

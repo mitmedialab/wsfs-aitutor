@@ -95,11 +95,11 @@ async def seed(session: Any, scenario: Scenario) -> _Seeded:
     course_id, event_id, student_id, staff_id, work_id = ids
     if scenario.course_tutor_md:
         holder = await filesystems.ensure_workspace(session, "course", course_id=course_id)
-        await wsfs.place(workspace=holder, files={"TUTOR.md": scenario.course_tutor_md}, user=staff_id, warm=False)
+        await wsfs.place(workspace=holder, files={"TUTOR.md": scenario.course_tutor_md}, user=staff_id)
     if scenario.activity_tutor_md:
         holder = await filesystems.ensure_workspace(session, "activity", activity_id=event_id)
-        await wsfs.place(workspace=holder, files={"TUTOR.md": scenario.activity_tutor_md}, user=staff_id, warm=False)
-    await wsfs.place(workspace=work_id, files=scenario.files, user=student_id, warm=False)
+        await wsfs.place(workspace=holder, files={"TUTOR.md": scenario.activity_tutor_md}, user=staff_id)
+    await wsfs.place(workspace=work_id, files=scenario.files, user=student_id)
     return _Seeded(work=work_id, student=student_id, header=header, staff=staff_id)
 
 
@@ -207,7 +207,7 @@ async def run_scenario(
     try:
         for index, turn in enumerate(scenario.turns):
             if turn.files:
-                await wsfs.place(workspace=seeded.work, files=turn.files, user=seeded.student, warm=False)
+                await wsfs.place(workspace=seeded.work, files=turn.files, user=seeded.student)
                 browser.files.update(turn.files)
                 entries = await _entries(seeded.work, seeded.student)
             for path, ids in (await _record_runs(session, seeded, turn.runs, entries)).items():
@@ -257,7 +257,7 @@ async def run_scenario(
             # The row is written after the generation ends: wait for its task.
             await asyncio.gather(*list(generations._running_tasks))  # pyright: ignore[reportPrivateUsage]
             if browser.changed:
-                await wsfs.place(workspace=seeded.work, files=dict(browser.changed), user=seeded.student, warm=False)
+                await wsfs.place(workspace=seeded.work, files=dict(browser.changed), user=seeded.student)
                 browser.changed.clear()
             row = (
                 await session.exec(select(tutor_models.ChatAnswer).where(col(tutor_models.ChatAnswer.message_id) == message_id))

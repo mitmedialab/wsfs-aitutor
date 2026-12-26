@@ -72,7 +72,6 @@ async def source_event(session: TestSession, course: Course, author: uuid.UUID |
             workspace=files,
             files={"main.py": 'print("hello")\n', "notes/readme.md": "# Week 3\n", "INSTRUCTIONS.md": "# Say hello\n"},
             user=author,
-            warm=False,
         )
         await settings_files.edit(
             "activity",
@@ -344,7 +343,6 @@ async def test_the_pictures_in_a_copys_files_are_seen_in_it_and_in_the_work_it_s
         workspace=files,
         files={"main.py": f"# asset:wsfs-{digests[picture]}\n"},
         user=test_admin.id,
-        warm=False,
     )
 
     activity_id = encode_uuid(source.id)

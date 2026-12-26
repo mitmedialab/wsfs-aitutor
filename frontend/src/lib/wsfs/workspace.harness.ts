@@ -6,16 +6,16 @@
  * `rescue.ts`.
  */
 import { onTestFinished, vi } from "vitest";
-import { freshAside, leaveNote } from "./aside.harness";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import type { Metadata, Response, StreamEvent, SubmittedRequest, WatchedState, Write } from "./contract";
+import { INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
 import type { Entry } from "./outbox";
-import { forget, stash, listStashed, STALE_MS } from "./stash";
+import { listStashed } from "./stash";
+import { noNotes } from "./stash.harness";
 import type { StreamListener, Transport } from "./transport";
 import { connect, type Options } from "./workspace";
 
@@ -89,15 +89,9 @@ const server = ({
       return { close: () => {} };
     },
     store: logCall("store"),
-    clearDrafts: logCall("clearDrafts"),
     storeAsset: logCall("storeAsset"),
     fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
-    settleRoom: logCall("settleRoom", "V-ROOM"),
-    openRoom: logCall("openRoom", "V-ROOM"),
-    isRoomWhole: logCall("isRoomWhole", true),
-    warmRoom: logCall("warmRoom"),
-    reportRoomStore: logCall("reportRoomStore"),
-    handOver: logCall("handOver"),
+    openDocument: logCall("openDocument", { version: "V-DOC", state: "AA==", update: "AAA=" }),
     ask: logCall("ask", { token: "K" }),
     hear: logCall("hear"),
     stopAnswer: logCall("stopAnswer"),
@@ -145,13 +139,6 @@ const wire = (request: SubmittedRequest) => {
     text: write.content.type === "text" ? write.content.content : undefined,
     draft: write.draft,
   };
-};
-
-/** The rescue notes `stash.ts` writes for `WS-1`, cleared before and after. */
-const noNotes = () => {
-  const tidy = () => listStashed("WS-1").forEach((note) => forget("WS-1", note.entry));
-  tidy();
-  onTestFinished(tidy);
 };
 
 /** What a fresh client sees once it has reconciled: the server's tree, and its files' text. */
@@ -249,307 +236,47 @@ export const moveAndRefuse = async () => {
   };
 };
 
-/** A file with a shared document open cannot be written around it. */
-export const writeAroundShared = async () => {
-  const { workspace } = await connectToFake({ isShared: (id) => id === "MAIN" });
-  try {
-    workspace.write("main.py", "around the room");
-    return "written";
-  } catch (error) {
-    return (error as Error).message.split(",")[0];
-  }
-};
-
 // ── rescue, and the notes it leaves ─────────────────────────────────────────
 
 /**
- * The last attempt as a page goes away: the note is written before the
- * request is made, and the request is made before anything can yield.
+ * What a shared document held as the page went: what is sent, and noted, and
+ * what the next page makes of the note, for a server that answers so.
  */
-export const rescueAsThePageGoes = async () => {
+export const leaveWithASave = async (answer: "taken" | "incomplete" | "refused" | "no answer") => {
   noNotes();
-  const { workspace, transport, requests } = await connectToFake();
-  let notesWhenAsked = -1;
-  let keepalive: boolean | undefined;
-  const submit = transport.submit;
-  transport.submit = (workspace, request, options) => {
-    notesWhenAsked = listStashed("WS-1").length;
-    keepalive = options?.keepalive;
-    return submit(workspace, request, options);
-  };
-  workspace.rescue("MAIN", "the last few seconds");
-  const beforeYielding = requests.length;
-  await tick();
-  const [note] = listStashed("WS-1");
-  return {
-    notesWhenAsked,
-    beforeYielding,
-    keepalive,
-    request: { op: requests[0]?.op, ...wire(requests[0]!) },
-    note: { entry: note?.entry, basis: note?.basis, text: note?.text },
-  };
-};
-
-/**
- * The same for text the file's room holds: with nothing on its way; with a
- * write on its way that says something older, and one behind it the server has
- * not heard of; and with one on its way that says the same.
- */
-export const rescueWhatTheRoomHolds = async () => {
-  noNotes();
-  const leave = async (typed: string[], text: string, { answer = () => new Promise(() => {}), isAtOnce = false }: { answer?: Answerer; isAtOnce?: boolean } = {}) => {
-    let keepalive: boolean | undefined;
-    const { workspace, transport, requests } = await connectToFake({ answer });
-    const submit = transport.submit;
-    transport.submit = (id, request, options) => ((keepalive = options?.keepalive), submit(id, request, options));
-    const sent = typed.map((one) => workspace.writeShared("MAIN", one).transaction);
-    if (!isAtOnce) await tick();
-    const before = requests.length;
-    workspace.rescue("MAIN", text, { inRoom: true });
-    const [request] = requests.slice(before) as Write[];
-    if (request === undefined) return "nothing sent";
-    const { against, text: said } = wire(request);
-    if (request.transaction === sent[0]) return { again: said, shared: request.shared, keepalive, against };
-    return { text: said, shared: request.shared, keepalive, against: against === sent[0] ? "what is on its way" : against };
-  };
-  return {
-    alone: await leave([], "typed last"),
-    behindOthers: await leave(["typed", "typed la"], "typed last"),
-    alreadyGoing: await leave(["typed last"], "typed last"),
-    notQueuedYet: await leave(["typed last"], "typed last", { isAtOnce: true }),
-    alreadyAnswered: await leave(["typed last"], "typed last", { answer: () => ({ rejected: false }) }),
-    tooLarge: await leave([], "x".repeat(70_000)).then((one) => typeof one === "object" && one.keepalive),
-    notes: listStashed("WS-1").length,
-  };
-};
-
-/**
- * An older version put back, and the page gone before the server has answered
- * for it: the room, which the server has yet to give it to, still says what
- * the file did, or that and what was typed since. What is sent as it goes.
- */
-export const rescueJustAfterARestore = async (isTyped: boolean) => {
-  noNotes();
-  const { workspace, requests } = await connectToFake({ answer: () => new Promise(() => {}), files: { "MAIN@V-0": text("as it was") } });
-  await workspace.read("main.py");
-  await workspace.restore("MAIN", "V-0");
-  await tick();
-  const saysOf = (all: SubmittedRequest[]) => all.map((one) => wire(one).text);
-  const sentBefore = saysOf(requests);
-  workspace.rescue("MAIN", isTyped ? "server's MAIN, and more" : "server's MAIN", { inRoom: true });
-  return { sentBefore, sentAsItGoes: saysOf(requests.slice(sentBefore.length)) };
-};
-
-/** A folder and an entry nobody has heard of have no token to follow: nothing is kept or sent. */
-export const rescueNothing = async () => {
-  noNotes();
-  const { workspace, requests } = await connectToFake();
-  workspace.rescue("LIB", "a folder has no text");
-  workspace.rescue("NOPE", "never heard of it");
-  await tick();
-  return { requests: requests.length, notes: listStashed("WS-1").length };
-};
-
-/** With no network, the request fails quietly and the note is what is left. */
-export const rescueOffline = async () => {
-  noNotes();
-  const { workspace, offline } = await connectToFake();
-  offline(true);
-  let hasThrown = false;
-  try {
-    workspace.rescue("MAIN", "typed on a train");
-  } catch {
-    hasThrown = true;
-  }
-  await tick();
-  return { hasThrown, notes: listStashed("WS-1").map((note) => note.text) };
-};
-
-/**
- * One note of each kind, left by a session that never came back, and what
- * the next one makes of them.
- */
-export const recoverNotes = async () => {
-  noNotes();
-  const now = Date.now();
-  const note = (entry: string, text: string, ago: number) =>
-    stash("WS-1", { entry, basis: "V-1", text, at: now - ago });
-  note("MAIN", "typed last", 1); // nobody has written since
-  note("SAME", "the same", 2); // moved on, to what the note says
-  note("THEIRS", "mine", 3); // moved on, to something else
-  note("BROKEN", "unreadable", 4); // moved on, and the server cannot say to what
-  note("GONE", "orphan", 5); // no such entry
-  note("STALE", "two weeks ago", STALE_MS + 1); // nobody has written since, but long ago
-
-  const movedOn = { content_version: "V-2" };
-  const { workspace, requests } = await connectToFake({
-    tree: [
-      entry("MAIN", "main.py"),
-      entry("SAME", "same.py", movedOn),
-      entry("THEIRS", "theirs.py", movedOn),
-      entry("BROKEN", "broken.py", movedOn),
-      entry("STALE", "stale.py"),
-    ],
-    files: {
-      "SAME@V-2": text("the same"),
-      "THEIRS@V-2": text("theirs"),
-      "BROKEN@V-2": new Error("503"),
+  const page = await connectToFake({ answer: () => new Promise(() => {}) });
+  const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
+  const submit = page.transport.submit;
+  page.transport.submit = (id, request, options) => (
+    asked.push({ ...options, notesWhenAsked: listStashed("WS-1").length }), submit(id, request, options)
+  );
+  page.workspace.rescue("MAIN", new Uint8Array([7, 8]), "T-1");
+  page.workspace.rescue("MAIN", new Uint8Array([7, 8]), "T-1"); // hidden, and then closed
+  const [sent] = page.requests;
+  const beforeYielding = new Set(page.requests.map(({ transaction }) => transaction)).size;
+  page.workspace.stop();
+  const next = await connectToFake({
+    answer: () => {
+      if (answer === "no answer") throw new Error("offline");
+      if (answer === "taken") return { rejected: false };
+      return { rejected: true, reason: answer === "incomplete" ? INCOMPLETE : "read-only" };
     },
   });
-  const recovery = await workspace.recover();
-  await tick();
+  const { inHistory } = await next.workspace.recover();
+  const again = next.requests.map((request) => ({ transaction: request.transaction, update: (request as Save).update }));
   return {
-    ...recovery,
-    requests: requests.map(wire),
-    notesLeft: listStashed("WS-1").map((one) => one.entry),
-  };
-};
-
-/** What `Options.merge` is in the app, near enough: both people's added lines. */
-const mergeLines = (base: string, ours: string, theirs: string) => theirs.replace(base, ours);
-
-/**
- * Typing that no room held, left by pages that died, one that closed
- * properly (and so left two notes) and one that is still open.
- */
-export const recoverTypingNoRoomHeld = async () => {
-  await freshAside({ livePages: ["OPEN-TAB"] });
-  const base = "a = 1\n";
-  const left = (page: string, entry: string, text: string, at: number) =>
-    leaveNote(page, { entry, basis: "V-1", text, base, at });
-  const now = Date.now();
-  await left("CRASHED", "MAIN", "a = 1\nb = 2\n", now - 9); // nobody has written since
-  await left("CRASHED-TOO", "MAIN", "a = 1\nz = 0\n", now - 10);
-  await left("CRASHED", "THEIRS", "a = 1\nb = 2\n", now - 8); // somebody added a line above
-  await left("OPEN-TAB", "MAIN", "a = 1\nin the other tab\n", now - 7);
-  // Closed properly: its last timer's note, and the one it left as it went.
-  await left("CLOSED", "TWICE", "a = 1\nb = 2\n", now - 6);
-  stash("WS-1", { entry: "TWICE", basis: "V-1", text: "a = 1\nb = 2\nc = 3\n", base, at: now - 5, session: "CLOSED" });
-
-  const { workspace, requests } = await connectToFake({
-    tree: [entry("MAIN", "main.py"), entry("THEIRS", "theirs.py", { content_version: "V-2" }), entry("TWICE", "twice.py")],
-    files: { "MAIN@V-1": text(base), "THEIRS@V-2": text("# theirs\n" + base), "TWICE@V-1": text(base) },
-    merge: mergeLines,
-  });
-  const { replayedEntries, contestedNotes } = await workspace.recover();
-  await tick();
-  // Another page's lock is gone with it, so what it left is offered next time -- and nothing else is.
-  const { listAside } = await import("./aside");
-  return {
-    replayedEntries,
-    contestedNotes,
-    written: Object.fromEntries(requests.map(wire).map(({ id, text }) => [id, text])),
-    notesLeft: [...listStashed("WS-1"), ...(await listAside("WS-1"))].map((one) => one.entry),
-  };
-};
-
-/**
- * Two pages that went with one file open: one closed, whose last write the
- * server cannot be asked about just now, and one that crashed, whose note is
- * put back. What is still on this machine for the next visit.
- */
-export const recoverOneOfTwo = async () => {
-  await freshAside();
-  noNotes();
-  const at = Date.now();
-  await leaveNote("CRASHED", { entry: "MAIN", basis: "V-1", text: "a\nin the crashed tab\n", base: "a\n", at: at - 5 });
-  stash("WS-1", { entry: "MAIN", basis: "V-1", text: "a\nin the closed tab\n", base: "a\n", at, transaction: "T-LAST", session: "CLOSED" });
-  const { workspace } = await connectToFake({
-    files: { "MAIN@V-1": text("a\n") },
-    merge: mergeLines,
-    answer: ({ transaction }) => {
-      if (transaction === "T-LAST") throw new Error("busy");
-      return { rejected: false };
-    },
-  });
-  const { replayedEntries } = await workspace.recover();
-  return { replayedEntries, notesLeft: listStashed("WS-1").map((one) => one.text) };
-};
-
-/**
- * Typing that no room held, put back while a classmate is storing the same
- * file: once as the server is asked about the note's own write, and once more
- * as what was merged is on its way. The server takes a write only against the
- * version the file is at.
- */
-export const recoverWhileAClassmateStores = async () => {
-  await freshAside();
-  noNotes();
-  const base = "a = 1\n";
-  stash("WS-1", { entry: "MAIN", basis: "V-1", text: base + "mine\n", base, at: Date.now(), transaction: "T-LAST", session: "CLOSED" });
-  const says: Record<string, string> = { "V-1": base, "V-2": "one\n" + base, "V-3": "one\ntwo\n" + base, "V-4": "one\ntwo\nthree\n" + base };
-  let now = "V-2";
-  let push: Awaited<ReturnType<typeof connectToFake>>["push"];
-  const storeTo = (version: string) => {
-    now = version;
-    push({ type: "write", id: "MAIN", transaction: version });
-  };
-  const client = await connectToFake({
-    tree: [entry("MAIN", "main.py", { content_version: "V-2" })],
-    files: Object.fromEntries(Object.entries(says).map(([version, says]) => [`MAIN@${version}`, text(says)])),
-    merge: mergeLines,
-    answer: async (request) => {
-      const { against, text: said } = wire(request);
-      if (now === "V-2") storeTo("V-3");
-      else if (now === "V-3") storeTo("V-4");
-      await tick();
-      if (request.transaction === "T-LAST" || against !== now) return { rejected: true, draft: false, reason: "content was already updated", version: now };
-      says[(now = request.transaction)] = said!;
-      return { rejected: false };
-    },
-  });
-  push = client.push;
-  const { replayedEntries, contestedNotes } = await client.workspace.recover();
-  await tick();
-  return { replayedEntries, contestedNotes, file: says[now], notesLeft: listStashed("WS-1").length };
-};
-
-/** A note whose write landed, or was refused, in a file written again since. */
-export const recoverWhatLandedLongAgo = async (isRefused = false) => {
-  noNotes();
-  stash("WS-1", { entry: "MAIN", basis: "V-1", text: "typed last", at: Date.now(), transaction: "T-LAST", session: "CLOSED" });
-  const { workspace, requests } = await connectToFake({
-    tree: [entry("MAIN", "main.py", { content_version: "V-3" })],
-    files: { "MAIN@V-3": text("typed since, at home") },
-    ...(isRefused ? { answer: async () => ({ rejected: true, draft: false, reason: "stale" }) } : {}),
-  });
-  const { landedEntries, contestedNotes } = await workspace.recover();
-  return {
-    landedEntries,
-    contestedNotes,
-    sameTransaction: requests.length === 1 && requests[0]!.transaction === "T-LAST",
-    notesLeft: listStashed("WS-1").map((one) => one.entry),
-  };
-};
-
-/** Typing no room held, as the page goes: with what the file now says in hand, and without. */
-export const rescueTypingNoRoomHeld = async () => {
-  noNotes();
-  const base = "a = 1\n";
-  const { workspace, requests } = await connectToFake({
-    tree: [entry("MAIN", "main.py", { content_version: "V-2" }), entry("AWAY", "away.py")],
-    files: { "MAIN@V-2": text("# theirs\n" + base), "AWAY@V-1": new Error("503") },
-    merge: mergeLines,
-  });
-  await workspace.read("main.py");
-  workspace.rescue("MAIN", "a = 1\nb = 2\n", { base });
-  await tick();
-  const sent = wire(requests[0]!).text;
-  requests.length = 0;
-  workspace.rescue("AWAY", "typed blind", { base });
-  await tick();
-  return {
-    sent,
-    unknown: { requests: requests.length, note: listStashed("WS-1").find((one) => one.entry === "AWAY")?.text },
+    sent: { op: sent.op, transaction: sent.transaction, ...asked.at(-1), beforeYielding },
+    isSentAgain: again.length === 1 && again[0]!.transaction === "T-1" && again[0]!.update === (sent as Save).update,
+    inHistory: inHistory.length,
+    notesLeft: listStashed("WS-1").length,
   };
 };
 
 // ── restore and drafts ──────────────────────────────────────────────────────
 
-/** An old version put back, as an ordinary write, on a file a document speaks for. */
+/** An old version put back, as an ordinary write. */
 export const restoreOldVersion = async () => {
   const { workspace, requests } = await connectToFake({
-    isShared: (id) => id === "MAIN",
     files: { "MAIN@V-0": text("what it said then") },
   });
   const restoration = await workspace.restore("MAIN", "V-0");
@@ -856,19 +583,15 @@ export const undeleteAFile = async () => {
   };
 };
 
-/** The write a shared document makes, by entry, after the file was renamed under it. */
-export const writeSharedAfterARename = async () => {
-  const { workspace, requests, push } = await connectToFake({ isShared: (id) => id === "MAIN" });
+/** What a shared document saves, by entry, after the file was renamed under it. */
+export const saveAfterARename = async () => {
+  const { workspace, requests, push } = await connectToFake();
   push({ type: "name", id: "MAIN", transaction: "V-2", value: "renamed.py" });
   await tick();
-  await workspace.writeShared("MAIN", "from the room", undefined, { inRoom: true }).settled;
-  await workspace.writeShared("MAIN", "from a panel").settled;
+  await workspace.save("MAIN", new Uint8Array([7, 8]), "from the room").settled;
   return {
     paths: workspace.index().paths().sort(),
-    wire: requests.map((request) => {
-      const { id, text } = wire(request);
-      return { id, text, shared: (request as Write).shared };
-    }),
+    wire: requests.map((request) => request.op === "save" && { id: request.id, update: request.update }),
   };
 };
 
@@ -960,36 +683,36 @@ export const countRestarts = async (reason: string, via: "move" | "write") => {
   return { reconciliations: presentations.length - before };
 };
 
-// ── the room host ───────────────────────────────────────────────────────────
+// ── documents ───────────────────────────────────────────────────────────
 
-/** Opening a room on a file made a moment ago: nothing is asked until the server has heard of it. */
-export const roomForANewFile = async () => {
+/** Opening a file made a moment ago: nothing is asked until the server has heard of it. */
+export const openANewFile = async () => {
   const { workspace, calls, push } = await connectToFake();
   const creation = workspace.create("lib/new.py", "hi");
   await creation.settled;
-  const settlement = workspace.room.settle(creation.entry);
+  const opening = workspace.openDocument(creation.entry, "AA==");
   await tick();
-  const beforeTheStream = calls.filter(([method]) => method === "settleRoom").length;
+  const beforeTheStream = calls.filter(([method]) => method === "openDocument").length;
   push({ type: "create", id: creation.entry, transaction: creation.transaction, value: entry(creation.entry, "new.py", { parent: "LIB" }) });
-  const answer = await settlement;
+  const { version: answer } = await opening;
   return {
     beforeTheStream,
     answer,
-    settleCalls: calls.filter(([method]) => method === "settleRoom").map(([, ws, id]) => [ws, id === creation.entry]),
+    asked: calls.filter(([method]) => method === "openDocument").map(([, ws, id]) => [ws, id === creation.entry]),
   };
 };
 
 /** The same wait, ended by a reconnect whose snapshot names the entry rather than by its event. */
-export const roomAfterAReconnect = async () => {
+export const openAfterAReconnect = async () => {
   const { workspace, calls, tree } = await connectToFake();
   const creation = workspace.create("lib/new.py", "hi");
   await creation.settled;
-  const settlement = workspace.room.settle(creation.entry);
+  const opening = workspace.openDocument(creation.entry, "AA==");
   await tick();
-  const beforeTheSnapshot = calls.filter(([method]) => method === "settleRoom").length;
+  const beforeTheSnapshot = calls.filter(([method]) => method === "openDocument").length;
   tree.push(entry(creation.entry, "new.py", { parent: "LIB" }));
   workspace.nudge();
-  return { beforeTheSnapshot, answer: await settlement };
+  return { beforeTheSnapshot, answer: (await opening).version };
 };
 
 /**
@@ -1095,7 +818,7 @@ export const savesTypedWhileAClassmateStored = async () => {
 };
 
 /** A create the server refused is never confirmed: the wait gives up at thirty seconds and asks anyway. */
-export const settleWithoutTheEntry = async () => {
+export const openWithoutTheEntry = async () => {
   const { workspace, calls } = await connectToFake({
     answer: (request) => (request.op === "create" ? { rejected: true, reason: "no such parent" } : { rejected: false }),
   });
@@ -1103,38 +826,42 @@ export const settleWithoutTheEntry = async () => {
   await creation.settled;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  const contentReads = () => calls.filter(([method]) => method === "settleRoom").length;
-  const settlement = workspace.room.settle(creation.entry);
+  const contentReads = () => calls.filter(([method]) => method === "openDocument").length;
+  const opening = workspace.openDocument(creation.entry, "AA==");
   await vi.advanceTimersByTimeAsync(29_999);
   const justBefore = contentReads();
   await vi.advanceTimersByTimeAsync(1);
-  const answer = await settlement;
+  const { version: answer } = await opening;
   return { justBefore, atThirtySeconds: contentReads(), answer };
 };
 
-/** The rest of the room host, and a settle for an entry the server already holds. */
-export const roomCalls = async () => {
-  const { workspace, calls } = await connectToFake();
-  const version = await workspace.room.settle("MAIN");
-  await workspace.room.open("MAIN");
-  await workspace.room.isWhole("MAIN");
-  await workspace.room.warm("MAIN");
-  await workspace.room.reportStore("MAIN", "V-2");
-  await workspace.room.handOver("MAIN", new Uint8Array([1, 2, 3]));
-  return {
-    settledVersion: version,
-    calls: calls.map((call) => call.map((one) => (one instanceof Uint8Array ? [...one] : one))),
-  };
+/** Every write the server tells of, on the stream or by a reconnect: what whoever holds documents hears of each. */
+export const hearOfDocuments = async () => {
+  const { workspace, push, tree } = await connectToFake();
+  const heard: string[] = [];
+  const say = ({ entry, version, update }: { entry: string; version: string; update?: string }) => heard.push(`${entry} ${version} ${update ?? "ask"}`);
+  const stop = workspace.followDocuments(say);
+  let toldBefore = false;
+  workspace.watch(() => (toldBefore ||= heard.length > 0));
+  push({ type: "write", id: "MAIN", transaction: "TX-1", update: "AAA=" });
+  push({ type: "write", id: "MAIN", transaction: "TX-2" });
+  const onTheStream = heard.splice(0);
+  tree.splice(0, tree.length, ...tree.map((one) => (one.id === "MAIN" ? { ...one, content_version: "TX-3" } : one)));
+  workspace.nudge();
+  await tick(60);
+  const afterAReconnect = heard.splice(0).filter((one) => one.startsWith("MAIN"));
+  stop();
+  push({ type: "write", id: "MAIN", transaction: "TX-4", update: "AAA=" });
+  return { onTheStream, toldBefore, afterAReconnect, afterStopping: heard };
 };
 
 // ── everything else that is passed through ──────────────────────────────────
 
-/** Assets named by their sha256, and drafts cleared, scoped to this workspace. */
+/** Assets named by their sha256, scoped to this workspace. */
 export const forwardCalls = async () => {
   const { workspace, calls } = await connectToFake();
   const digest = await workspace.assets.put(new Uint8Array([97, 98, 99]), "image/png", "whiteboard");
   const blob = await workspace.assets.get(digest);
-  await workspace.clearDrafts(["TX-1", "TX-2"]);
   return {
     digest,
     blob: blob instanceof Blob,

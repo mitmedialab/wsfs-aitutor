@@ -1,67 +1,41 @@
 /**
- * The last thing typed, written down where writing it down cannot fail.
+ * What a page had still to save as it went, written down where writing it down
+ * cannot fail.
  *
  * WHY NOT THE OUTBOX, which is the durable queue everything else uses. The
- * outbox is IndexedDB, and IndexedDB is asynchronous: a write to it is a
- * request, a callback, and a transaction that commits on a later turn of the
- * event loop. Every one of those is a place where a document being torn down
- * simply stops, and the browser makes no promise to finish any of it.
+ * outbox is IndexedDB, and IndexedDB is asynchronous: a document being torn
+ * down stops at any of its turns, and the browser makes no promise to finish.
+ * `localStorage` is the one store that is synchronous by specification, so it
+ * is the only one that can be trusted from a `pagehide` handler, which may
+ * never get a second turn.
  *
- * `localStorage` is the one store in a browser that is not like that. It is
- * synchronous by specification -- `setItem` returns when the value is
- * written, not when it has been scheduled -- so it is the only one that can
- * be trusted from a `pagehide` handler, which is a function that may never
- * get a second turn.
+ * It is small (a few megabytes for the whole origin), and blocks the page while
+ * it writes: a last-resort note, not a file system.
  *
- * That is the whole reason it is here, and it is why this holds so little:
- * `localStorage` is small (a few megabytes for the whole origin), shared with
- * everything else the app keeps, and it blocks the main thread while it
- * writes. It is a last-resort note, not a filesystem. The outbox remains
- * where work lives; this is what catches the seconds the outbox cannot.
- *
- * NOTHING HERE THROWS. Storage can be full, disabled by a policy, or absent
- * in a private window, and none of those are worth failing a page over -- a
- * stash that could not be written is exactly as bad as the situation before
- * there was one.
+ * NOTHING HERE THROWS. Storage can be full, disabled by a policy, or absent in
+ * a private window, and none of those are worth failing a page over.
  */
-import type { Id, Transaction, Version } from "./contract";
+import type { Id, Transaction } from "./contract";
 
-export type StashedNote = {
+/** What a file's document held that no answered save had, as the page went. */
+export type StashedSave = {
   entry: Id;
-  /**
-   * The version this text was typed on top of.
-   *
-   * What makes the note safe to act on later. Coming back to a workspace
-   * whose entry still sits at this version means nobody -- not the server,
-   * not another tab, not the rescue write this was taken beside -- has
-   * written since, so replaying it adds this person's typing and takes
-   * nothing away. An entry that has moved on is a different question, and
-   * `recover` in `rescue.ts` is where it is asked.
-   */
-  basis: Version;
-  text: string;
-  /** When it was taken, so a note nobody ever came back for can be aged out. */
+  /** The save sent as the page went. Sent again, it is taken once. */
+  transaction: Transaction;
+  /** The Yjs update, in base64. */
+  update: string;
+  /** When it was taken, so that one that never can be sent doesn't stay for ever. */
   at: number;
-  /**
-   * What the file said when the person began typing, for text that no room
-   * holds. With it, a file somebody has written since can be given the typing
-   * as well as theirs, instead of one or the other.
-   */
-  base?: string;
-  /**
-   * The write sent as the page went, if one was. Asking the server to apply
-   * it again answers whether it landed, and changes nothing if it had.
-   */
-  transaction?: Transaction;
   /** Which page load took it (`identity.ts`). */
-  session?: string;
+  session: string;
 };
 
-const PREFIX = "wsfs:stash:";
+const PREFIX = "wsfs:save:";
+/** One for each page and file: one page's update doesn't have what another's does. */
+const toKey = (keptUnder: Id, { entry, session }: Pick<StashedSave, "entry" | "session">) =>
+  `${PREFIX}${keptUnder}:${entry}:${session}`;
 
-const toKey = (keptUnder: Id, entry: Id) => `${PREFIX}${keptUnder}:${entry}`;
-
-/** A note older than this is not worth acting on without being asked. */
+/** How long a note that can't be acted on is kept. */
 export const STALE_MS = 14 * 24 * 60 * 60 * 1000;
 
 const store = (): Storage | undefined => {
@@ -74,67 +48,45 @@ const store = (): Storage | undefined => {
 };
 
 /** Writes the note. Synchronous, and quiet about every way it can fail. */
-export const stash = (keptUnder: Id, one: StashedNote): void => {
+export const stash = (keptUnder: Id, note: StashedSave): void => {
   try {
-    store()?.setItem(toKey(keptUnder, one.entry), JSON.stringify(one));
+    store()?.setItem(toKey(keptUnder, note), JSON.stringify(note));
   } catch {
     /* Full, forbidden, or absent. Nothing here is worth a thrown page. */
   }
 };
 
-/** Drops the note for one entry, once somebody has taken responsibility. */
-export const forget = (keptUnder: Id, entry: Id): void => {
+/** Drops the note, once the server has it. */
+export const forget = (keptUnder: Id, note: StashedSave): void => {
   try {
-    store()?.removeItem(toKey(keptUnder, entry));
+    store()?.removeItem(toKey(keptUnder, note));
   } catch {
     /* As above. */
   }
 };
 
-/**
- * Every note left for this workspace, newest first.
- *
- * Malformed rows are dropped rather than thrown over: the only way one gets
- * here is a version of this app that wrote a different shape, and refusing to
- * open the workspace over it would turn a lost paragraph into a lost session.
- */
-export const listStashed = (keptUnder: Id): StashedNote[] => {
+/** Every note left for this workspace, newest first. What can't be read is dropped. */
+export const listStashed = (keptUnder: Id): StashedSave[] => {
   const storage = store();
   if (!storage) return [];
-  const prefix = `${PREFIX}${keptUnder}:`;
-  const stashes: StashedNote[] = [];
+  const notes: StashedSave[] = [];
   try {
-    /**
-     * THE KEYS FIRST, IN FULL, and only then the reading.
-     *
-     * `Storage` is indexed, and `removeItem` renumbers what is left -- so
-     * dropping a malformed row from inside a `key(at)` loop moves every row
-     * after it down one and the loop steps straight over the next. Which is
-     * how a good note ended up skipped by the pass that was only supposed to
-     * be tidying up after a bad one.
-     */
-    const keys: string[] = [];
-    for (let at = 0; at < storage.length; at += 1) {
-      const key = storage.key(at);
-      if (key !== null && key.startsWith(prefix)) keys.push(key);
-    }
-
+    // The keys first, in full: `removeItem` renumbers what is left.
+    const keys = Array.from({ length: storage.length }, (_, at) => storage.key(at)!);
     for (const key of keys) {
-      const raw = storage.getItem(key);
-      if (raw === null) continue;
+      if (!key.startsWith(`${PREFIX}${keptUnder}:`)) continue;
       try {
-        const one = JSON.parse(raw) as StashedNote;
-        if (typeof one?.entry === "string" && typeof one?.text === "string")
-          stashes.push(one);
-        else storage.removeItem(key);
+        const note = JSON.parse(storage.getItem(key)!) as StashedSave;
+        if (typeof note.entry !== "string" || typeof note.update !== "string") throw new TypeError("not a note");
+        notes.push(note);
       } catch {
         storage.removeItem(key);
       }
     }
   } catch {
-    return stashes;
+    return notes;
   }
-  return stashes.sort((left, right) => (right.at ?? 0) - (left.at ?? 0));
+  return notes.sort((left, right) => right.at - left.at);
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -142,42 +94,26 @@ export const listStashed = (keptUnder: Id): StashedNote[] => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { readMalformedRows, noStorage, roundTrip, skipsNothing } from "./stash.harness";
+import type { noStorage, readBesideMalformedRows, roundTrip } from "./stash.harness";
 
 declare namespace listStashed {
   /**
-   * A note is written where writing it down cannot fail, read back newest
-   * first, scoped to its workspace (another workspace's notes are not this
-   * one's business), and forgotten once somebody takes responsibility.
+   * Read back newest first, one for each page that left one, scoped to its
+   * workspace, and gone once somebody takes responsibility.
    */
   export type RoundTrip = Expect<
     Invoke<typeof roundTrip, []>,
     "=",
-    { mine: ["E-2", "E-1"]; text: "typed"; theirs: 1; afterForget: ["E-2"] }
+    { mine: ["E-2 page 2", "E-1 page 2", "E-1 page 1"]; update: "typed"; theirs: 1; afterForget: ["E-2 page 2", "E-1 page 1"] }
   >;
 
-  /**
-   * A note written by another version is dropped, not thrown over: the one
-   * good note survives, and refusing to open the workspace over the other two
-   * would turn a lost paragraph into a lost session.
-   */
+  /** A row that can't be read is dropped, and every good one among them is found. */
   export type MalformedRows = Expect<
-    Invoke<typeof readMalformedRows, []>,
+    Invoke<typeof readBesideMalformedRows, []>,
     "=",
-    { keptEntries: ["E-3"]; badRowGone: true }
+    { found: ["E-4", "E-2"]; rowsLeft: 2 }
   >;
-
-  /**
-   * THE KEYS FIRST, IN FULL, and only then the reading. Dropping a bad row
-   * from inside a `key(at)` loop renumbers what is left, and the loop stepped
-   * straight over the good note behind it.
-   */
-  export type SkipsNothing = Expect<Invoke<typeof skipsNothing, []>, "=", ["E-2", "E-4"]>;
 
   /** storage absent, or refusing (a private window, a policy, a full disk): nothing thrown */
-  export type NoStorage = Expect<
-    Invoke<typeof noStorage, []>,
-    "=",
-    { notes: []; stashThrew: false; forgetThrew: false }
-  >;
+  export type NoStorage = Expect<Invoke<typeof noStorage, []>, "=", { notes: []; hasThrown: false }>;
 }

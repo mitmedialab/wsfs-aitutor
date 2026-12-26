@@ -12,6 +12,7 @@
 import { lineFeeds } from "../line-ends";
 import type { Workspace } from "../wsfs";
 import type { FileOverride } from "../wsfs/adapters";
+import { become } from "./room-text";
 import type { Id, Model as FileTreeModel } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 
@@ -48,30 +49,23 @@ export const openFilesOverride = ({
      * in it: it is a copy of what this panel is holding. A write that
      * says something new -- a script's, an assistant's -- is not this,
      * and goes on down. Nor is one that says the same with other line
-     * ends: what this panel shows has line feeds, whatever its file has.
+     * ends: a document has line feeds, whatever its file has.
      */
     if (sharedText !== undefined && lineFeeds(value) === lineFeeds(sharedText.source))
       return true;
     /**
-     * A room that has not said what it holds is not a room this write can
-     * go into: editing a document that has not received its own content
-     * merges the two rather than replacing one with the other, which is
-     * how a file ends up saying everything twice. Refused, so the write
-     * goes to the workspace the ordinary way and the room picks it up as
-     * an ordinary gap when it does sync.
-     *
-     * This is the `ready` check that used to be commented out here. It
-     * was right; what was missing was something that could answer it,
-     * and `Room.ready` -- synced AND reconciled -- is that.
+     * With no document yet there is nothing to put it in. It is written the
+     * ordinary way, and comes with the document.
      */
-    if (sharedText?.room?.ready !== true) return false;
+    const room = sharedText?.room;
+    if (room === undefined) return false;
 
     // Only if it actually said something new. The editor writes what it
     // is showing back through here as it opens a file, and storing that
     // would be a version identical to the one before it -- which is waste
     // at best, and at worst a second write racing the first with the same
     // token to present.
-    if (sharedText.forceReplace(value)) void sharedText.store().catch(() => undefined);
+    if (become(room.text, value)) void sharedText?.store().catch(() => undefined);
     return true;
   },
   /**
@@ -118,13 +112,11 @@ declare namespace openFilesOverride {
   /**
    * Python's `csv` ends its rows with "\r\n". In a file somebody has open they
    * end with "\n", which is what the program reads back. Writing the same rows
-   * again is no change, and nor is a file from Windows written back as it is
-   * shown: neither stores a version.
+   * again is no change, and stores no version.
    */
   export type RowsFromAProgram = Expect<
     Invoke<typeof writeFromAProgram, ["x,y\n", ["x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n3,4\r\n"]]>,
     "=",
     { readBack: ["x,y\n1,2\n", "x,y\n1,2\n", "x,y\n1,2\n3,4\n"]; stores: 2 }
   >;
-  export type WrittenBackAsShown = Expect<Invoke<typeof writeFromAProgram, ["x,y\r\n", ["x,y\n"]]>, "=", { readBack: ["x,y\r\n"]; stores: 0 }>;
 }

@@ -54,7 +54,7 @@ from wsfs import place as placing
 from wsfs.backend import get_backend
 from wsfs.clone import content_of
 from wsfs.contract import Kind, TextBody
-from wsfs.main import place, warm_later, worth_warming_ahead
+from wsfs.main import place
 from wsfs.tree import Node
 
 logger = logging.getLogger(__name__)
@@ -167,8 +167,7 @@ async def give(
     `activity` is what `read_activity_files` answered for its activity.
     Reads which were given, and nothing else, when there is nothing new to
     give. Placed on behalf of `owner_id`, who must own the
-    workspace; nothing here checks that. Rooms are filled afterwards,
-    unawaited (`warm_later`).
+    workspace; nothing here checks that.
     """
     files = select_named_files(*activity)
     if not files:
@@ -199,14 +198,13 @@ async def give(
     # while the placement runs on a connection of its own.
     await db_session.commit()
 
-    for placement, files_sent in await _place_all(workspace_id, owner_id, activity_files, contents):
+    for placement in await _place_all(workspace_id, owner_id, activity_files, contents):
         if placement.refused_paths:
             logger.info(
                 "workspace %s refused starter files: %s",
                 workspace_id,
                 ", ".join(f"{refusal.path} ({refusal.reason})" for refusal in placement.refused_paths),
             )
-        warm_later(get_backend(), worth_warming_ahead(placement, files_sent))
 
     await db_session.exec(
         insert(GivenStarterFile)
@@ -223,18 +221,18 @@ async def give(
 
 async def _place_all(
     workspace_id: UUID, owner_id: UUID, activity_files: UUID, files: Mapping[str, placing.Content]
-) -> Sequence[tuple[placing.PlacementResult, Mapping[str, placing.Content]]]:
-    """Every file placed in one transaction, each with the files it was sent.
+) -> Sequence[placing.PlacementResult]:
+    """Every file placed in one transaction.
 
     One at a time when the set cannot be placed at once: two paths that are
     one path spelled two ways, or a file at a path another file needs as a
     folder. Each path is fine alone, so each lands or is refused on its own.
     """
     try:
-        return [(await _additively(workspace_id, owner_id, activity_files, files), files)]
+        return [await _additively(workspace_id, owner_id, activity_files, files)]
     except placing.Unusable:
         return [
-            (await _additively(workspace_id, owner_id, activity_files, {path: content}), {path: content})
+            await _additively(workspace_id, owner_id, activity_files, {path: content})
             for path, content in files.items()
         ]
 
@@ -249,5 +247,4 @@ async def _additively(
         prune=False,
         overwrite=False,
         copied_from=activity_files,
-        warm=False,
     )

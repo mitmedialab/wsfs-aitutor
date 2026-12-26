@@ -44,6 +44,8 @@ export type Content = {
    * wait for.
    */
   remember: (entry: Id, version: Version, content: Payload) => void;
+  /** What `entry` was remembered to say at `version` may not be so: ask again. */
+  forget: (entry: Id, version: Version) => void;
   /** Let go of what `entry` held at any other version: each is a whole text, and a save makes one. */
   keepOnly: (entry: Id, versions: (Version | null)[]) => void;
 };
@@ -96,6 +98,7 @@ export const cache = (fetch: Fetch): Content => {
   return {
     peek,
     remember,
+    forget: (entry, version) => void payloads.get(entry)?.delete(version),
     keepOnly: (entry, versions) => {
       const held = payloads.get(entry);
       for (const version of held?.keys() ?? []) if (!versions.includes(version)) held?.delete(version);

@@ -39,19 +39,12 @@ export type EntrySnapshot = {
   open: boolean;
   /** On screen right now. Two panels side by side are both on screen. */
   visible: boolean;
-  /**
-   * What the user is looking at is not any of the versions above yet.
-   *
-   * True in a snapshot taken with `resolveDirty` only for a file whose room
-   * is not open yet, and then `storedTransaction` names the draft its text was kept as.
-   */
+  /** What the user is looking at is not any of the versions above yet. Never in a snapshot taken with `resolveDirty`. */
   dirty: boolean;
   /** How far opening this file's room has got. Diagnostic. */
   stage: string;
   /** Whether this file's editor is being watched for the user's own edits. */
   editsWatched: boolean;
-  /** Whether this file's room may write it back right now. Diagnostic. */
-  speaks: boolean;
   /**
    * How many runs of this file go with it.
    *
@@ -113,20 +106,6 @@ export const createSnapshotTaker = ({
   /** How many of each file's runs its terminal shows. */
   runs: RunHistory;
 }) => {
-  /**
-   * Text that could go nowhere else, kept as a draft so a snapshot can name
-   * it. Undefined for a file the workspace cannot write -- one just deleted,
-   * say.
-   */
-  const keepAsDraft = (entry: Id, text: string | undefined) => {
-    if (text === undefined) return undefined;
-    try {
-      return workspace.keep(entry, text).transaction;
-    } catch {
-      return undefined;
-    }
-  };
-
   const snapshot = ({ resolveDirty = false }: SnapshotOptions = {}): Snapshot => {
     // One pass, before anything is read, so every entry below is described
     // as of the same moment.
@@ -140,14 +119,10 @@ export const createSnapshotTaker = ({
          * describes the moment it was asked for, so waiting on the write
          * would describe a later one.
          *
-         * A room that is holding its writes still names one: the draft the
-         * text went into. That is the whole point of drafts -- the server
-         * can rebuild it, so a snapshot naming it is as portable as one
-         * naming a version. A file whose room is not open yet names one too,
-         * and stays dirty, because its text still has to reach the file once
-         * the room opens. Where even that made none, one is kept here.
+         * A file that is not text any more names a draft: the server can
+         * rebuild that as well.
          */
-        const transaction = sharedText.sendTransaction() ?? keepAsDraft(entry, sharedText.source);
+        const transaction = sharedText.send()?.transaction;
         if (transaction !== undefined) storedTransactions.set(entry, transaction);
       }
 
@@ -176,7 +151,6 @@ export const createSnapshotTaker = ({
         dirty: open?.sharedText?.dirty === true,
         stage: open?.sharedText?.rooms?.get(entry.id)?.openStage ?? "no room",
         editsWatched: open?.sharedText?.userEdits !== undefined,
-        speaks: open?.sharedText?.rooms?.get(entry.id)?.speaks === true,
         /** What the panel is SHOWING, not what the file has run. A student
          *  who has asked for the latest run only is telling the tutor which
          *  runs they mean, and the count beside the attachment has to be the
@@ -207,8 +181,7 @@ const collectStoredWrites = (snapshot: Snapshot) =>
  *
  * `snapshot` describes it, `files` are the entries it names, and `submission` is the
  * transaction naming it on the server. Unsaved typing is stored first
- * (`resolveDirty`), so the snapshot names that write -- a version, or the
- * draft the text went into if it could not be shared. Writes already on
+ * (`resolveDirty`), so the snapshot names that write. Writes already on
  * their way are named by `workspace.snapshot` itself.
  */
 export const submitSnapshot = (

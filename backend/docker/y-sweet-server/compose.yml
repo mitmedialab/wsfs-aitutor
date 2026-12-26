@@ -20,7 +20,7 @@ services:
       Y_SWEET_AUTH: ${Y_SWEET_PRIVATE_KEY:?set it in .env}
       # Where browsers connect: every client token names it.
       Y_SWEET_URL_PREFIX: https://${COLLAB_ADDRESS:?set it in .env}
-    # No backup: the app's database keeps a copy of every room, and puts back
+    # No backup: the app's database has every file's document, and puts back
     # what is missing here.
     volumes:
       - rooms:/data

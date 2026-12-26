@@ -47,7 +47,6 @@
   import { TextSize } from "./textsize.svelte";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { dialectOf } from "../json/dialect";
-  import { toShown } from "../line-ends";
   import { isCommand } from "../command-key";
   import type { Run as RunCell } from "../editors/notebook/NotebookView.svelte";
   import { documents } from "../documents/registry.svelte";
@@ -363,7 +362,7 @@
     const editor = params.openFile.sharedText?.editor;
     const model = editor?.getModel();
     if (!editor || !model) return;
-    const position = model.getPositionAt(toShown(params.openFile.sharedText?.room?.text.toString() ?? "", offset));
+    const position = model.getPositionAt(offset);
     editor.setPosition(position);
     editor.revealPositionInCenter(position);
     editor.focus();
@@ -660,15 +659,12 @@
           their own schedule, not the reader's. Floating it means the thing being
           read never moves, which is the only way a transient notice is bearable.
         -->
-          {#if params.openFile.sharedText.room?.trouble}
-            {@const trouble = params.openFile.sharedText.room.trouble}
+          {#if params.openFile.sharedText.room?.replacement}
             <p
-              class="pointer-events-none absolute top-2 right-2 z-[100] rounded-md border px-2 py-1 text-xs shadow-sm {trouble.passing
-                ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
-                : 'bg-destructive/10 text-destructive border-destructive/30'}"
+              class="bg-destructive/10 text-destructive border-destructive/30 pointer-events-none absolute top-2 right-2 z-[100] rounded-md border px-2 py-1 text-xs shadow-sm"
               data-region="trouble"
             >
-              {trouble.message} — what you type is kept, and goes when it can.
+              This file is not text any more. What you type is kept in its history.
             </p>
           {/if}
           <SplitView

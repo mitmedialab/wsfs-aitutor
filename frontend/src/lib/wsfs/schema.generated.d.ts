@@ -85,13 +85,6 @@ export interface paths {
          *     folder above another. That is the CALL being wrong, it is caught
          *     before anything is written, and a workspace half-described by it would
          *     be a state nobody asked for.
-         *
-         *     ANSWERED BEFORE THE ROOMS ARE FILLED. Filling is three calls to the
-         *     collaboration server per file, and a fresh workspace is nothing but
-         *     new files -- awaited here, a 29-file problem set took ten seconds to
-         *     answer, and five students arriving together forty. It is started
-         *     instead and left running (see `warm_later`), and files larger than
-         *     `WARM_AHEAD_MOST_CHARS` are left for their first open.
          */
         post: operations["add_files_wsfs_workspaces__workspace_id__files_post"];
         delete?: never;
@@ -275,53 +268,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/wsfs/workspaces/{workspace_id}/drafts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Stranded Drafts
-         * @description Work that is still only where it was typed.
-         *
-         *     Uncleared drafts, which is the one question a client cannot answer for
-         *     itself: the case worth reporting is the machine that never came back,
-         *     and its own record of what it was holding went with it.
-         */
-        get: operations["list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/drafts/cleared": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Clear Drafts
-         * @description These drafts' work has since reached everybody else.
-         *
-         *     Cleared, not deleted. The row is still what that client had, and a
-         *     snapshot may still name it.
-         */
-        post: operations["clear_drafts_wsfs_workspaces__workspace_id__drafts_cleared_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/wsfs/workspaces/{workspace_id}/reconstruction": {
         parameters: {
             query?: never;
@@ -371,7 +317,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}": {
+    "/wsfs/workspaces/{workspace_id}/documents/{entry_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -381,160 +327,12 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ensure Room
-         * @description Make this entry's room exist and say what the file says.
-         *
-         *     Idempotent. It goes by this host's record of where the room stands;
-         *     whoever is about to join asks `/open`, which reads the room itself.
-         *     Nearly free when there is nothing to do, which is the common case by a
-         *     wide margin: the common reason to ask is that somebody just saved and
-         *     every other client with the file open heard about it. So the file's text
-         *     is read only when the version it is at is not where the room is known to
-         *     stand.
-         *
-         *     A null base is not a failure. It is what a file that is not text a
-         *     room can hold answers -- bytes written over it, or a deletion -- and
-         *     the caller's own read is the first moment anybody could know that.
+         * Open Document
+         * @description A file's document, for a browser to open it with, or to be brought up to
+         *     date. It is asked nothing about the collaboration service, and waits for
+         *     none: that only carries typing between browsers.
          */
-        post: operations["ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Open Room
-         * @description `ensure_room`, for somebody about to join: the room is READ, and what
-         *     the collaboration service lost of it is put back.
-         *
-         *     Asked once for each file opened, never after a save. `ensure_room` goes by
-         *     where this server remembers the room to stand, and a service that was
-         *     restarted makes exactly that wrong, so nothing remembered may answer this
-         *     one. See `Keeper.check`.
-         */
-        post: operations["open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Is Room Whole
-         * @description Whether this room has all that its file says, by reading the room.
-         *
-         *     Asked by a browser that has the file open and sees that the two differ,
-         *     before it stores what the room says. See `Keeper.is_whole`.
-         */
-        post: operations["is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/warm": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Warm Room
-         * @description Fill this room now, so that opening the file later is instant.
-         *
-         *     Creating a room, asking what it holds and filling it is three calls to
-         *     the collaboration server and takes a second or two. Somebody opening a
-         *     file waits for all of it, because an editor bound to a room that has
-         *     not been filled shows an empty document and then saves that over the
-         *     real file.
-         *
-         *     Nobody is waiting when a file is CREATED, so that is where this
-         *     belongs -- whether a person made it or a workspace was cloned for one.
-         *     Answered before the work starts, because the answer is not the point.
-         */
-        post: operations["warm_room_wsfs_workspaces__workspace_id__rooms__entry_id__warm_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record Stored Version
-         * @description A member of this room wrote the file.
-         *
-         *     For a client that stores by some other way than a write marked `shared`,
-         *     which says so itself. The app's own browser does not call this. One POST
-         *     here, and everybody else's settle finds nothing to do.
-         */
-        post: operations["record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/updates": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Hand Over
-         * @description Put a client's own document update into the room for it.
-         *
-         *     The one thing a client cannot do for itself when it can reach this
-         *     host and not the collaboration server. Its work is already kept as a
-         *     draft and cannot be lost -- but nobody else would see it until that
-         *     connection came back, which can be a long time and is not a good
-         *     enough reason.
-         *
-         *     FORWARDED, NOT INTERPRETED. The update carries its own identities, so
-         *     it merges exactly once however many routes it arrives by, including
-         *     this client's own connection when that returns. When this host cannot
-         *     reach that server either, it is kept in this host's copy of the room, for
-         *     whoever joins next (`Keeper.hand_over`).
-         *
-         *     Sized like a blob, and for the same reason: this is the one route here
-         *     whose body a caller chooses the length of.
-         */
-        post: operations["hand_over_wsfs_workspaces__workspace_id__rooms__entry_id__updates_post"];
+        post: operations["open_document_wsfs_workspaces__workspace_id__documents__entry_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -844,14 +642,6 @@ export interface components {
          */
         Change: "created" | "written" | "unchanged" | "deleted";
         /**
-         * ClearedDrafts
-         * @description Drafts whose work has since reached everybody else.
-         */
-        ClearedDrafts: {
-            /** Transactions */
-            transactions: string[];
-        };
-        /**
          * Create
          * @description Make a file or a folder, with the id the client minted for it.
          *
@@ -906,6 +696,11 @@ export interface components {
              */
             op: "delete";
             seen_versions: components["schemas"]["SeenVersions"];
+        };
+        /** DocumentRequest */
+        DocumentRequest: {
+            /** State */
+            state?: string | null;
         };
         /**
          * EditorView
@@ -1024,7 +819,7 @@ export interface components {
         /** InitializeRequest */
         InitializeRequest: {
             /** Outbox */
-            outbox?: (components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"])[];
+            outbox?: (components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Save"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"])[];
         };
         /**
          * InitializeResponse
@@ -1157,6 +952,22 @@ export interface components {
             /** Accepted At */
             accepted_at: string | null;
         };
+        /**
+         * OpenedDocument
+         * @description A file's Yjs document (`documents.py`), for a browser to open or to be
+         *     brought up to date.
+         */
+        OpenedDocument: {
+            /**
+             * Version
+             * Format: uuid
+             */
+            version: string;
+            /** State */
+            state: string;
+            /** Update */
+            update: string;
+        };
         /** PlacedEntry */
         PlacedEntry: {
             /** Path */
@@ -1287,6 +1098,8 @@ export interface components {
             reason: string;
             /** Version */
             version?: string | null;
+            /** State */
+            state?: string | null;
         };
         /**
          * Rename
@@ -1350,20 +1163,36 @@ export interface components {
             parent_version: string;
         };
         /**
-         * RoomStanding
-         * @description Where a room's text stands, as this host remembers it.
+         * Save
+         * @description What was typed into a file that is open, as the characters it is.
+         *
+         *     A `Write` says the whole text a file is to have, and has to have read the
+         *     text it replaces. This says only what its author's document has that the
+         *     server's may not, so it presents no version, can't be out of date, and
+         *     takes out nothing but what somebody deleted. The file's text is read from
+         *     the document once the update is in it, so the version this makes may say
+         *     more than its author's screen did (`Acknowledgment.digest`).
          */
-        RoomStanding: {
-            /** Base */
-            base: string | null;
-        };
-        /**
-         * RoomWholeness
-         * @description Whether a room has all that its file says (`Keeper.is_whole`).
-         */
-        RoomWholeness: {
-            /** Whole */
-            whole: boolean;
+        Save: {
+            /**
+             * Transaction
+             * Format: uuid
+             */
+            transaction: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Offset */
+            offset?: number | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "save";
+            /** Update */
+            update: string;
         };
         /**
          * SavedVersion
@@ -1572,64 +1401,12 @@ export interface components {
          * @description Where one version of a file stands.
          *
          *     Three, not two, because a draft is neither of the others: not what the
-         *     workspace holds, and not the system declining -- it is a client saying it
-         *     could not share this yet. Telling a user their own caution was a refusal
-         *     would report it as a failure.
+         *     workspace holds, and not the system declining -- it is what an editor was
+         *     showing when its file was deleted or became bytes, kept because the client
+         *     asked for that. Called a refusal, it would be reported as a failure.
          * @enum {string}
          */
         Standing: "applied" | "draft" | "refused";
-        /**
-         * StoredVersion
-         * @description A member of this room wrote the file.
-         *
-         *     Told rather than discovered: the room already holds the text, so the only
-         *     thing that changed is where this host believes it stands. Knowing that is
-         *     what makes every other client's settle cost nothing.
-         */
-        StoredVersion: {
-            /**
-             * Version
-             * Format: uuid
-             */
-            version: string;
-        };
-        /**
-         * StrandedDraft
-         * @description A draft whose work is still only where it was typed.
-         */
-        StrandedDraft: {
-            /**
-             * Transaction
-             * Format: uuid
-             */
-            transaction: string;
-            /**
-             * Entry
-             * Format: uuid
-             */
-            entry: string;
-            /**
-             * User Id
-             * Format: uuid
-             */
-            user_id: string;
-            /**
-             * At
-             * Format: date-time
-             */
-            at: string;
-        };
-        /**
-         * StrandedDrafts
-         * @description What one client had and nobody else ever got.
-         *
-         *     The question drafts exist to answer. A machine that never comes back
-         *     cannot report its own, which is why the flag is the server's.
-         */
-        StrandedDrafts: {
-            /** Drafts */
-            drafts: components["schemas"]["StrandedDraft"][];
-        };
         /**
          * StreamEvent
          * @description DEPARTURE: a create's metadata rides in `value`, as every other event's
@@ -1656,6 +1433,8 @@ export interface components {
             transaction: string;
             /** Value */
             value?: components["schemas"]["Metadata"] | components["schemas"]["Location"] | string | boolean | null;
+            /** Update */
+            update?: string | null;
             /** User */
             user?: string | null;
             at: components["schemas"]["Occurrence"];
@@ -1926,18 +1705,13 @@ export interface components {
             content_version: string;
             /** Content */
             content: components["schemas"]["TextBody"] | components["schemas"]["BinaryBody"];
+            /** Made From */
+            made_from?: string | null;
             /**
              * Draft
              * @default false
              */
             draft: boolean;
-            /**
-             * Shared
-             * @default false
-             */
-            shared: boolean;
-            /** Room State */
-            room_state?: string | null;
             /** Predecessor */
             predecessor?: string | null;
         };
@@ -1996,7 +1770,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"];
+                "application/json": components["schemas"]["Create"] | components["schemas"]["Delete"] | components["schemas"]["Undelete"] | components["schemas"]["Rename"] | components["schemas"]["Reparent"] | components["schemas"]["Move"] | components["schemas"]["Write"] | components["schemas"]["Save"] | components["schemas"]["Snapshot"] | components["schemas"]["Execute"];
             };
         };
         responses: {
@@ -2319,70 +2093,6 @@ export interface operations {
             };
         };
     };
-    list_stranded_drafts_wsfs_workspaces__workspace_id__drafts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StrandedDrafts"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_drafts_wsfs_workspaces__workspace_id__drafts_cleared_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClearedDrafts"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post: {
         parameters: {
             query?: never;
@@ -2452,135 +2162,7 @@ export interface operations {
             };
         };
     };
-    ensure_room_wsfs_workspaces__workspace_id__rooms__entry_id__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                entry_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoomStanding"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    open_room_wsfs_workspaces__workspace_id__rooms__entry_id__open_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                entry_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoomStanding"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    is_room_whole_wsfs_workspaces__workspace_id__rooms__entry_id__whole_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                entry_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoomWholeness"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    warm_room_wsfs_workspaces__workspace_id__rooms__entry_id__warm_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                entry_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    record_stored_version_wsfs_workspaces__workspace_id__rooms__entry_id__stored_post: {
+    open_document_wsfs_workspaces__workspace_id__documents__entry_id__post: {
         parameters: {
             query?: never;
             header?: never;
@@ -2592,46 +2174,18 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StoredVersion"];
+                "application/json": components["schemas"]["DocumentRequest"];
             };
         };
         responses: {
             /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["OpenedDocument"];
                 };
-            };
-        };
-    };
-    hand_over_wsfs_workspaces__workspace_id__rooms__entry_id__updates_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                workspace_id: string;
-                entry_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

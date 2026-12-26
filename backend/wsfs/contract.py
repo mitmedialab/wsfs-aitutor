@@ -52,6 +52,7 @@ class Operation(str, enum.Enum):
     REPARENT = "reparent"
     MOVE = "move"
     WRITE = "write"
+    SAVE = "save"
     SNAPSHOT = "snapshot"
     EXECUTE = "execute"
 
@@ -297,38 +298,18 @@ class Write(TransactionRequest):
     two. Nesting it also keeps this union flat, which is what lets the schema
     express `op` as a discriminator and a client generate itself from it."""
 
+    made_from: str | None = None
+    """The sha256 of the text this was made from, in hex, when that was the
+    client's own work and not read from the server. `content_version` then
+    names a `Save`, and what the file said after it may be more than its
+    author saw. If it was, this is refused as stale: made the file, it would
+    take out what its author never saw."""
+
     draft: bool = False
     """Keep this, and do not make it the file's content.
 
-    Asked by a client that knows its text has reached nobody else -- it is
-    holding changes the collaboration server has not confirmed, so the others
-    cannot be shown what it is about to store. Adopting it would either lose
-    the text, because the next store from somebody else would not contain it,
-    or have the text carried into their documents, where this client's own
-    copy would arrive and say it twice.
-
-    The token this presents is NOT consumed and nothing rebases under it, so
-    the write that eventually shares the work presents the same one.
-    """
-
-    shared: bool = False
-    """The entry's room made this write, and already holds the text.
-
-    Set only by a room's own store. The host then records that the room stands
-    at this version in the same request that lands it, so a settle arriving
-    between the write and the client's own `stored` note finds nothing to
-    carry in. Carrying a room's own change back into it -- the document has
-    moved on, so the texts differ -- is how typed text got inserted twice.
-    """
-
-    room_state: str | None = None
-    """With `shared`, what the browser's copy of the room held as it made this
-    write: the document's Yjs state vector, in base64.
-
-    A room that lacks some of the file's text has either lost it or had it
-    deleted, and its own text can't say which. A room that holds everything
-    this names has lost nothing (`Keeper._make_whole`). A hint: without it, or
-    with one that can't be read, the host goes by the text.
+    For what an editor was showing when its file was deleted, or became
+    bytes. The token this presents is NOT consumed.
     """
 
     predecessor: UUID | None = None
@@ -344,6 +325,24 @@ class Write(TransactionRequest):
     against that head stores the whole divergence again every time. Against
     the previous refusal it stores what was typed since. See `refusals`.
     """
+
+
+class Save(TransactionRequest):
+    """What was typed into a file that is open, as the characters it is.
+
+    A `Write` says the whole text a file is to have, and has to have read the
+    text it replaces. This says only what its author's document has that the
+    server's may not, so it presents no version, can't be out of date, and
+    takes out nothing but what somebody deleted. The file's text is read from
+    the document once the update is in it, so the version this makes may say
+    more than its author's screen did (`Acknowledgment.digest`).
+    """
+
+    op: Literal[Operation.SAVE] = Operation.SAVE
+    update: str
+    """A Yjs update, in base64: everything the document took in since the last
+    save the server acknowledged, whoever typed it. More than that does no
+    harm. Less is answered `Refusal.INCOMPLETE`, and nothing is stored."""
 
 
 class SeenEntry(BaseModel):
@@ -388,7 +387,7 @@ class Execute(TransactionRequest):
 
 
 SubmittedRequest = Annotated[
-    Create | Delete | Undelete | Rename | Reparent | Move | Write | Snapshot | Execute,
+    Create | Delete | Undelete | Rename | Reparent | Move | Write | Save | Snapshot | Execute,
     Field(discriminator="op"),
 ]
 """Everything a client can submit -- and everything it can queue. Creates are
@@ -414,6 +413,11 @@ class Acknowledgment(BaseModel):
     it does for a rejection.
     """
 
+    digest: str | None = None
+    """In answer to a `Save`: the SHA-256, in hex, of the text the file says at
+    the version it made. Where the author's own text has another, others had
+    typed too, and the text of that version is to be fetched."""
+
 
 class Rejection(BaseModel):
     """The request was refused, and changed no entry. `reason` is one of
@@ -424,6 +428,9 @@ class Rejection(BaseModel):
     version: UUID | None = None
     """The property's current token, when the refusal was a lost race: what a
     client rebases onto before retrying."""
+    state: str | None = None
+    """With `Refusal.INCOMPLETE`: what the server's document holds, as a Yjs
+    state vector in base64. The client sends all it has beyond that."""
 
 
 Response = Acknowledgment | Rejection
@@ -450,7 +457,7 @@ class Refusal:
     A reason like the others so that one table holds everything submitted and
     not adopted, and one query answers "what did this client have". It is not
     like the others in what it means: every reason above is the system saying
-    no, and this one is the client saying not yet.
+    no, and this one is the client saying that it only wants the text kept.
     """
 
     # Failures the contract does not enumerate, each naming something it could
@@ -477,6 +484,16 @@ class Refusal:
     TOO_DEEP = "that destination is nested too deeply"
     FOLDER_FULL = "that folder already holds too many entries"
     CREATE_REFUSED = "the create this depends on was refused"
+
+    INCOMPLETE = "this save builds on characters the server doesn't have"
+    """The one refusal that isn't an end: nothing of the save was taken or
+    kept, and the client sends again, with all it has since
+    `Rejection.state`."""
+
+    NOT_TEXT = "the file no longer holds text"
+    """A save from a file that bytes were written over meanwhile."""
+
+    NOT_AN_UPDATE = "this save can't be read"
 
     READ_ONLY = "this workspace is read-only for you"
     """The host lets this person read the workspace but not change it.
@@ -601,51 +618,37 @@ class Versions(BaseModel):
     content_version: UUID | None = None
 
 
-class RoomStanding(BaseModel):
-    """Where a room's text stands, as this host remembers it."""
-
-    base: UUID | None
-    """The stored write the room's text descends from, or null when nobody has
-    filled it yet -- which is also the answer for a file that is not text a
-    room can hold."""
+class DocumentRequest(BaseModel):
+    state: str | None = None
+    """What the browser holds of the document already, as a Yjs state vector in
+    base64."""
 
 
-class RoomWholeness(BaseModel):
-    """Whether a room has all that its file says (`Keeper.is_whole`)."""
-
-    whole: bool
-    """False while the browser that stored the file last has still to bring
-    the room what it stored. Storing the room's text would take that out."""
-
-
-class StoredVersion(BaseModel):
-    """A member of this room wrote the file.
-
-    Told rather than discovered: the room already holds the text, so the only
-    thing that changed is where this host believes it stands. Knowing that is
-    what makes every other client's settle cost nothing.
-    """
+class OpenedDocument(BaseModel):
+    """A file's Yjs document (`documents.py`), for a browser to open or to be
+    brought up to date."""
 
     version: UUID
+    """The version the document says."""
+    state: str
+    """What the server's document holds, as a Yjs state vector in base64. What a
+    browser holds beyond it has not been saved."""
+    update: str
+    """What the document holds beyond `DocumentRequest.state`, as a Yjs update
+    in base64."""
 
 
 class ReconstructionRequest(BaseModel):
     entries: list[Versions]
 
 
-class ClearedDrafts(BaseModel):
-    """Drafts whose work has since reached everybody else."""
-
-    transactions: list[UUID]
-
-
 class Standing(str, enum.Enum):
     """Where one version of a file stands.
 
     Three, not two, because a draft is neither of the others: not what the
-    workspace holds, and not the system declining -- it is a client saying it
-    could not share this yet. Telling a user their own caution was a refusal
-    would report it as a failure.
+    workspace holds, and not the system declining -- it is what an editor was
+    showing when its file was deleted or became bytes, kept because the client
+    asked for that. Called a refusal, it would be reported as a failure.
     """
 
     APPLIED = "applied"
@@ -718,25 +721,6 @@ class SnapshotRecord(BaseModel):
     entries: list[SnapshotEntry]
 
 
-class StrandedDraft(BaseModel):
-    """A draft whose work is still only where it was typed."""
-
-    transaction: UUID
-    entry: UUID
-    user_id: UUID
-    at: datetime
-
-
-class StrandedDrafts(BaseModel):
-    """What one client had and nobody else ever got.
-
-    The question drafts exist to answer. A machine that never comes back
-    cannot report its own, which is why the flag is the server's.
-    """
-
-    drafts: list[StrandedDraft]
-
-
 class ReconstructedEntry(BaseModel):
     """What those transactions said -- whichever way each of them went.
 
@@ -798,6 +782,10 @@ class StreamEvent(BaseModel):
     id: UUID
     transaction: UUID
     value: Metadata | Location | str | UUID | bool | None = None
+    update: str | None = None
+    """What a write changed in the file's document, as a Yjs update in base64:
+    whoever has the file open has the write with it. Absent for bytes, and for
+    a change too long to send everybody: the document is asked for instead."""
     user: UUID | None = None
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries
@@ -819,6 +807,8 @@ class RejectedTransaction(BaseModel):
     transaction: UUID
     reason: str
     version: UUID | None = None
+    state: str | None = None
+    """See `Rejection.state`."""
 
 
 MOST_TRANSACTIONS_PER_INITIALIZE = 10_000

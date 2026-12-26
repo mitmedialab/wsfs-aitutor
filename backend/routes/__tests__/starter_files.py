@@ -31,7 +31,6 @@ from routes.__tests__.roles import course_with_events, someone
 from routes.__tests__.roles import tables as role_tables
 from main import app
 from routes import filesystems
-from routes.workspace import starter_files
 from utils.admission import OPENS_AN_ACTIVITY
 from utils.base58 import encode_uuid
 from wsfs import models as wsfs
@@ -43,23 +42,12 @@ from llms.tutor.contract import EditorView, ScreenFile, UserQuery
 from llms.tutor.workspace import TutorView
 from routes.dependencies import authorize_workspace_access
 from routes import settings_files
+from routes.workspace import starter_files
 from wsfs.main import place
 from wsfs.minted import mint
 from wsfs.tree import Node
 
 PAST = -1
-
-
-@pytest.fixture(autouse=True)
-def warming(monkeypatch: pytest.MonkeyPatch) -> list[UUID]:
-    """The files placement asked to have their rooms filled.
-
-    Recorded rather than filled: a room filled in the background outlives the
-    test that started it, and other tests count every room there is.
-    """
-    warm_requests: list[UUID] = []
-    monkeypatch.setattr(starter_files, "warm_later", lambda _backend, entries: warm_requests.extend(entries))
-    return warm_requests
 
 
 async def _activity(session: TestSession, *, peer_to_peer: bool = False) -> tuple[Course, CourseActivity]:
@@ -134,7 +122,7 @@ def _seen(node: Node) -> dict[str, str | None]:
 
 
 async def test_a_new_workspace_gets_every_starter_file_folders_included(
-    test_client: TestClient, test_session: TestSession, warming: list[UUID]
+    test_client: TestClient, test_session: TestSession
 ):
     course, event = await _activity(test_session)
     _, admin = await someone(test_session, (course, "instructor"))
@@ -153,8 +141,6 @@ async def test_a_new_workspace_gets_every_starter_file_folders_included(
         {"path": "notes.md", "metadata_text": None},
         {"path": "week1/hello.py", "metadata_text": None},
     ], "paths and headers only: the text is already in the workspace"
-    tree = await _tree(UUID(workspace["raw_workspace_id"]))
-    assert sorted(warming) == sorted([tree["notes.md"].id, tree["week1/hello.py"].id])
 
 
 async def test_a_class_opening_an_activity_reads_its_files_once(
@@ -576,7 +562,6 @@ async def test_a_starter_file_is_a_file_in_the_activity_named_in_its_settings(
         workspace=activity,
         files={"TUTOR.md": "Be brief.\n", "data/a.csv": "1\n", "data/b.csv": "2\n"},
         user=staff.id,
-        warm=False,
     )
     await settings_files.edit(
         "activity",
@@ -629,7 +614,6 @@ async def test_the_open_carries_the_text_shown_above_each_starter_file(
             "notes.md": "# Notes\n",
         },
         user=staff.id,
-        warm=False,
     )
     await settings_files.edit(
         "activity",
@@ -653,7 +637,7 @@ async def test_the_open_carries_the_text_shown_above_each_starter_file(
     ]
     assert "INSTRUCTIONS.md" not in await _files(UUID(opened_workspace["raw_workspace_id"])), "given to nobody"
 
-    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to twenty\n"}, user=staff.id, warm=False)
+    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to twenty\n"}, user=staff.id)
     again = await _open(test_client, student, event)
     assert {f["path"]: f["metadata_text"] for f in again["starter_files"]}["main.py"] == "# Count to twenty\n"
 
@@ -670,7 +654,6 @@ async def test_setting_starter_files_again_keeps_what_is_shown_above_them(
         workspace=await _activity_files(test_session, event),
         files={"INSTRUCTIONS.md": "# Count to ten\n"},
         user=staff.id,
-        warm=False,
     )
     await settings_files.edit(
         "activity",
@@ -707,7 +690,7 @@ async def test_the_tutor_is_told_the_path_of_what_is_shown_above_a_starter_file_
     learner, student = await someone(test_session, (course, "student"))
     await _set(test_client, admin, event, {"main.py": "print(1)\n", "notes.md": "# Notes\n"})
     activity = await _activity_files(test_session, event)
-    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to ten\n"}, user=staff.id, warm=False)
+    await place(workspace=activity, files={"INSTRUCTIONS.md": "# Count to ten\n"}, user=staff.id)
     await settings_files.edit(
         "activity",
         event.id,

@@ -38,7 +38,7 @@ The transport sends one write per file at a time. A save that is never answered 
 ```snippet
 file: frontend/src/lib/wsfs/transport.ts
 from: * BOUNDED IN TIME. A save that is never answered
-to: clearDrafts: async
+to: openDocument: async
 ```
 
 Some answers mean "try again", and 503 is one of them. That matters for the next section:
@@ -49,7 +49,7 @@ from: const TRANSIENT = new Set(
 lines: 1
 ```
 
-The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends one last write in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. If the next visit finds text the file has moved on from, the server keeps it in the file's history as "not accepted", and a toast says to look there.
+The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. If the next visit finds text the file has moved on from, the server keeps it in the file's history as "not accepted", and a toast says to look there.
 
 ```snippet
 file: frontend/src/lib/workspace/saved.ts
@@ -83,7 +83,7 @@ Inside, a unit of work opens a database transaction, **bounds how long it may ho
 ```snippet
 file: backend/wsfs/main.py
 from: stored = await _stored_blobs(backend, bodies)
-to: raise busy from error
+to: yield service.Submission(
 mark: limits.bound_the_hold(session)
 mark: Positions.lock(
 ```
@@ -156,39 +156,47 @@ DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10
 
 ## A save that lands late
 
-A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on storing the same file. The waiting save was typed before theirs and doesn't have their lines, but the room does (the live document people type in together, in the [Sharing](#sharing) chapter). Simulated classes showed three things going wrong from there, and each now has its own piece of code.
+A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on saving the same file. A whole text would be out of date by then: put in the file, it would take out what they stored; refused, it would leave this person's lines out.
 
-**The save must not replace what others stored.** Several saves typed with no connection used to go out one after another, each saying it followed the newest version. The file then lost whatever a classmate had stored in between, for about five minutes in one class. Now each save writes down, the moment it is made, what its text was made from: a version the server gave out, or an earlier save of this browser's own that is still waiting. It is sent as following that and nothing newer. If a classmate has saved since, the server refuses it and keeps it in the history:
+So what is typed in an open file isn't saved as a text. Its editor is bound to a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. A **save** carries the characters typed since the last one, and which ones were deleted. The server has each file's document as well. It adds the characters to it, and the file says what the document does:
 
 ```snippet
-file: frontend/src/lib/wsfs/writes.ts
-from: * What its text was made from
-to: item.after : (item.request
-mark: acceptedTransactions.has(item.after)
+file: backend/wsfs/service.py
+from: async def _apply_save(
+to: await _announce(submission, rows))
+mark: _take_in(submission, document, request)
+mark: document.text
 ```
 
-**The file must not stay short.** If nobody has it open, nobody notices, and the file is what the tutor reads and what is handed in. A refused save leaves the file without this person's lines, too. So the page that sent it opens the file's room for a moment, which stores the whole. It does the same for a file that has only a draft from this person, which no save would put there:
+A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then, and says what it has, and the browser sends all that is beyond that:
 
 ```snippet
-file: frontend/src/lib/workspace/unsent-rooms.ts
-from: * See that the files those writes were of say what their rooms do.
-to: await rooms.dispose();
-mark: rooms.workspace.answered(
-mark: rooms.openWhenItCan(
+file: frontend/src/lib/workspace/room-store.ts
+from: begin({ state, update }
+to: [missing];
+mark: Y.encodeStateAsUpdate(doc, fromBase64(state))
 ```
 
-**The save must not be read as a deletion.** If the service loses a room just after the backend restarted, the file's history is all there is to judge the room by. A history can hold late saves from before that rule. Read in the order it was stored, such a save looks like somebody deleting everybody else's lines. But a transaction id carries the time it was made, so a save made before one the file already had gives itself away:
+**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is put into the document as the change its writer made to the text they had read, line by line, beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:
 
 ```snippet
-file: backend/wsfs/room_loss.py
-from: def as_in_order(
-to: return whole[::-1]
-mark: minted < newest
+file: backend/wsfs/service.py
+from: async def _merge_into(
+to: return document.text
+mark: merge, document.text, change
+```
+
+The tests spend afternoons at random with everything going wrong: the service loses a room or goes back in time, the backend dies before or after it commits, tabs are killed, programs write. Every word typed is numbered. In the end each must be in the file and on every screen, once:
+
+```snippet
+file: backend/wsfs/__tests__/protocol.py
+from: assert newcomer.text() == text
+to: assert not (back :=
 ```
 
 ```run
-cd frontend && npx vitest run src/lib/wsfs/writes.ts src/lib/workspace/unsent-rooms.ts
-DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/room_loss.py
+DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/protocol.py
+cd frontend && npx vitest run src/lib/workspace/rooms.ts      # the same, from the browser's side
 ```
 
 [SYNCING.md](SYNCING.md#what-must-always-hold) has every rule of this kind, each with the test that fails without it. Read it before you change how anything is saved.
@@ -227,41 +235,22 @@ to: };
 DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/undelete.py
 ```
 
-### A bug this tour found, and how it was fixed
+### A bug this tour found
 
-The video above was the first thing recorded that restores a version in the only tab that has the file open, with live collaboration running, as production has it. The first recording showed the bug: after **Restore**, the editor still read `# oops`. A reload showed the restored text, so the server had it. And whatever was typed next was typed into `# oops` and saved over the restore.
+The video above was the first thing recorded that restores a version in the only tab that has the file open, with live collaboration running, as production has it. The first recording showed a bug: after **Restore**, the editor still read `# oops`. A reload showed the restored text, so the server had it. And whatever was typed next was typed into `# oops` and saved over the restore.
 
-How it was tracked down, so you can do the same:
+The tab heard its own write the moment it was queued, before the server had it. So it asked the server what was new, and nothing was. When the server's answer came, nothing announced it: a change that confirms a client's own work is silent by design (see the header of `frontend/src/lib/wsfs/changes.ts`).
 
-1. The backend logs a line when it carries a write into a room. `docker logs wsfs-aitutor-backend-tour 2>&1 | grep carrying` showed the carry happening only after the reload, 16 seconds after the restore was accepted.
-2. So the open tab never asked. A room asks the server to catch it up when the workspace's stream says its file was written:
-
-```snippet
-file: frontend/src/lib/workspace/rooms.ts
-from: #tell(change: Change) {
-to: }
-```
-
-3. The tab hears its own write the moment the write is queued, before the server has it. `workspace.at` answers from the outbox, so the room went straight on to ask for a catch-up, and the server had nothing new to carry. When the server's answer came, it announced nothing. A change that confirms a client's own work is silent by design (see the header of `frontend/src/lib/wsfs/changes.ts`).
-
-The fix makes the room wait for the server's answer to a write of its own tab before asking:
+An open file doesn't listen for changes to the file tree, for that reason. The workspace's stream tells it of every write the server has accepted, whoever made it, along with what the write changed in the file's document:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
-from: async #checkWrite(transaction: contract.Transaction) {
-to: await this.catchUp();
-mark: answered(transaction)
+from: hear(version: contract.Version, update?: string): void {
+to: void this.catchUp();
+mark: Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
 ```
 
-and the workspace learned to say when it has one:
-
-```snippet
-file: frontend/src/lib/wsfs/workspace.ts
-from: answered: async (transaction, within = 30_000) => {
-to: },
-```
-
-It's pinned twice. First, a type test beside the room. Its scenario records the order in which the answer came and the room asked, and fails without the wait:
+It's pinned twice. First, a type test beside the room, where the server hears of the restore three seconds late:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
@@ -273,10 +262,10 @@ to: >;
 cd frontend && npx vitest run src/lib/workspace/room.svelte.ts -t CatchUpAfterOwnWrite
 ```
 
-Second, an e2e check in a real browser. It uses one tab on purpose: a second tab with the file open hears the write after the server has it, asks then, and hides the fault.
+Second, an e2e check in a real browser, in one tab, so that no other can bring it the text:
 
 ```run
 DEV_ID=tour node e2e/browser/restore-open-file.mjs
 ```
 
-To see the bug for yourself, delete the `await this.rooms.workspace.answered(transaction);` line in `room.svelte.ts` (the tour stack's Vite reloads it) and run the check again: it fails with `"# oops# kept"`. Put the line back.
+To see the bug for yourself, take the `applyUpdate` line out of `hear` in `room.svelte.ts` (the tour stack's Vite reloads it) and run the check again: it fails with `"# oops# kept"`. Put the line back.

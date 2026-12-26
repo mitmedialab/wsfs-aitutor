@@ -248,7 +248,7 @@ select window_ as "window",
 from w;
 
 \echo
-\echo 'Files whose saves have been refused since the last one that was stored: what was typed may be in no version yet. Should be none; opening the file stores what its room holds.'
+\echo 'Files whose saves have been refused since the last one that was stored: what was typed may be in no version yet. Should be none; opening the file again in the browser it was typed in stores it.'
 select r.entry_id as file, w.user_id as owner, h.content_accepted_at as "last stored", max(r.timestamp) as "last refused", count(*) as refused
 from wsfs_refused_text_content r
 join wsfs_heads h on h.entry_id = r.entry_id

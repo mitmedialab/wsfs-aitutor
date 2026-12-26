@@ -31,7 +31,7 @@ export const goesWhereItsTokenSays = async (later: string) => {
   try {
     let tokens = 0;
     const token = async () => tokenFor(tokens++ === 0 ? "E-1" : later);
-    const { provider } = ysweet({ token })("E-1", new Y.Doc());
+    const { provider } = ysweet({ token })("E-1", new Y.Doc(), false);
     for (let waited = 0; waited < 60 && tokens < 3; waited++) await vi.advanceTimersByTimeAsync(1_000);
     provider.destroy();
     return [...new Set(asked)];
@@ -97,10 +97,7 @@ const serve = () => {
   return { service, Socket };
 };
 
-/**
- * A file closed with the service there, or closed with something just typed
- * while it is away for ten seconds; and what is left of it two minutes later.
- */
+/** A file closed with the service there, or while it is away; and what is left of it once it has been back for two minutes. */
 export const leaves = async (when: "while it answers" | "while it is away") => {
   const { service, Socket } = serve();
   vi.stubGlobal("WebSocket", Socket);
@@ -108,13 +105,11 @@ export const leaves = async (when: "while it answers" | "while it is away") => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   try {
     const doc = new Y.Doc();
-    const { provider } = ysweet({ token: async () => tokenFor("E-1") })("E-1", doc);
-    doc.getText("text").insert(0, "typed");
+    const { provider } = ysweet({ token: async () => tokenFor("E-1") })("E-1", doc, false);
     await vi.advanceTimersByTimeAsync(1_000);
     if (when === "while it is away") {
       service.isAway = true;
       service.opened[0]!.close();
-      doc.getText("text").insert(5, ", and last");
       await vi.advanceTimersByTimeAsync(1_000);
     }
     provider.destroy();
@@ -123,9 +118,8 @@ export const leaves = async (when: "while it answers" | "while it is away") => {
     service.isAway = false;
     await vi.advanceTimersByTimeAsync(120_000);
     return {
-      connections: service.opened.length,
       stillOpen: service.opened.filter(({ readyState }) => readyState < 2).length,
-      theServiceHas: service.doc.getText("text").toString(),
+      connectsAgain: service.opened.length > 1,
     };
   } finally {
     vi.restoreAllMocks();

@@ -263,13 +263,7 @@ const CALLS = {
   storeAsset: (wire) =>
     wire.storeAsset("WS-1", "D-1", new Uint8Array([1, 2, 3]), "image/png", "tutor figure"),
   fetchAsset: async (wire) => ({ blob: (await wire.fetchAsset("WS-1", "D-1")).size }),
-  clearDrafts: (wire) => wire.clearDrafts("WS-1", ["TX-1"]),
-  settleRoom: (wire) => wire.settleRoom("WS-1", "E-1"),
-  openRoom: (wire) => wire.openRoom("WS-1", "E-1"),
-  isRoomWhole: (wire) => wire.isRoomWhole("WS-1", "E-1"),
-  warmRoom: (wire) => wire.warmRoom("WS-1", "E-1"),
-  reportRoomStore: (wire) => wire.reportRoomStore("WS-1", "E-1", "V-1"),
-  handOver: (wire) => wire.handOver("WS-1", "E-1", new Uint8Array([7, 8, 9])),
+  openDocument: (wire) => wire.openDocument("WS-1", "E-1", "AA=="),
   ask: (wire) => wire.ask("WS-1", { message_id: "M-1", text: "why?" }),
   hear: async (wire) => {
     const result: string[] = [];

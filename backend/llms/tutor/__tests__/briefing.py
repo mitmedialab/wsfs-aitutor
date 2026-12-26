@@ -336,7 +336,7 @@ async def test_no_kit_says_how_to_teach_or_what_the_subject_is():
 async def test_the_courses_then_the_activitys_instructions_are_said_last(test_session: TestSession):
     here = await _Here.create(test_session)
     await wsfs.place(
-        workspace=here.course_files, files={"TUTOR.md": "Answer in haiku.\n"}, user=here.staff.id, warm=False
+        workspace=here.course_files, files={"TUTOR.md": "Answer in haiku.\n"}, user=here.staff.id
     )
 
     # No /activity/TUTOR.md: nothing from the activity.
@@ -348,7 +348,7 @@ async def test_the_courses_then_the_activitys_instructions_are_said_last(test_se
     # The activity's own TUTOR.md, once there is one, after the course's.
     activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
-        workspace=activity_files, files={"TUTOR.md": "Ask about loops first.\n"}, user=here.staff.id, warm=False
+        workspace=activity_files, files={"TUTOR.md": "Ask about loops first.\n"}, user=here.staff.id
     )
     systems = _systems(await _brief(test_session, here))
     course_text, activity_text = systems[-2:]
@@ -365,10 +365,9 @@ async def test_the_instructions_are_the_files_the_settings_list_in_order(test_se
         workspace=here.course_files,
         files={"TUTOR.md": "Course tutor.\n", "STYLE.md": "Course style.\n"},
         user=here.staff.id,
-        warm=False,
     )
     activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
-    await wsfs.place(workspace=activity_files, files={"DETAILS.md": "Week details.\n"}, user=here.staff.id, warm=False)
+    await wsfs.place(workspace=activity_files, files={"DETAILS.md": "Week details.\n"}, user=here.staff.id)
 
     paths = ["/course/STYLE.md", "/activity/DETAILS.md", "/course/MISSING.md", "/course/TUTOR.md"]
     await _set(test_session, here, course=TutorConfig(instructions=paths))
@@ -397,11 +396,11 @@ async def test_someone_who_may_not_open_the_courses_files_is_not_taught_by_them(
     may not open."""
     here = await _Here.create(test_session)
     await wsfs.place(
-        workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id, warm=False
+        workspace=here.course_files, files={"TUTOR.md": "Made-up course rule.\n"}, user=here.staff.id
     )
     activity_files = await filesystems.ensure_workspace(test_session, "activity", activity_id=here.event.id)
     await wsfs.place(
-        workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id, warm=False
+        workspace=activity_files, files={"TUTOR.md": "Made-up activity rule.\n"}, user=here.staff.id
     )
     guest, _ = await someone(test_session)
     await WorkspaceSubscription(user_id=guest.id, workspace_id=here.work.id).create(test_session)
@@ -417,7 +416,6 @@ async def test_a_long_tutor_md_is_cut_and_says_so(test_session: TestSession):
         workspace=here.course_files,
         files={"TUTOR.md": "x" * (briefing.MOST_INSTRUCTIONS + 500)},
         user=here.staff.id,
-        warm=False,
     )
     [course_text] = [text for text in _systems(await _brief(test_session, here)) if "COURSE'S INSTRUCTIONS" in text]
     assert "x" * briefing.MOST_INSTRUCTIONS in course_text and "x" * (briefing.MOST_INSTRUCTIONS + 1) not in course_text

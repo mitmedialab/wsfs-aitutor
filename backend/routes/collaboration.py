@@ -33,8 +33,9 @@ from database.root import db
 from routes import filesystems
 from routes.dependencies import READ_ONLY, UserIDDependency
 from wsfs.backend import get_backend
-from wsfs.collaboration import Kind, Liveblocks, Local, YSweet, read_collaboration_kind, generation
+from wsfs.collaboration import Kind, Local, read_collaboration_kind
 from wsfs.models import Entry
+from wsfs.updates import NotAnUpdate
 
 router = APIRouter(prefix="/collaboration")
 
@@ -48,10 +49,6 @@ class CollaborationToken(BaseModel):
     """Liveblocks: the token for this person in this room."""
     client_token: dict[str, Any] | None = None
     """Y-Sweet: the client token `@y-sweet/client` connects with."""
-    generation: str | None = None
-    """Without a room: which generation of rooms this deployment's are. A
-    browser keeps its own copies of rooms from this generation only (see
-    `wsfs.collaboration.generation`)."""
 
 
 class RoomUpdate(BaseModel):
@@ -114,34 +111,18 @@ async def get_collaboration_token(
     """Which service this deployment uses and, with `room` (an entry's id),
     what the browser needs to join that room. 403 unless the room is an
     entry in a workspace the caller may read; somebody who may only read it
-    gets a token that can't change the room.
-
-    No token before the room holds everything its file says (`Keeper.check`).
-    A browser opening a file has asked for that already (`open_room`); this is
-    for the tabs that come back by themselves after the service was away."""
+    gets a token that can't change the room."""
     kind = read_collaboration_kind()
     if room is None:
-        async with db.session() as session:
-            return CollaborationToken(provider=kind, generation=await generation.current(session))
+        return CollaborationToken(provider=kind)
     writable = await may_enter(user_id, room)
-    keeper = get_backend().keeper
-    service = keeper.collaboration
-    if isinstance(service, Liveblocks | YSweet):
-        await keeper.check(room)
-    if isinstance(service, Liveblocks):
-        return CollaborationToken(
-            provider=kind, token=await service.token(str(user_id), room, writable=writable)
-        )
-    if isinstance(service, YSweet):
-        return CollaborationToken(
-            provider=kind, client_token=await service.token(room, writable=writable)
-        )
-    return CollaborationToken(provider=kind)
+    given = await get_backend().collaboration.token(room, user=str(user_id), writable=writable)
+    return CollaborationToken(provider=kind, **given)
 
 
 def _local() -> Local:
     """This backend's own rooms, or a 404 when another service keeps them."""
-    service = get_backend().keeper.collaboration
+    service = get_backend().collaboration
     if not isinstance(service, Local):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -170,7 +151,10 @@ async def read_room(
     where the room itself stands."""
     local = _local()
     await may_enter(user_id, room)
-    update, state = await local.since(room, _decode(since) if since else b"")
+    try:
+        update, state = await local.since(room, _decode(since) if since else b"")
+    except ValueError:
+        raise HTTPException(422, "not a state vector")
     return RoomDifference(update=_encode(update), state=_encode(state))
 
 
@@ -181,13 +165,16 @@ class RoomUpdateRequest(RoomUpdate):
 
 @router.post("/rooms", operation_id="collaboration.room.send")
 async def send_to_room(body: RoomUpdateRequest, user_id: UserIDDependency) -> None:
-    """Merge a client's update into its room, as the keeper hands one over.
+    """Merge a client's update into its room.
 
     The room is in the body, not the path, so the generated client sends this
     like every other body (`request(..., "body", ...)`)."""
-    _local()
+    local = _local()
     await may_enter(user_id, body.room, to_write=True)
-    await get_backend().keeper.hand_over(body.room, _decode(body.update))
+    try:
+        await local.send(body.room, _decode(body.update))
+    except NotAnUpdate as problem:
+        raise HTTPException(422, str(problem)) from problem
 
 
 WATCH_SECONDS = 25.0

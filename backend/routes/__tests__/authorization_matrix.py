@@ -275,19 +275,8 @@ def every_guarded_route(scene: Scene) -> dict[Route, Asked]:
         ("GET", f"{W}/snapshots/{{snapshot_id}}"): get(f"{at}/snapshots/{scene.snapshot}", owner),
         ("POST", f"{W}/reconstruction"): post(f"{at}/reconstruction", owner, entries=[scene.seen]),
         ("GET", f"{W}/watched"): get(f"{at}/watched", owner),
-        ("GET", f"{W}/drafts"): get(f"{at}/drafts", owner),
-        ("POST", f"{W}/drafts/cleared"): post(f"{at}/drafts/cleared", owner, transactions=[]),
         ("GET", f"{W}/stream"): get(f"{at}/stream", None, token=str(uuid4())),
-        ("POST", f"{W}/rooms/{{entry_id}}"): post(f"{at}/rooms/{scene.entry}", owner),
-        ("POST", f"{W}/rooms/{{entry_id}}/open"): post(f"{at}/rooms/{scene.entry}/open", owner),
-        ("POST", f"{W}/rooms/{{entry_id}}/whole"): post(f"{at}/rooms/{scene.entry}/whole", owner),
-        ("POST", f"{W}/rooms/{{entry_id}}/warm"): post(f"{at}/rooms/{scene.entry}/warm", owner),
-        ("POST", f"{W}/rooms/{{entry_id}}/stored"): post(
-            f"{at}/rooms/{scene.entry}/stored", owner, version=scene.seen["content_version"]
-        ),
-        ("POST", f"{W}/rooms/{{entry_id}}/updates"): Asked(
-            f"{at}/rooms/{scene.entry}/updates", owner, {"content": b"\0\0"}
-        ),
+        ("POST", f"{W}/documents/{{entry_id}}"): post(f"{at}/documents/{scene.entry}", owner, state=None),
         ("POST", f"{W}/chat"): post(f"{at}/chat", owner, message_id=str(uuid4()), text="another question"),
         ("GET", f"{W}/chat"): get(f"{at}/chat", owner),
         ("GET", f"{W}/chat/stream"): get(f"{at}/chat/stream", owner, token=scene.chat_token),
@@ -369,6 +358,7 @@ async def test_ones_own_workspace_is_no_way_to_somebody_elses_things(test_client
         "content_version": version,
         "content": {"type": "text", "content": "overwritten"},
     }
+    save = {"op": "save", "transaction": str(uuid4()), "id": str(entry), "update": "AAA="}
     given = []
     for who, headers in scene.outsiders.items():
         at = f"/wsfs/workspaces/{scene.own_work[who].id}"
@@ -380,12 +370,9 @@ async def test_ones_own_workspace_is_no_way_to_somebody_elses_things(test_client
             ("GET", f"snapshots/{scene.snapshot}", {}),
             ("GET", f"blobs/{scene.digest}", {}),
             ("POST", "reconstruction", {"json": {"entries": [scene.seen]}}),
-            ("POST", f"rooms/{entry}", {}),
-            ("POST", f"rooms/{entry}/warm", {}),
-            ("POST", f"rooms/{entry}/whole", {}),
-            ("POST", f"rooms/{entry}/stored", {"json": {"version": version}}),
-            ("POST", f"rooms/{entry}/updates", {"content": b"\0\0"}),
+            ("POST", f"documents/{entry}", {"json": {}}),
             ("POST", "transactions", {"json": write}),
+            ("POST", "transactions", {"json": save}),
             ("POST", "chat", {"json": {"message_id": scene.message, "text": "the same question"}}),
             ("GET", f"chat/{scene.message}/sent", {"params": {"entry": str(entry)}}),
             ("GET", f"chat/{scene.message}/tools/x", {}),

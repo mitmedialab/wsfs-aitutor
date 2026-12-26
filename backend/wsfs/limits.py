@@ -35,6 +35,9 @@ migration) is bounded by them.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from sqlalchemy import func
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import select
@@ -108,3 +111,14 @@ def busy_from(error: BaseException) -> WorkspaceBusy | None:
     if is_away(error):
         return WorkspaceBusy("the workspace's connection was closed mid-write")
     return None
+
+
+@contextmanager
+def told_as_busy() -> Iterator[None]:
+    """A limit tripping in here is raised as the `WorkspaceBusy` it is."""
+    try:
+        yield
+    except DBAPIError as error:
+        if (busy := busy_from(error)) is not None:
+            raise busy from error
+        raise

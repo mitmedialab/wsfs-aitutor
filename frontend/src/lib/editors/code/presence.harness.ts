@@ -9,7 +9,6 @@
 import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 
-import { lineFeeds } from "../../line-ends";
 import { othersIn, showPresence, type PresenceEditor } from "./presence";
 
 const TEXT = "print('hello')\nprint('bye')\n";
@@ -19,7 +18,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** An editor over `text`, as presence sees one, and what it has been told to draw. */
 const editorOver = (text: Y.Text) => {
-  const lines = () => lineFeeds(text.toString()).split("\n");
+  const lines = () => text.toString().split("\n");
   const model = {
     getOffsetAt: ({ lineNumber, column }: { lineNumber: number; column: number }) =>
       lines()
@@ -104,10 +103,8 @@ type Somebody = ReturnType<typeof somebody>;
 const RELAY = "relay";
 
 /** Each hears everything the others' copies and awarenesses say, at once. */
-const together = (...people: Somebody[]) => shareText(TEXT, people);
-
-const shareText = (source: string, people: Somebody[]) => {
-  people[0].text.insert(0, source);
+const together = (...people: Somebody[]) => {
+  people[0].text.insert(0, TEXT);
   for (const one of people)
     for (const other of people) {
       if (one === other) continue;
@@ -154,19 +151,6 @@ export const aCaretStaysByItsCharacter = async () => {
   await settle();
   sendHome(ada, ben);
   return { before, after: ben.readScreen() };
-};
-
-/** Ada selects "bye", two lines down in a file whose lines end as Windows ends them: what Ben's editor shows. */
-export const selectAmongOtherLineEnds = async () => {
-  const [ada, ben] = shareText(`# greetings\n${TEXT}`.replaceAll("\n", "\r\n"), [somebody(7), somebody(8)]);
-  showPresence(ada.editor, ada.text, ada.awareness, "Ada");
-  showPresence(ben.editor, ben.text, ben.awareness, "Ben");
-  const at = `# greetings\n${TEXT}`.indexOf("bye");
-  ada.select(at, at + "bye".length);
-  const { anchor, head } = othersIn(ada.awareness, ben.text)[0];
-  await settle();
-  sendHome(ada, ben);
-  return { sent: ben.text.toString().slice(anchor, head), shown: ben.readScreen() };
 };
 
 /**

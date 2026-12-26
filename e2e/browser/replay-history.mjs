@@ -8,8 +8,8 @@
  *
  * Every update is attributed by the Yjs client that made its content: one of
  * the tabs (and, for that tab's own, what made it -- `settling`,
- * `tidying`, `structured`, ...), or NOT a tab, which is the
- * server carrying a stored write into the room. That last is how the molecule
+ * `tidying`, `structured`, ...), or NOT a tab, which is a write
+ * from outside that the server put in the document. That last is how the molecule
  * storms' corruption was found: the first text that did not read came from
  * the server, not from any tab.
  */
@@ -67,7 +67,7 @@ recording.histories.forEach((history, n) => {
     console.log(`${name} ${entry}: ${log.length} updates; last reading at #${lastReading}; final text reads: ${reads(before)}; same as the stored file: ${before === recording.file}`);
     if (firstBreak) console.log(`  first broken by #${firstBreak.i} (+${firstBreak.t} ms) ${firstBreak.by}: at ${firstBreak.at} -${short(firstBreak.removed)} +${short(firstBreak.inserted)}`);
     const servers = steps.filter((step) => step.by === "SERVER");
-    if (servers.length) console.log(`  the server wrote ${servers.length} update(s) into the room: #${servers.map((step) => step.i).join(", #")}`);
+    if (servers.length) console.log(`  the server put ${servers.length} update(s) in the document: #${servers.map((step) => step.i).join(", #")}`);
     if (mode === "around" && firstBreak)
       for (const step of steps.slice(Math.max(0, firstBreak.i - 4), firstBreak.i + 6))
         console.log(`    #${step.i} +${step.t} ${step.by} reads=${step.ok} @${step.at} -${short(step.removed, 100)} +${short(step.inserted, 100)}`);

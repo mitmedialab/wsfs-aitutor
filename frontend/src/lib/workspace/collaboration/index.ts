@@ -8,7 +8,7 @@
  */
 import { openedUnder, request, signedInAs } from "$lib/api";
 
-import { keepCopiesOf } from "../collaborator";
+import { keepCopiesFor } from "../collaborator";
 import type { Enter } from "../room.svelte";
 
 export type Collaboration = "none" | "y-sweet" | "liveblocks";
@@ -16,12 +16,10 @@ export type Collaboration = "none" | "y-sweet" | "liveblocks";
 const token = (room: string) => request("collaborationToken", "query", { room });
 
 export const collaboration = async (): Promise<{ kind: Collaboration; enter: Enter }> => {
-  const { provider: kind, generation } = await request("collaborationToken", "query", {});
-  // Before any file opens: a copy of a room from another generation would be
-  // merged into this one's twice over, and another person's would be handed over
-  // as this one's typing (see `keepCopiesOf`).
-  keepCopiesOf(generation, signedInAs());
-  openedUnder(generation);
+  const { provider: kind } = await request("collaborationToken", "query", {});
+  // Before any file opens: another person's copy would be saved as this one's typing.
+  keepCopiesFor(signedInAs());
+  openedUnder(kind);
   switch (kind) {
     case "y-sweet": {
       const { ysweet } = await import("./ysweet");

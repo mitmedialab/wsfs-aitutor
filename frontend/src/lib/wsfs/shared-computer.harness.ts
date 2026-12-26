@@ -5,6 +5,7 @@
  */
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { onTestFinished, vi } from "vitest";
+import * as Y from "yjs";
 import { persistenceMechanism } from "./indexed";
 import { judgingServer, tick } from "./judging-server.harness";
 import { keepUnder } from "./kept";
@@ -38,8 +39,13 @@ export const takeTurns = async (what: "a save waiting" | "typing as the page wen
   const ada = await visit("ada");
   ada.online(false);
   await ada.workspace.read("f");
-  if (what === "a save waiting") ada.workspace.writeShared("E-f", "start\nAda's\n").settled.catch(() => undefined);
-  else ada.workspace.rescue("E-f", "start\nAda's\n");
+  if (what === "a save waiting") ada.workspace.write("f", "start\nAda's\n").settled.catch(() => undefined);
+  else {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server.document("f")));
+    doc.getText("content").insert("start\n".length, "Ada's\n");
+    ada.workspace.rescue("E-f", Y.encodeStateAsUpdate(doc));
+  }
   await tick(30);
   await ada.leave();
   await (await visit("ben")).leave();

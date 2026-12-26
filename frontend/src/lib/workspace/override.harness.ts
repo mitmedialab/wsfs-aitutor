@@ -6,7 +6,6 @@
 import * as Y from "yjs";
 
 import { openFilesOverride } from "./override";
-import { become } from "./room-text";
 
 /** A file open in a tab that says `source`, and what a program sees of it. */
 export const openInATab = (source: string) => {
@@ -14,11 +13,10 @@ export const openInATab = (source: string) => {
   text.insert(0, source);
   let stores = 0;
   const sharedText = {
-    room: { ready: true },
+    room: { text },
     get source() {
       return text.toString();
     },
-    forceReplace: (value: string) => become(text, value),
     store: async () => void (stores += 1),
   };
   const override = openFilesOverride({

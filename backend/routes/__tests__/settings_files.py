@@ -78,7 +78,7 @@ async def _settings(workspace: UUID) -> dict[str, Any]:
 async def _write(workspace: UUID, user: UUID, files: dict[str, str]) -> None:
     """Staff writing files, as the editor does; settled once the app has
     acted on them."""
-    await wsfs.place(workspace=workspace, files=files, user=user, warm=False)
+    await wsfs.place(workspace=workspace, files=files, user=user)
     await get_backend().watcher.wait_until_settled()
 
 

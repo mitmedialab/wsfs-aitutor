@@ -9,9 +9,7 @@
  *             through both, gets the backend back, then the service, and
  *             reloads. Typing done without the service is saved meanwhile
  *   pause     the browser loses both, types, stops, and gets the backend back
- *             ten seconds before the service: the backend must have been given
- *             the document with the save, or it fills the room from the text,
- *             and everything typed is there twice
+ *             ten seconds before the service: everything typed is there once
  *   silent    the connection stays open and carries nothing, as on a bad
  *             network; what is typed is saved all the same
  *   elsewhere the service is away for one browser, which types and closes;
@@ -213,7 +211,7 @@ scenarios.pause = async (browser) => {
   const [before, alone] = ["before", "alone"].map((tag) => lines(`${tag}-`, 3));
   await type(page, before);
   check(await has(before), "what is typed is stored");
-  await page.waitForTimeout(6000); // and the backend has its copy of the room
+  await page.waitForTimeout(6000);
   network.service("closed");
   network.backend(true);
   await type(page, alone);

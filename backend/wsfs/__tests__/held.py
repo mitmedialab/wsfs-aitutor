@@ -240,9 +240,9 @@ async def test_the_blob_store_is_asked_before_the_workspace_is_locked(
     # And a file the server places, as every student's starter files are.
     order.clear()
     placement = await wsfs_main.place(
-        workspace=workspace.id, files={"placed.png": picture}, user=alice.id, warm=False
+        workspace=workspace.id, files={"placed.png": picture}, user=alice.id
     )
-    assert placement.files and not placement.refused_paths
+    assert placement.entries and not placement.refused_paths
     assert order == ["blob store", "lock"]
 
 

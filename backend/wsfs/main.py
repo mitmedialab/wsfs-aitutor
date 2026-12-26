@@ -18,7 +18,6 @@ nothing catches the rest. SYNCING.md ("Traps") says what breaks with it.
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import logging
 import os
@@ -28,10 +27,12 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Iterable,
     Mapping,
     Sequence,
 )
+from base64 import b64decode, b64encode
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -40,7 +41,6 @@ from uuid import UUID
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Body,
     Depends,
     FastAPI,
@@ -50,8 +50,7 @@ from fastapi import (
 )
 from fastapi import Path as APIPath
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import bindparam, case, delete, func
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import delete, func
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -65,7 +64,6 @@ from routes.dependencies import (
     still_reaches,
 )
 from routes.storing import MB, Storer, authorize_storing
-from utils.admission import Admission
 
 from . import history as history_of
 from . import records
@@ -73,48 +71,45 @@ from .minted import mint, minted_at
 from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
+from .collaboration import ICollaboration
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
-from .collaboration import RefusedUpdate, ServiceAway
-from .keeper import Keeper, remember_base
 from .place import PlacementResult
-from .warming import WarmingQueue
 from .watch import WatchedState
 from .contract import (
-    Acknowledgment,
     BinaryBody,
     TextBody,
-    ClearedDrafts,
     Create,
     Delete,
+    DocumentRequest,
     ExecutionRecord,
     Executions,
     History,
     InitializeRequest,
     InitializeResponse,
+    Kind,
     Occurrence,
+    OpenedDocument,
     PlacementRequest,
     ReconstructionRequest,
     ReconstructionResponse,
     Refusal,
     Rejection,
     RejectedTransaction,
-    RoomStanding,
-    RoomWholeness,
-    StoredVersion,
     SeenVersions,
     SnapshotEntry,
     SnapshotRecord,
-    StrandedDrafts,
     StreamEvent,
     SubmittedRequest,
     TextContentResponse,
     Write,
 )
 from .controller import Notice, StreamItem, WorkspaceController
+from .documents import Document
 from .models import (
     BlobContent,
+    DocumentPiece,
     Entry,
     Head,
     LooseBlob,
@@ -130,6 +125,9 @@ from .resolve import resolve_content
 _log = logging.getLogger(__name__)
 
 TOKEN_TTL = timedelta(seconds=60)
+
+SOON = 1.0
+"""How long, in seconds, a write from outside waits to hear what a room holds."""
 
 SHARDING_ACKNOWLEDGMENT = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
 
@@ -158,16 +156,6 @@ def refuse_to_split_the_brain() -> None:
 # -- reconciliation --------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class RoomWrite:
-    """A room's own write that landed as its file's content."""
-
-    entry: UUID
-    version: UUID
-    state: bytes | None
-    """What the document it was made from held (`Write.room_state`)."""
-
-
 @dataclass
 class Reconciliation:
     """Initialize's verdict on a presented outbox, in the order it was given."""
@@ -175,10 +163,6 @@ class Reconciliation:
     applied_transactions: list[UUID] = field(default_factory=list)
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[CommittedEvent] = field(default_factory=list)
-    stored: list[RoomWrite] = field(default_factory=list)
-    """Each room's own write this outbox landed, in order:
-    remembered with the commit and told to the keeper after it, as
-    `apply_within` does for a single write, so no client has to send `/rooms/{entry}/stored` afterwards."""
     has_replays: bool = False
     """Some of it had been applied before (`Outcome.is_replay`)."""
 
@@ -192,6 +176,7 @@ class Reconciliation:
                     transaction=transaction,
                     reason=answer.reason,
                     version=answer.version,
+                    state=answer.state,
                 )
             )
         else:
@@ -278,8 +263,6 @@ async def reconcile(
         )
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
-        if written := _room_write(request, outcome):
-            reconciliation.stored.append(written)
     return reconciliation
 
 
@@ -349,6 +332,7 @@ async def open_submission(
     user_id: UUID,
     writable: bool = True,
     bodies: Iterable[TextBody | BinaryBody | None] = (),
+    rooms: Mapping[UUID, bytes] | None = None,
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
@@ -362,9 +346,12 @@ async def open_submission(
     `bodies`: the contents the unit of work will judge. The binary ones'
     bytes are looked for in the blob store HERE, before the lock -- in
     production that is a call to S3, which has no business inside it. Bytes
-    are never deleted, so bytes found now are still there when judged."""
+    are never deleted, so bytes found now are still there when judged.
+
+    `rooms`: what `read_rooms` read of the files about to be written, before
+    the lock for the same reason."""
     stored = await _stored_blobs(backend, bodies)
-    try:
+    with limits.told_as_busy():
         async with backend.database.session() as session:
             await limits.bound_the_hold(session)
             # FIRST, before anything is read: the lock is what makes every read
@@ -382,11 +369,8 @@ async def open_submission(
                 writable=writable,
                 pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
                 stored_blobs=stored,
+                rooms=rooms or {},
             )
-    except DBAPIError as error:
-        if (busy := limits.busy_from(error)) is not None:
-            raise busy from error
-        raise
 
 
 async def _stored_blobs(
@@ -411,8 +395,9 @@ async def initialize_within(
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
+    rooms = await read_rooms(backend, _text_writes(body.outbox))
     async with open_submission(
-        backend, controller, user_id, writable, bodies=_bodies(body.outbox)
+        backend, controller, user_id, writable, bodies=_bodies(body.outbox), rooms=rooms
     ) as submission:
         reconciliation = await reconcile(submission, body.outbox)
         # Before the snapshot, so it shows the names that settled.
@@ -421,7 +406,7 @@ async def initialize_within(
         events = reconciliation.events
         if reconciliation.has_replays and not events:
             events = await _tell_again(backend, submission)
-        await _commit(backend, submission, reconciliation.stored)
+        await submission.commit()
         return response, events
 
 
@@ -445,15 +430,15 @@ async def apply_within(
     request: SubmittedRequest,
     writable: bool = True,
 ) -> tuple[service.Outcome, list[CommittedEvent]]:
+    rooms = await read_rooms(backend, _text_writes([request]))
     async with open_submission(
-        backend, controller, user_id, writable, bodies=_bodies([request])
+        backend, controller, user_id, writable, bodies=_bodies([request]), rooms=rooms
     ) as submission:
         outcome = await judge(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
         if outcome.is_replay and not events:
             events = await _tell_again(backend, submission)
-        written = _room_write(request, outcome)
-        await _commit(backend, submission, [written] if written else [])
+        await submission.commit()
         return outcome, events
 
 
@@ -470,67 +455,37 @@ async def _tell_again(backend: Backend, submission: service.Submission) -> list[
     return await backend.schema.stream.at(submission.session, submission.workspace, submission.positions.at)
 
 
-async def _commit(
-    backend: Backend, submission: service.Submission, stored: Sequence[RoomWrite]
-) -> None:
-    """Commit, and with it where the rooms stand that `stored` came from
-    (see `_room_write`).
+def _text_writes(requests: Iterable[SubmittedRequest]) -> list[UUID]:
+    """The files that these say a new text for."""
+    return [one.id for one in requests if isinstance(one, Write) and isinstance(one.content, TextBody)]
 
-    One transaction for both. The standing was once written down after the
-    commit: when that failed, the write was stored and its request was not
-    answered, the retry was recognized and told nobody, and the room stood
-    behind its own write."""
-    keeper = backend.keeper
-    for written in stored:
-        _ = keeper.expect_own(str(written.entry), str(written.version))
-    latest = {written.entry: written for written in stored}.values()
-    for written in latest:
-        await remember_base(submission.session, written.entry, written.version)
+
+async def read_rooms(backend: Backend, entries: Collection[UUID]) -> dict[UUID, bytes]:
+    """What the collaboration service holds of these files, for a program, the
+    tutor or a restored version about to write them.
+
+    ONLY SO THAT A LINE BEING TYPED STAYS WHOLE. The typing itself is safe
+    without this: its author's browser saves it, and characters merge. But a
+    line of which half is known here would be replaced around the other half.
+    So it is asked once, for a moment, and a service that is away or slow
+    holds nobody up."""
+    if not entries:
+        return {}
+    async with backend.database.reading() as session:
+        opened = await session.exec(
+            select(DocumentPiece.entry_id).where(col(DocumentPiece.entry_id).in_(entries)).distinct()
+        )
+    found = {entry: _read_soon(backend.collaboration, entry) for entry in opened}
+    held = await asyncio.gather(*found.values())
+    return {entry: document for entry, document in zip(found, held) if document}
+
+
+async def _read_soon(collaboration: ICollaboration, entry: UUID) -> bytes | None:
+    """What the room holds, if the service says so at once."""
     try:
-        await submission.session.commit()
-    except BaseException:
-        for written in latest:
-            keeper.forget_standing(str(written.entry))
-        raise
-    for written in latest:
-        keeper.stand_at(str(written.entry), str(written.version), written.state)
-
-
-def _room_write(request: SubmittedRequest, outcome: service.Outcome) -> RoomWrite | None:
-    """A room's own write that landed as content: the room stands at it now.
-
-    Recorded with the write, in its transaction, rather than left to the
-    client's later note. Between the two a settle would see the file ahead of the room's
-    standing and carry the room's own change back into it. See
-    `__tests__/stored.py`.
-
-    Only a write applied NOW, which is one with events: a recognized replay was
-    recorded when it first landed, and recorded again it would move the room's
-    standing back past the writes that came after it.
-    """
-    if not (
-        outcome.events
-        and isinstance(request, Write)
-        and request.shared
-        and isinstance(outcome.response, Acknowledgment)
-        and not outcome.response.draft
-    ):
-        return None
-    return RoomWrite(entry=request.id, version=request.transaction, state=_read_state(request.room_state))
-
-
-_LONGEST_STATE = 65_536
-"""Characters of `Write.room_state` that are read: thousands of browsers' worth.
-Reading one takes longer than its length, and everybody's saves wait for it."""
-
-
-def _read_state(sent: str | None) -> bytes | None:
-    """A hint that can't be read is none, and no reason to refuse what somebody typed."""
-    if not sent or len(sent) > _LONGEST_STATE:
-        return None
-    try:
-        return base64.b64decode(sent, validate=True)
-    except ValueError:
+        return await asyncio.wait_for(collaboration.document(str(entry)), SOON)
+    except Exception as problem:
+        _log.warning("room %s: not read before a write from outside: %r", entry, problem)
         return None
 
 
@@ -547,7 +502,7 @@ async def clone_within(
     """
     async with open_submission(backend, controller, user_id) as submission:
         clone_result, events = await cloning.copy_into(submission, source)
-        await submission.session.commit()
+        await submission.commit()
         return clone_result, events
 
 
@@ -564,134 +519,27 @@ async def place_within(
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
     bodies = [content for content in targets.values() if isinstance(content, BinaryBody)]
-    async with open_submission(backend, controller, user_id, bodies=bodies) as submission:
+    rooms = await _read_rooms_at(backend, controller.workspace_id, targets)
+    async with open_submission(backend, controller, user_id, bodies=bodies, rooms=rooms) as submission:
         placement, events = await placing.place_into(
             submission, targets, prune=prune, overwrite=overwrite, copied_from=copied_from
         )
-        await submission.session.commit()
+        await submission.commit()
     for entry, position, text in placing.find_created_texts(placement, events, targets):
-        # Not a file so large that keeping it would push others out.
-        if len(text) <= WARM_AHEAD_MOST_CHARS:
-            backend.schema.text.keep_committed(entry, position, text)
+        backend.schema.text.keep_committed(entry, position, text)
     return placement, events
 
 
-WARMING_GATE = asyncio.Semaphore(8)
-"""How many rooms are being filled at once, ACROSS THE PROCESS.
-
-Filling one is three sequential calls to the collaboration server and about
-two seconds, so a thousand-file clone done one at a time would take half an
-hour, and done all at once would open a thousand connections to a service that
-has an opinion about that. The number is not tuned: small enough to be polite,
-and large enough that the wall clock is not the sum.
-
-One semaphore rather than one per call, because the alternative bounds the
-wrong thing. `warm_entries` is awaited inside `place` and inside a clone, so a
-per-call gate lets N concurrent placements hold N times this many database
-sessions -- while occupying N slots of the admission gate, which sizes its
-reserve believing a slot costs about one connection. Five placements at once
-would want some forty-five connections and the pool would empty with the gate
-wide open.
-
-Global, it is a fact the reserve in `utils.admission` can actually be sized
-against.
-"""
-
-
-async def warm_entries(backend: Backend, entries: Sequence[UUID]) -> None:
-    """Settle each of these files' rooms, the way the tree does when one is
-    made or written.
-
-    THE PATH BULK WORK SHOULD USE. A room that nobody filled costs the first
-    person to open that file 1.7-2.3 seconds, once, forever -- and a clone
-    makes every one of its files somebody's first open. Doing it here means
-    nobody is waiting for it. For a file that was
-    WRITTEN rather than created the room may already exist and be holding the
-    old text, and this is the same call that tells it otherwise.
-
-    FAILURES ARE SWALLOWED, and that is the whole of what they cost. The work
-    is already committed; a room this could not settle is settled on the next
-    open instead. Turning a collaboration server's bad minute into a failed
-    clone would be trading something durable for something that is only ever
-    an optimization.
-    """
-    async def fill(entry: UUID) -> None:
-        async with WARMING_GATE:
-            _ = await backend.keeper.ensure(str(entry))
-
-    _ = await asyncio.gather(
-        *(fill(entry) for entry in entries), return_exceptions=True
-    )
-
-
-WARM_AHEAD_MOST_CHARS = 256_000
-"""The largest file `add_files` fills a room for ahead of time.
-
-Above this a file is still placed, still readable by the kernel (which reads
-content, never rooms), and still gets its room -- just on the first OPEN,
-through `POST /rooms/{entry}/open`, like any room nobody warmed. What it does not
-get is a room filled for every student whether or not anybody ever opens it.
-
-The case this is for is test data shipped as starter files: a 7 MB JSON
-fixture warmed ahead means 7 MB up to the collaboration server and back,
-per student, for a file almost none of them will put in an editor. Ordinary
-source files are a few kilobytes, two orders of magnitude under this.
-"""
-
-
-def worth_warming_ahead(placement: PlacementResult, files: Mapping[str, placing.Content]) -> list[UUID]:
-    """`placement.files`, less those too large to fill rooms for speculatively,
-    and bytes, which have no room.
-
-    Sized from the request rather than read back: the caller already said what
-    each path holds, and `PlacedEntry.path` is the same normalized spelling
-    `place.parse_files` keys by, so the two meet exactly.
-    """
-    sizes = {
-        placing.join_path(path): len(text) if isinstance(text, str) else WARM_AHEAD_MOST_CHARS + 1
-        for path, text in placing.parse_files(files).items()
-    }
-    changed_files = set(placement.files)
-    return [
-        entry.entry
-        for entry in placement.entries
-        if entry.entry in changed_files and sizes.get(entry.path, 0) <= WARM_AHEAD_MOST_CHARS
-    ]
-
-
-def _is_answering() -> bool:
-    """Whether people are waiting: more than one request is being answered, or
-    waits to be. One is often the request that asks for the warming."""
-    gate = Admission.latest
-    return gate is not None and gate.in_flight > 1
-
-
-WARMING_QUEUE = WarmingQueue(WARMING_GATE, _is_answering)
-
-
-def warm_later(backend: Backend, entries: Sequence[UUID]) -> None:
-    """`warm_entries`, without anybody waiting for it, and never while others
-    wait for an answer: the rooms join the process's one queue (`warming.py`).
-
-    SAFE TO DO LATE because opening a file never depends on this having
-    happened: `Rooms.open` asks for the room before it attaches, always, and
-    that is `keeper.check`, which fills a room nobody filled as `keeper.ensure`
-    does here, behind the same per-entry lock. A file opened before its turn here is filled by the open; one opened
-    mid-fill waits on the lock and then finds nothing to do. Either way the
-    room is filled exactly once.
-
-    NOT `BackgroundTasks`. Starlette runs those inside the request's
-    middleware stack after the body is sent, so the admission slot would stay
-    held for the whole fill -- seconds per file, for every student opening a
-    problem set at once. Queued, the slot is returned with the response.
-    What warming costs in connections is bounded process-wide by
-    `WARMING_GATE` however it is started, which is what `RESERVED_CONNECTIONS` in the
-    host's admission gate is sized against.
-
-    LOST ON SHUTDOWN, and that costs nothing: the rooms it did not reach are
-    filled on their first open, exactly as if it had failed.
-    """
-    WARMING_QUEUE.add(backend.keeper, entries)
+async def _read_rooms_at(
+    backend: Backend, workspace: UUID, paths: Collection[placing.Segments]
+) -> dict[UUID, bytes]:
+    """`read_rooms`, of the files at these paths."""
+    async with backend.database.reading() as session:
+        opened = select(DocumentPiece.entry_id).join(Entry).where(col(Entry.workspace_id) == workspace)
+        if (await session.exec(opened.limit(1))).first() is None:
+            return {}  # nobody has opened anything here
+        held = placing.held_paths(await backend.schema.tree.nodes(session, workspace))
+    return await read_rooms(backend, [held[path].id for path in paths if path in held])
 
 
 async def content_response(
@@ -907,14 +755,12 @@ async def lifespan(_app: FastAPI):
     starting, as it did when the backend was built at import; a request that
     arrives without this having run (a test client that skips lifespans)
     builds it on first use instead. The database is the app's, so `main.py`
-    disconnects it; this router puts down only what is its own: the queue of
-    rooms to fill, and, if the backend was ever built, its controllers and its
-    watcher.
+    disconnects it; this router puts down only what is its own, if the backend
+    was ever built: its controllers and its watcher.
     """
     refuse_to_split_the_brain()
     _ = get_backend()
     yield
-    WARMING_QUEUE.stop()
     if is_built():
         await get_backend().registry.shutdown()
         await get_backend().watcher.wait_until_settled()
@@ -933,7 +779,7 @@ async def hold_controller(
 
 
 async def clone(
-    *, source: UUID, target: UUID, user: UUID, warm: bool = True
+    *, source: UUID, target: UUID, user: UUID
 ) -> CloneResult:
     """Copy one workspace's live tree into another.
 
@@ -951,22 +797,12 @@ async def clone(
     `user` is who this is done on behalf of: every create it writes is
     attributed to them, and so is every clone record. NOTHING HERE CHECKS
     THEM -- see above.
-
-    `warm` fills each copied file's collaboration room before returning,
-    which is what makes the first open of a cloned file instant. Turn it
-    off for a clone nobody is about to open, or to answer sooner and warm
-    the rooms yourself.
     """
     backend = get_backend()
     async with hold_controller(backend, target) as controller:
         clone_result = await controller.submit(
             lambda: clone_within(backend, controller, user, source)
         )
-    if warm:
-        # Outside the controller: the workspace's writes are done, and
-        # holding its one writer for a couple of seconds per file would
-        # stall everybody else in it for the sake of an optimization.
-        await warm_entries(backend, clone_result.files)
     return clone_result
 
 
@@ -978,7 +814,6 @@ async def place(
     prune: bool = False,
     overwrite: bool = True,
     copied_from: UUID | None = None,
-    warm: bool = True,
 ) -> PlacementResult:
     """Make a workspace hold these files, at these paths, with this text.
 
@@ -1027,7 +862,6 @@ async def place(
     `user` is who this is done on behalf of, and nothing here checks them.
     Over the route it is `authorize` that says who; called directly it is
     this argument, which is the one difference between the two doors.
-    `warm` settles each moved file's collaboration room before returning.
 
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given
@@ -1040,8 +874,6 @@ async def place(
         placement = await controller.submit(
             lambda: place_within(backend, controller, user, targets, prune, overwrite, copied_from)
         )
-    if warm:
-        await warm_entries(backend, placement.files)
     return placement
 
 
@@ -1051,7 +883,6 @@ async def revise(
     path: str,
     edit: Callable[[str | None], str],
     user: UUID,
-    warm: bool = True,
 ) -> PlacementResult:
     """Write a file with what `edit` makes of its current text: None when
     nothing is there (or bytes, or a folder), which it may refuse by raising.
@@ -1073,8 +904,6 @@ async def revise(
         placement = await controller.submit(
             lambda: revise_within(backend, controller, user, target, edit)
         )
-    if warm:
-        await warm_entries(backend, placement.files)
     return placement
 
 
@@ -1085,7 +914,8 @@ async def revise_within(
     target: placing.Segments,
     edit: Callable[[str | None], str],
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
-    async with open_submission(backend, controller, user_id) as submission:
+    rooms = await _read_rooms_at(backend, controller.workspace_id, [target])
+    async with open_submission(backend, controller, user_id, rooms=rooms) as submission:
         paths = placing.held_paths(
             await backend.schema.tree.nodes(submission.session, controller.workspace_id)
         )
@@ -1097,7 +927,7 @@ async def revise_within(
         )
         text = edit(now)
         placement, events = await placing.place_into(submission, {target: text})
-        await submission.session.commit()
+        await submission.commit()
         return placement, events
 
 
@@ -1153,7 +983,7 @@ async def remove_within(
         if isinstance(outcome.response, Rejection):
             await submission.session.rollback()
             return outcome.response.reason, []
-        await submission.session.commit()
+        await submission.commit()
         return None, outcome.events
 
 
@@ -1228,13 +1058,6 @@ async def add_files(
     folder above another. That is the CALL being wrong, it is caught
     before anything is written, and a workspace half-described by it would
     be a state nobody asked for.
-
-    ANSWERED BEFORE THE ROOMS ARE FILLED. Filling is three calls to the
-    collaboration server per file, and a fresh workspace is nothing but
-    new files -- awaited here, a 29-file problem set took ten seconds to
-    answer, and five students arriving together forty. It is started
-    instead and left running (see `warm_later`), and files larger than
-    `WARM_AHEAD_MOST_CHARS` are left for their first open.
     """
     try:
         placement = await place(
@@ -1246,11 +1069,9 @@ async def add_files(
             user=user,
             prune=False,
             overwrite=False,
-            warm=False,
         )
     except placing.Unusable as unusable:
         raise HTTPException(400, str(unusable)) from unusable
-    warm_later(backend, worth_warming_ahead(placement, body.files))
     return placement
 
 
@@ -1489,41 +1310,6 @@ async def read_snapshot(
     )
 
 
-@router.get("/workspaces/{workspace_id}/drafts")
-async def list_stranded_drafts(
-    workspace_id: Annotated[UUID, APIPath()],
-    _: UUID = Depends(authorize_workspace_access),
-    backend: Backend = Depends(backend_dependency),
-) -> StrandedDrafts:
-    """Work that is still only where it was typed.
-
-    Uncleared drafts, which is the one question a client cannot answer for
-    itself: the case worth reporting is the machine that never came back,
-    and its own record of what it was holding went with it.
-    """
-    async with backend.database.session() as session:
-        return StrandedDrafts(
-            drafts=await refusals.list_stranded(session, workspace_id)
-        )
-
-
-@router.post("/workspaces/{workspace_id}/drafts/cleared", status_code=204)
-async def clear_drafts(
-    workspace_id: Annotated[UUID, APIPath()],
-    body: ClearedDrafts,
-    user: UUID = Depends(authorize_workspace_access),
-    backend: Backend = Depends(backend_dependency),
-) -> None:
-    """These drafts' work has since reached everybody else.
-
-    Cleared, not deleted. The row is still what that client had, and a
-    snapshot may still name it.
-    """
-    async with backend.database.session() as session:
-        await refusals.clear(session, workspace_id, user, body.transactions)
-        await session.commit()
-
-
 @router.post("/workspaces/{workspace_id}/reconstruction")
 async def reconstruct_entries(
     workspace_id: Annotated[UUID, APIPath()],
@@ -1608,199 +1394,72 @@ async def stream_events(
     )
 
 
-# -- rooms -------------------------------------------------------------------------
+# -- documents ---------------------------------------------------------------------
 #
-# One entry's shared document, kept in step with its file by the only party
-# with a lock to settle it. A client cannot: a document that has not synced
-# looks exactly like an empty one, so two arrivals both believe the room is
-# theirs to fill, and a CRDT merges two inserts rather than noticing they
-# say the same thing.
-#
-# UNDER A WORKSPACE, for the same reason the blob routes are. `authorize`
-# answers exactly one question -- may this caller reach this workspace --
-# and an entry id in a path is not that question. Being let into one
-# workspace does not make an entry in another one yours, so each of these
-# asks separately. `updates` is the route that makes this matter: it puts
-# bytes a caller supplies into a document other people are reading.
+# What an editor binds to: the file's Yjs document (`documents.py`). Each version
+# of it brings what it changed on the workspace's stream (`StreamEvent.update`),
+# so a browser asks here once, as it opens the file, and again only when it
+# missed something.
 
 
-async def require_entry_in_workspace(backend: Backend, workspace_id: UUID, entry_id: UUID) -> None:
-    """That this workspace is the one this entry belongs to.
-
-    The same two lines `resolve_content` opens with, and for the same
-    reason: an entry belongs to exactly one workspace, so nobody has to be
-    told which -- but it does have to be checked.
-    """
-    async with backend.database.session() as session:
-        entry = await session.get(Entry, entry_id)
-    if entry is None or entry.workspace_id != workspace_id:
-        raise HTTPException(404, "no such entry in this workspace")
-
-
-_ENTRY_NOW = (
-    select(
-        col(Entry.workspace_id),
-        case((col(Head.deleted), None), else_=col(Head.content_version)).label("content_version"),
-    )
-    .outerjoin(Head, col(Head.entry_id) == col(Entry.id))
-    .where(col(Entry.id) == bindparam("entry"))
-)
-"""Which workspace an entry is in, and the version its file is at now."""
-
-
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}")
-async def ensure_room(
-    workspace_id: Annotated[UUID, APIPath()],
-    entry_id: Annotated[UUID, APIPath()],
-    _: UUID = Depends(authorize_workspace_access),
-    backend: Backend = Depends(backend_dependency),
-) -> RoomStanding:
-    """Make this entry's room exist and say what the file says.
-
-    Idempotent. It goes by this host's record of where the room stands;
-    whoever is about to join asks `/open`, which reads the room itself.
-    Nearly free when there is nothing to do, which is the common case by a
-    wide margin: the common reason to ask is that somebody just saved and
-    every other client with the file open heard about it. So the file's text
-    is read only when the version it is at is not where the room is known to
-    stand.
-
-    A null base is not a failure. It is what a file that is not text a
-    room can hold answers -- bytes written over it, or a deletion -- and
-    the caller's own read is the first moment anybody could know that.
-    """
+async def read_document(
+    backend: Backend, workspace_id: UUID, entry_id: UUID, state: bytes | None = None
+) -> OpenedDocument | None:
+    """The file's document, or what somebody at `state` (a Yjs state vector)
+    lacks of it. None if this workspace has no such file, or it is deleted or
+    holds no text. Made now if nobody ever opened the file."""
     async with backend.database.reading() as session:
-        file = (await session.execute(_ENTRY_NOW, {"entry": entry_id})).one_or_none()
-    if file is None or file.workspace_id != workspace_id:
-        raise HTTPException(404, "no such entry in this workspace")
-    if backend.keeper.is_known_to_stand_at(str(entry_id), str(file.content_version)):
-        return RoomStanding(base=file.content_version)
-    standing = await backend.keeper.ensure(str(entry_id))
-    return RoomStanding(base=None if standing is None else UUID(standing))
+        found = await session.exec(
+            select(Head.content_version)
+            .join(Entry, col(Head.entry_id) == col(Entry.id))
+            .where(
+                col(Entry.id) == entry_id,
+                col(Entry.workspace_id) == workspace_id,
+                col(Head.deleted).is_(False),
+                col(Head.content_kind) == Kind.TEXT,
+            )
+        )
+        version = found.first()
+    if version is None:
+        return None
+    documents = backend.schema.documents
+    if (document := documents.peek(entry_id, version)) is not None:
+        return _as_opened(document, state)
+    with limits.told_as_busy():
+        async with backend.database.session() as session:
+            await limits.bound_the_hold(session)
+            _ = await Positions.lock(session, workspace_id, backend.schema.stream)
+            document = await documents.take(session, entry_id) or await documents.begin(session, entry_id)
+            await session.commit()
+            documents.keep(entry_id, document)
+    return _as_opened(document, state)
 
 
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/open")
-async def open_room(
+def _as_opened(document: Document, state: bytes | None) -> OpenedDocument:
+    assert document.version is not None
+    return OpenedDocument(
+        version=document.version,
+        state=b64encode(document.state).decode(),
+        update=b64encode(document.encode(state)).decode(),
+    )
+
+
+@router.post("/workspaces/{workspace_id}/documents/{entry_id}")
+async def open_document(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
+    body: DocumentRequest,
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
-) -> RoomStanding:
-    """`ensure_room`, for somebody about to join: the room is READ, and what
-    the collaboration service lost of it is put back.
-
-    Asked once for each file opened, never after a save. `ensure_room` goes by
-    where this server remembers the room to stand, and a service that was
-    restarted makes exactly that wrong, so nothing remembered may answer this
-    one. See `Keeper.check`.
-    """
-    await require_entry_in_workspace(backend, workspace_id, entry_id)
-    standing = await backend.keeper.check(str(entry_id))
-    return RoomStanding(base=None if standing is None else UUID(standing))
-
-
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/whole")
-async def is_room_whole(
-    workspace_id: Annotated[UUID, APIPath()],
-    entry_id: Annotated[UUID, APIPath()],
-    _: UUID = Depends(authorize_workspace_access),
-    backend: Backend = Depends(backend_dependency),
-) -> RoomWholeness:
-    """Whether this room has all that its file says, by reading the room.
-
-    Asked by a browser that has the file open and sees that the two differ,
-    before it stores what the room says. See `Keeper.is_whole`.
-    """
-    await require_entry_in_workspace(backend, workspace_id, entry_id)
-    return RoomWholeness(whole=await backend.keeper.is_whole(str(entry_id)))
-
-
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/warm", status_code=202)
-async def warm_room(
-    workspace_id: Annotated[UUID, APIPath()],
-    entry_id: Annotated[UUID, APIPath()],
-    later: BackgroundTasks,
-    _: UUID = Depends(authorize_workspace_access),
-    backend: Backend = Depends(backend_dependency),
-) -> None:
-    """Fill this room now, so that opening the file later is instant.
-
-    Creating a room, asking what it holds and filling it is three calls to
-    the collaboration server and takes a second or two. Somebody opening a
-    file waits for all of it, because an editor bound to a room that has
-    not been filled shows an empty document and then saves that over the
-    real file.
-
-    Nobody is waiting when a file is CREATED, so that is where this
-    belongs -- whether a person made it or a workspace was cloned for one.
-    Answered before the work starts, because the answer is not the point.
-    """
-    await require_entry_in_workspace(backend, workspace_id, entry_id)
-    later.add_task(_warm, backend.keeper, str(entry_id))
-
-
-async def _warm(keeper: Keeper, entry: str) -> None:
-    """After the answer, so there is nobody to tell of a service that is away,
-    and whoever opens the file asks again. Raised, it closed the connection
-    under the next request on it."""
+) -> OpenedDocument:
+    """A file's document, for a browser to open it with, or to be brought up to
+    date. It is asked nothing about the collaboration service, and waits for
+    none: that only carries typing between browsers."""
     try:
-        _ = await keeper.ensure(entry)
-    except ServiceAway as away:
-        _log.warning("room %s: not warmed: %s", entry, away)
-
-
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/stored", status_code=204)
-async def record_stored_version(
-    workspace_id: Annotated[UUID, APIPath()],
-    entry_id: Annotated[UUID, APIPath()],
-    body: StoredVersion,
-    _: UUID = Depends(authorize_workspace_write),
-    backend: Backend = Depends(backend_dependency),
-) -> None:
-    """A member of this room wrote the file.
-
-    For a client that stores by some other way than a write marked `shared`,
-    which says so itself. The app's own browser does not call this. One POST
-    here, and everybody else's settle finds nothing to do.
-    """
-    await require_entry_in_workspace(backend, workspace_id, entry_id)
-    await backend.keeper.note_stored(str(entry_id), str(body.version))
-
-
-@router.post("/workspaces/{workspace_id}/rooms/{entry_id}/updates", status_code=204)
-async def hand_over(
-    workspace_id: Annotated[UUID, APIPath()],
-    entry_id: Annotated[UUID, APIPath()],
-    request: Request,
-    _: UUID = Depends(authorize_workspace_write),
-    backend: Backend = Depends(backend_dependency),
-) -> Response:
-    """Put a client's own document update into the room for it.
-
-    The one thing a client cannot do for itself when it can reach this
-    host and not the collaboration server. Its work is already kept as a
-    draft and cannot be lost -- but nobody else would see it until that
-    connection came back, which can be a long time and is not a good
-    enough reason.
-
-    FORWARDED, NOT INTERPRETED. The update carries its own identities, so
-    it merges exactly once however many routes it arrives by, including
-    this client's own connection when that returns. When this host cannot
-    reach that server either, it is kept in this host's copy of the room, for
-    whoever joins next (`Keeper.hand_over`).
-
-    Sized like a blob, and for the same reason: this is the one route here
-    whose body a caller chooses the length of.
-    """
-    await require_entry_in_workspace(backend, workspace_id, entry_id)
-    size = declared_size(request)
-    if size is None or size > backend.max_blob_bytes:
-        return JSONResponse({"rejected": True, "reason": "too large"}, 413)
-    try:
-        await backend.keeper.hand_over(str(entry_id), await request.body())
-    except RefusedUpdate as refused:
-        # That server may allow less than this one. The same answer, so that the
-        # client keeps its draft and doesn't ask again.
-        _log.warning("room %s: %s", entry_id, refused)
-        return JSONResponse({"rejected": True, "reason": "refused by the collaboration service"}, 413)
-    return Response(status_code=204)
+        state = b64decode(body.state, validate=True) if body.state else None
+        opened = await read_document(backend, workspace_id, entry_id, state)
+    except ValueError:
+        raise HTTPException(422, "not a state vector")
+    if opened is None:
+        raise HTTPException(404, "no such file of text in this workspace")
+    return opened

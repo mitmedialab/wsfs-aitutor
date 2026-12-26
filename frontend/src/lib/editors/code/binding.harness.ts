@@ -29,12 +29,6 @@ export const createEditor = (source: string) => {
   const model = {
     getValue: () => buffer.getValueInRange(whole(), 0),
     getValueLength: () => buffer.getValueLengthInRange(whole(), 0),
-    setValue: (text: string) => {
-      const rangeLength = model.getValueLength();
-      buffer = createBuffer(text);
-      selection = at(0, 0);
-      tell({ changes: [{ rangeOffset: 0, rangeLength, text }] });
-    },
     getEOL: () => buffer.getEOL(),
     setEOL: (sequence: 0 | 1) => {
       const next = sequence === 0 ? "\n" : "\r\n";
@@ -157,47 +151,6 @@ export const answerTyping = () => {
   pane.select(pane.model.getValueLength());
   pane.type("b");
   return { screen: pane.model.getValue(), file: text.toString() };
-};
-
-/**
- * A text whose lines end as Windows ends them, and once as an old Mac did,
- * seen in an editor that has its caret after "three": filled so before it was
- * bound, or made so by somebody else after. What it shows, and what it has
- * written into the text by then. Then what the file and the screen say once a
- * "!" is typed there, once a classmate takes a line out above, and once this
- * person presses Ctrl+Z.
- */
-export const typeAmongOtherLineEnds = (when: "before it is bound" | "while it is open") => {
-  const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
-  const [text, classmates] = [mine.getText("content"), theirs.getText("content")];
-  const from = (one: Y.Doc, other: Y.Doc) => Y.applyUpdate(other, Y.encodeStateAsUpdate(one, Y.encodeStateVector(other)), "remote");
-  const arrive = () => {
-    classmates.delete(0, classmates.length);
-    classmates.insert(0, "zero\r\none\r\ntwo\rthree\r\nfour\r\n");
-    from(theirs, mine);
-  };
-  if (when === "before it is bound") arrive();
-  else text.insert(0, "one\nthree");
-  from(mine, theirs);
-  let writes = 0;
-  text.observe((_event, transaction) => void (writes += transaction.local ? 1 : 0));
-  const pane = bind(text);
-  const history = new SharedUndo(text, pane.binding);
-  if (when === "while it is open") arrive();
-  const caretToThree = () => pane.select(pane.model.getValue().indexOf("three") + "three".length);
-  caretToThree();
-  classmates.insert(0, "# ");
-  from(theirs, mine);
-  const look = () => ({ screen: pane.show(), isInStep: pane.model.getValue() === text.toString() });
-  const seen = { screen: pane.show(), writes };
-  pane.type("!");
-  const typed = look();
-  from(mine, theirs);
-  classmates.delete(classmates.toString().indexOf("two"), "two\n".length);
-  from(theirs, mine);
-  const thinned = look();
-  history.undo();
-  return { seen, typed, thinned, undone: look() };
 };
 
 /** An editor told to end its lines as Windows does: what it does, and how often it writes into the text. */

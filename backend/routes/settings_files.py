@@ -569,7 +569,7 @@ async def ensure(kind: Kind, owner: UUID, user: UUID) -> UUID:
             first = course_settings_now(owner_row)
         else:
             first = await activity_settings_now(session, owner_row)
-    await place(workspace=workspace_id, files={SETTINGS: text_of(first)}, user=user, overwrite=False, warm=False)
+    await place(workspace=workspace_id, files={SETTINGS: text_of(first)}, user=user, overwrite=False)
     await get_backend().watcher.check(workspace_id)
     return workspace_id
 
@@ -682,6 +682,6 @@ async def edit(kind: Kind, owner: UUID, user: UUID, change: Callable[[dict[str, 
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY, [problem.model_dump() for problem in problems]
         )
-    await place(workspace=workspace_id, files={SETTINGS: new_text}, user=user, warm=False)
+    await place(workspace=workspace_id, files={SETTINGS: new_text}, user=user)
     await get_backend().watcher.check(workspace_id)
     return problems

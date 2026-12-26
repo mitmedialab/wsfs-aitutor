@@ -16,6 +16,7 @@ Who may get in by a guest link, with no course at all, is in
 """
 
 import asyncio
+from base64 import b64encode
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -45,6 +46,7 @@ from utils.base58 import encode_uuid
 from utils.time import now
 from wsfs import models as wsfs
 from wsfs.contract import Refusal
+from wsfs.documents import build_seed
 from wsfs.minted import mint
 
 
@@ -316,11 +318,13 @@ async def test_a_reader_is_refused_every_change(
     assert placement.status_code == status.HTTP_403_FORBIDDEN
 
     entry = initialize_response.json()["entries"][0]["id"]
-    for room_write in ("stored", "updates"):
-        response = await test_client.post(
-            f"{at}/rooms/{entry}/{room_write}", headers=students, json={}
-        )
-        assert response.status_code == status.HTTP_403_FORBIDDEN, room_write
+    opened = await test_client.post(f"{at}/documents/{entry}", headers=students, json={})
+    assert opened.status_code == 200, opened.text
+    typed_update = b64encode(build_seed("mine", entry=uuid4(), version=uuid4())).decode()
+    typed = {"op": "save", "transaction": str(mint()), "id": entry, "update": typed_update}
+    save = await test_client.post(f"{at}/transactions", headers=students, json=typed)
+    assert save.status_code == 409, save.text
+    assert save.json()["reason"] == Refusal.READ_ONLY
 
     # A refused change is kept, as every refusal is: nothing typed is lost.
     kept = (
@@ -330,45 +334,7 @@ async def test_a_reader_is_refused_every_change(
             .where(col(wsfs.RefusedText.user_id) == student.id)
         )
     ).all()
-    assert kept == [Refusal.READ_ONLY, Refusal.READ_ONLY]
-
-
-async def test_only_whoever_wrote_a_draft_says_it_got_out(
-    test_session: TestSession, test_client: TestClient
-):
-    """A stranded draft is the one sign that somebody's work never left their
-    machine. A reader can see the list; were they to clear it, it would be gone
-    for the person whose work it is."""
-    await tables(test_session)
-    course, _, _ = await a_course(test_session)
-    _, students = await someone(test_session, (course, "student"))
-    _, instructors = await someone(test_session, (course, "instructor"))
-    files = await filesystems.ensure_workspace(test_session, "course", course_id=course.id)
-    at = f"/wsfs/workspaces/{files}"
-    entry = uuid4()
-    create = created(entry, "syllabus.md")
-    _ = await test_client.post(f"{at}/transactions", headers=instructors, json=create)
-    draft = {
-        "op": "write",
-        "transaction": str(mint()),
-        "id": str(entry),
-        "content_version": create["transaction"],
-        "content": {"type": "text", "content": "typed on a train"},
-        "draft": True,
-    }
-    kept = await test_client.post(f"{at}/transactions", headers=instructors, json=draft)
-    assert kept.status_code == 200, kept.text
-
-    async def stranded() -> list[str]:
-        answer = await test_client.get(f"{at}/drafts", headers=instructors)
-        return [one["transaction"] for one in answer.json()["drafts"]]
-
-    named = {"transactions": [draft["transaction"]]}
-    assert await stranded() == named["transactions"]
-    _ = await test_client.post(f"{at}/drafts/cleared", headers=students, json=named)
-    assert await stranded() == named["transactions"]
-    _ = await test_client.post(f"{at}/drafts/cleared", headers=instructors, json=named)
-    assert await stranded() == []
+    assert kept == [Refusal.READ_ONLY] * 3
 
 
 async def test_a_readers_run_is_recorded_with_its_picture_in_it(

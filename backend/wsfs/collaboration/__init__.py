@@ -2,7 +2,7 @@
 
 `COLLABORATION` chooses, read here and nowhere else:
 
-  none        the default: no service. Rooms are kept by this backend
+  none        the default: no service. Rooms are kept in this process
               (`Local`), and a browser reaches them through the backend's own
               routes. For development and trying the app out; refused outside
               development and tests.
@@ -19,10 +19,9 @@ from database.root import Database
 
 from .asking import ServiceAway
 from .liveblocks import Liveblocks
-from .local import Local, RoomNotFound
-from .memory import InMemory
+from .local import Local
 from .names import RoomNames
-from .protocol import ICollaboration, RefusedUpdate, UnreadableRoom
+from .protocol import ICollaboration
 from .ysweet import YSweet
 
 Kind = Literal["none", "y-sweet", "liveblocks"]
@@ -30,7 +29,7 @@ Kind = Literal["none", "y-sweet", "liveblocks"]
 
 KINDS: tuple[Kind, ...] = ("none", "y-sweet", "liveblocks")
 
-implementations: list[type[ICollaboration]] = [Liveblocks, YSweet, Local, InMemory]
+implementations: list[type[ICollaboration]] = [Liveblocks, YSweet, Local]
 """Every implementation, listed so that the type checker holds each one to
 `ICollaboration`."""
 
@@ -70,20 +69,16 @@ def from_environment(database: Database) -> ICollaboration:
         return YSweet(_require_variable("Y_SWEET_CONNECTION_STRING"), names=RoomNames(database))
     if kind == "liveblocks":
         return Liveblocks(_require_variable("LIVEBLOCKS_SECRET_KEY"))
-    return Local(database)
+    return Local()
 
 
 __all__ = [
     "ICollaboration",
-    "InMemory",
     "KINDS",
     "Kind",
     "Liveblocks",
     "Local",
-    "RefusedUpdate",
-    "RoomNotFound",
     "ServiceAway",
-    "UnreadableRoom",
     "YSweet",
     "from_environment",
     "implementations",

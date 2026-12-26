@@ -10,13 +10,10 @@
 -->
 <script lang="ts">
   /**
-   * WHY THIS EXISTS. Opening a file is five waits -- recall, settle, attach,
-   * catch up, store -- and the editor is bound and showing text from partway
-   * through the first of them. So there is a window, short but perfectly
-   * visible on a slow network, in which a person is reading and typing into a
-   * RECALLED copy: the last thing this browser had, which is not yet the last
-   * thing the server has. When `catchUp` finishes, the document becomes the
-   * file, and the text on screen changes under them.
+   * WHY THIS EXISTS. A file is on screen before the server has said what it
+   * says: as this browser last read it, or as this machine's own copy of its
+   * document has it when the server is out of reach. Then the server answers,
+   * and the text on screen changes under whoever is reading it.
    *
    * That is the whole of what students reported as "somebody else edited my
    * work". Nobody did. What they saw was their own file at an earlier moment,

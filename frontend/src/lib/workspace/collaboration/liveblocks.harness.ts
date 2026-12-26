@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 
 import { vi } from "vitest";
-import { IndexeddbPersistence } from "y-indexeddb";
 import * as Y from "yjs";
 
 import { liveblocks } from "./liveblocks";
@@ -123,14 +122,14 @@ export const joinsAgain = () =>
     const heard = new Set<string>();
     let when = "before";
     doc.on("update", () => heard.add(when));
-    const first = enter("E-1", doc);
+    const first = enter("E-1", doc, false);
     type(doc, "before");
     await passes(2_000);
     first.provider.destroy();
     first.leave();
     when = "between";
     type(doc, ", between");
-    const second = enter("E-1", doc);
+    const second = enter("E-1", doc, false);
     await passes(2_000);
     when = "after";
     type(doc, ", after");
@@ -140,119 +139,13 @@ export const joinsAgain = () =>
     return { heard: [...heard], theServiceHas: service.docs.get("E-1")!.getText(CONTENT).toString() };
   });
 
-/** Two files typed into, and the service answering for the first of them only. */
-export const confirmsOneOfTwo = () =>
-  visiting(async (enter, service) => {
-    const [one, two] = [new Y.Doc(), new Y.Doc()];
-    const first = enter("E-1", one).provider;
-    const second = enter("E-2", two).provider;
-    await passes(2_000);
-    service.slow.set("E-1", []).set("E-2", []);
-    type(one, "typed");
-    type(two, "typed");
-    await passes(1_000);
-    const [ofFirst, ofSecond] = [{ told: false, handedOver: false }, { handedOver: false }];
-    first.watch(() => (ofFirst.told = true));
-    void first.waitForHandOver().then(() => (ofFirst.handedOver = true));
-    void second.waitForHandOver().then(() => (ofSecond.handedOver = true));
-    service.answer("E-1");
-    await passes(2_000);
-    return {
-      first: { ...ofFirst, ahead: first.ahead() },
-      second: { ...ofSecond, ahead: second.ahead() },
-    };
-  });
-
-/** A file with nothing on its way, whose connection goes. */
+/** A file whose connection goes. */
 export const losesTheConnection = () =>
   visiting(async (enter, service) => {
-    const { provider } = enter("E-1", new Y.Doc());
+    const { provider } = enter("E-1", new Y.Doc(), false);
     await passes(2_000);
-    let told = false;
-    provider.watch(() => (told = true));
+    const before = provider.synced;
     service.sockets.at(-1)!.drop();
     await passes(10);
-    return { told, synced: provider.synced };
-  });
-
-/** One key pressed: what is said of it at once, and once the service has it. */
-export const pressesAKey = () =>
-  visiting(async (enter) => {
-    const doc = new Y.Doc();
-    const { provider } = enter("E-1", doc);
-    await passes(2_000);
-    const told: boolean[] = [];
-    provider.watch(() => told.push(provider.ahead()));
-    let handedOver = false;
-    type(doc, "a");
-    const atOnce = provider.ahead();
-    void provider.waitForHandOver().then(() => (handedOver = true));
-    await Promise.resolve(); // for `then`, and too soon for any answer
-    const handedOverAtOnce = handedOver;
-    await passes(150);
-    return { atOnce, handedOverAtOnce, handedOver, told };
-  });
-
-/**
- * Somebody types a key every 120 ms for six seconds, and never stops for as
- * long as the provider waits before it looks. How many of 50 looks found the
- * typist's file, and another's who only watches, handed over.
- */
-export const typesWithoutStopping = () =>
-  visiting(async (enter, _service, another) => {
-    const [mine, theirs] = [new Y.Doc(), new Y.Doc()];
-    const typist = enter("E-1", mine).provider;
-    const reader = another()("E-1", theirs).provider;
-    await passes(2_000);
-    const handedOver = { typist: 0, reader: 0 };
-    for (let key = 0; key < 50; key += 1) {
-      type(mine, "x");
-      await passes(119);
-      if (!typist.ahead()) handedOver.typist += 1;
-      if (!reader.ahead()) handedOver.reader += 1;
-      await passes(1);
-    }
-    return { ...handedOver, theReaderHas: theirs.getText(CONTENT).length };
-  });
-
-/** This computer's own copy is read into the document after its room was joined: the disk was slow. */
-export const readsItsCopyLate = () =>
-  visiting(async (enter, service) => {
-    const doc = new Y.Doc();
-    const { provider } = enter("E-1", doc);
-    await passes(2_000);
-    const copy = new Y.Doc();
-    type(copy, "typed yesterday");
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(copy), Object.create(IndexeddbPersistence.prototype));
-    await passes(2_000);
-    return { theServiceHas: service.docs.get("E-1")!.getText(CONTENT).toString(), ahead: provider.ahead() };
-  });
-
-/** A document that holds more than the room does joins it: is that said to be handed over before it is? */
-export const joinsWithTyping = () =>
-  visiting(async (enter, service) => {
-    const doc = new Y.Doc();
-    type(doc, "typed offline");
-    const { provider } = enter("E-1", doc);
-    let atTheJoin: boolean | undefined;
-    provider.once("synced", () => (atTheJoin = provider.ahead()));
-    await passes(2_000);
-    return { atTheJoin, ahead: provider.ahead(), theServiceHas: service.docs.get("E-1")!.getText(CONTENT).toString() };
-  });
-
-/** Typing that the service never confirmed, and the provider put down: whoever waited is let go. */
-export const isPutDownWaiting = () =>
-  visiting(async (enter, service) => {
-    const doc = new Y.Doc();
-    const { provider } = enter("E-1", doc);
-    await passes(2_000);
-    service.slow.set("E-1", []);
-    type(doc, "typed");
-    let outcome = "waiting";
-    void provider.waitForHandOver().then(() => (outcome = "let go"));
-    await passes(1_000);
-    const before = outcome;
-    provider.destroy();
-    await passes(10);
-    return { before, after: outcome };
+    return { before, after: provider.synced };
   });

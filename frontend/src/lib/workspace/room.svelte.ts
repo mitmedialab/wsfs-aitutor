@@ -1,50 +1,54 @@
 /**
- * Joining one file's shared document, for the widget and for the suite.
+ * One file's shared document, for the widget and for the suite.
  *
- * WHAT THIS NO LONGER DOES is most of what it used to. A client used to hear
- * that its file had moved, read the file at two versions, diff them, and type
- * the difference into its own document -- which creates NEW characters, so
- * when the original author's edits arrived carrying their own identity, both
- * copies survived and the file said everything twice.
+ * THE DOCUMENT IS THE BACKEND'S (`backend/wsfs/documents.py`), and what is here
+ * is a copy that may be ahead of it by what was just typed, or behind it for a
+ * moment. The two have three ways to one another:
  *
- * Text is now carried into a room by the server, once, and reaches every
- * member as an ordinary update. What is left here is the provider, the rule
- * about when this client may write the file back, the one thing only a
- * reader can find out -- that the file stopped being text at all -- and
- * carrying in what a person typed before their editor was bound (`carryIn`).
+ *   - it is asked for as the file is opened, and whenever a write may have
+ *     been missed (`catchUp`);
+ *   - every write anybody makes comes with what it changed in it, on the
+ *     workspace's event stream (`hear`);
+ *   - what is typed here is saved (`room-store.ts`).
+ *
+ * That is all a file needs. The collaboration service is joined besides
+ * (`attach`), whenever it can be, and brings what others type as they type it.
+ * Nothing waits for it. It may lose what it holds, too: every browser that joins
+ * brings it what it lacks, under the same ids, so nothing is said twice.
  *
  * The `Room` class is here. Beside it: `rooms.ts` (`Rooms`, every room a
  * workspace holds), `room-types.ts` (what a room is given and what it
- * answers), `room-text.ts` (a shared text made to say something, and
- * `carryIn`), `room-store.ts` (a room's text written back, or kept as a
- * draft) and `room-record.ts` (every update logged, for browser checks). The
- * types and the text's functions are exported from here as they always were;
- * `Rooms` is imported from `rooms.ts`.
+ * answers), `room-text.ts` (a shared text made to say something),
+ * `room-store.ts` (saving) and `room-record.ts` (every update logged, for
+ * browser checks).
  */
 import * as Y from "yjs";
 
-import { contract, rooms } from "../wsfs";
+import { lineFeeds } from "../line-ends";
+import type { contract, Submission } from "../wsfs";
+import { fromBase64, toBase64 } from "../wsfs/bytes";
+import { jitter } from "../wsfs/loop";
 import { record } from "./room-record";
-import { isStoredAs, RoomStore } from "./room-store";
+import { RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
-import type { Provider, Replacement, OutgoingWrite, Trouble, WriteResult } from "./room-types";
+import type { Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
 
-export { become, carryIn, merge } from "./room-text";
-export type {
-  Enter,
-  HeldWrite,
-  Host,
-  Persist,
-  Provider,
-  Replacement,
-  OutgoingWrite,
-  Trouble,
-  WriteResult,
-} from "./room-types";
+export type { Enter, Persist, Provider, Replacement } from "./room-types";
 
-/** How many times opening a file joins its room before giving up on `Room.joinTheWhole`. */
-const JOINS = 3;
+/**
+ * How long to leave between tries at asking for the document, doubling from
+ * the first to the last. A person is looking at the file, so not for long,
+ * even though every open file on every page asks at this pace while the
+ * backend is away.
+ */
+const ASK_AGAIN = { minMs: 1_000, maxMs: 15_000 };
+
+/** How long the backend may take to answer before a file is opened on this machine's own copy of it, though it says something else. */
+const COPY_AFTER_MS = 1_500;
+
+/** The origin of what the backend sent: it has that, so it needs no saving. */
+const THE_FILE = Symbol("the file");
 
 /** One file's room, and what it knows about the file underneath it. */
 export class Room {
@@ -53,11 +57,11 @@ export class Room {
   /**
    * Whether an editor may bind to this room's text.
    *
-   * FALSE UNTIL THE DOCUMENT HAS BEEN RECEIVED, and that is the whole reason
-   * it exists. `EditorBinding` makes the editor say whatever the `Y.Text` says
-   * the moment it is constructed -- so binding an empty document does not show
-   * an empty file, it MAKES one, and the next store writes that over the real
-   * thing.
+   * FALSE UNTIL THERE IS A DOCUMENT, the backend's or this machine's own copy
+   * (or none is needed, the file being empty), and that is the whole reason it exists. `EditorBinding` makes the editor
+   * say whatever the `Y.Text` says the moment it is constructed, so bound too
+   * early it shows an empty file, and what is typed there is typed in the
+   * wrong place.
    */
   ready = $state(false);
 
@@ -70,57 +74,37 @@ export class Room {
    */
   replacement = $state<Replacement | undefined>(undefined);
 
-  /** Reaching the others right now. Reactive, because a banner depends on it. */
-  attached = $state(false);
-
-  /**
-   * The provider's awareness while there is a provider -- a new one after
-   * every reconnect, which is why it is state: whatever shows other people's
-   * cursors has to follow it.
-   */
+  /** The provider's awareness while there is a provider. Whatever shows other people's cursors follows it. */
   awareness = $state.raw<unknown>();
 
-  /**
-   * How far opening this room has got.
-   *
-   * Opening is four waits in a row and any of them can be the one that never
-   * finishes. Without this, all four look identical from outside: a promise
-   * that has not settled and a file that never binds.
-   */
-  openStage = $state("not started");
+  /** How far opening this room has got, for whoever looks into a file that does not open (`snapshot.ts`). */
+  openStage: "not started" | "recalling" | "asking" | "open" = "not started";
 
-  /**
-   * Heard something while detached, and has not caught up since.
-   *
-   * Nothing more is remembered, deliberately: whatever happened while the room
-   * was away is ONE gap between what it holds and what the file says, and the
-   * server closes a gap of any size in one go.
-   */
-  #behind = $state(false);
+  /** The writes heard of that this document may lack, and how many of them were asked after. */
+  #missed = 0;
+  #asked = 0;
+  #asking: Promise<void> | undefined;
+  /** The last version of the file that this document is known to have. */
+  #at: contract.Version | undefined;
+
+  #opening: Promise<void> | undefined;
+  #endOpening: (() => void) | undefined;
 
   #provider: Provider | undefined;
   #leave: (() => void) | undefined;
-  #unwatch: (() => void) | undefined;
   #stopKeeping: (() => Promise<void>) | undefined;
-  #keepAsThePageGoes: ((update: Uint8Array) => void) | undefined;
 
-  /** Its text written back, or kept when it may not be: see `room-store.ts`. */
+  /** What is typed here, saved: see `room-store.ts`. */
   readonly #roomStore = new RoomStore(this);
-  /**
-   * The attach in flight, so that a second caller waits for the first.
-   *
-   * Returning early on "a provider exists" is not the same question: a
-   * provider that has been constructed but has not yet received the document
-   * is exactly the state everything here is careful not to act in.
-   */
-  #pendingAttach: Promise<void> | undefined;
 
   constructor(
     readonly entry: string,
     readonly rooms: Rooms,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
-    this.doc.on("update", () => this.#roomStore.noteChange());
+    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin !== THE_FILE) this.#roomStore.noteUpdate(update);
+    });
   }
 
   /** The shared text an editor binds to. Bind only once `ready`. */
@@ -129,295 +113,131 @@ export class Room {
   }
 
   /**
-   * The version this room's text descends from, as the host last said.
+   * Resolves once an editor may be bound (`ready`), however long that takes,
+   * or once it is clear that it never will be: the room is put down, or the
+   * file is no text any more.
    *
-   * Held here rather than in the document. It is bookkeeping, the host is the
-   * only thing that decides it, and a document is an expensive place to keep
-   * anything that changes every time somebody saves.
+   * This machine's own copy comes first, so that what was typed and never saved
+   * is there again, then all the backend has beyond it. Nobody waits for that where
+   * the copy says what the file does already, or where the file says nothing, as
+   * one just made. Nor for long where the backend can't be reached: whatever the
+   * copy lacks comes later, as anybody's typing would.
    */
-  base = $state<string | null>(null);
-
-  /**
-   * Whether this room may answer for the file, and write it back.
-   *
-   * A room that cannot reach the others holds text they have not been given.
-   * Storing it makes the server tell them about a write whose content is still
-   * in flight, and nothing good follows from that -- see `rooms.isSpeaking`.
-   */
-  get speaks(): boolean {
-    return this.#withheld === undefined;
+  open(): Promise<void> {
+    return (this.#opening ??= new Promise((resolve) => {
+      this.#endOpening = resolve;
+      void this.#open();
+    }));
   }
 
-  /**
-   * Why this room may not write the file back, if it may not.
-   *
-   * The rule, whole. `speaks` is this being absent, and `trouble` is the part
-   * of it worth interrupting somebody about -- which is not the same set, and
-   * conflating them is what made the editor jump on every keystroke.
-   */
-  get #withheld(): (Trouble & { sayable: boolean }) | undefined {
-    if (this.replacement !== undefined)
-      return {
-        message: "this file is not text any more",
-        passing: false,
-        sayable: true,
-      };
-    // Before what is still being handed over, which holds nothing back: with the
-    // service away that lasts, and would hide that the file has something this
-    // room's text lacks. See `Room.StoreBehindTheFile`.
-    if (!rooms.isSpeaking({ attached: this.attached, behind: this.#behind }))
-      return {
-        message: this.attached ? "catching up" : "not reaching anybody",
-        passing: true,
-        sayable: true,
-      };
-    if (this.#ahead)
-      return {
-        message: "still handing over what you typed",
-        passing: true,
-        /**
-         * NOT SAID. This is the healthy path: it is true for a fraction of a
-         * second after every burst of typing, and it means the client is
-         * doing exactly what it should. Telling somebody about it while they
-         * type is noise -- and a notice that appears and disappears that
-         * often is worse than noise if it moves anything.
-         */
-        sayable: false,
-      };
-    return undefined;
-  }
-
-  /**
-   * What stands between this room and the file that is worth telling the
-   * person at the keyboard, if anything. Undefined while all is well, and
-   * also for the fraction of a second after typing while it is handed over.
-   *
-   * Reactive, because a person typing into a document that is reaching
-   * nobody should be told so -- and because the alternative to one answer is
-   * two, one for the rule and one for the banner, drifting apart.
-   */
-  get trouble(): Trouble | undefined {
-    const pending = this.#withheld;
-    if (pending === undefined || !pending.sayable) return undefined;
-    return { message: pending.message, passing: pending.passing };
-  }
-
-  /**
-   * Holding text the server has not got, so nobody else can have it either.
-   *
-   * Storing now would have the server tell the others about a write whose
-   * content is still in flight, and carry it into their document -- and then
-   * this client's own copy would arrive and say it a second time.
-   */
-  #ahead = $state(false);
-  /** How far the service had this document when it last had all of it: what is handed over as the page goes is the rest. */
-  #confirmedState: Uint8Array | undefined;
-
-  /** Whether the service has yet to confirm something typed here. */
-  get isHandingOver(): boolean {
-    return this.#ahead;
-  }
-
-  /**
-   * The stream says this entry's content moved.
-   *
-   * A DETACHED ROOM DOES NOT ACT. Everything it might do -- learning the file
-   * turned binary, asking the server to bring the room up to date -- is done
-   * on the way back in, and doing it now would act on a document that is about
-   * to be merged with everybody else's.
-   */
-  hear(transaction: contract.Transaction) {
-    // See `Room.WriteWhileDetached`.
-    if (!this.attached) {
-      this.#behind = true;
-      return;
-    }
-    void this.#checkWrite(transaction).catch(() => this.#findOut(transaction));
-  }
-
-  /**
-   * READING THE FILE IS HOW A ROOM FINDS OUT IT IS OVER. Nothing in a token
-   * says whether it names text or bytes, so this read is the first moment
-   * anybody here can know -- and it is the only reason a client reads a
-   * version it did not ask for.
-   */
-  async #checkWrite(transaction: contract.Transaction) {
-    const payload = await this.rooms.workspace.at(this.entry, transaction);
-    if (payload.kind === "binary") {
-      await this.standDown(transaction, payload.mime);
-      return;
-    }
-    await this.#catchUpAfter(transaction);
-  }
-
-  /**
-   * Catch up once the server has `transaction`, when it is this tab's own.
-   *
-   * A write this tab made outside the room -- a restored version, a file a
-   * program wrote -- is heard the moment it is queued, before the server has
-   * it. Catching up then finds the server where it was and carries nothing,
-   * and the answer, when it comes, announces nothing (it confirms work this
-   * client already did). The room would show the old text until reloaded,
-   * and the next thing typed in it would be typed into that.
-   * (`Room.CatchUpAfterOwnWrite`; found by `tour/record/student-restores-a-version.mjs`.)
-   */
-  async #catchUpAfter(transaction: contract.Transaction) {
-    await this.rooms.workspace.answered(transaction);
-    await this.catchUp();
-    this.#roomStore.noteChange();
-  }
-
-  /**
-   * The read that would have said whether this file is still text did not
-   * come back.
-   *
-   * Routinely benign: the token can name a write of this client's own that
-   * the server has not issued as a version yet, and reading a version nobody
-   * has heard of is refused. So the answer is to ASK AGAIN -- have the server
-   * bring the room up to whatever the file now says -- rather than to stand
-   * down, which would leave the room mute for ever over a request that was
-   * never going to be answered.
-   *
-   * When even that cannot be answered there is genuinely nothing this room
-   * knows, so it says nothing until it does, and goes on asking. Nobody else
-   * would: the file may not change again. See `Room.HeardAfterAnOutage`.
-   */
-  async #findOut(transaction: contract.Transaction): Promise<void> {
-    try {
-      await this.#catchUpAfter(transaction);
-    } catch {
-      this.#behind = true;
-      this.#roomStore.askAgainLater();
-    }
-  }
-
-  /**
-   * Bring back what this machine was holding.
-   *
-   * Before anything else, so that a document which was ahead when the tab
-   * closed is ahead again when it opens -- rather than looking empty and
-   * being filled with something older.
-   */
-  async recall(): Promise<void> {
-    if (this.#stopKeeping !== undefined) return;
-    const { whenLoaded, stop, keepAsThePageGoes } = this.rooms.persist(this.entry, this.doc);
+  async #open(): Promise<void> {
+    this.openStage = "recalling";
+    const { whenLoaded, stop } = this.rooms.persist(this.entry, this.doc);
     this.#stopKeeping = stop;
-    this.#keepAsThePageGoes = keepAsThePageGoes;
     await whenLoaded;
+    this.openStage = "asking";
+    if (this.#saysWhatTheFileDoes()) this.#letIn();
+    else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
+    await this.catchUp();
+    this.#letIn();
   }
 
-  /**
-   * Put what this machine was holding into the room, by way of the host.
-   *
-   * A page that lost its connection and was closed leaves its typing twice:
-   * in this document, and as saves the next visit sends. The host then finds
-   * a file ahead of its room, and brings the room to the file's text in
-   * characters of its own; this document arrives after with the ones that were
-   * typed, and the file says it all twice. So the host has the document first.
-   * It merges once, however many ways it arrives.
-   *
-   * Not waited on for ever, and no reason to keep anybody out of the file: a
-   * host that refuses it is asked to open the room all the same. See
-   * `Rooms.OpenAfterTypingOffline`.
-   */
-  async handOverWhatWasKept(): Promise<void> {
-    if (this.rooms.readonly || Y.encodeStateVector(this.doc).length === 1) return;
-    try {
-      await this.rooms.host.handOver(this.entry, Y.encodeStateAsUpdate(this.doc));
-    } catch (reason) {
-      console.warn(`room ${this.entry}: this machine's copy was not handed over`, reason);
-    }
-  }
-
-  /**
-   * Store work that reached the room and never reached the file.
-   *
-   * The last session's typing can sit at the room's rung and no further: it
-   * was shared, so nobody lost it while the room was alive, and then everyone
-   * closed before a store landed. It survives only until the room is evicted.
-   *
-   * Whoever opens the file next is the one who can still see it, so they are
-   * the one who stores it. Free when there is nothing to do, which is almost
-   * always.
-   *
-   * ONLY FROM A DOCUMENT THAT HAS EVERYTHING THE FILE SAYS, or what differs is
-   * not work nobody stored but work this document lacks, and storing it puts
-   * an older text back over a newer one. `Rooms.open` asks `joinTheWhole`
-   * first, and `RoomStore.noteChange` makes sure of it.
-   *
-   * Resolves to whether there was anything to store. Never for somebody who
-   * may only read: the server would refuse it.
-   */
-  async storeWhatNobodyStored(): Promise<boolean> {
-    if (!(await this.isUnstored())) return false;
-    await this.store();
-    return true;
-  }
-
-  /** What was typed here last, while it is only in a draft. See `Rooms.close`. */
-  get heldDraft(): contract.Transaction | undefined {
-    return this.#roomStore.heldDraft;
-  }
-
-  /** The last save made here, and what became of it. See `Rooms.close`. */
-  get lastSave(): RoomStore["lastSave"] {
-    return this.#roomStore.lastSave;
-  }
-
-  /** Whether the file says something else than this document, which may write it. */
-  async isUnstored(): Promise<boolean> {
-    if (!this.speaks || this.rooms.readonly) return false;
-    const text = await this.#fileText();
-    return text !== undefined && !isStoredAs(this.text.toString(), text);
-  }
-
-  /** Once the document and its file are still, see that they say the same. See `RoomStore.noteChange`. */
-  checkOnceQuiet(): void {
-    this.#roomStore.checkOnceQuiet();
-  }
-
-  /**
-   * Having joined, make sure this document has everything the file says;
-   * false when that could not be made sure of.
-   *
-   * The host saw to it that the room had it all before this joined
-   * (`Host.open`). What can be missing is a write that landed since: the host
-   * has put it in the room by the time it says so, and it is still on its way
-   * here. Joining again is what brings it for certain. So is it for a room
-   * nothing was ever put in, under a file that says something: the service
-   * lost it a moment ago.
-   *
-   * Throws when the room stays empty. The file then goes on being shown
-   * without one, and nobody types into a blank page.
-   *
-   * See `Rooms.OpenBesideAProgram` and `Rooms.OpenALostRoom`.
-   */
-  async joinTheWhole(): Promise<boolean> {
-    for (let joins = 1; ; joins += 1) {
-      const joinedAt = this.base;
-      await this.catchUp();
-      const isEmpty = Y.encodeStateVector(this.doc).length === 1 && (await this.#fileText());
-      if (!isEmpty && this.base === joinedAt) return true;
-      if (joins === JOINS) {
-        if (isEmpty) throw new Error("the room came back empty");
-        return false;
-      }
-      this.detach();
-      this.base = await this.rooms.host.open(this.entry);
-      await this.attach();
-    }
-  }
-
-  /** What the file says as this workspace has it, or undefined when that is not text. */
-  async #fileText(): Promise<string | undefined> {
+  /** As far as this browser knows. */
+  #saysWhatTheFileDoes(): boolean {
     const path = this.rooms.path(this.entry);
-    const payload = path === undefined ? undefined : await this.rooms.workspace.read(path);
+    const file = path === undefined ? undefined : this.rooms.workspace.readCached(path);
+    return file?.kind === "text" && lineFeeds(file.text) === this.text.toString();
+  }
+
+  #letIn(): void {
+    if (this.ready || this.isClosing || this.replacement !== undefined) return;
+    this.ready = true;
+    this.openStage = "open";
+    this.attach();
+    this.#roomStore.look();
+    this.#endOpening?.();
+  }
+
+  /**
+   * The server says the file is at `version`. `update` is what that write
+   * changed in the document, unless it has to be asked for: the write was long,
+   * or bytes, or this browser was not there to hear of it.
+   */
+  hear(version: contract.Version, update?: string): void {
+    if (update !== undefined) {
+      Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
+      this.#at = version;
+      this.#roomStore.noteChange();
+    } else if (version !== this.#at) void this.catchUp();
+  }
+
+  /**
+   * Take in all that the file's document has beyond this one, and know from
+   * then on what this one has beyond it (`RoomStore.begin`). Asks until the
+   * backend answers, and once more if there was something new to hear of
+   * meanwhile.
+   */
+  catchUp(): Promise<void> {
+    this.#missed += 1;
+    return (this.#asking ??= this.#askUntilAnswered().finally(() => (this.#asking = undefined)));
+  }
+
+  async #askUntilAnswered(): Promise<void> {
+    let wait = ASK_AGAIN.minMs;
+    while (this.#asked < this.#missed && !this.isClosing && this.replacement === undefined) {
+      const asking = this.#missed;
+      try {
+        await this.#ask();
+        this.#asked = asking;
+        wait = ASK_AGAIN.minMs;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, jitter(wait)));
+        wait = Math.min(wait * 2, ASK_AGAIN.maxMs);
+      }
+    }
+  }
+
+  async #ask(): Promise<void> {
+    const { workspace } = this.rooms;
+    try {
+      const opened = await workspace.openDocument(this.entry, toBase64(Y.encodeStateVector(this.doc)));
+      if (this.isClosing) return;
+      Y.applyUpdate(this.doc, fromBase64(opened.update), THE_FILE);
+      this.#at = opened.version;
+      this.#roomStore.begin(opened);
+    } catch (reason) {
+      /**
+       * A file that holds bytes has no document, and reading it is how a room
+       * finds out that it is over: nothing in a version says which it names.
+       */
+      const version = this.rooms.token(this.entry);
+      const payload = version === null ? undefined : await this.#payloadAt(version);
+      if (version === null || payload?.kind !== "binary") throw reason;
+      await this.standDown(version, payload.mime);
+    }
+  }
+
+  /** Whether everything heard of the file is in this document. */
+  get isCaughtUp(): boolean {
+    return this.#asked === this.#missed;
+  }
+
+  /** The file at `version`, from the workspace's cache where that is what it shows. */
+  async #payloadAt(version: contract.Version) {
+    const path = this.rooms.token(this.entry) === version ? this.rooms.path(this.entry) : undefined;
+    const shown = path === undefined ? undefined : await this.rooms.workspace.read(path);
+    return shown ?? (await this.rooms.workspace.at(this.entry, version));
+  }
+
+  /** What the file says at `version`, or undefined when that is not text. */
+  async textAt(version: contract.Version | null): Promise<string | undefined> {
+    const payload = version === null ? undefined : await this.#payloadAt(version);
     return payload?.kind === "text" ? payload.text : undefined;
   }
 
   /** Since when this room has held text that its file does not say. See `RoomStore`. */
-  unstoredSince(options?: { own?: boolean }): number | undefined {
-    return this.#roomStore.unstoredSince(options);
+  unsavedSince(): number | undefined {
+    return this.#roomStore.unsavedSince();
   }
 
   /**
@@ -428,81 +248,21 @@ export class Room {
     return this.#provider?.synced ?? false;
   }
 
-  /** Whether everything said while this room was away has reached it. */
-  get isCaughtUp(): boolean {
-    return !this.#behind;
-  }
-
-  /** Resolves once everything typed here has reached the room. */
-  async waitForHandOver(): Promise<void> {
-    await this.#provider?.waitForHandOver();
-  }
-
-  /** Have the server bring this room up to whatever the file now says. */
-  async catchUp(): Promise<void> {
-    this.base = await this.rooms.host.settle(this.entry);
-    this.#behind = false;
-  }
-
-  /**
-   * Store what the document says as a version.
-   *
-   * The write itself says that the room made it (`inRoom`), rather than a note
-   * sent after it, because the answer may never come -- and the server reads
-   * that to tell a write the room made from one it did not, which is what
-   * stops the room's own text being carried back in.
-   */
-  send(): OutgoingWrite {
+  /** Save what the document took in since it was last saved, as a version. */
+  send(): Submission {
     return this.#roomStore.send();
   }
 
-  /**
-   * Waits for what this client is holding to reach the server, then stores.
-   *
-   * Storing text that is still on its way is the whole hazard: the server
-   * would see a write whose content the room does not have, carry it in, and
-   * then this client's own copy would arrive and say it twice. Typing and
-   * immediately storing is the ORDINARY case, so this waits rather than
-   * refusing -- `send` is the one that refuses, and by then there is nothing
-   * left to wait for.
-   */
-  async store(): Promise<WriteResult> {
-    if (this.attached) await this.#provider?.waitForHandOver();
-    const outgoing = this.send();
-    if (outgoing.held) {
-      await outgoing.settled;
-      return outgoing;
-    }
-    const answer = await outgoing.settled;
-    return {
-      held: false,
-      transaction: outgoing.transaction,
-      rejected: answer.rejected,
-    };
-  }
-
-  /**
-   * The page is going, with typing the server has not answered for: the file
-   * is written with what this room says, in a request that outlives the page.
-   *
-   * The write is marked as the room's own, so the room has to have the text.
-   * What it has not confirmed yet is handed over beside it, by the one route
-   * that outlives the page too; it merges once, however many ways it arrives.
-   * Neither arrives without a network, so it is kept on this machine first.
-   */
-  storeAsThePageGoes() {
-    const missing = this.#ahead ? Y.encodeStateAsUpdate(this.doc, this.#confirmedState) : undefined;
-    if (missing) this.#keepAsThePageGoes?.(missing);
-    if (this.replacement !== undefined || !this.isCaughtUp) return;
-    if (missing) void this.rooms.host.handOver(this.entry, missing, { keepalive: true }).catch(() => undefined);
-    this.rooms.workspace.rescue(this.entry, this.text.toString(), { inRoom: true });
+  /** The page is going, with typing the server has not answered for. See `RoomStore.rescue`. */
+  rescue(): void {
+    this.#roomStore.rescue();
   }
 
   /**
    * Bytes landing over this file from somewhere local -- a kernel, a tool.
    *
-   * The remote case arrives through `hear` and is found out by reading the
-   * file. This is the same conclusion reached one step earlier, by a caller
+   * The remote case arrives through `hear` and is found out by asking for the
+   * document. This is the same conclusion reached one step earlier, by a caller
    * that already has the bytes in its hand and knows they are not text.
    */
   yieldToBytes(at: contract.Version, mime: string): Promise<void> {
@@ -522,94 +282,34 @@ export class Room {
     if (this.replacement !== undefined) return;
     const keptTransaction = await this.#roomStore.keepWhatWasShowing();
     this.replacement = { entry: this.entry, at, mime, keptTransaction };
+    this.#endOpening?.();
   }
 
   /**
-   * Join the collaboration service and wait for the document, up to 30s.
-   *
-   * Callers at the same time share one attempt; after a failed one, the next
-   * call tries again. See `Room.SharedAttach` and `Room.AgainAfterGivingUp`.
-   *
-   * Never for a room put down meanwhile, as when its file is closed while the
-   * host has yet to answer: nothing would put it down again, and it would stay
-   * joined, and its person be seen in the file, for as long as the page is open.
+   * Join the collaboration service, from now until `detach`: the provider
+   * connects whenever it can. Never for a room put down meanwhile, as when its
+   * file is closed while it opens: nothing would put it down again, and its
+   * person would be seen in the file for as long as the page is open.
    */
-  attach(): Promise<void> {
-    return (this.#pendingAttach ??= this.#attachProvider());
-  }
-
-  async #attachProvider(): Promise<void> {
-    if (this.isClosing) throw new Error("the room is being put down");
-    const { provider, leave } = this.rooms.enter(this.entry, this.doc);
+  attach(): void {
+    if (this.#provider !== undefined || this.isClosing) return;
+    const { provider, leave } = this.rooms.enter(this.entry, this.doc, this.rooms.readonly);
     this.#provider = provider;
     this.#leave = leave;
     this.awareness = provider.awareness;
-    let wasLive = false;
-    const look = () => {
-      this.#ahead = provider.ahead();
-      if (provider.synced && !this.#ahead) this.#confirmedState = Y.encodeStateVector(this.doc);
-      if (wasLive && !provider.synced) this.#roomStore.handOverWhatMayBeLost();
-      wasLive = provider.synced;
-    };
-    look();
-    this.#unwatch = provider.watch(() => (look(), this.checkOnceQuiet()));
-    try {
-      await this.#waitForSync(provider);
-    } catch (reason) {
-      // Put down, so that a later attempt tries again rather than resolving
-      // instantly against the promise that failed, and does not leave this
-      // provider connected beside its own.
-      this.detach();
-      throw reason;
-    }
-    this.attached = true;
-  }
-
-  #waitForSync(provider: Provider): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("never synced")), 30_000);
-      const ready = () => (clearTimeout(timer), resolve());
-      if (provider.synced) return ready();
-      provider.once("synced", ready);
-    });
   }
 
   /**
-   * The network goes away, and the document does not.
-   *
-   * Only the provider is torn down. The `Y.Doc` is this client's own, so it
-   * goes on taking edits, and when a provider is attached again every one of
-   * them syncs -- which is exactly what an unnoticed lapse looks like.
+   * Leave the collaboration service, and keep the document, which goes on
+   * taking edits and saving them. What the room lacks is sent on attaching
+   * again.
    */
-  detach() {
-    this.#unwatch?.();
+  detach(): void {
     this.#provider?.destroy();
     this.#leave?.();
-    this.#unwatch = undefined;
-    this.#ahead = false;
     this.#provider = undefined;
     this.awareness = undefined;
     this.#leave = undefined;
-    this.#pendingAttach = undefined;
-    this.attached = false;
-  }
-
-  /**
-   * The network comes back, and the room does not speak straight away.
-   *
-   * Waited on rather than timed. Asking the server to bring the room up to
-   * date while this client is still holding text would have it carry in what
-   * is already on its way, and the room would say it twice.
-   *
-   * NOTHING IN THE APP CALLS THIS. A provider reconnects by itself, and its
-   * room stays attached all the while: what notices is `look`, in
-   * `#attachProvider`.
-   */
-  async reattach(): Promise<void> {
-    await this.attach();
-    await this.#provider?.waitForHandOver();
-    await this.#roomStore.clearDrafts();
-    await this.catchUp();
   }
 
   /**
@@ -623,7 +323,7 @@ export class Room {
   isClosing = false;
 
   /**
-   * Put the document down, having finished writing it.
+   * Put the document down, having saved what is left and finished writing it.
    *
    * The flush is awaited before the document is destroyed, because the whole
    * point of the rung below the room is that a tab going away does not take
@@ -632,7 +332,9 @@ export class Room {
    */
   async dispose(): Promise<void> {
     this.isClosing = true;
-    this.#roomStore.stopChecking();
+    this.#endOpening?.();
+    this.#roomStore.stopLooking();
+    this.#roomStore.sendWhatIsLeft();
     this.detach();
     await this.#stopKeeping?.();
     this.#stopKeeping = undefined;
@@ -642,162 +344,173 @@ export class Room {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
-// with every other type from a build. The service, host and disk they talk to
-// answer in memory: see `room.harness.ts`.
+// with every other type from a build. What they live in is `world.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  attachAgainAfterGivingUp,
-  attachTwiceAtOnce,
-  hearOwnWriteBeforeItsAnswer,
-  hearWhileDetached,
-  leaveWhileAhead,
-  loseTheService,
+  becomeBytes,
+  leaveAfterTyping,
+  openAFileFromWindows,
+  openAtOnce,
+  openOnThisMachinesCopy,
   outlastAnOutage,
-  storeBehindTheFile,
-  storeOnceTheHostIsBack,
-  storeWhatTheFileLacks,
-  storeWhileHandingOver,
+  outliveAClassmate,
+  readAlone,
+  restoreAVersion,
+  typeAfterTheServerWentBack,
+  typeWhileTheServiceIsAway,
+  workWithNoService,
 } from "./room.harness";
 
 declare namespace Room {
-  /** two callers attaching at once share one attempt, and join the service once */
-  export type SharedAttach = Expect<
-    Invoke<typeof attachTwiceAtOnce, []>,
+  /**
+   * A file needs no service: it is opened, typed in, saved and read, by
+   * somebody who may only read too, and everybody sees every version as it is
+   * made, also when what changed is too long to be sent to everybody. A save has
+   * only what was typed, not what the backend sent. The room has it all once
+   * there is one, and is no reason for another version.
+   */
+  export type NoService = Table<
+    typeof workWithNoService,
+    [
+      [args: [{}], expected: WorkedWithNoService],
+      [args: [{ mostUpdate: 10 }], expected: WorkedWithNoService],
+    ]
+  >;
+  type WorkedWithNoService = {
+    file: "a\nmine\ntheirs\nwritten\nlast\n";
+    meanwhile: ["a\nmine\ntheirs\nwritten\n", "a\nmine\ntheirs\nwritten\n", "a\nmine\ntheirs\nwritten\n"];
+    isOnlyItsOwn: true;
+    room: "a\nmine\ntheirs\nwritten\nlast\n";
+    versions: 5;
+  };
+
+  /** A file whose lines end as on Windows has line feeds on every page. It is as it was until somebody types, and nobody takes that for something still to be saved. */
+  export type FromWindows = Expect<
+    Invoke<typeof openAFileFromWindows, []>,
     "=",
-    { enterCount: 1; attached: true }
+    { opened: { page: "a\nb\n"; file: "a\r\nb\r\n"; versions: 1; unsaved: false; asked: 1 }; typed: { page: "a\nb\nc\n"; file: "a\nb\nc\n"; versions: 2; unsaved: false } }
+  >;
+
+  /** Somebody who may only read sees all the file says, though they are alone in a room that is behind it and may not bring it up. */
+  export type ReaderAlone = Expect<
+    Invoke<typeof readAlone, []>,
+    "=",
+    { opened: "a\ntyped\n"; room: "a\n"; then: "a\ntyped\nwritten\n"; unsaved: false }
   >;
 
   /**
-   * An attach whose provider never receives the document gives up after 30s,
-   * and the NEXT attach tries again rather than being handed the same failure.
+   * While the backend can't be reached a file is opened on this machine's own
+   * copy of it, in however many tabs, with what was typed there last; and what is
+   * typed in it then is in the file once, beside what others wrote.
    */
-  export type AgainAfterGivingUp = Expect<
-    Invoke<typeof attachAgainAfterGivingUp, []>,
+  export type ThisMachinesCopy = Expect<
+    Invoke<typeof openOnThisMachinesCopy, []>,
     "=",
-    { first: "never synced"; second: "attached"; enterCount: 2; attached: true }
+    { opened: ["a\ntyped before\n", "a\ntyped before\n"]; file: "a and more typed before written"; isEverybodyTold: true }
   >;
 
   /**
-   * A detached room that hears its file was written does not act on it -- it
-   * reads nothing -- and may not write the file back until it has attached
-   * AND caught up.
+   * Nobody waits for the backend where this machine's copy says what the file
+   * does, or where there is nothing to wait for.
    */
-  export type WriteWhileDetached = Expect<
-    Invoke<typeof hearWhileDetached, []>,
+  export type OpensAtOnce = Expect<
+    Invoke<typeof openAtOnce, []>,
     "=",
-    { readThen: 0; speaksOnAttaching: false; speaksAfterCatchingUp: true }
+    { isOpen: ["same", "made"]; made: "typed\n"; isSaved: true }
   >;
 
-  /**
-   * A write this tab made outside the room (a restored version) is heard
-   * the moment it is queued. The room asks the server to carry it in only
-   * once the server has answered it: asked before, the server has nothing
-   * to carry, and the room shows the old text until the page is reloaded.
-   */
+  /** Bytes over an open file: what was on screen is kept in its history, and nobody types into it any more. */
+  export type Bytes = Expect<
+    Invoke<typeof becomeBytes, []>,
+    "=",
+    { became: "image/png"; kept: ["a\ntyped\n"]; opensAgain: false }
+  >;
+
+  /** A version put back from here is in the room as well, however late the server hears of it. */
   export type CatchUpAfterOwnWrite = Expect<
-    Invoke<typeof hearOwnWriteBeforeItsAnswer, []>,
+    Invoke<typeof restoreAVersion, []>,
     "=",
-    ["answered", "settled"]
+    { file: "first\n"; room: "first\n"; page: "first\n" }
   >;
 
   /**
-   * A store sent while the service has yet to confirm what it says -- it is
-   * away, say -- hands the document to the host as well. Otherwise nothing
-   * more is sent than the store. Either way the store says that the room made
-   * it, or the host would carry its text back into the room.
-   */
-  export type StoreWhileHandingOver = Table<
-    typeof storeWhileHandingOver,
-    [
-      [args: [{ ahead: true }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: ["typed"] }],
-      [args: [{ ahead: false }], expected: { stored: [{ text: "typed"; inRoom: true; saysAllItHolds: true }]; handedOver: [] }],
-    ]
-  >;
-
-  /**
-   * While the service is away, a room that couldn't ask the host about a write
-   * goes on asking, and writes the file again once it knows that it has it all.
-   */
-  export type StoreOnceTheHostIsBack = Expect<Invoke<typeof storeOnceTheHostIsBack, []>, "=", ["a draft", "the file"]>;
-
-  /**
-   * While the service is away, a room goes on writing the file, until it hears
-   * of a write that nobody can bring it. From then on its text lacks that
-   * one, and stored it would take it out of the file.
-   */
-  export type StoreBehindTheFile = Expect<
-    Invoke<typeof storeBehindTheFile, []>,
-    "=",
-    ["kept as a draft", "handed over"]
-  >;
-
-  /**
-   * The connection drops: what the room says is handed to the host at once,
-   * the words the service had confirmed too, and once however often it tries
-   * again. A deletion is as much to lose as a word. A room as the host filled
-   * it is not sent.
-   */
-  export type LosingTheService = Table<
-    typeof loseTheService,
-    [
-      [args: [{ typed: "typed " }], expected: ["typed and theirs"]],
-      [args: [{ deletes: 4 }], expected: ["theirs"]],
-      [args: [{}], expected: []],
-    ]
-  >;
-
-  /**
-   * A file that says less than its room, once both are still, is stored again
-   * by whoever has it open, though nobody there made an edit; until then the
-   * page says that it is not saved, though it owes nothing of its own. Never
-   * by somebody who may only read, nor by a page the others' typing cannot
-   * reach, nor before what the host is carrying into the room has come,
-   * whether the room was told of that write or finds it by looking. A server
-   * that goes on keeping another text is told three times, and the page goes
-   * on saying so.
-   */
-  export type StoredOnceStill = Table<
-    typeof storeWhatTheFileLacks,
-    [
-      [args: [], expected: { stored: ["a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ isCarriedLate: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ isCarriedLate: true; isUnheard: true }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ readonly: true }], expected: { stored: []; saidMeanwhile: false; owedMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ isLive: false }], expected: { stored: []; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
-      [args: [{ authorBackAfter: 15_000 }], expected: { stored: ["c\na\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ isStubborn: true }], expected: { stored: ["a\nb\n", "a\nb\n", "a\nb\n"]; saidMeanwhile: true; owedMeanwhile: false; saidAtTheEnd: true }],
-    ]
-  >;
-
-  /**
-   * A room that could not be told what its file says goes on asking, though
-   * the file never changes again: until it knows, it shows nobody else's
-   * write and stores nothing.
+   * Once the backend is back, a room and its file say the same, though nothing
+   * more happens to either.
    */
   export type HeardAfterAnOutage = Table<
     typeof outlastAnOutage,
     [
-      [args: [{ seconds: 90 }], expected: { duringOutage: false; after: true }],
-      [args: [{ seconds: 10; fromOutside: true }], expected: { duringOutage: false; after: true }],
+      [args: [{ seconds: 90 }], expected: { file: "a\ntyped\n"; page: "a\ntyped\n"; unsaved: false }],
+      [args: [{ seconds: 10; fromOutside: true }], expected: { file: "a\nwritten\n"; page: "a\nwritten\n"; unsaved: false }],
+    ]
+  >;
+
+  /** The file does not wait for the service, and nothing written meanwhile is lost, or said twice, when it is back. */
+  export type TypedWithNoService = Expect<
+    Invoke<typeof typeWhileTheServiceIsAway, []>,
+    "=",
+    { meanwhile: "a\ntyped\n"; file: "a\ntyped\nwritten\n"; room: "a\ntyped\nwritten\n"; page: "a\ntyped\nwritten\n" }
+  >;
+
+  /**
+   * What is in the room and in no save is saved by whoever has the file open,
+   * though nobody there made an edit; until then the page says so. Never by
+   * somebody who may only read. A server that takes nothing is asked a few
+   * times, not for ever, and the page goes on saying so.
+   */
+  export type AnotherPagesTyping = Table<
+    typeof outliveAClassmate,
+    [
+      [args: [{}], expected: { file: "a\ntyped\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: false }],
+      [args: [{ readonly: true }], expected: { file: "a\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false }],
+      [args: [{ isRefused: true }], expected: { file: "a\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: true }],
+    ]
+  >;
+
+  /** What the server turns out to lack is sent again with the next word, and is there once. */
+  export type AfterTheServerWentBack = Table<
+    typeof typeAfterTheServerWentBack,
+    [
+      [args: [{}], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
+      [args: [{ isCut: true }], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
     ]
   >;
 
   /**
-   * As the page goes, the file is written with all the room says, as the
-   * room's own write; and what the service has not confirmed is handed over
-   * beside it -- that, and not the whole document, since a browser takes
-   * little from a page that is going. That is also kept on this machine.
+   * As the page goes, what the server has not answered for is sent in a request
+   * that outlives it -- that, and not the whole document, since a browser takes
+   * little from a page that is going -- and noted on this machine. Got there or
+   * not, it is in the file once.
    */
-  export type AsThePageGoes = [
-    Expect<
-      Invoke<typeof leaveWhileAhead, [{ ahead: true }]>,
-      "=",
-      { handedOver: { missing: "typed last"; keepalive: true }; kept: true; rescued: { text: "confirmed, typed last"; inRoom: true } }
-    >,
-    Expect<
-      Invoke<typeof leaveWhileAhead, [{ ahead: false }]>,
-      "=",
-      { handedOver: undefined; kept: false; rescued: { text: "confirmed, typed last"; inRoom: true } }
-    >,
-  ];
+  export type AsThePageGoes = Table<
+    typeof leaveAfterTyping,
+    [
+      [
+        args: [{}],
+        expected: {
+          asked: [{ keepalive: true; carries: "typed last\n" }];
+          notes: 1;
+          then: "a\nsaved\ntyped last\n";
+          file: "a\nsaved\ntyped last\n";
+          page: "a\nsaved\ntyped last\n";
+          notesLeft: 0;
+        },
+      ],
+      [
+        args: [{ isLost: true }],
+        expected: {
+          asked: [{ keepalive: true; carries: "typed last\n" }];
+          notes: 1;
+          then: "a\nsaved\n";
+          file: "a\nsaved\ntyped last\n";
+          page: "a\nsaved\ntyped last\n";
+          notesLeft: 0;
+        },
+      ],
+      [
+        args: [{ isAllSaved: true }],
+        expected: { asked: []; notes: 0; then: "a\nsaved\n"; file: "a\nsaved\n"; page: "a\nsaved\n"; notesLeft: 0 },
+      ],
+    ]
+  >;
 }

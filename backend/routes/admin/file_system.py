@@ -84,7 +84,7 @@ async def populate_starter_files(
     await db_session.commit()
 
     workspace_id = await settings_files.ensure("activity", activity_id, admin_id)
-    placement = await place(workspace=workspace_id, files=files, user=admin_id, warm=False)
+    placement = await place(workspace=workspace_id, files=files, user=admin_id)
     response = SetStarterFiles.Response(actions=[])
     change_words = {
         Change.CREATED: "Created",

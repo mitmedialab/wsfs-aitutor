@@ -59,15 +59,3 @@ once and run a file), or a recording may catch the page reloading.
 `TOUR_ID=tour2 tour/demo.sh up` starts the same tour under another name, with a
 new, empty database, and leaves the old one alone. Give the other `demo.sh`
 commands the same `TOUR_ID`, and the guide's commands `DEV_ID=tour2`.
-
-## If the tour's stack was first started without Y-Sweet
-
-The backend refuses to start under another collaboration service than the
-database's rooms were made in (COLLABORATION.md, "Changing service"). For the
-tour's own database, reset its rooms once:
-
-```bash
-DEV_ID=tour AI_TUTOR_DB_DATA=ai_tutor_db bash -c 'source backend/cli/instance.sh &&
-  COLLABORATION=none docker compose -f backend/docker/dev.compose.yml run --rm app \
-  python -m wsfs.collaboration.generation reset'
-```

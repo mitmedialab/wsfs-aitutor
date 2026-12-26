@@ -94,12 +94,9 @@ over https ([how](DRIVING-THE-APP.md#smaller-things-worth-knowing)).
 `browser/preservation.mjs` types known lines into a file under one hazard after
 another (a reload, a closed tab, no network, saves refused), then checks that the editor,
 and a fresh browser signed in as the same person, hold exactly those lines.
-`browser/typing-race.mjs` types without a pause while the requests that save it
-are delayed and reordered, and checks that nothing was inserted twice.
 
 ```bash
 ROUNDS=3 node e2e/browser/preservation.mjs     # every hazard, three times; ONLY=reload,offline for some
-SETTLE_DELAY=250 STORED_DELAY=1500 node e2e/browser/typing-race.mjs
 ```
 
 `browser/restore-open-file.mjs` restores an earlier version of a file that is
@@ -468,7 +465,7 @@ history of each section's document (a development build logs each room's
 Yjs updates when the page sets `window.__record`), and
 `browser/replay-history.mjs` replays it to name the first update that broke
 the text: one of the tabs (and what made it -- settling, tidying, a
-person's edit) or the server carrying a stored write into the room.
+person's edit) or a write from outside, which the server put in the document.
 
 ```bash
 RECORD=/tmp/run.json PEOPLE=3 ONLY=molecule node e2e/browser/storm.mjs

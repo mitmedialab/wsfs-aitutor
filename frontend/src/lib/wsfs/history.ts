@@ -10,7 +10,7 @@
  * there were two places to look.
  */
 import type { Id, Standing, Transaction, Version_ } from "./contract";
-import { isWrite, type SubmittedRequest } from "./contract";
+import { isSave, isWrite, type SubmittedRequest } from "./contract";
 import { readMintTime } from "./minted";
 import type { Entry } from "./outbox";
 
@@ -33,7 +33,7 @@ export type HistoryVersion = Omit<Version_, "standing" | "size"> & {
 };
 
 /**
- * A queued write, described as a version.
+ * A queued write or save, described as a version.
  *
  * `accepted_at` is null and says so: nobody has accepted it, and inventing a
  * time here would sort unsent work among work that landed. `minted_at` is real
@@ -41,7 +41,7 @@ export type HistoryVersion = Omit<Version_, "standing" | "size"> & {
  */
 const fromOutbox = (entry: Entry): HistoryVersion | undefined => {
   const request = entry.request as SubmittedRequest;
-  if (!isWrite(request)) return undefined;
+  if (!isWrite(request) && !isSave(request)) return undefined;
   return {
     transaction: request.transaction,
     at: {

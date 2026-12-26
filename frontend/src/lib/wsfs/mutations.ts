@@ -1,7 +1,7 @@
 /**
- * Every way to change a workspace's files -- `write`, `keep`, `writeShared`,
+ * Every way to change a workspace's files -- `write`, `save`, `keep`,
  * `restore`, `create`, `folder`, `move` and `remove` -- each minted, queued
- * in the outbox and sent (`submit`). A write to a file's content goes through
+ * in the outbox and sent (`submit`). A write or save of a file's content goes through
  * the pump instead (`flight`, see `writes.ts`), behind any write of this
  * client's own still in front of it. `undelete` is only asked of the server,
  * and is not queued.
@@ -10,16 +10,18 @@
  * operations out on the `Workspace` it returns, and uses `submit`, `writeEntry`
  * and `flight` itself.
  */
-import { digestOf, type Store } from "./bytes";
+import { digestOf, toBase64, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
-import type { Content } from "./content";
+import type { Content, Payload } from "./content";
 import {
+  isSave,
   isSettledHere,
   UNSOUND,
   type Body,
   type Id,
   type Metadata,
   type Response,
+  type Save,
   type SubmittedRequest,
   type Transaction,
   type Write,
@@ -28,7 +30,7 @@ import type * as effective from "./effective";
 import { mint } from "./identity";
 import { jitter } from "./loop";
 import { offset } from "./minted";
-import type * as outbox from "./outbox";
+import * as outbox from "./outbox";
 import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
 import { NotStored, type Transport } from "./transport";
@@ -57,7 +59,7 @@ const isTooLong = (text: string) =>
 export type Wiring = {
   workspace: Id;
   transport: Transport;
-  /** What `connect` was given: `isShared` is asked before every write by path, and `onLoss` handed to the pump. */
+  /** What `connect` was given: `onLoss` is handed to the pump. */
   options: Options;
   queue: outbox.Queue;
   bytes: Store;
@@ -75,12 +77,14 @@ export type Wiring = {
   answers: Answers;
   /** Go back through Initialize now: the sync loop's `nudge`. */
   nudge: () => void;
+  /** Have this file's content fetched before it is asked for. */
+  warm: (entry: Id) => void;
 };
 
 /** What `mutations` hands back: the operations, and what `connect` itself sends through. */
 export type Mutations = Pick<
   Workspace,
-  "restore" | "write" | "keep" | "writeShared" | "create" | "folder" | "move" | "remove" | "undelete"
+  "restore" | "write" | "save" | "keep" | "create" | "folder" | "move" | "remove" | "undelete"
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
@@ -90,24 +94,22 @@ export type Mutations = Pick<
   ) => Promise<Response>;
   /**
    * A write to an entry's content, sent through `flight`. `draft` records it
-   * without making it the content (`keep`); `shared` says the room already
-   * holds it, and `roomState` what else (`writeShared`).
+   * without making it the content (`keep`).
    */
   writeEntry: (
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
     draft?: boolean,
-    shared?: boolean,
-    roomState?: string,
   ) => Submission;
   /**
-   * The last text this page wrote to an entry and has not heard back about,
-   * from the moment the write is minted. Reaching the queue takes a few
-   * awaits, and until then nothing else knows of it. `shared` as it was
-   * written: whether the file's room said it first.
+   * The last text this page gave an entry and has not heard back about, from
+   * the moment it is minted. Reaching the queue takes a few awaits, and until
+   * then nothing else knows of it.
    */
-  unheard: (entry: Id) => { transaction: Transaction; text: string; shared: boolean } | undefined;
+  unheard: (entry: Id) => Transaction | undefined;
+  /** Keep as a draft the text of a queued save that the server can't read (`INCOMPLETE`). */
+  keepTextOf: (item: outbox.Entry) => Promise<void>;
   /** The pump content writes go through (`writes.ts`): resumed after each Initialize. */
   flight: writes.Pump;
   /** Cancel every retry waiting to be made, the pump's included. */
@@ -130,6 +132,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     recompute,
     answers: { recordAnswer, awaitAnswer },
     nudge,
+    warm,
   } = wiring;
   let isStopped = false;
 
@@ -266,6 +269,11 @@ export const mutations = (wiring: Wiring): Mutations => {
     answered: recordAnswer,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
+    saysMore: (entry, transaction) => {
+      content.forget(entry, transaction);
+      warm(entry);
+    },
+    incomplete: (item) => keepTextOf(item),
     /**
      * The same door Initialize reports through. Which path FINDS the loss is
      * an accident of whether the stream happened to drop, so a consumer that
@@ -275,64 +283,112 @@ export const mutations = (wiring: Wiring): Mutations => {
     findBarrier,
   });
 
-  const unheardWrites = new Map<Transaction, { entry: Id; text: string; shared: boolean }>();
+  const unheardWrites = new Map<Transaction, { entry: Id; isSave: boolean }>();
+
+  /** The text `made` stands for, if it is in hand. */
+  const textOfMade = (entry: Metadata, { version, after }: outbox.Made): string | undefined => {
+    const payload = content.peek({ ...entry, content_version: after ?? version });
+    return payload?.kind === "text" ? payload.text : undefined;
+  };
+
+  /**
+   * One text of an entry's, queued and sent through the pump.
+   *
+   * Whoever made this had read the file (`Workspace.read`), so it was made
+   * from what a reader is shown at this moment, and said to be, before
+   * anything is awaited. The text is remembered at once for the same reason:
+   * the next reader is shown this.
+   */
+  const send = (
+    entry: Metadata,
+    payload: string | Uint8Array,
+    mime: string,
+    draft: boolean,
+    request: (transaction: Transaction, made: outbox.Made) => Promise<Write | Save>,
+  ): Submission => {
+    const version = entry.content_version;
+    if (version == null) throw new Error(`Not a file: ${entry.name}`);
+    const transaction = mint();
+    const made = queue.makingOn(entry.id, version);
+    queue.begin({ transaction, id: entry.id, draft }, made);
+    // Asked for before the text is remembered, which lets go of the one it was made from.
+    const making = request(transaction, made);
+    if (!draft) {
+      content.remember(entry.id, transaction, toPayload(payload, mime));
+      content.keepOnly(entry.id, [version, transaction]);
+    }
+    const settled = making.then((one) => flight.write(entry.id, one, payload));
+    // Never queued: its bytes could not be put on the server first.
+    void settled.catch(() => queue.drop(transaction));
+    return { transaction, settled };
+  };
+
+  /** Until its answer, a page asked whether an entry's text is all sent says no. */
+  const awaitHearing = (entry: Id, { transaction, settled }: Submission, isSave: boolean) => {
+    unheardWrites.set(transaction, { entry, isSave });
+    const forget = () => void unheardWrites.delete(transaction);
+    void settled.then(forget, forget);
+  };
+
   const writeEntry = (
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
     draft = false,
-    shared = false,
-    roomState?: string,
   ): Submission => {
-    const version = entry.content_version;
-    if (version == null) throw new Error(`Not a file: ${entry.name}`);
-    const transaction = mint();
-    /**
-     * Whoever wrote this had read the file (`Workspace.read`), so it was made
-     * from what a reader is shown at this moment, and said to be, before
-     * anything is awaited. The text is remembered at once for the same reason:
-     * the next reader is shown this.
-     */
-    const made = queue.makingOn(entry.id, version);
-    queue.begin({ transaction, id: entry.id, draft }, made);
-    if (!draft) {
-      content.remember(entry.id, transaction, toPayload(payload, mime));
-      content.keepOnly(entry.id, [version, transaction]);
+    const submission = send(entry, payload, mime, draft, async (transaction, made) => {
+      /**
+       * A save still to be answered may turn out to say more than its author's
+       * document did. A write made on top of what it said here would take the
+       * rest out, so it says which text it was made from.
+       */
+      const from = made.after ?? made.version;
+      const isMadeOnASave =
+        from !== null && (unheardWrites.get(from)?.isSave || isSave(queue.find(from)?.request ?? { op: "write" }));
+      const madeFrom = isMadeOnASave ? textOfMade(entry, made) : undefined;
+      return {
+        op: "write",
+        transaction,
+        id: entry.id,
+        content_version: made.version,
+        content: await stage(payload, mime),
+        draft,
+        ...(madeFrom === undefined ? {} : { made_from: await digestOf(madeFrom.replaceAll("\0", "\ufffd")) }),
+      } as Write;
+    });
+    if (isText(payload) && !draft) awaitHearing(entry.id, submission, false);
+    return submission;
+  };
+
+  /**
+   * EVERY SAVE THAT IS REFUSED IS IN ITS AUTHOR'S HISTORY, as text. The server
+   * sees to it, but for the one it can't read: that is kept from here.
+   */
+  const keepTextOf: Mutations["keepTextOf"] = async (item) => {
+    const entry = item.request.id;
+    try {
+      writeEntry(heldEntry(entry), await outbox.textOf(item, queue, bytes), TEXT, true);
+    } catch (reason) {
+      console.warn(`the text of a save of ${entry} could not be kept`, reason);
     }
-    const outcome = (async () => {
-      const answer = await flight.write(
-        entry.id,
-        {
-          op: "write",
-          transaction,
-          id: entry.id,
-          content_version: version,
-          content: await stage(payload, mime),
-          draft,
-          shared,
-          room_state: roomState,
-        } as Write,
-        payload,
-      );
-      return answer;
-    })();
-    // Never queued: its bytes could not be put on the server first.
-    void outcome.catch(() => queue.drop(transaction));
-    if (isText(payload) && !draft) {
-      unheardWrites.set(transaction, { entry: entry.id, text: payload, shared });
-      const forget = () => void unheardWrites.delete(transaction);
-      void outcome.then(forget, forget);
-    }
-    return { transaction, settled: outcome };
+  };
+
+  const save: Workspace["save"] = (entry, update, text) => {
+    const submission = send(heldEntry(entry), text, TEXT, false, async (transaction) => {
+      const encoded = toBase64(update);
+      if (isTooLong(text) || encoded.length > MOST_TEXT) throw new NotStored("A text file can be 64 MB at most.");
+      return { op: "save", transaction, id: entry, update: encoded } as Save;
+    });
+    awaitHearing(entry, submission, true);
+    return submission;
   };
 
   return {
     submit,
     writeEntry,
-    unheard: (entry) => {
-      const last = [...unheardWrites].findLast(([, write]) => write.entry === entry);
-      return last && { transaction: last[0], text: last[1].text, shared: last[1].shared };
-    },
+    save,
+    keepTextOf,
+    unheard: (entry) => [...unheardWrites].findLast(([, one]) => one.entry === entry)?.[0],
     flight,
     stop: () => {
       isStopped = true;
@@ -346,30 +402,17 @@ export const mutations = (wiring: Wiring): Mutations => {
           `Version ${version} of this file is ${payload.mime}, and putting bytes ` +
             "back is a copy rather than a write. Not yet supported.",
         );
-      /**
-       * An ordinary write even when a document speaks for this entry, and
-       * rule one is why that is allowed rather than in spite of it: the rule
-       * closes the door on text that CAME OUT OF AN EDITOR, because typing it
-       * back in creates new characters and the same work survives twice.
-       * This text came out of the server's own history. Nobody's document
-       * holds a second copy of it, so it is diffed in exactly as a script's
-       * write is -- and the room hears about it the same way, by the server
-       * carrying it in.
-       */
+      // An ordinary write: in a file somebody has open, the server makes the change in its document.
       return writeEntry(heldEntry(entry), payload.text, TEXT);
     },
 
     write: (path, payload, mime = TEXT) => {
       const entry = index().at(path);
       if (entry === undefined) return createFile(path, payload, mime);
-      refuseIfShared(entry.id, path);
       return writeEntry(entry, payload, mime);
     },
 
     keep: (entry, payload, mime = TEXT) => writeEntry(heldEntry(entry), payload, mime, true),
-
-    writeShared: (entry, payload, mime = TEXT, { inRoom = false, roomState } = {}) =>
-      writeEntry(heldEntry(entry), payload, mime, false, inRoom, roomState),
 
     create: (path, payload, mime = TEXT) => createFile(path, payload, mime),
 
@@ -429,20 +472,6 @@ export const mutations = (wiring: Wiring): Mutations => {
     const metadata = view().get(entry);
     if (metadata === undefined) throw new Error(`No such entry: ${entry}`);
     return metadata;
-  }
-
-  /**
-   * Named rather than boolean, because the mistake this catches is somebody
-   * reaching for the obvious method, and the error has to say which one is
-   * not obvious.
-   */
-  function refuseIfShared(entry: Id, path: paths.Path): void {
-    if (options.isShared?.(entry) !== true) return;
-    throw new Error(
-      `${path} has a shared document open, so its text reaches the file ` +
-        "through that document. Type into it, or call `writeShared` if you ARE " +
-        "it. Writing text around it would say the same work twice.",
-    );
   }
 
   function parentOf(path: paths.Path): Id | null {
@@ -511,7 +540,7 @@ import type {
   keepADeletedFile,
   restoreOldVersion,
   restoreBytes,
-  writeSharedAfterARename,
+  saveAfterARename,
   writeANewPath,
   writeMoreThanARequestHolds,
   writeOnTheNextLine,
@@ -560,10 +589,7 @@ declare namespace connect.create {
 declare namespace connect.restore {
   /**
    * A NEW WRITE, not a rewind: the old text goes out against the token that
-   * is current NOW, so it is refused if somebody moved the file on. And it is
-   * allowed on a file a shared document speaks for, because rule one closes
-   * the door on text that came out of an editor, and this came out of the
-   * server's own history.
+   * is current NOW, so it is refused if somebody moved the file on.
    */
   export type NewWrite = Expect<
     Invoke<typeof restoreOldVersion, []>,
@@ -640,7 +666,7 @@ declare namespace connect.write {
    * payload has been hashed, so the path is not in the index yet, and `write`
    * makes a SECOND create for a new entry with the same name. The text goes
    * to that one, not to the file the caller is holding. (By entry it is no
-   * better: `writeShared(made.entry)` throws `No such entry` in the same gap.)
+   * better: `save(made.entry)` throws `No such entry` in the same gap.)
    */
   export type OnTheNextLine = Expect<
     Invoke<typeof writeOnTheNextLine, []>,
@@ -670,20 +696,14 @@ declare namespace connect.write {
     }
   >;
 
-  /**
-   * `writeShared` is the route rule one leaves open, and it takes an ENTRY: the
-   * document holds an id, and the file has been renamed under it. Only the
-   * room itself says the text is already in the room; a panel storing text
-   * the room has not got leaves it false.
-   */
-  export type SharedWrite = Expect<
-    Invoke<typeof writeSharedAfterARename, []>,
+  /** A save takes an ENTRY: a document holds an id, and the file has been renamed under it. */
+  export type SaveAfterARename = Expect<
+    Invoke<typeof saveAfterARename, []>,
     "=",
     {
       paths: ["lib", "renamed.py"];
       wire: [
-        { id: "MAIN"; text: "from the room"; shared: true },
-        { id: "MAIN"; text: "from a panel"; shared: false },
+        { id: "MAIN"; update: "Bwg=" },
       ];
     }
   >;

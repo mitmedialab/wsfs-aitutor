@@ -114,15 +114,6 @@ async def test_what_alembic_does_not_compare_is_as_the_models_say():
         assert [tuple(row) for row in compressed] == [("wsfs_text_cache", "content", b"l")], compressed
 
 
-async def test_a_fresh_database_starts_with_a_generation_of_rooms_that_no_service_has_claimed():
-    """The one row a migration adds. Without it, nothing says which service
-    the rooms are in (`wsfs/collaboration/generation.py`)."""
-    async with _fresh_database() as (env, db):
-        _alembic(env, "upgrade", "head")
-        rows = await db.fetch("SELECT id, generation, service FROM wsfs_rooms_generation")
-        assert [tuple(row) for row in rows] == [(1, "", None)]
-
-
 async def test_what_holds_work_can_not_be_deleted_and_a_sign_in_is_given_its_time():
     """What used to go with its course is what now keeps the course from going."""
     ids = {name: uuid.uuid4() for name in ("user", "course", "activity", "workspace", "entry", "text", "question")}

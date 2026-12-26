@@ -61,7 +61,6 @@
     "@liveblocks/client": "^3.24.1",
     "@liveblocks/yjs": "^3.24.1",
     "@lucide/svelte": "^1.33.0",
-    "@noble/hashes": "^1.8.0",
     "@pierre/theme": "^2.0.0",
     "@pierre/trees": "^1.0.0-beta.6",
     "@shikijs/themes": "^4.4.3",

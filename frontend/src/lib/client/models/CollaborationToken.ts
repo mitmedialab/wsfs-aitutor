@@ -9,6 +9,5 @@ export type CollaborationToken = {
     provider: 'none' | 'y-sweet' | 'liveblocks';
     token?: (string | null);
     client_token?: (Record<string, any> | null);
-    generation?: (string | null);
 };
 

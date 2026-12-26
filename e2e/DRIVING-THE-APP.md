@@ -288,6 +288,10 @@ comparing. Monaco also mounts more than once — the file, the chat attachment,
 the whiteboard — so read _every_ `.view-lines` and join, rather than trusting
 `.first()`. (Both are inherited from `usage.mjs`; they have not changed.)
 
+**An editor takes no keys until its file's document is here,** usually well under
+a second after the text shows. `openFile` waits for longer than that. A script
+that types sooner has its first keys refused.
+
 **Do not hardcode the Chromium path.** Playwright caches a browser per build
 number _and_ per architecture; this container has `chromium-1234/chrome-linux`
 and `chromium-1243/chrome-linux-arm64` side by side. `agent.mjs` finds the

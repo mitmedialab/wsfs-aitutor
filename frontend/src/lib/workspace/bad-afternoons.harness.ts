@@ -1,0 +1,140 @@
+/**
+ * Afternoons at random, with everything that can go wrong going wrong
+ * (`rooms.ts`'s `BadAfternoons`). The same one again for the same seed.
+ * `backend/wsfs/__tests__/protocol.py` is its counterpart, with the real
+ * backend and a small model of this side.
+ *
+ * EVERY WORD TYPED IS MARKED, so what became of it can be counted: in the end
+ * the file, the room and every page say the same, each word nobody deleted is
+ * there once, and each that somebody deleted is there no more.
+ */
+import * as Y from "yjs";
+import { createMachine, createWorld, pass, type Page } from "./world.harness";
+
+const STEPS = 60;
+const wordsIn = (text: string): string[] => text.match(/<\d+>/g) ?? [];
+
+/** The same numbers for the same seed. */
+const random = (seed: number) => {
+  const most = 2 ** 31 - 1;
+  let at = seed * 7919;
+  return () => (at = (at * 48271) % most) / most;
+};
+
+const spendAnAfternoon = async (seed: number): Promise<string[]> => {
+  const next = random(seed);
+  const pick = <T>(from: T[]): T => from[Math.floor(next() * from.length)]!;
+  const world = createWorld({ f: "one\ntwo\nthree\n" });
+  const { server, service } = world;
+  const alive = new Set<string>();
+  const gone = new Set<string>();
+  let number = 0;
+  const word = () => {
+    const made = `<${(number += 1)}>`;
+    alive.add(made);
+    return made;
+  };
+
+  const [mine, theirs] = [createMachine(), createMachine()];
+  /** Two people, one of them with a second tab, and somebody who may only read. */
+  const places = [
+    { machine: mine, by: "me" },
+    { machine: mine, by: "me" },
+    { machine: theirs, by: "somebody else" },
+    { machine: createMachine(), by: "a reader", readonly: true },
+  ].map((place) => ({ readonly: false, ...place, page: undefined as unknown as Page }));
+  if (next() < 0.5) server.limits.mostUpdate = 60;
+  const comeBack = async (place: (typeof places)[number]) => {
+    place.page = await world.openPage(place.machine, place);
+    const { submit } = place.page.client.transport;
+    place.page.client.transport.submit = async (...given) => {
+      const answer = await submit(...given);
+      if (next() < 0.15) throw new Error("answer lost");
+      return answer;
+    };
+    void place.page.opening();
+    await pass(500);
+  };
+  let states: (Uint8Array | undefined)[] = [undefined];
+  const pages = () => places.map(({ page }) => page);
+  const ready = () => places.filter(({ page, readonly }) => !readonly && page.room()?.ready && !page.room()!.isClosing).map(({ page }) => page);
+
+  const steps: [weight: number, name: string, step: () => Promise<void> | void][] = [
+    [10, "type", () => {
+      const page = pick(ready());
+      const text = page?.says();
+      if (text === undefined) return;
+      const edges = [0, ...[...text.matchAll(/<\d+>|\n/g)].map((found) => found.index + found[0].length)];
+      page.type(word() + pick(["", "", "\n"]), { at: pick(edges), isSaved: next() < 0.7 });
+    }],
+    [3, "delete", () => {
+      const page = pick(ready());
+      const found = page && pick(wordsIn(page.says()!));
+      if (!page || !found) return;
+      const { text } = page.room()!;
+      text.delete(text.toString().indexOf(found), found.length);
+      alive.delete(found);
+      gone.add(found);
+      if (next() < 0.7) page.room()!.send();
+    }],
+    // At the end: before a word, it would share that one's bracket, and go with it.
+    [2, "a program writes", () => server.store("f", `${world.file()}\n# ${word()}`)],
+    [2, "the service goes, or comes back", () => service.away(!service.isAway)],
+    [2, "the backend goes, or comes back", () => world.backendAway(next() < 0.4, pages())],
+    [1, "note the room", () => void states.push(Y.encodeStateAsUpdate(service.room("E-f")))],
+    [2, "the room goes back", () => service.goBack("E-f", pick(states))],
+    [2, "kill a page", async () => {
+      const place = pick(places);
+      place.page.kill();
+      await comeBack(place);
+    }],
+    [1, "leave a page", async () => {
+      const place = pick(places);
+      place.page.leave();
+      await comeBack(place);
+    }],
+    [2, "close the file and open it again", async () => {
+      const { page } = pick(places);
+      if (!page.room()?.ready) return;
+      await page.rooms.close("E-f");
+      await pass(next() * 3_000);
+      void page.opening();
+    }],
+    [6, "wait", () => pass(next() * 8_000)],
+  ];
+  const total = steps.reduce((sum, [weight]) => sum + weight, 0);
+
+  for (const place of places) await comeBack(place);
+  const did: string[] = [];
+  for (let n = 0; n < STEPS; n += 1) {
+    let at = next() * total;
+    const [, name, step] = steps.find(([weight]) => (at -= weight) < 0)!;
+    did.push(name);
+    await step();
+    await pass(next() * 500);
+  }
+
+  service.away(false);
+  world.backendAway(false, pages());
+  await pass(180_000);
+  const file = world.file();
+  const found = wordsIn(file);
+  const wrong = [
+    ...[...alive].filter((one) => !found.includes(one)).map((one) => `lost ${one}`),
+    ...[...gone].filter((one) => found.includes(one)).map((one) => `back ${one}`),
+    ...(new Set(found).size === found.length ? [] : ["said twice"]),
+    ...(service.says("E-f") === file ? [] : ["the room says something else"]),
+    ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
+    ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
+  ];
+  for (const page of pages()) page.kill();
+  return wrong.map((what) => `afternoon ${seed}: ${what}`).concat(wrong.length ? did.join(", ") : []);
+};
+
+/** What went wrong on a few afternoons, from the `first` on. `AFTERNOONS=200` (and a longer `--testTimeout`) for more. */
+export const badAfternoons = async ({ first }: { first: number }) => {
+  const wrong: string[] = [];
+  const last = first + Number(process.env.AFTERNOONS ?? 4);
+  for (let seed = first; seed < last; seed += 1) wrong.push(...(await spendAnAfternoon(seed)));
+  return wrong;
+};

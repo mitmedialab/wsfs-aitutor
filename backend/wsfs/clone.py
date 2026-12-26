@@ -127,11 +127,6 @@ class CloneResult:
     def complete(self) -> bool:
         return not self.missing_entries
 
-    @property
-    def files(self) -> list[UUID]:
-        """The target entries that hold content -- what there is to warm."""
-        return [entry.entry for entry in self.entries if entry.type is Type.FILE]
-
 
 # -- what there is to copy -----------------------------------------------------------
 

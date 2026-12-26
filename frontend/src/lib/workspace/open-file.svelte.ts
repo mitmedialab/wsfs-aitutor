@@ -3,30 +3,22 @@
  * `SharedTextFile`, its editor's model bound to the file's room.
  *
  * Everything between a keystroke and the server passes through here: typing
- * marks the file dirty and queues a store, the room's text is bound once it
- * has synced, and closing the tab or leaving the page keeps what was typed.
+ * marks the file dirty and queues a store, the document's text is bound once it
+ * is here, and closing the tab or leaving the page keeps what was typed.
  * `Workspace.svelte` makes one `OpenFile` per tab and keeps them by entry;
  * `FileView.svelte` and `Runner.svelte` draw them. The room itself is
  * `room.svelte.ts`; telling typing from other changes is `edits.ts`.
  */
 import type { Output } from "../kernels/python";
-import { Editor } from "../editors/code";
-import { LINE_FEED } from "../editors/code/binding";
+import type { Editor } from "../editors/code";
+import { EditableFile } from "../editors/code/models.svelte";
 import type { Awareness } from "../editors/code/presence";
 import { chosenName } from "../call/name.svelte";
-import { lineFeeds } from "../line-ends";
 import { nameOf, holderOf } from "./paths";
-import { MappedDebouncer, type Workspace } from "../wsfs";
-import {
-  become,
-  type Room,
-  type OutgoingWrite,
-  type WriteResult,
-} from "./room.svelte";
-import { caretAfter, editsInPlace } from "./room-text";
+import { MappedDebouncer, type Submission, type Workspace } from "../wsfs";
+import type { Room } from "./room.svelte";
 import type { Rooms } from "./rooms";
 import type { editor } from "monaco-editor";
-import { EarlyTyping } from "./early-typing";
 import { UserEdits, type UserEdit } from "./edits";
 import * as unsaved from "../wsfs/unsaved";
 import { cleaner } from "./utils";
@@ -96,9 +88,8 @@ export class OpenFile {
   }
 
   share(content: string) {
-    if (this.sharedText !== undefined) return this.sharedText.showUntouched(content);
     const { id, path, rooms, editorProps } = this;
-    this.sharedText = new SharedTextFile(
+    this.sharedText ??= new SharedTextFile(
       id,
       path,
       content,
@@ -138,8 +129,8 @@ export type Execution = {
 };
 
 /**
- * An open file's editor model, bound to the file's room once the room has
- * synced, and the one place that decides when its text is stored.
+ * An open file's editor model, bound to the file's document once that is
+ * here, and the one place that decides when its text is stored.
  */
 export class SharedTextFile {
   readonly id: Id;
@@ -157,10 +148,8 @@ export class SharedTextFile {
   executions = $state<Execution[]>([]);
 
   /**
-   * The protocol, shared with the two-browser suite.
-   *
-   * Undefined until the room has synced AND reconciled, which is also how
-   * anything rendering this knows not to show an editor yet.
+   * The file's room. Undefined until there is a document to bind to, which is
+   * also how anything rendering this knows not to show an editor yet.
    */
   room = $state<Room>();
 
@@ -190,14 +179,13 @@ export class SharedTextFile {
    * typed, or undefined when it has answered for all of it: typing not sent
    * yet, a write waiting for its answer, or one that was kept or refused
    * rather than becoming the file. Asked rather than announced: it is a
-   * matter of how long, which nothing says. `own` leaves out what others typed
-   * and the file has lost (`RoomStore.unstoredSince`).
+   * matter of how long, which nothing says.
    */
-  unansweredSince(options?: { own?: boolean }): number | undefined {
+  unansweredSince(): number | undefined {
     const sinces = [
       this.#dirtySince,
       this.workspace.unansweredSince(this.id),
-      this.room?.unstoredSince(options),
+      this.room?.unsavedSince(),
     ].filter((since) => since !== undefined);
     return sinces.length === 0 ? undefined : Math.min(...sinces);
   }
@@ -232,39 +220,21 @@ export class SharedTextFile {
     this.id = id;
     this.workspace = workspace;
     this.parent = new PseudoParent(holderOf(path));
-    this.file = new Editor.Model({
+    this.file = new EditableFile({
       name: nameOf(path),
       parent: this.parent,
       source: content,
-      readonly,
+      readonly: true,
     });
 
     /**
-     * Opened, then bound -- and never the other way about.
-     *
-     * `Rooms.open` does not resolve until the document has been RECEIVED and
-     * reconciled against what the server holds. Binding before that is not a
-     * cosmetic race: `EditorBinding` makes the model say whatever the
-     * `Y.Text` says the moment it is constructed, so binding an
-     * unsynchronized document does not show an empty file, it MAKES one --
-     * and the next store writes that over the real content.
-     *
-     * This is what the old `subscribe("status")` wiring got wrong. Liveblocks
-     * says `connected` when the SOCKET is up, which is a strictly earlier
-     * moment than the Yjs provider having the document.
+     * Until its document is here the editor shows what the file says and takes no
+     * typing: there is nothing yet to type it in.
      */
     this.rooms = rooms;
-    this.#early = new EarlyTyping(workspace, id, content, () => this.source);
-    /**
-     * A room that is slow to sync, or cannot, leaves the editor on the content
-     * the workspace handed it, unshared and unbound -- which is a worse
-     * experience than collaborating and a much better one than an empty file.
-     * What is typed into it is kept meanwhile, and `sourceSync` stays
-     * undefined, so `source` falls back to the model.
-     */
     void rooms
-      .openWhenItCan(id, () => !this.#disposed)
-      .then((room) => room && this.#bind(room))
+      .open(id)
+      .then((room) => room && this.#bind(room, readonly))
       .catch(() => undefined);
 
     const { onUserEdit, ...editorProps } = props;
@@ -284,124 +254,22 @@ export class SharedTextFile {
     };
   }
 
-  /**
-   * What was typed while there was no room, and what it is a change to.
-   *
-   * Opening is two round trips and a socket, and a person who opens a file
-   * and types straight away is typing into a model that is bound to nothing
-   * yet -- for a second, or for as long as the collaboration service is away.
-   * `EditorBinding` makes the model say whatever the `Y.Text` says the moment
-   * it is constructed, so without this that typing is discarded on screen, at
-   * the moment collaboration starts, in front of the person who typed it.
-   *
-   * Carried in as EDITS rather than as a value, because the document is the
-   * shared one: what arrives has to be the insertions it actually was, so
-   * that everybody else's copy merges them rather than being overwritten.
-   * If the room moved on while this was opening -- somebody typed, or it
-   * holds work from a session that closed before a store landed -- the two
-   * are merged, and neither is dropped. See `carryIn`.
-   *
-   * Known only because the typing was watched: `dirty` is set by
-   * `UserEdits`, which the editor is handed the moment it exists.
-   */
-  readonly #early: EarlyTyping;
-
-  /** The room has opened: what was typed goes in, and the editor shows what it says. */
-  async #bind(room: Room) {
-    await this.#early.carryInto(
-      room.text,
-      () => this.dirty && !this.#disposed,
-      () => {
-        if (this.#disposed) return;
-        this.#showInPlace(room.text.toString());
-        this.room = room;
-        this.file.sourceSync = room.text;
-        // Getters, so the editor follows a reconnect's new awareness, and a name given later.
-        this.file.presence = {
-          get awareness() {
-            return room.awareness as Awareness | undefined;
-          },
-          get name() {
-            return chosenName.value;
-          },
-        };
-        this.userEdits?.attach(room.text);
+  /** The document is here: the editor is on it from now on. */
+  #bind(room: Room, readonly: boolean) {
+    if (this.#disposed) return;
+    this.room = room;
+    this.file.sourceSync = room.text;
+    // Getters, so the editor follows a reconnect's new awareness, and a name given later.
+    this.file.presence = {
+      get awareness() {
+        return room.awareness as Awareness | undefined;
       },
-    );
-    if (this.#disposed || !this.dirty) return;
-    /**
-     * And store it. Every store asked for until now was held -- there was no
-     * room to say it for -- and if nothing more is typed, nothing else asks.
-     */
-    const answer = await this.store();
-    if (!answer.held && !answer.rejected) await this.#early.clearDrafts();
-  }
-
-  /**
-   * The file was written while it has no room, and nobody has typed here:
-   * show what it says now. With a room, the room says it. With typing, the
-   * two are merged when there is a room.
-   *
-   * What a page that died had not saved arrives this way, put into the file
-   * by this one (`Workspace.recover`) after the file was opened.
-   */
-  showUntouched(content: string) {
-    if (this.room !== undefined || this.dirty || this.source === content) return;
-    if (this.editor?.getModel()) {
-      this.#showInPlace(content);
-      this.#early.base = lineFeeds(content); // as the editor says it now
-    } else {
-      this.#early.base = content;
-      this.file.source = content;
-    }
-  }
-
-  /**
-   * Make the editor say `next`, a change at a time and leaving the caret
-   * where it is in the text. Replaced whole, as the binding would if they
-   * differed, the caret goes to the top of the file -- and so does the next
-   * thing somebody in the middle of a line types.
-   *
-   * The caret is put there, and not left to the editor: one that stands just
-   * where a line goes in could be on either side of it. See `caretAfter`.
-   *
-   * With line feeds from here on, as the binding has it (`line-ends.ts`). Set
-   * first, since the carets are counted in characters.
-   */
-  #showInPlace(next: string) {
-    const { editor } = this;
-    const model = editor?.getModel();
-    if (!editor || !model) return;
-    model.setEOL(LINE_FEED);
-    const edits = editsInPlace(model.getValue(), lineFeeds(next));
-    const selections = editor.getSelections()?.map((selection) => ({
-      from: model.getOffsetAt({ lineNumber: selection.selectionStartLineNumber, column: selection.selectionStartColumn }),
-      to: model.getOffsetAt(selection.getPosition()),
-    }));
-    for (const edit of edits) {
-      const from = model.getPositionAt(edit.at);
-      const to = "insert" in edit ? from : model.getPositionAt(edit.at + edit.remove);
-      const range = {
-        startLineNumber: from.lineNumber,
-        startColumn: from.column,
-        endLineNumber: to.lineNumber,
-        endColumn: to.column,
-      };
-      model.applyEdits([{ range, text: "insert" in edit ? edit.insert : "" }]);
-    }
-    if (edits.length === 0 || !selections) return;
-    editor.setSelections(
-      selections.map(({ from, to }) => {
-        const start = model.getPositionAt(caretAfter(edits, from));
-        const caret = model.getPositionAt(caretAfter(edits, to));
-        return {
-          selectionStartLineNumber: start.lineNumber,
-          selectionStartColumn: start.column,
-          positionLineNumber: caret.lineNumber,
-          positionColumn: caret.column,
-        };
-      }),
-    );
+      get name() {
+        return chosenName.value;
+      },
+    };
+    this.userEdits?.attach(room.text);
+    this.file.readonly = readonly;
   }
 
   /**
@@ -412,18 +280,6 @@ export class SharedTextFile {
     announce?: (edit: UserEdit) => void,
   ): UserEdits {
     this.userEdits?.dispose();
-    /**
-     * What it says now, before anybody could type in it, is what the typing
-     * will be a change to. NOT what it was opened with: the editor reads the file
-     * again as it is made, which can be a second later, and a store that
-     * landed in between is in both the model and the room. Counted as the
-     * person's typing too, it would be carried in a second time.
-     *
-     * Not for an editor made again over typing already done, as one is when
-     * its tab is moved or its file renamed: that typing is still theirs.
-     */
-    if (this.file.sourceSync === undefined && !this.dirty)
-      this.#early.base = editor.getModel()?.getValue() ?? this.#early.base;
     const userEdits = new UserEdits(editor, this.file.sourceSync);
     this.userEdits = userEdits;
     userEdits.subscribe({
@@ -451,71 +307,22 @@ export class SharedTextFile {
     typingDebouncer.enqueue(this.id, () => void this.store().catch(() => undefined));
   }
 
-  /**
-   * Stores a version now, and stops being dirty.
-   */
-  store(): Promise<WriteResult> {
-    const outgoing = this.send();
-    if (outgoing.held) return Promise.resolve(outgoing);
-    return outgoing.settled.then((answer) => ({
-      held: false as const,
-      transaction: outgoing.transaction,
-      rejected: answer.rejected,
-    }));
+  /** Saves what was typed, and answers once the server has. */
+  async store(): Promise<void> {
+    await this.send()?.settled;
   }
 
   /**
-   * The same write, answered with the transaction and not waited on.
-   *
-   * What a snapshot uses: it describes the moment it was asked for, and
-   * waiting on the server would describe a later one.
+   * The same, named at once and not waited for: a snapshot describes the moment
+   * it was asked for, and waiting would describe a later one. Nothing while there
+   * is no document, since nobody can have typed.
    */
-  send(): OutgoingWrite {
-    /**
-     * Kept, and still dirty: a note and a draft are not the file, and what
-     * is typed has to reach it yet. See `EarlyTyping`.
-     */
-    if (this.room === undefined) return this.#early.keep();
-    const outgoing = this.room.send();
-    /**
-     * Cleared once the text has left this machine, whichever way it left.
-     */
-    if (!outgoing.held || outgoing.draft !== null) {
-      typingDebouncer.clear(this.id);
-      this.dirty = false;
-    }
-    return outgoing;
-  }
-
-  /** The transaction a snapshot can name for this file, if there is one. */
-  /**
-   * The version this file's text was put on the server as, whichever way.
-   *
-   * Undefined only when there was no text to put anywhere.
-   */
-  sendTransaction(): string | undefined {
-    const outgoing = this.send();
-    return outgoing.held ? (outgoing.draft ?? undefined) : outgoing.transaction;
-  }
-
-  /**
-   * Makes the shared text say `value`, changing as little as possible.
-   *
-   * This shouldn't be used with changes coming from the server
-   * (we rely on yjs and the collaboration service for that).
-   *
-   * Instead, this is for cases when a user's local environment wants to update
-   * their content (and thus they are responsible for it -- e.g. python writes, monaco refactors)
-   *
-   * False when it says so already, or says the same with other line ends:
-   * Python's `csv` writes "\r\n", and an open file has line feeds.
-   */
-  forceReplace(value: string): boolean {
-    const yText = this.file.sourceSync;
-    if (yText) return become(yText, value);
-    if (this.source === value) return false;
-    this.editor?.getModel()?.setValue(value);
-    return true;
+  send(): Submission | undefined {
+    const submission = this.room?.send();
+    if (submission === undefined) return undefined;
+    typingDebouncer.clear(this.id);
+    this.dirty = false;
+    return submission;
   }
 
   path(path: string) {
@@ -533,43 +340,7 @@ export class SharedTextFile {
 
   #disposed = false;
 
-  /**
-   * Put away anything typed here that is not anywhere else yet.
-   *
-   * Closing a tab is not a decision to throw work away, and this is the one
-   * moment where it was: what a person types lives in the editor's model
-   * until a document holds it, and the model goes with the panel.
-   *
-   * WHEN A DOCUMENT HOLDS IT this is one ordinary store -- the text is
-   * already in the shared document, so there is nothing to carry and no
-   * question of clobbering anybody.
-   *
-   * WHEN NONE DOES YET -- opened, typed and shut inside the second or so a
-   * room takes to open, or while the collaboration service is away -- the
-   * text is in the model and nowhere else for good. It cannot go by the
-   * ordinary write, because a document may be on its way and writing around
-   * one is refused. So it goes the way the document itself would have sent
-   * it: this panel is, at this instant, the only thing holding the file's
-   * text, which is exactly what `writeShared` is for.
-   *
-   * Not awaited, because a closing panel has nothing to wait with. It does
-   * not need to: the transaction is in the durable outbox before this
-   * returns, and the outbox is what promises delivery.
-   */
-  #storeOnClosing() {
-    if (!this.dirty) return;
-    if (this.room !== undefined) return void this.store().catch(() => undefined);
-    this.#early.store(this.rooms.path(this.id));
-    typingDebouncer.clear(this.id);
-    this.dirty = false;
-  }
-
-  /**
-   * What the page being hidden does. It may be the last thing that happens
-   * here, and it may be somebody looking at another tab, so with no room the
-   * text is kept and NOT written as the file's: this editor is still open,
-   * and will put it into the room itself.
-   */
+  /** Save what was typed and not saved yet: the tab is closed, or the page hidden, which may be the last that happens to it. */
   keepWhatWasTyped() {
     if (this.dirty) void this.store().catch(() => undefined);
   }
@@ -588,21 +359,41 @@ export class SharedTextFile {
    * recover: the write never left, and the queue that was supposed to
    * remember it never got written down either.
    *
-   * Asked of the SERVER'S ANSWERS and not of `dirty`: typing that was stored
-   * a moment ago may be in that same queue, and no further.
+   * Asked of the SERVER'S ANSWERS and not of `dirty`: typing that was saved
+   * a moment ago may be in that same queue, and no further. See `RoomStore.rescue`.
    */
   rescueWhatWasTyped() {
-    if (this.unansweredSince({ own: true }) === undefined) return;
-    if (this.room !== undefined) this.room.storeAsThePageGoes();
-    else if (this.dirty) this.#early.rescue();
+    this.room?.rescue();
   }
 
   dispose() {
     if (this.#disposed) return;
-    this.#storeOnClosing();
+    this.keepWhatWasTyped();
     this.#disposed = true;
     this.cleanup();
     this.userEdits?.dispose();
     this.rooms.close(this.id);
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `open-file.harness.ts`.
+import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { openWhileTheBackendIsAway } from "./open-file.harness";
+
+declare namespace SharedTextFile {
+  /**
+   * An editor shows what the file says at once, and takes no typing until the
+   * file's document is here, which it then shows. For somebody who may only read
+   * it never does.
+   */
+  export type TypedInOnceItsDocumentIsHere = Expect<
+    Invoke<typeof openWhileTheBackendIsAway, []>,
+    "=",
+    {
+      waiting: { mine: { says: "a\n"; readonly: true }; readers: { says: "a\n"; readonly: true } };
+      here: { mine: { says: "a\nwritten\n"; readonly: false }; readers: { says: "a\nwritten\n"; readonly: true } };
+    }
+  >;
 }

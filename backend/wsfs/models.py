@@ -345,6 +345,16 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
     in its own delta, as every refusal does.
     """
 
+    update: bytes | None = Field(default=None, sa_type=LargeBinary, nullable=True)
+    """What this version did to the file's Yjs document, as a Yjs update; null
+    while the file had none (`documents.py`), and beside a version that the
+    next one `merges`."""
+
+    merges: ID | None = Field(default=None, nullable=True)
+    """The version just before this one, when that is what a program, the tutor
+    or a restored version wrote, and this is the same with what people who had
+    the file open had typed meanwhile. Both are stored in one transaction."""
+
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         *build_log_constraints("text_content"),
         build_time_range_index("text_content"),
@@ -408,19 +418,6 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
 
     utc_offset: int | None = Field(default=None, nullable=True)
     """The client's minutes east of UTC, as on `TransactionRow`."""
-
-    cleared: bool = Field(default=False, nullable=False)
-    """Whether the work in this row has since reached everybody else.
-
-    Only ever set on a DRAFT, and it is what separates two rows that are
-    identical in storage and opposite in meaning. A draft was made because one
-    client's text had reached nobody; it is cleared when that text has since
-    gone out. Uncleared and old means the work exists here and nowhere else.
-
-    OWNED BY THE SERVER, not by the client that made the draft. The case worth
-    reporting is the one where that machine never comes back, and a flag kept
-    only on the machine dies with it.
-    """
 
 
 class RefusedName(RefusedRow, NamePayload, name_table("refused_names"), table=True):
@@ -624,95 +621,30 @@ class WorkspaceHead(name_table("workspace_heads"), table=True):
     position: int = Field(nullable=False)
 
 
-class Room(WithID, name_table("rooms"), table=True):
-    """One entry's shared room, as this host knows it.
+class DocumentPiece(name_table("document_pieces"), table=True):
+    """A run of the changes that made a file's Yjs document, as one update
+    (`documents.Documents`).
 
-    A row EXISTING means the room has been created in the collaboration
-    service. The service may have lost it since, or some of what it held:
-    `RoomCopy` is what is put back. `collaboration.generation.reset` deletes
-    every row, and starts a generation in which each room is made afresh.
+    A file has a document once anybody has opened it, and then its first piece
+    is here. The document is every piece in order, and the changes of the
+    versions after the last one (`TextContent.update`).
     """
 
-    entry_id: ID = ForeignKeyField(Entry, index=False, ondelete="CASCADE")  # led by a unique or composite index, which serves as its index
-    base: ID | None = ForeignKeyField(TextContent, nullable=True, ondelete=None)
-    """The stored write the room's text descends from, or null when nobody has
-    filled it yet. Null is what `rooms.is_unseeded` reads, so this being
-    wrongly null loses where the room stands, and its text is compared with the
-    file's from scratch. That is why the foreign key refuses a delete rather
-    than nulling it."""
-    other_name: str | None = Field(default=None)
-    """What the service knows the room by, where that isn't its entry's id:
-    Y-Sweet could not read what it had stored of it, and it went on in a new
-    room (`collaboration.ysweet`)."""
-
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        UniqueConstraint("entry_id"),
-    )
+    entry_id: ID = Field(primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
+    position: int = Field(primary_key=True, nullable=False)
+    """The text version up to which it says what the file did."""
+    update: bytes = Field(sa_type=LargeBinary, nullable=False)
+    """The first one is the document's seed: the text of the version at
+    `position` (`documents.build_seed`)."""
 
 
-class RoomCopy(name_table("room_copies"), table=True):
-    """This host's own copy of a room's Yjs document, taken a few seconds after
-    its members stop writing (`keeper.Keeper`).
+class RoomName(name_table("room_names"), table=True):
+    """A room that the collaboration service knows by another name than its
+    entry's id: Y-Sweet could not read what it had stored of it, and it went on
+    in a new room (`collaboration.ysweet`)."""
 
-    What a collaboration service loses in a restart, or altogether, is put
-    back from here with the identities its characters had. Made again from the
-    file's text they would be other characters, and every browser that kept
-    the old ones would bring them back beside the new: the file, twice.
-
-    A table of its own and not a column of `Room`, whose row every save
-    rewrites. A room nobody typed in has no copy: its seed is the same each
-    time it is made (`room_loss.build_first_update`)."""
-
-    room_id: ID = Field(
-        primary_key=True, foreign_key="wsfs_rooms.id", ondelete="CASCADE", nullable=False
-    )
-    version: ID = ForeignKeyField(TextContent, ondelete=None)
-    """The stored write whose whole text the document holds."""
-    document: bytes = Field(sa_type=LargeBinary, nullable=False)
-    """The document as one update (pycrdt's `get_update()`)."""
-
-
-class LocalRoom(name_table("local_rooms"), table=True):
-    """A room's whole Yjs document, kept by this backend itself.
-
-    ONLY UNDER `COLLABORATION=none`, where there is no collaboration service
-    and `collaboration.Local` stands in for one. Kept in the database rather
-    than in the process because a room forgotten by every restart would have
-    to be put back from its copy (`RoomCopy`) by each, without what was typed
-    since that was taken.
-    """
-
-    room: str = Field(primary_key=True)
-    document: bytes = Field(sa_type=LargeBinary, nullable=False)
-    """The document as one update (pycrdt's `get_update()`), merged as it
-    arrives. Empty bytes for a room created and never written."""
-
-
-class RoomsGeneration(name_table("rooms_generation"), table=True):
-    """Which generation of rooms this deployment's are. One row, ever.
-
-    A browser keeps its own copy of each file's document (IndexedDB, see
-    `frontend/src/lib/workspace/collaborator.ts`) and merges it into the room
-    when the file opens. Right while the room is the one the copy came from;
-    wrong once the rooms have been made anew, after a change of
-    `COLLABORATION` (see `wsfs.collaboration.generation.reset` and COLLABORATION.md). A
-    copy of the old room holds the file's text under identities the new room
-    never saw, so merging it puts the whole text in a second time. The
-    browser is told this value with the service (`GET /collaboration/token`)
-    before it opens a file, and never opens a copy made under any other.
-    """
-
-    id: int = Field(default=1, primary_key=True)
-    generation: str = Field(nullable=False)
-    """Empty until the first reset, then a new uuid at each one."""
-    service: str | None = Field(default=None, nullable=True)
-    """The service this generation's rooms are in (`COLLABORATION`): claimed by
-    the first start after a reset, and null until then. A start under another
-    service, with rooms to lose, is refused (`wsfs.collaboration.generation.claim`)."""
-
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
-        CheckConstraint("id = 1", name="one_generation"),
-    )
+    entry_id: ID = Field(primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
+    name: str = Field(nullable=False)
 
 
 class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
@@ -1032,10 +964,8 @@ TABLES: tuple[type[SQLModel], ...] = (
     WorkspaceHead,
     RefusedTextCache,
     StreamToken,
-    Room,
-    RoomCopy,
-    LocalRoom,
-    RoomsGeneration,
+    DocumentPiece,
+    RoomName,
     WorkspaceSnapshot,
     SnapshotDifference,
     Execution,

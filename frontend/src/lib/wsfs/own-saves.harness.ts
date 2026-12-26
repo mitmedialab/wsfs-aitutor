@@ -2,15 +2,13 @@
  * A person's own saves, one after another, through a whole client and a server
  * that judges as the real one does: what the file holds in the end when the
  * connection, the page or another tab comes between them. Imported by
- * `workspace.ts` and `rescue.ts` as types only.
+ * `workspace.ts` as types only.
  */
 import { onTestFinished } from "vitest";
-import { EarlyTyping } from "../workspace/early-typing";
 import { filesystem } from "./adapters/kernel";
 import { inMemory } from "./bytes";
 import { judgingServer, tick } from "./judging-server.harness";
 import { createInMemoryStorage } from "./kept";
-import { forget, listStashed } from "./stash";
 import { connect, type Options } from "./workspace";
 
 const TIMING = { watchdogMs: 60_000, minBackoffMs: 5, maxBackoffMs: 20 };
@@ -27,20 +25,13 @@ const visit = async (transport: Options["transport"], more: Partial<Options> = {
 type Visit = Awaited<ReturnType<typeof visit>>;
 
 const save = (workspace: Visit, text: string) =>
-  void workspace.writeShared("E-f", text, undefined, { inRoom: true }).settled.catch(() => undefined);
+  void workspace.write("f", text).settled.catch(() => undefined);
 
 const until = async (isSo: () => boolean) => {
   for (let n = 0; n < 200 && !isSo(); n += 1) await tick();
 };
 
-/** What a person typed into the file as it was shown, opened again with no room. */
-const typeAgain = async (workspace: Visit, typed: string) => {
-  const shown = await workspace.read("f");
-  const base = shown?.kind === "text" ? shown.text : "";
-  return { shown: base, early: new EarlyTyping(workspace, "E-f", base, () => base + typed) };
-};
-
-/** A file closed with its save waiting, opened again, typed in and closed again. */
+/** A file saved, and that save waiting as a program reads the file and writes a line more. */
 export const reopenWithASaveWaiting = async (trouble: "no connection" | "saves turned away") => {
   const server = judgingServer({ f: "title\n" });
   const me = server.client();
@@ -49,8 +40,9 @@ export const reopenWithASaveWaiting = async (trouble: "no connection" | "saves t
   else me.way.takesSaves = false;
   save(workspace, "title\nfirst\n");
   await tick(30);
-  const { shown, early } = await typeAgain(workspace, "second\n");
-  early.store("f");
+  const read = await workspace.read("f");
+  const shown = read?.kind === "text" ? read.text : "";
+  save(workspace, `${shown}second\n`);
   await tick(30);
   me.online(true);
   me.way.takesSaves = true;
@@ -93,43 +85,6 @@ export const cutBetweenSaves = async (what: "the connection" | "the page") => {
   }
   await until(() => server.text("f").endsWith("3\n"));
   return { file: server.text("f").slice(LONG.length), refused: server.refused.length };
-};
-
-/** The page goes, with the last save of the room's text on its way, after a classmate's landed. */
-export const leaveAfterTheirs = async () => {
-  const server = judgingServer({ f: "start\n" });
-  const me = server.client();
-  const workspace = await visit(me.transport);
-  const submit = me.transport.submit;
-  me.transport.submit = () => new Promise(() => {});
-  save(workspace, "start\nmine\n");
-  await tick(30);
-  server.store("f", "start\ntheirs\n");
-  await tick();
-  me.transport.submit = submit;
-  workspace.rescue("E-f", "start\nmine\n", { inRoom: true });
-  await tick(50);
-  return { file: server.text("f"), refused: server.refused };
-};
-
-/** The page goes with typing that no room holds, on top of a save still on its way. */
-export const leaveOverASaveOnItsWay = async () => {
-  const tidy = () => listStashed("WS-1").forEach((note) => forget("WS-1", note.entry));
-  tidy();
-  onTestFinished(tidy);
-  const server = judgingServer({ f: "title\n" });
-  const me = server.client();
-  const workspace = await visit(me.transport);
-  const submit = me.transport.submit;
-  let before: Promise<unknown> = Promise.resolve();
-  me.transport.submit = (...given) => (before = before.then(() => tick(60)).then(() => submit(...given))) as ReturnType<typeof submit>;
-  save(workspace, "title\nfirst\n");
-  await tick(30);
-  (await typeAgain(workspace, "second\n")).early.rescue();
-  await until(() => server.versions("f").length === 3);
-  workspace.stop();
-  await (await visit(server.client().transport)).recover();
-  return server.text("f");
 };
 
 /** The same numbers for the same seed. */
@@ -195,7 +150,7 @@ const spendABadAfternoon = async (seed: number, server: Server) => {
     if (what < 0.5 && workspace.entries().has("E-f")) {
       mine.push(`mine ${mine.length}\n`);
       const text = [...known, ...mine.filter((line) => !known.includes(line))].join("");
-      const { transaction, settled } = workspace.writeShared("E-f", text, undefined, { inRoom: true });
+      const { transaction, settled } = workspace.write("f", text);
       settled.catch(() => undefined);
       saves.set(transaction, text);
     } else if (what < 0.62) server.store("f", `${server.text("f")}theirs ${step}\n`);

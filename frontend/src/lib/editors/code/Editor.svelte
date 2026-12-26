@@ -22,7 +22,6 @@
   import { afterTheFirst, servicesAreUp } from "./services";
   import { languageFeatures, languageFeatureOptions } from "./features.svelte";
   import { EditorBinding } from "./binding";
-  import { toShown } from "../../line-ends";
   import { SharedUndo } from "./undo";
   import { showPresence } from "./presence";
 
@@ -57,7 +56,7 @@
       const at = step === "undo" ? history.undo() : history.redo();
       const model = editor.getModel();
       if (at === undefined || !model) return;
-      const position = model.getPositionAt(toShown(history.text.toString(), at));
+      const position = model.getPositionAt(at);
       editor.setPosition(position);
       editor.revealPositionInCenterIfOutsideViewport(position);
     });
@@ -141,9 +140,8 @@
      * `onEditor` first. It is how the person's edits are watched (`UserEdits`),
      * and watching is what marks a file as typed in and stores it. Handed out
      * after analysis, it missed the first second or so of every first editor
-     * on a page: typing then reached the room through the binding, ran, and
-     * was never stored, so the server kept the old text; typed before the room
-     * was joined, it was not even carried into the room.
+     * on a page: typing then reached the document through the binding, ran, and
+     * was not saved.
      *
      * Then whoever follows `readonly`, which must be able to reach the editor
      * the moment it is on screen -- or a file opened locked stays locked for

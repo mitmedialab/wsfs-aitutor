@@ -105,6 +105,7 @@ const OVERLAYS: Record<string, Overlay> = {
     apply: (entry) => ({ ...entry, deleted: true }),
   },
   write: { properties: ["content"], apply: (entry) => entry },
+  save: { properties: ["content"], apply: (entry) => entry },
 };
 
 /** A create contributes an entry, so it is responsible for all of it. */

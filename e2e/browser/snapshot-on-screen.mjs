@@ -48,6 +48,8 @@ try {
   await first.close();
   enroll(email);
 
+  /** What is typed in an open file goes as a "save". */
+  const isWrite = ({ op }) => op === "write" || op === "save";
   /** Every transaction, in the order it was put on the wire. */
   const sent = [];
   const t0 = Date.now();
@@ -59,7 +61,7 @@ try {
     workspace ??= route.request().url().match(/\/workspaces\/([^/]+)\//)[1];
     const body = JSON.parse(route.request().postData() ?? "{}");
     sent.push({ at: Date.now() - t0, ...body });
-    if (body.op === "write") await new Promise((wake) => setTimeout(wake, HOLD));
+    if (isWrite(body)) await new Promise((wake) => setTimeout(wake, HOLD));
     await route.continue();
   });
   /** Questions, caught on their way out: what they named, and when. */
@@ -117,7 +119,7 @@ try {
     const text = await rebuilt(executed.snapshot);
     check(text.includes(`ran-${stamp}`), "its snapshot rebuilds as the code that ran", JSON.stringify(text.slice(0, 60)));
     const snapshot = sent.find((one) => one.transaction === executed.snapshot);
-    const write = sent.filter((one) => one.op === "write" && one.at <= snapshot.at).at(-1);
+    const write = sent.filter((one) => isWrite(one) && one.at <= snapshot.at).at(-1);
     check(
       write !== undefined && snapshot.at >= write.at,
       "the snapshot went after the write it names",
@@ -133,7 +135,7 @@ try {
   // Past the 500 ms autosave: the write is on the wire, unanswered, and the
   // file is no longer dirty -- the case nothing used to cover.
   await page.waitForTimeout(1200);
-  const writesBefore = sent.filter((one) => one.op === "write").length;
+  const writesBefore = sent.filter(isWrite).length;
   const panel = page.locator('section[data-region="assistant"]');
   const box = panel.locator("textarea, [contenteditable='true'], input[type='text']").first();
   await box.click();
@@ -145,7 +147,7 @@ try {
   const question = asked.at(-1);
   check(question !== undefined, "the question went");
   check(
-    sent.filter((one) => one.op === "write").length === writesBefore,
+    sent.filter(isWrite).length === writesBefore,
     "nothing was dirty when it was asked (the save was already sent)",
   );
   if (question) {

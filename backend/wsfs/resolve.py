@@ -1,8 +1,7 @@
 """Which stored write a content token names (`resolve_content`).
 
 A token is the id of a write's transaction, and the write may have been taken
-or refused: both are answered here, for the routes that read a file's content
-and for the keeper.
+or refused: both are answered here, for the routes that read a file's content.
 """
 
 from __future__ import annotations

@@ -5,12 +5,10 @@
  *   - and it is what the server has
  *   - typing afterwards goes on from the restored text
  *
- * The tab that restores hears its own write the moment it is queued, before
- * the server has it; a room that asked the server to bring it up to date then
- * was brought nowhere, and showed the old text until the page was reloaded
- * (`Room.CatchUpAfterOwnWrite` in `frontend/src/lib/workspace/room.svelte.ts`).
- * ONE TAB, as a student usually has: a second tab with the file open hears
- * the write once the server has it, asks then, and hides the fault.
+ * The document must be told of the write once the server has it, not when it
+ * is queued (`Room.CatchUpAfterOwnWrite` in
+ * `frontend/src/lib/workspace/room.svelte.ts`). ONE TAB, as a student usually
+ * has: a second one with the file open would bring the text to the first.
  * Most worth running under a collaboration service (`DEV_ID=tour`, or a stack
  * started with COLLABORATION=y-sweet), as production has one.
  *

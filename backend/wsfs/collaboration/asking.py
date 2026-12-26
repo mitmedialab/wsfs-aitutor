@@ -17,13 +17,7 @@ import httpx
 AWAY = frozenset({429, 502, 503, 504})
 """What a proxy in front of a service answers for one it can't reach, and what
 a hosted service (Liveblocks) answers for a minute to somebody who asked too
-much of it. Asking again later is right for both, and asking more at once, as
-is done about a refusal, is wrong."""
-
-REFUSED = frozenset({400, 413, 422})
-"""What a service answers about an update that it will never take (`RefusedUpdate`).
-Not a 401 or a 403, which say that this host's key is wrong, nor a 404 or a 409,
-which are about the room: once those are put right the same update is taken."""
+much of it. Asking again later is right for both."""
 
 
 class ServiceAway(Exception):

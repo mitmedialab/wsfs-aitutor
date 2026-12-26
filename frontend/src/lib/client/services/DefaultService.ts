@@ -10,12 +10,12 @@ import type { AnswerEvent } from '../models/AnswerEvent';
 import type { CallAvailable } from '../models/CallAvailable';
 import type { CallToken } from '../models/CallToken';
 import type { CardChoice } from '../models/CardChoice';
-import type { ClearedDrafts } from '../models/ClearedDrafts';
 import type { CollaborationToken } from '../models/CollaborationToken';
 import type { ConnectContext } from '../models/ConnectContext';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
 import type { DesmosAvailable } from '../models/DesmosAvailable';
+import type { DocumentRequest } from '../models/DocumentRequest';
 import type { Execute } from '../models/Execute';
 import type { Executions } from '../models/Executions';
 import type { GuestLinkLanding } from '../models/GuestLinkLanding';
@@ -31,6 +31,7 @@ import type { LoginProviders } from '../models/LoginProviders';
 import type { LtiOverview } from '../models/LtiOverview';
 import type { LtiPlatformEntry } from '../models/LtiPlatformEntry';
 import type { Move } from '../models/Move';
+import type { OpenedDocument } from '../models/OpenedDocument';
 import type { PlacementRequest } from '../models/PlacementRequest';
 import type { PlacementResult } from '../models/PlacementResult';
 import type { QueryReceipt } from '../models/QueryReceipt';
@@ -42,10 +43,8 @@ import type { Reparent } from '../models/Reparent';
 import type { RevokeAgentToken } from '../models/RevokeAgentToken';
 import type { RoomDifference } from '../models/RoomDifference';
 import type { RoomsChange } from '../models/RoomsChange';
-import type { RoomStanding } from '../models/RoomStanding';
 import type { RoomUpdateRequest } from '../models/RoomUpdateRequest';
 import type { RoomWatchRequest } from '../models/RoomWatchRequest';
-import type { RoomWholeness } from '../models/RoomWholeness';
 import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
 import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
 import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
@@ -78,11 +77,10 @@ import type { routes__workspace__endpoints__SubscribedWorkspaces__Response } fro
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Request } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Request';
 import type { routes__workspace__endpoints__SubscribeToWorkspace__Response } from '../models/routes__workspace__endpoints__SubscribeToWorkspace__Response';
 import type { routes__workspace__files__OpenFiles__Response } from '../models/routes__workspace__files__OpenFiles__Response';
+import type { Save } from '../models/Save';
 import type { SetConfigRequest } from '../models/SetConfigRequest';
 import type { Snapshot } from '../models/Snapshot';
 import type { SnapshotRecord } from '../models/SnapshotRecord';
-import type { StoredVersion } from '../models/StoredVersion';
-import type { StrandedDrafts } from '../models/StrandedDrafts';
 import type { StreamEvent } from '../models/StreamEvent';
 import type { ToolAnswer } from '../models/ToolAnswer';
 import type { Transcript } from '../models/Transcript';
@@ -1244,10 +1242,6 @@ export class DefaultService {
      * what the browser needs to join that room. 403 unless the room is an
      * entry in a workspace the caller may read; somebody who may only read it
      * gets a token that can't change the room.
-     *
-     * No token before the room holds everything its file says (`Keeper.check`).
-     * A browser opening a file has asked for that already (`open_room`); this is
-     * for the tabs that come back by themselves after the service was away.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -1297,7 +1291,7 @@ export class DefaultService {
     }
     /**
      * Send To Room
-     * Merge a client's update into its room, as the keeper hands one over.
+     * Merge a client's update into its room.
      *
      * The room is in the body, not the path, so the generated client sends this
      * like every other body (`request(..., "body", ...)`).
@@ -1866,7 +1860,7 @@ export class DefaultService {
         requestBody,
     }: {
         workspaceId: string,
-        requestBody: (Create | Delete | Undelete | Rename | Reparent | Move | Write | Snapshot | Execute),
+        requestBody: (Create | Delete | Undelete | Rename | Reparent | Move | Write | Save | Snapshot | Execute),
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -1911,13 +1905,6 @@ export class DefaultService {
      * folder above another. That is the CALL being wrong, it is caught
      * before anything is written, and a workspace half-described by it would
      * be a state nobody asked for.
-     *
-     * ANSWERED BEFORE THE ROOMS ARE FILLED. Filling is three calls to the
-     * collaboration server per file, and a fresh workspace is nothing but
-     * new files -- awaited here, a 29-file problem set took ten seconds to
-     * answer, and five students arriving together forty. It is started
-     * instead and left running (see `warm_later`), and files larger than
-     * `WARM_AHEAD_MOST_CHARS` are left for their first open.
      * @returns PlacementResult Successful Response
      * @throws ApiError
      */
@@ -2193,61 +2180,6 @@ export class DefaultService {
         });
     }
     /**
-     * List Stranded Drafts
-     * Work that is still only where it was typed.
-     *
-     * Uncleared drafts, which is the one question a client cannot answer for
-     * itself: the case worth reporting is the machine that never came back,
-     * and its own record of what it was holding went with it.
-     * @returns StrandedDrafts Successful Response
-     * @throws ApiError
-     */
-    public static listStrandedDraftsWsfsWorkspacesWorkspaceIdDraftsGet({
-        workspaceId,
-    }: {
-        workspaceId: string,
-    }): CancelablePromise<StrandedDrafts> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/wsfs/workspaces/{workspace_id}/drafts',
-            path: {
-                'workspace_id': workspaceId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Clear Drafts
-     * These drafts' work has since reached everybody else.
-     *
-     * Cleared, not deleted. The row is still what that client had, and a
-     * snapshot may still name it.
-     * @returns void
-     * @throws ApiError
-     */
-    public static clearDraftsWsfsWorkspacesWorkspaceIdDraftsClearedPost({
-        workspaceId,
-        requestBody,
-    }: {
-        workspaceId: string,
-        requestBody: ClearedDrafts,
-    }): CancelablePromise<void> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/drafts/cleared',
-            path: {
-                'workspace_id': workspaceId,
-            },
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
      * Reconstruct Entries
      * What a client was looking at, from the transactions it wrote down.
      *
@@ -2310,204 +2242,31 @@ export class DefaultService {
         });
     }
     /**
-     * Ensure Room
-     * Make this entry's room exist and say what the file says.
-     *
-     * Idempotent. It goes by this host's record of where the room stands;
-     * whoever is about to join asks `/open`, which reads the room itself.
-     * Nearly free when there is nothing to do, which is the common case by a
-     * wide margin: the common reason to ask is that somebody just saved and
-     * every other client with the file open heard about it. So the file's text
-     * is read only when the version it is at is not where the room is known to
-     * stand.
-     *
-     * A null base is not a failure. It is what a file that is not text a
-     * room can hold answers -- bytes written over it, or a deletion -- and
-     * the caller's own read is the first moment anybody could know that.
-     * @returns RoomStanding Successful Response
+     * Open Document
+     * A file's document, for a browser to open it with, or to be brought up to
+     * date. It is asked nothing about the collaboration service, and waits for
+     * none: that only carries typing between browsers.
+     * @returns OpenedDocument Successful Response
      * @throws ApiError
      */
-    public static ensureRoomWsfsWorkspacesWorkspaceIdRoomsEntryIdPost({
-        workspaceId,
-        entryId,
-    }: {
-        workspaceId: string,
-        entryId: string,
-    }): CancelablePromise<RoomStanding> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}',
-            path: {
-                'workspace_id': workspaceId,
-                'entry_id': entryId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Open Room
-     * `ensure_room`, for somebody about to join: the room is READ, and what
-     * the collaboration service lost of it is put back.
-     *
-     * Asked once for each file opened, never after a save. `ensure_room` goes by
-     * where this server remembers the room to stand, and a service that was
-     * restarted makes exactly that wrong, so nothing remembered may answer this
-     * one. See `Keeper.check`.
-     * @returns RoomStanding Successful Response
-     * @throws ApiError
-     */
-    public static openRoomWsfsWorkspacesWorkspaceIdRoomsEntryIdOpenPost({
-        workspaceId,
-        entryId,
-    }: {
-        workspaceId: string,
-        entryId: string,
-    }): CancelablePromise<RoomStanding> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/open',
-            path: {
-                'workspace_id': workspaceId,
-                'entry_id': entryId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Is Room Whole
-     * Whether this room has all that its file says, by reading the room.
-     *
-     * Asked by a browser that has the file open and sees that the two differ,
-     * before it stores what the room says. See `Keeper.is_whole`.
-     * @returns RoomWholeness Successful Response
-     * @throws ApiError
-     */
-    public static isRoomWholeWsfsWorkspacesWorkspaceIdRoomsEntryIdWholePost({
-        workspaceId,
-        entryId,
-    }: {
-        workspaceId: string,
-        entryId: string,
-    }): CancelablePromise<RoomWholeness> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/whole',
-            path: {
-                'workspace_id': workspaceId,
-                'entry_id': entryId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Warm Room
-     * Fill this room now, so that opening the file later is instant.
-     *
-     * Creating a room, asking what it holds and filling it is three calls to
-     * the collaboration server and takes a second or two. Somebody opening a
-     * file waits for all of it, because an editor bound to a room that has
-     * not been filled shows an empty document and then saves that over the
-     * real file.
-     *
-     * Nobody is waiting when a file is CREATED, so that is where this
-     * belongs -- whether a person made it or a workspace was cloned for one.
-     * Answered before the work starts, because the answer is not the point.
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static warmRoomWsfsWorkspacesWorkspaceIdRoomsEntryIdWarmPost({
-        workspaceId,
-        entryId,
-    }: {
-        workspaceId: string,
-        entryId: string,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/warm',
-            path: {
-                'workspace_id': workspaceId,
-                'entry_id': entryId,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Record Stored Version
-     * A member of this room wrote the file.
-     *
-     * For a client that stores by some other way than a write marked `shared`,
-     * which says so itself. The app's own browser does not call this. One POST
-     * here, and everybody else's settle finds nothing to do.
-     * @returns void
-     * @throws ApiError
-     */
-    public static recordStoredVersionWsfsWorkspacesWorkspaceIdRoomsEntryIdStoredPost({
+    public static openDocumentWsfsWorkspacesWorkspaceIdDocumentsEntryIdPost({
         workspaceId,
         entryId,
         requestBody,
     }: {
         workspaceId: string,
         entryId: string,
-        requestBody: StoredVersion,
-    }): CancelablePromise<void> {
+        requestBody: DocumentRequest,
+    }): CancelablePromise<OpenedDocument> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/stored',
+            url: '/wsfs/workspaces/{workspace_id}/documents/{entry_id}',
             path: {
                 'workspace_id': workspaceId,
                 'entry_id': entryId,
             },
             body: requestBody,
             mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Hand Over
-     * Put a client's own document update into the room for it.
-     *
-     * The one thing a client cannot do for itself when it can reach this
-     * host and not the collaboration server. Its work is already kept as a
-     * draft and cannot be lost -- but nobody else would see it until that
-     * connection came back, which can be a long time and is not a good
-     * enough reason.
-     *
-     * FORWARDED, NOT INTERPRETED. The update carries its own identities, so
-     * it merges exactly once however many routes it arrives by, including
-     * this client's own connection when that returns. When this host cannot
-     * reach that server either, it is kept in this host's copy of the room, for
-     * whoever joins next (`Keeper.hand_over`).
-     *
-     * Sized like a blob, and for the same reason: this is the one route here
-     * whose body a caller chooses the length of.
-     * @returns void
-     * @throws ApiError
-     */
-    public static handOverWsfsWorkspacesWorkspaceIdRoomsEntryIdUpdatesPost({
-        workspaceId,
-        entryId,
-    }: {
-        workspaceId: string,
-        entryId: string,
-    }): CancelablePromise<void> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/wsfs/workspaces/{workspace_id}/rooms/{entry_id}/updates',
-            path: {
-                'workspace_id': workspaceId,
-                'entry_id': entryId,
-            },
             errors: {
                 422: `Validation Error`,
             },

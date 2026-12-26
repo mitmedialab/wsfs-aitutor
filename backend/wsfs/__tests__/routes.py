@@ -42,7 +42,7 @@ async def test_content_of_an_entry_nobody_made(
     assert "no such entry" in response.text
 
 
-async def test_a_room_for_an_entry_nobody_made(
+async def test_the_document_of_an_entry_nobody_made(
     test_session: TestSession,
     test_client: TestClient,
     test_student: TestStudent,
@@ -50,9 +50,9 @@ async def test_a_room_for_an_entry_nobody_made(
     test_workspace: TestWorkspace,
 ):
     at = await subscribed(test_session, test_student, test_workspace)
-    response = await test_client.post(f"{at}/rooms/{uuid4()}", headers=[test_student_header])
+    response = await test_client.post(f"{at}/documents/{uuid4()}", json={}, headers=[test_student_header])
     assert response.status_code == 404, response.text
-    assert "no such entry in this workspace" in response.text
+    assert "no such file of text in this workspace" in response.text
 
 
 async def test_a_stranger_is_kept_out(
@@ -64,7 +64,7 @@ async def test_a_stranger_is_kept_out(
     """Not subscribed to the workspace: refused by `authorize_workspace_access`."""
     await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
     response = await test_client.get(
-        f"/wsfs/workspaces/{test_workspace.id}/drafts", headers=[test_admin_header]
+        f"/wsfs/workspaces/{test_workspace.id}/entries/{uuid4()}/history", headers=[test_admin_header]
     )
     assert response.status_code in (401, 403, 404), response.text
 

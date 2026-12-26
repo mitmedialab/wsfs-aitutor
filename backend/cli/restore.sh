@@ -5,16 +5,6 @@
 #
 #   ./backend/cli/restore.sh ~/wsfs-aitutor-backups/<the dump>
 #   ./backend/cli/restore.sh <the dump> --yes      without asking first
-#   ./backend/cli/restore.sh <the dump> --new-rooms
-#                              every file as it is in the backup, and nothing
-#                              typed since. Without this, what the rooms still
-#                              hold comes back into each file they belong to as
-#                              it is opened. NOT for rooms that were lost: they
-#                              are put back by themselves, from the backup's own
-#                              copy of each, which this deletes. (A backup with
-#                              no such copies, from before there were any, gets
-#                              new rooms without being asked, on Y-Sweet with
-#                              an empty Y_SWEET_STORE.)
 #
 # The dump is read whole before anything is touched, then restored into a
 # new database beside the present one, and only takes its place once it is
@@ -39,11 +29,9 @@ source "$BACKEND_DIR/cli/host.sh"
 
 DUMP=""
 YES=0
-NEW_ROOMS=0
 for arg in "$@"; do
     case "$arg" in
         --yes) YES=1 ;;
-        --new-rooms) NEW_ROOMS=1 ;;
         -*) echo "Unknown option: $arg" >&2; exit 1 ;;
         *) DUMP="$arg" ;;
     esac
@@ -147,22 +135,6 @@ if [ "$(setting COLLABORATION)" = "y-sweet" ] && [ -n "$STORE" ] && [ -z "$(ls -
         mkdir -p "$STORE"
         tar -C "$STORE" -xzf "$rooms"
         echo "Put Y-Sweet's rooms back in $STORE. Restart Y-Sweet if it is running."
-    # From before the database kept copies of rooms. Each would be filled from
-    # its file's text, and the browser that typed that text would then bring its
-    # own copy of the lost room: all of it twice. New rooms have browsers drop
-    # those, and there is no copy here to lose.
-    elif copies="$(query "$DB" -c "select to_regclass('public.wsfs_room_copies')")" && {
-        [ -z "$copies" ] || [ "$(query "$DB" -c "select exists (select from wsfs_room_copies)")" = f ]
-    }; then
-        NEW_ROOMS=1
-    fi
-fi
-if [ "$NEW_ROOMS" -eq 1 ]; then
-    echo "Every file's room will be made anew from its text…"
-    if ! "$BACKEND_DIR/cli/prod-compose.sh" run --rm --no-deps -T app python -m wsfs.collaboration.generation reset; then
-        echo "That failed. Before you start the backend, or what was typed since comes back:" >&2
-        echo "    ./backend/cli/prod-compose.sh run --rm --no-deps app python -m wsfs.collaboration.generation reset" >&2
-        exit 1
     fi
 fi
 
