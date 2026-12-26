@@ -73,7 +73,8 @@ const type = async (page, rows, delay = 20) => {
     await page.keyboard.press("Enter");
   }
 };
-const lines = (tag, n) => Array.from({ length: n }, (_, i) => `${tag}${i} some words`);
+/** Comments: in code, Enter can accept what the editor suggests (`WORD` of tkinter's, for "words"). */
+const lines = (tag, n) => Array.from({ length: n }, (_, i) => `# ${tag}${i} some words`);
 const rowsOf = (text) => (text ?? "").split("\n").filter(Boolean);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const differs = (got, expected) =>
