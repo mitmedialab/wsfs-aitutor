@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradeTogether, holdsUp, together, tutorUndo } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, holdsUp, inTurn, together, tutorUndo } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -286,6 +286,18 @@ declare namespace DECK {
    * ends as one deck
    */
   export type EveryPair = Expect<Invoke<typeof everyPair, []>, "=", { tried: 400; bad: [] }>;
+
+  /**
+   * people editing the text beside the cards by hand, each hearing the others
+   * before every key: nothing they wrote is ever taken out, not even a comma
+   */
+  export type InTurn = Configure<{ timeout: 60_000 }, Table<
+    typeof inTurn,
+    [
+      [args: [people: 1, sessions: 40], expected: { letters: 0; commas: 0; first: "" }],
+      [args: [people: 2, sessions: 40], expected: { letters: 0; commas: 0; first: "" }],
+    ]
+  >>;
 
   /**
    * two and three people doing anything -- with quotes and Enter in what

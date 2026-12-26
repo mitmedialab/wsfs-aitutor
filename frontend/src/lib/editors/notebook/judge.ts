@@ -178,11 +178,8 @@ export const notebookJudge = (
        */
       return true;
     },
-    extra: () => [
-      ...danglingIn(text, cells, spans),
-      ...laterCopies(text, clean ? units : wholes),
-      ...(clean ? notCells(cells) : []),
-    ],
+    betweenItems: () => [...danglingIn(text, cells, spans), ...laterCopies(text, clean ? units : wholes)],
+    extra: () => (clean ? notCells(cells) : []),
   };
 };
 

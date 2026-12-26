@@ -5,6 +5,7 @@
 import * as Y from "yjs";
 
 import type { Edit } from "./compile";
+import type { Crossings } from "./crossings";
 
 /**
  * Apply `edits` as ONE transaction, back to front so earlier offsets stay
@@ -111,12 +112,14 @@ export type Conflict = {
   offset: number;
   length: number;
   runs: Run[];
+  /** Of an insertion whose neighbors are gone (`straysIn`): it was typed by somebody who had not heard that they were (`Crossings`). */
+  isCrossed?: boolean;
 };
 
-type ID = { client: number; clock: number };
+export type ID = { client: number; clock: number };
 
 /** The parts of a Yjs `Item` this reads. Internal to Yjs, stable across 13.x. */
-type Item = {
+export type Item = {
   id: ID;
   length: number;
   origin: ID | null;
@@ -142,7 +145,7 @@ const counts = (item: Item) => item.deleted || item.countable;
  * quadratic: a document gains an item for most keystrokes, deleted ones
  * included, and is reparsed on every one.
  */
-const structAt = (
+export const structAt = (
   text: Y.Text,
   id: ID,
 ): (Item & { deleted: boolean }) | undefined => {
@@ -164,7 +167,7 @@ const structAt = (
 };
 
 /** Whether the character `id` names has been deleted. Collected structs count as deleted. */
-const isDeletedAt = (text: Y.Text, id: ID | null) =>
+export const isDeletedAt = (text: Y.Text, id: ID | null) =>
   id !== null && structAt(text, id)?.deleted === true;
 
 const key = (id: ID | null, otherwise: string) =>
@@ -581,11 +584,13 @@ const NUMBER = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
  * them already; a number is the one value that glues into another valid
  * one. And the narrower the test, the fewer false alarms: deletions next to
  * old typing, done one after another, can look like this too, and Yjs keeps
- * no record of who deleted what or when that would tell them apart.
+ * no record of who deleted what or when that would tell them apart. With
+ * `crossings`, only where one of the halves crossed.
  */
 export const seamsIn = (
   text: Y.Text,
   numbers: { offset: number; length: number }[],
+  crossings?: Crossings,
 ): Conflict[] => {
   const tokens = numbers;
   type Visible = { item: Item; offset: number; between: Item[] };
@@ -672,6 +677,7 @@ export const seamsIn = (
       const leftStale = isDeleted(left.item.rightOrigin);
       const rightStale = isDeleted(right.item.rightOrigin);
       if (!blind && !leftStale && !rightStale) continue;
+      if (crossings && !crossings.has(left.item) && !crossings.has(right.item)) continue;
       const seam = right.offset;
       /** Both halves must be numbers on their own: what two glued values look like. */
       if (
@@ -727,9 +733,10 @@ export const orphansIn = (text: Y.Text): Conflict[] =>
  * For a reader that can say more than the text can about what belongs where:
  * a whiteboard, whose every record is written by code, knows that a stray
  * value sitting where a record was removed is the remains of an edit to that
- * record, and drops it (`whiteboard/settling.ts`).
+ * record, and drops it (`whiteboard/settling.ts`). With `crossings`, each also
+ * says whether it crossed: if not, it may be one person's own.
  */
-export const straysIn = (text: Y.Text): Conflict[] => {
+export const straysIn = (text: Y.Text, crossings?: Crossings): Conflict[] => {
   const items: Item[] = [];
   for (
     let item = (text as unknown as { _start: Item | null })._start;
@@ -775,6 +782,7 @@ export const straysIn = (text: Y.Text): Conflict[] => {
       current.length += item.length;
       current.runs[0].pieces[0].length += item.length;
       current.runs[0].text += item.content.str ?? "";
+      if (crossings) current.isCrossed = current.isCrossed || crossings.has(item);
       lastId = lastOf(item);
     } else {
       current = undefined;

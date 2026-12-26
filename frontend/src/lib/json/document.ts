@@ -117,6 +117,8 @@ export class JsonDocument<T> {
   readonly structuredEditor: StructuredEditor;
   /** The tutor's writes: undone on their own, apart from the person's. */
   readonly tutorOrigin = { tutor: Math.random().toString(36).slice(2) };
+  /** Its own repairs: not undone by anybody, and not anybody's typing. */
+  readonly #repairs = { repair: true };
   #tutorUndo: Y.UndoManager;
   #settler: Settler | undefined;
   #value: T;
@@ -144,6 +146,7 @@ export class JsonDocument<T> {
         judge: (now) => formatJudge(now, format, text),
         onWrite: options.onWrite,
         schedule: options.schedule,
+        repairs: [this.#repairs],
       });
     this.#moves = options.readonly
       ? undefined
@@ -470,9 +473,6 @@ export class JsonDocument<T> {
     this.#value = this.#read();
   }
 
-  /** Its own repairs: not undone by anybody, and not anybody's typing. */
-  readonly #repairs = { repair: true };
-
   /**
    * Two whole items of a keyed list with no comma between them get one: an
    * insertion, so not part of settling (which only deletes) -- but the same
@@ -480,7 +480,7 @@ export class JsonDocument<T> {
    * between whole items, which settling takes back to one.
    */
   #separate() {
-    if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return;
+    if (this.#settler === undefined || !this.#settler.crossings.any || !this.format.keyedLists?.length) return;
     const text = this.text.toString();
     const at = missingSeparators(text, project(text, "json"), this.format.keyedLists);
     if (at.length === 0) return;
@@ -511,15 +511,15 @@ export class JsonDocument<T> {
    * last read it (`listRewrite`, in `list-repairs.ts`). Only when the text
    * has been left alone (`repairAfter`), so
    * somebody half-way through typing in the text is never written over; only
-   * where there are signs of people at once (insertions that collided,
-   * forked, or were stranded), so a person's own unfinished edit is never
+   * where something crossed (`Crossings`) and there are signs of people at once
+   * (insertions that collided, forked, or were stranded), so a person's own unfinished edit is never
    * taken for damage. Clients doing this at once write different lists in
    * the same place: one collision of two whole values, settled like any
    * other. A field left with no value gets its last one back the same way
    * (`missingValue`). True if it wrote.
    */
   repair(): boolean {
-    if (this.options.readonly || this.options.settle === false || !this.format.keyedLists?.length) return false;
+    if (this.#settler === undefined || !this.#settler.crossings.any || !this.format.keyedLists?.length) return false;
     const text = this.text.toString();
     const projection = project(text, "json");
     if (projection.problems.length === 0) return false;

@@ -83,7 +83,7 @@ browser **settles** the text: it deletes the side that lost, and what is left of
 things that were removed. Every browser picks the same characters
 ([`settle.ts`](frontend/src/lib/json/settle.ts)). Apart from the tidying
 of a molecule's bonds, this is the only code in the browser that takes out text
-without anybody asking. Rule 18 says what it must leave.
+without anybody asking. Rules 18 and 30 say what it must leave.
 
 ### To a second person's screen
 
@@ -552,6 +552,31 @@ named, for example `Rooms.OpenALostRoom` in `rooms.ts`.
     *Not covered:* a `\r` alone, which hardly any file has, is replaced and not
     only deleted. Two people who type at the same moment, both the first to,
     leave an empty line too many there.
+31. **What people write one after another is never settled away, whether that is
+    one person or several.** Somebody who types a line above an old one and then
+    deletes the old one leaves the same traces in Yjs as two people of whom one
+    typed into what the other removed. So a browser takes out what is left of
+    something removed only after it saw something **cross** (`crossings.ts`): an
+    insertion arrived whose author had not heard what had been done just there.
+    Yjs lets a browser be sure of that. The browser of whoever removed it sees it,
+    does the settling, and the others hear of that as of any change. A property
+    that didn't cross stays, whatever else is being settled.
+    Two people who only remove or move neighboring cards leave nothing that
+    crossed. A comma too many or a card twice is all that can come of it, and
+    only those are put right because both have just changed the file.
+    A file opened with something broken in it stays as it is, since it may be one
+    person's unfinished line. Only two values typed into one gap are settled then.
+    *Tests:* `settlement.OnePersonsLine`, `settlement.OnePersonsEdits`,
+    `settlement.InTurn`, `settlement.LeftHalfWritten`, `settlement.LeftBroken`
+    and `settlement.InAnyOrder` (`json/settle.ts`), `Crossings.AfterEdits`
+    (`json/crossings.ts`), `DECK.InTurn` and `DECK.EveryPair`
+    (`editors/cards/format.ts`), `NotebookText.HalfWritten`
+    (`editors/notebook/model.ts`).
+    *Not covered:* if the person who removed something closes the file before the
+    other's typing arrives, nobody sees it cross, and what was typed stays where
+    it landed. For a minute after something did cross, a piece of somebody's
+    unfinished line can still be taken out while the text doesn't read, as it
+    could before at any time.
 
 ## The six files
 

@@ -6,6 +6,7 @@
  */
 import * as Y from "yjs";
 import type { Ledger } from "./ledger.harness";
+import { random } from "./parse.harness";
 
 /** One person: their copy, its text, and `editor`, whatever a format's tests open on it. */
 export type Person<Editor> = { doc: Y.Doc; text: Y.Text } & Editor;
@@ -84,4 +85,69 @@ export const tryPairs = <Act>(acts: readonly Act[], wrong: (a: Act, b: Act) => s
       if (why !== undefined) bad.push(`${JSON.stringify(a)} + ${JSON.stringify(b)}: ${why}`);
     }
   return { tried: acts.length ** 2, bad };
+};
+
+/**
+ * People who edit a document's text by hand, one at a time, each having heard
+ * all the others did: lines typed above and below others, deleted, indented
+ * and taken back, a few characters rubbed out, and undone. After every key each
+ * copy settles, and so does one more, of somebody who only looks on.
+ *
+ * The first thing settling took out in each session that it took anything out
+ * of: letters, or only commas. Nothing here was done at once.
+ */
+export const editInTurn = (people: number, sessions: number, source: string, open: (text: Y.Text) => { flush(): unknown; repair?(): unknown }) => {
+  const taken = { letters: 0, commas: 0, first: "" };
+  for (let seed = 1; seed <= sessions; seed++) {
+    const next = random(seed * 7919);
+    const pick = (most: number) => Math.floor(next() * most);
+    const all = openTogether(people + 1, source, (text) => ({ editor: open(text), hand: { by: text.doc!.clientID } }));
+    const undos = all.map(({ text, hand }) => new Y.UndoManager(text, { trackedOrigins: new Set([hand]), captureTimeout: 0 }));
+    let lost: string | undefined;
+    const settle = () => {
+      for (const { text, editor } of all) {
+        const before = text.toString();
+        editor.flush();
+        editor.repair?.();
+        const after = text.toString();
+        if (after.length < before.length && lost === undefined) lost = `${JSON.stringify(before)} became ${JSON.stringify(after)}`;
+      }
+      hearAll(all);
+    };
+    /** One key pressed, which everybody hears of; false once something was taken out. */
+    const press = (who: number, act: (text: Y.Text) => void) => {
+      all[who].doc.transact(() => act(all[who].text), all[who].hand);
+      hearAll(all);
+      settle();
+      return lost === undefined;
+    };
+    for (let turn = 0; turn < 12 * people && lost === undefined; turn++) {
+      const who = pick(people);
+      const said = all[who].text.toString();
+      const lines = said.split("\n");
+      const line = 1 + pick(lines.length - 3);
+      const at = lines.slice(0, line).join("\n").length + 1;
+      const [length, indent] = [lines[line].length, lines[line].length - lines[line].trimStart().length];
+      const property = `"key${turn}": ${pick(100)},`;
+      const type = (from: number, words: string) => [...words].every((letter, n) => press(who, (text) => text.insert(from + n, letter)));
+      const act = pick(7);
+      if (act === 0) type(at + indent, `${property}\n${" ".repeat(indent)}`);
+      else if (act === 1) type(at + length, `\n${" ".repeat(indent)}${property}`);
+      else if (act === 2 && lines.length > 5) press(who, (text) => text.delete(at, length + 1));
+      else if (act === 3 && indent >= 2) press(who, (text) => text.delete(at, 2));
+      else if (act === 4) press(who, (text) => text.insert(at, "  "));
+      else if (act === 5 && length > indent + 4) for (let n = 0; n < 3 && press(who, (text) => text.delete(at + indent + 1, 1)); n++);
+      else if (act === 6) {
+        undos[who].undo();
+        hearAll(all);
+        settle();
+      }
+    }
+    if (lost === undefined) continue;
+    const letters = (text: string) => text.replace(/[\s,\\n]/g, "").length;
+    const [before, after] = lost.split(" became ");
+    taken[letters(after) < letters(before) ? "letters" : "commas"]++;
+    taken.first ||= lost;
+  }
+  return taken;
 };

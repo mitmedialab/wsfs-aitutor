@@ -1,7 +1,7 @@
 /** What `model.ts`'s tests call. Imported by `model.ts` as a type only. */
 import * as Y from "yjs";
 import { Ledger, countLost, total, type Account } from "../../json/ledger.harness";
-import { exchange, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
+import { exchange, hearAll, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 
 import { random } from "../../json/parse.harness";
 import { NotebookText, type Cell } from "./model";
@@ -184,6 +184,18 @@ export const together = (...acts: Act[]) => {
   };
 };
 
+/** What several people at once left in a notebook: somebody else writes it while this person types a letter there and takes it back. */
+const storm = (one: { doc: Y.Doc; text: Y.Text }, write: (text: Y.Text) => void) => {
+  const other = new Y.Doc();
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(one.doc));
+  for (const text of [one.text, other.getText("content")]) {
+    text.insert(text.length, " ");
+    text.delete(text.length - 1, 1);
+  }
+  write(other.getText("content"));
+  Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(other));
+};
+
 /** Jupyter's layout, kept: what a keystroke in a cell writes into the file. */
 /**
  * A copy of a cell left after the list's `]`, with a comma on its own -- a
@@ -196,8 +208,10 @@ export const strandedCopy = () => {
   const copy = `{\n   "cell_type": "code",\n   "execution_count": null,\n   "id": "plot",\n   "metadata": {},\n   "outputs": [],\n   "source": []\n  },\n  ,`;
   const text = one.text.toString();
   const close = text.indexOf("\n ],\n");
-  one.doc.transact(() => one.text.insert(close + 3, copy));
-  one.doc.transact(() => one.text.delete(close + 3 + copy.length, 1));
+  storm(one, (shared) => {
+    shared.insert(close + 3, copy);
+    shared.delete(close + 3 + copy.length, 1);
+  });
   const brokenText = one.text.toString();
   const repaired = one.notebook.repair();
   const after = one.text.toString();
@@ -237,9 +251,9 @@ export const leftovers = () => {
   return Object.fromEntries(
     Object.entries(cases).map(([name, text]) => {
       const [one] = people(1, START);
-      one.doc.transact(() => {
-        one.text.delete(0, one.text.length);
-        one.text.insert(0, text);
+      storm(one, (shared) => {
+        shared.delete(0, shared.length);
+        shared.insert(0, text);
       });
       for (let n = 0; n < 5; n++) one.notebook.flush();
       one.notebook.repair();
@@ -738,4 +752,22 @@ export const readOnly = () => {
   notebook.setOutputs("plot", [], 3);
   notebook.repair();
   return { unchanged: text.toString() === START, cells: notebook.cells.map((cell) => cell.id) };
+};
+
+/**
+ * One person writes in a notebook's text and stops half-way: whether it is all
+ * still there once the notebook has settled and the last resort has had its turn.
+ */
+export const halfWritten = () => {
+  const [one, other] = people(2);
+  const at = one.text.toString().indexOf('"outputs"');
+  one.text.insert(at, "2");
+  hearAll([one, other]);
+  const typed = one.text.toString();
+  for (const { notebook } of [one, other]) {
+    notebook.flush();
+    notebook.repair();
+  }
+  hearAll([one, other]);
+  return one.text.toString() === typed;
 };

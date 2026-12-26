@@ -2,7 +2,7 @@
 import * as Y from "yjs";
 
 import { random } from "../../json/parse.harness";
-import { hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
+import { editInTurn, hearSome, openTogether, settleAll as settle, tryPairs, type Person as PersonWith } from "../../json/people.harness";
 import { JsonDocument, layout, type DocEdit } from "../../json/document";
 import type { Json } from "../../json/parse";
 import { DECK, BOXES, type Deck } from "./format";
@@ -374,3 +374,7 @@ export const fewLost = (seeds: number, rounds: number, hear: number, crowd: numb
   const account = losses(seeds, rounds, hear, crowd);
   return { lossWithinBound: countLost(account) <= most || `${countLost(account)} lost of ${account.typed}: ${account.examples.join("; ")}` };
 };
+
+/** People editing the text beside a deck by hand in turn, and what settling and the last resort took out (`editInTurn`). */
+export const inTurn = (people: number, sessions: number) =>
+  editInTurn(people, sessions, START, (text) => new JsonDocument(text, DECK, { schedule: () => {}, repairAfter: 1e9 }));

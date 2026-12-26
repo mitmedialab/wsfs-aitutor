@@ -32,6 +32,7 @@
 import type * as Y from "yjs";
 
 import { jsonTextEdit, type Edit } from "../../json/compile";
+import { Crossings } from "../../json/crossings";
 import { rebase } from "../../json/rebase";
 import { project, valueOf, type Json, type Node, type Projection, type Span } from "../../json/parse";
 import { write } from "../../json/shared";
@@ -87,6 +88,7 @@ export class NotebookText {
   /** This notebook's own writes. */
   readonly origin = { notebook: Math.random().toString(36).slice(2) };
   readonly #settlementOrigin = { settlement: this.origin.notebook };
+  readonly #crossings: Crossings;
 
   #look: Look | undefined;
   /** The text `#read` last read: read again, it would come to the same cells, and tell nobody. */
@@ -173,7 +175,7 @@ export class NotebookText {
    * wrote.
    */
   repair(): boolean {
-    if (this.options.readonly || this.#destroyed) return false;
+    if (this.options.readonly || this.#destroyed || !this.#crossings.any) return false;
     this.#look = undefined;
     const look = this.#getLook();
     if (look.status === "empty") return false;
@@ -191,6 +193,7 @@ export class NotebookText {
   constructor(text: Y.Text, options: Options = {}) {
     this.text = text;
     this.options = options;
+    this.#crossings = new Crossings(text, [this.#settlementOrigin]);
     text.observe(this.#observe);
     this.#moves = options.readonly
       ? undefined
@@ -458,6 +461,7 @@ export class NotebookText {
     clearTimeout(this.#quiet);
     this.#destroyed = true;
     this.text.unobserve(this.#observe);
+    this.#crossings.destroy();
     this.#moves?.destroy();
     this.#listeners.clear();
   }
@@ -615,6 +619,7 @@ export class NotebookText {
   #createRepairContext(): RepairContext {
     return {
       text: this.text,
+      crossings: this.#crossings,
       origin: this.#settlementOrigin,
       reportWrite: () => this.options.onWrite?.(),
       lastValue: this.#lastValue,
@@ -634,6 +639,7 @@ import type {
   beginTwice,
   everyPair,
   fewLost,
+  halfWritten,
   holdsUp,
   keystroke,
   keystrokeInLayout,
@@ -696,6 +702,9 @@ declare namespace NotebookText {
       [["plot", "!", 2], { removedText: ""; insertedText: "!" }],
     ]
   >;
+
+  /** what one person has half-written in the text stays as it is: nothing in it is anybody else's to mend */
+  export type HalfWritten = Expect<Invoke<typeof halfWritten, []>, "=", true>;
 
   /** a copy of a cell left after the list's `]` (a four-browser storm's stored file): the last resort puts the file right, keeping the cell in the list */
   export type StrandedCopy = Expect<

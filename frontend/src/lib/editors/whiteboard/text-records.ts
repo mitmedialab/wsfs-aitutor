@@ -73,6 +73,7 @@
 import type * as Y from "yjs";
 
 import { applyEdits, type Edit } from "../../json/compile";
+import { Crossings } from "../../json/crossings";
 import { project, type Json, type Problem, type Span } from "../../json/parse";
 import { write } from "../../json/shared";
 import { boardText, byLines, isRecordFor, parsesAs, scan, shapeOf, type Look, type Reading, type Recordlike } from "./board-file";
@@ -143,6 +144,7 @@ export class TextRecords<T extends Recordlike> {
   readonly origin = { board: Math.random().toString(36).slice(2) };
   /** Settlements, which are read back like anybody else's change. */
   readonly #settlementOrigin = { settlement: this.origin.board };
+  readonly #crossings: Crossings;
 
   /** Every record as this board last read or wrote it. */
   #current = new Map<string, T>();
@@ -170,6 +172,7 @@ export class TextRecords<T extends Recordlike> {
   constructor(text: Y.Text, options: Options = {}) {
     this.text = text;
     this.options = options;
+    this.#crossings = new Crossings(text, [this.#settlementOrigin]);
     text.observe(this.#observe);
     this.#read(this.#getLook());
   }
@@ -366,6 +369,7 @@ export class TextRecords<T extends Recordlike> {
   destroy() {
     this.#destroyed = true;
     this.text.unobserve(this.#observe);
+    this.#crossings.destroy();
     this.#listeners.clear();
     this.#readers.clear();
   }
@@ -538,6 +542,7 @@ export class TextRecords<T extends Recordlike> {
       text: this.text,
       raw: this.#raw,
       current: this.#current,
+      crossings: this.#crossings,
       origin: this.#settlementOrigin,
       onWrite: () => this.options.onWrite?.(),
     });

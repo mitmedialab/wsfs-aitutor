@@ -16,6 +16,7 @@ import type * as Y from "yjs";
 import { type Edit } from "../../json/compile";
 import { project, walk, type Span } from "../../json/parse";
 import { isTyping, numberRun, overlaps, settlement, within, worthShowing, type Policy } from "../../json/settle";
+import type { Crossings } from "../../json/crossings";
 import { conflictsIn, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict } from "../../json/shared";
 import { idsOfRecordsIn, parsesAs, recordsAnywhereIn, type Look } from "./board-file";
 import { isPlain } from "./edits";
@@ -155,6 +156,8 @@ export type Board = {
   raw: ReadonlyMap<string, string>;
   /** Every record as the board last read or wrote it: what a damaged record is written back as. */
   current: ReadonlyMap<string, unknown>;
+  /** What reached this copy from somebody who had not heard what was done there: only then is there anything to settle. */
+  crossings: Crossings;
   /** Whose writes settlements are: read back like anybody else's change. */
   origin: object;
   /** Called after every write, so the file gets stored. */
@@ -167,6 +170,8 @@ export type Board = {
  */
 export const settle = (look: Look, board: Board): boolean => {
   if (look.status === "empty") return false;
+  // Between whole shapes a comma missing or a shape twice is nobody's edit to finish: it is mended whoever left it.
+  if (!board.crossings.any && !board.crossings.isAsFound) return separate(look, board) || dropEarlierCopies(look, board);
   let all: Conflict[] | undefined;
   const edits = settlement(board.text, {
     matters: (conflict) => matters(look, conflict, (all ??= [...conflictsIn(board.text), ...forksIn(board.text)])),
@@ -187,8 +192,12 @@ export const settle = (look: Look, board: Board): boolean => {
     shouldDrop: (stray) => shouldDrop(look, stray),
     spared: (clearing) => recordsTaken(look.text, clearing),
     extra: () => unglue(look, board),
-  });
-  if (edits.length === 0) return separate(look, board) || dropEarlierCopies(look, board) || rewriteDamaged(look, board);
+  }, board.crossings);
+  if (edits.length === 0) {
+    if (separate(look, board) || dropEarlierCopies(look, board) || (board.crossings.any && rewriteDamaged(look, board))) return true;
+    if (look.projection === undefined && damagedIn(look, board).length === 0) board.crossings.noteSettled();
+    return false;
+  }
   write(board.text, edits, board.origin);
   board.onWrite();
   return true;
@@ -250,7 +259,7 @@ const unglue = (look: Look, board: Board): Edit[] => {
 const separate = (look: Look, board: Board): boolean => {
   if (!look.shape?.exact || look.status !== "board") return false;
   const at: number[] = commasMissingBetweenRecords(look);
-  for (const entry of look.shape.records?.entries ?? []) {
+  for (const entry of board.crossings.any ? (look.shape.records?.entries ?? []) : []) {
     const raw = look.text.slice(entry.value.offset, end(entry.value));
     if (board.raw.get(entry.key) === raw || parsesAs(entry.key, raw)) continue;
     for (const node of walk(project(raw, "json").root)) {
@@ -323,6 +332,13 @@ const dropEarlierCopies = (look: Look, board: Board): boolean => {
   return true;
 };
 
+/** The records that don't read. As it was last read or written, one does: not parsed again. */
+const damagedIn = (look: Look, board: Board) =>
+  (look.shape?.records?.entries ?? []).filter((entry) => {
+    const raw = look.text.slice(entry.value.offset, end(entry.value));
+    return board.raw.get(entry.key) !== raw && !parsesAs(entry.key, raw);
+  });
+
 /**
  * THE LAST RESORT, once every rule above has had its say: a record that
  * still does not parse, with signs of more than one person inside it, is
@@ -340,12 +356,7 @@ const dropEarlierCopies = (look: Look, board: Board): boolean => {
  */
 const rewriteDamaged = (look: Look, board: Board): boolean => {
   if (!look.shape?.exact || look.status !== "board") return false;
-  const damagedEntries = (look.shape.records?.entries ?? []).filter((entry) => {
-    if (!board.current.has(entry.key)) return false;
-    // As it was last read or written, it parses: not parsed again.
-    const raw = look.text.slice(entry.value.offset, end(entry.value));
-    return board.raw.get(entry.key) !== raw && !parsesAs(entry.key, raw);
-  });
+  const damagedEntries = damagedIn(look, board).filter((entry) => board.current.has(entry.key));
   if (damagedEntries.length === 0) return false;
   const signs: Span[] = [...conflictsIn(board.text), ...forksIn(board.text), ...straysIn(board.text)];
   const rewrites = damagedEntries.filter((entry) => signs.some((sign) => overlaps(sign, entry.value)));

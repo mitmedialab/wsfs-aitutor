@@ -4,8 +4,9 @@ import * as Y from "yjs";
 import type { UntargetedAction } from "./compile.harness";
 import { compile, targetOf, type Action } from "./compile";
 import { random } from "./parse.harness";
+import { editInTurn } from "./people.harness";
 import { project, walk, type Json, type Node, type Segment } from "./parse";
-import { documentJudge, PLAIN, settlement, type Policy } from "./settle";
+import { documentJudge, PLAIN, Settler, type Policy } from "./settle";
 import { conflictsIn, forksIn, straysIn, write } from "./shared";
 
 /**
@@ -98,23 +99,23 @@ export const perform = (doc: Y.Doc, op: Op): boolean => {
   return true;
 };
 
-/** Settle one replica as its client would on its next frame. True if it wrote. */
-const settleOne = (doc: Y.Doc, policy: Policy) => {
-  const text = doc.getText("content");
-  const edits = settlement(
-    text,
-    documentJudge(project(text.toString()), policy),
-  );
-  if (edits.length > 0) write(text, edits, "settling");
-  return edits.length > 0;
+/** Each replica's settler, from when the replica was made: what it hears, and in what order, decides what it settles. */
+const settlers = new WeakMap<Y.Doc, Settler>();
+const watch = (docs: Y.Doc[], policy: Policy) => {
+  for (const doc of docs)
+    settlers.set(doc, new Settler(doc.getText("content"), { judge: (now) => documentJudge(project(now), policy), schedule: () => {} }));
+  return docs;
 };
 
+/** Settle one replica as its client would on its next frame. True if it wrote. */
+const settleOne = (doc: Y.Doc) => settlers.get(doc)!.flush();
+
 /** Every replica settles, hearing each other, until nobody has anything left to settle. */
-const settleAll = (docs: Y.Doc[], policy: Policy) => {
+const settleAll = (docs: Y.Doc[]) => {
   for (let round = 0; round < 8; round++) {
     syncAll(docs);
     let hasWritten = false;
-    for (const doc of docs) hasWritten = settleOne(doc, policy) || hasWritten;
+    for (const doc of docs) hasWritten = settleOne(doc) || hasWritten;
     if (!hasWritten) return round;
   }
   syncAll(docs);
@@ -139,9 +140,9 @@ export const together = (initial: string, ops: Op[], lines?: string) => {
     lines === undefined
       ? PLAIN
       : { text: (path, kind) => kind === "string" || path.at(-1) === lines };
-  const docs = replicas(initial, ops.length);
+  const docs = watch(replicas(initial, ops.length), policy);
   ops.forEach((op, n) => perform(docs[n], op));
-  settleAll(docs, policy);
+  settleAll(docs);
   const texts = docs.map(textOf);
   return {
     text: texts[0],
@@ -236,7 +237,7 @@ export const soak = (
     if (only !== undefined && seed !== only) continue;
     const next = random(seed * 7919);
     const people = crowd ?? 2 + (seed % 4);
-    const docs = replicas(SEED, people);
+    const docs = watch(replicas(SEED, people), PLAIN);
     for (let round = 0; round < rounds; round++) {
       for (const doc of docs) {
         if (next() < 0.3) continue;
@@ -256,7 +257,7 @@ export const soak = (
             const wasClean = clean(before[0]) && clean(before[1]);
             exchange(from, to);
             const mergedText = textOf(to);
-            const hasSettled = settles && settleOne(to, PLAIN);
+            const hasSettled = settles && settleOne(to);
             if (
               log &&
               wasClean &&
@@ -290,7 +291,7 @@ export const soak = (
           }
         }
     }
-    if (settles) settleAll(docs, PLAIN);
+    if (settles) settleAll(docs);
     else syncAll(docs);
     const texts = docs.map(textOf);
     if (new Set(texts).size !== 1) bad.push(`seed ${seed}: diverged`);
@@ -406,13 +407,109 @@ export const retypeUnseen = (values: [string, string, string, string]) => {
   });
   docs[0].getText("content").insert(0, `{"x": ${values[0]}, "y": 1}`);
   for (const doc of docs.slice(1)) exchange(docs[0], doc);
+  watch(docs, PLAIN);
   const over = (doc: Y.Doc, value: string) =>
     perform(doc, { path: ["x"], over: value });
   over(docs[1], values[1]);
   exchange(docs[1], docs[2]);
   over(docs[2], values[2]);
   over(docs[3], values[3]);
-  settleAll(docs, PLAIN);
+  settleAll(docs);
   const texts = docs.map(textOf);
   return { text: texts[0], agree: new Set(texts).size === 1 };
+};
+
+const BY_LINES = `${JSON.stringify({ name: "Ada", age: 36, likes: ["math", "music"], town: "London", born: 1815 }, null, 2)}\n`;
+
+/** People editing a plain JSON file by hand in turn, and what settling took out (`editInTurn`). */
+export const inTurn = (people: number, sessions: number) =>
+  editInTurn(people, sessions, BY_LINES, (text) => new Settler(text, { judge: (now) => documentJudge(project(now)), schedule: () => {} }));
+
+/**
+ * One person replaces a line as people do: types the new one above it, deletes
+ * the old one, and takes the indentation back. Everybody has heard of every key
+ * before the next. The others have the file open and `others` of them have
+ * typed in it, elsewhere. The new line, as everybody then has it.
+ */
+export const replaceLine = (open: number, others: number) => {
+  const docs = watch(replicas('{\n  "name": "Ada",\n  "age": 36,\n  "town": "London"\n}\n', open), PLAIN);
+  const press = (doc: Y.Doc, act: (text: Y.Text) => void) => {
+    act(doc.getText("content"));
+    settleAll(docs);
+  };
+  docs.slice(1, 1 + others).forEach((doc) => press(doc, (text) => text.insert(text.toString().indexOf("London"), "x")));
+  const at = textOf(docs[0]).indexOf('"age"');
+  const line = '"born": 1815,';
+  [...line].forEach((letter, n) => press(docs[0], (text) => text.insert(at + n, letter)));
+  press(docs[0], (text) => text.delete(at + line.length, '"age": 36,'.length));
+  press(docs[0], (text) => text.delete(at - 2, 2));
+  const texts = docs.map(textOf);
+  return { line: texts[0].split("\n")[2], agree: new Set(texts).size === 1 };
+};
+
+/**
+ * Two people set one number at once and leave before either hears, so nobody
+ * was there to settle it. Somebody opens the file, and types elsewhere in it
+ * first or doesn't. What it then says.
+ */
+export const leftBroken = (types: boolean) => {
+  const [a, b] = replicas('{"n": 10, "s": "t"}', 2);
+  perform(a, { path: ["n"], over: "20" });
+  perform(b, { path: ["n"], over: "30" });
+  syncAll([a, b]);
+  const late = new Y.Doc();
+  Y.applyUpdate(late, Y.encodeStateAsUpdate(a));
+  watch([late], PLAIN);
+  if (!types) settleOne(late);
+  perform(late, { path: ["s"], typedText: "!", at: 1 });
+  settleOne(late);
+  return textOf(late);
+};
+
+/**
+ * People each set one of two values, or remove the first, hearing one another
+ * in any order and settling as they hear: so each copy knows of other things
+ * that crossed, and settles something else. How many sessions ended with
+ * different texts, and whether no more than `most` ended with a text that
+ * doesn't read or with a value that nobody set.
+ */
+export const setInAnyOrder = (people: number, sessions: number, most: number) => {
+  let [diverged, wrong] = [0, 0];
+  for (let seed = 1; seed <= sessions; seed++) {
+    const next = random(seed * 104729);
+    const docs = watch(replicas('{"a": 10, "b": "old", "c": 0}', people), PLAIN);
+    const [as, bs] = [new Set<Json>([10]), new Set<Json>(["old"])];
+    for (let step = 0; step < 4 * people; step++) {
+      const [who, other] = [Math.floor(next() * people), Math.floor(next() * people)];
+      const act = next();
+      const value = 100 + step * 10 + who;
+      if (act < 0.25 && perform(docs[who], { path: ["a"], op: "set", value })) as.add(value);
+      else if (act < 0.5 && perform(docs[who], { path: ["b"], op: "set", value: `v${value}` })) bs.add(`v${value}`);
+      else if (act > 0.97) perform(docs[who], { path: ["a"], op: "remove" });
+      if (who !== other) exchange(docs[other], docs[who]);
+      if (next() < 0.7) settleOne(docs[who]);
+    }
+    settleAll(docs);
+    const texts = docs.map(textOf);
+    const { a, b, c } = clean(texts[0]) ? (JSON.parse(texts[0]) as Record<string, Json>) : {};
+    if (new Set(texts).size > 1) diverged++;
+    else if (c !== 0 || (a !== undefined && !as.has(a)) || !bs.has(b)) wrong++;
+  }
+  return { diverged, fewWrong: wrong <= most };
+};
+
+/** A line typed above an old one, the old one deleted, the indentation taken back, and the file closed there. The line, opened again. */
+export const leftHalfWritten = () => {
+  const [host, one] = replicas('{\n  "name": "Ada",\n  "age": 36,\n  "town": "London"\n}\n', 2);
+  const text = one.getText("content");
+  const at = text.toString().indexOf('"age"');
+  [...'"born": 18'].forEach((letter, n) => text.insert(at + n, letter));
+  text.delete(at + 10, '"age": 36,'.length);
+  text.delete(at - 2, 2);
+  exchange(one, host);
+  const again = new Y.Doc();
+  Y.applyUpdate(again, Y.encodeStateAsUpdate(host));
+  watch([again], PLAIN);
+  settleOne(again);
+  return textOf(again).split("\n")[2];
 };

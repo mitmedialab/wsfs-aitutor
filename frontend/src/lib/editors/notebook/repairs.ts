@@ -16,6 +16,7 @@ import type * as Y from "yjs";
 import { compile, targetOf } from "../../json/compile";
 import { project, type Json, type Span } from "../../json/parse";
 import { overlaps, settlement, within } from "../../json/settle";
+import type { Crossings } from "../../json/crossings";
 import { conflictsIn, forksIn, straysIn, write } from "../../json/shared";
 import { idFrom, parsesAsCell, render, unitOf, walkCells, type Cell, type Look } from "./nbformat";
 import { cellSpans, cellsSpan, mendCells, sourceOf } from "./damage";
@@ -27,6 +28,8 @@ const end = (span: Span) => span.offset + span.length;
 export type RepairContext = {
   /** The file's shared text. */
   text: Y.Text;
+  /** What reached this copy from somebody who had not heard what was done there: only then is there anything to settle. */
+  crossings: Crossings;
   /** Whose writes the repairs are: read back, and settled again, like anybody else's. */
   origin: object;
   /** Called after every write, so the file gets stored. */
@@ -43,22 +46,30 @@ export type RepairContext = {
  * Settle what people did at once, the same way every client does: the
  * judge's deletions (`judge.ts`) first, and when there are none, the first
  * of the repairs below that has something to do.
+ *
+ * Where nothing crossed, what is unfinished is its author's to finish: only the
+ * fields that every cell must have are put in, once it reads.
  */
 export const settle = (look: Look, context: RepairContext): void => {
   if (look.status === "empty") return;
-  if (joinLines(look, context)) return;
+  const { crossings } = context;
+  if (!crossings.isOpen) return void complete(look, context);
+  if (crossings.any && joinLines(look, context)) return;
   const spans = cellSpans(look.text);
   const edits = settlement(
     context.text,
     notebookJudge(look.projection, look.cellsNode, spans),
+    crossings,
   );
   if (edits.length > 0) {
     write(context.text, edits, context.origin);
     context.reportWrite();
     return;
   }
-  if (!separate(look, spans, context) && !rewriteDamaged(look, spans, context))
-    if (!rewriteCells(look, context)) complete(look, context);
+  if (!crossings.any) return void complete(look, context);
+  const hasWritten =
+    separate(look, spans, context) || rewriteDamaged(look, spans, context) || rewriteCells(look, context) || complete(look, context);
+  if (!hasWritten && look.projection.problems.length === 0) crossings.noteSettled();
 };
 
 /**

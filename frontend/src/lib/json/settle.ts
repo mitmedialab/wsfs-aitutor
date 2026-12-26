@@ -34,10 +34,15 @@
  * losing side's characters, and whatever was typed into them (`deleteBuiltOn`) --
  * and every client chooses the same characters, so clients settling one
  * conflict at once make one deletion between them, which Yjs merges.
+ *
+ * ONLY WHERE PEOPLE CHANGED IT AT ONCE. What one person writes and deletes
+ * leaves the same traces, so a client settles only after something crossed
+ * (`crossings.ts`). Not every client sees it cross. One that did is enough.
  */
 import type * as Y from "yjs";
 
 import type { Edit } from "./compile";
+import { Crossings } from "./crossings";
 import {
   walk,
   type Node,
@@ -193,9 +198,18 @@ export type Judge = {
    * whatever they were typed against.
    */
   spared?: (clearing: Span[]) => Span[];
+  /**
+   * What two people who each removed or moved an item leave between whole items:
+   * a comma too many, or one item twice. Nothing they did crossed
+   * (`Crossings.areSeveral`).
+   */
+  betweenItems?: () => Edit[];
   /** Any other deletions the format knows to make: the same on every client. */
   extra?: () => Edit[];
 };
+
+/** A judge for the whole of a text, with whether it has problems: what crossed is forgotten once it has none. */
+export type DocumentJudge = Judge & { isBroken: boolean };
 
 /**
  * Deletions merged where they overlap or touch. A settlement collects them
@@ -250,7 +264,11 @@ export const winner = (runs: Run[]) =>
  * The deletions that settle everything `judge` says needs settling, or none.
  * Deletions only, and the same on every client holding the same text.
  */
-export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
+export const settlement = (text: Y.Text, judge: Judge, crossings?: Crossings): Edit[] => {
+  /** Whether what is left of something gone may be cleared up; if not, it may be somebody's who isn't done. */
+  const mayClear = crossings === undefined || crossings.any;
+  const between = () => judge.betweenItems?.() ?? [];
+  if (!mayClear && !crossings.isAsFound) return disjoint(between());
   const edits: Edit[] = [];
   const takenSpans: Span[] = [];
   const free = (span: Span) => !takenSpans.some((one) => overlaps(one, span));
@@ -268,9 +286,9 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
     takenSpans.push(conflict);
   }
 
-  const numbers = judge.numbers();
+  const numbers = mayClear ? judge.numbers() : [];
   if (numbers.length > 0)
-    for (const seam of seamsIn(text, numbers)) {
+    for (const seam of seamsIn(text, numbers, crossings)) {
       if (!free(seam)) continue;
       /**
        * Removing beats changing: the half typed against text that is now
@@ -296,7 +314,9 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
     return disjoint(edits);
   }
 
-  const strays = straysIn(text);
+  if (!mayClear) return disjoint(between());
+
+  const strays = straysIn(text, crossings);
   const leftovers: Edit[] = [];
   for (const stray of strays) {
     if (!free(stray) || !judge.shouldDrop(stray, strays)) continue;
@@ -313,7 +333,7 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
   edits.push(...clearing(leftovers));
   for (const comma of edgeSeparatorsIn(text))
     if (free(comma)) edits.push(comma);
-  for (const more of judge.extra?.() ?? []) if (free(more)) edits.push(more);
+  for (const more of [...between(), ...(judge.extra?.() ?? [])]) if (free(more)) edits.push(more);
   return disjoint(edits);
 };
 
@@ -325,7 +345,7 @@ export const settlement = (text: Y.Text, judge: Judge): Edit[] => {
 export const documentJudge = (
   projection: Projection,
   policy: Policy = PLAIN,
-): Judge => {
+): DocumentJudge => {
   const decide = decider(projection);
   return {
     matters: (conflict) => {
@@ -355,10 +375,11 @@ export const documentJudge = (
      * something that is gone -- removing a thing beats changing it. Dropped
      * when it is a whole property (it would otherwise land one level up,
      * valid and in the wrong place) or when it does not parse where it
-     * landed. Not otherwise: one person typing, then deleting on both sides
-     * of what they typed, leaves exactly the same trace.
+     * landed. One person typing, then deleting on both sides of what they
+     * typed, leaves the same trace: a whole property goes only if it crossed.
      */
     shouldDrop: (stray, all) => decide(all).has(stray),
+    isBroken: projection.problems.length > 0,
   };
 };
 
@@ -399,7 +420,7 @@ const shouldDropOne = (
     if (!overlaps(node, stray)) continue;
     if (!within(node, stray)) return false;
   }
-  if (looksLikeEntry(stray.runs[0].text)) return true;
+  if (stray.isCrossed !== false && looksLikeEntry(stray.runs[0].text)) return true;
   /**
    * A whole value where a value goes is somebody's new value -- typed
    * over the old one, whose own characters are its left neighbor and
@@ -450,11 +471,13 @@ const inPlace = (text: string, span: Span) => {
 /** How a {@link Settler} reads the text, whom it tells, and when it settles. */
 export type Options = {
   /** How to read the text, each time it is settled; undefined to leave it be. */
-  judge: (text: string) => Judge | undefined;
+  judge: (text: string) => DocumentJudge | undefined;
   /** Called after every settlement, so the file gets stored. */
   onWrite?: () => void;
   /** Default: a microtask. A view passes an animation frame. */
   schedule?: (callback: () => void) => void;
+  /** The origins of whatever else mends this text for its document. */
+  repairs?: readonly unknown[];
 };
 
 /**
@@ -468,11 +491,13 @@ export class Settler {
   readonly origin = { settler: Math.random().toString(36).slice(2) };
   #scheduled = false;
   #destroyed = false;
+  readonly crossings: Crossings;
   #observe = () => this.#schedule();
 
   constructor(text: Y.Text, options: Options) {
     this.text = text;
     this.options = options;
+    this.crossings = new Crossings(text, [this.origin, ...(options.repairs ?? [])]);
     text.observe(this.#observe);
     this.#schedule();
   }
@@ -480,11 +505,14 @@ export class Settler {
   /** Settle now. True if anything was written. */
   flush(): boolean {
     this.#scheduled = false;
-    if (this.#destroyed || this.text.doc === null) return false;
+    if (this.#destroyed || this.text.doc === null || !this.crossings.isOpen) return false;
     const judge = this.options.judge(this.text.toString());
     if (judge === undefined) return false;
-    const edits = settlement(this.text, judge);
-    if (edits.length === 0) return false;
+    const edits = settlement(this.text, judge, this.crossings);
+    if (edits.length === 0) {
+      if (!judge.isBroken) this.crossings.noteSettled();
+      return false;
+    }
     write(this.text, edits, this.origin);
     this.options.onWrite?.();
     return true;
@@ -493,6 +521,7 @@ export class Settler {
   destroy() {
     this.#destroyed = true;
     this.text.unobserve(this.#observe);
+    this.crossings.destroy();
   }
 
   #schedule() {
@@ -508,7 +537,7 @@ import type { Configure,
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, holdsUp, retypeUnseen, together, soakWithoutSettling } from "./settle.harness";
+import type { everyPair, holdsUp, inTurn, leftBroken, leftHalfWritten, replaceLine, retypeUnseen, setInAnyOrder, together, soakWithoutSettling } from "./settle.harness";
 
 declare namespace settlement {
   /**
@@ -691,6 +720,63 @@ declare namespace settlement {
       ],
     ]
   >;
+
+  /**
+   * What one person types stays, however it looks to a rule for two: a line
+   * typed above an old one that is then deleted has nothing left beside it, as
+   * an edit of something that somebody else removed has.
+   */
+  export type OnePersonsLine = Table<
+    typeof replaceLine,
+    [
+      [args: [open: 1, others: 0], expected: { line: '"born": 1815,'; agree: true }],
+      /** somebody looking on */
+      [args: [open: 2, others: 0], expected: { line: '"born": 1815,'; agree: true }],
+      /** and others who typed elsewhere in the file */
+      [args: [open: 2, others: 1], expected: { line: '"born": 1815,'; agree: true }],
+      [args: [open: 4, others: 3], expected: { line: '"born": 1815,'; agree: true }],
+    ]
+  >;
+
+  /** One person editing by the line, with undo, while somebody looks on: nothing they wrote is ever taken out, not even a comma. */
+  export type OnePersonsEdits = Configure<{ timeout: 60_000 }, Expect<
+    Invoke<typeof inTurn, [people: 1, sessions: 150]>,
+    "=",
+    { letters: 0; commas: 0; first: "" }
+  >>;
+
+  /** And two who take turns, each hearing the other before every key. */
+  export type InTurn = Configure<{ timeout: 60_000 }, Expect<
+    Invoke<typeof inTurn, [people: 2, sessions: 100]>,
+    "=",
+    { letters: 0; commas: 0; first: "" }
+  >>;
+
+  /**
+   * Copies that heard things in different orders know of different crossings
+   * and settle different things, and all end with one text. What is left wrong
+   * in a few is a value set again and again by people who had not heard of
+   * each other's, as before settling asked what crossed: the bounds are those.
+   */
+  export type InAnyOrder = Table<
+    typeof setInAnyOrder,
+    [
+      [args: [people: 2, sessions: 400, most: 3], expected: { diverged: 0; fewWrong: true }],
+      [args: [people: 3, sessions: 400, most: 40], expected: { diverged: 0; fewWrong: true }],
+    ]
+  >;
+
+  /** Two values that people left in one gap with nobody there to settle it are settled for whoever opens the file, until they change it. */
+  export type LeftBroken = Table<
+    typeof leftBroken,
+    [
+      [args: [types: false], expected: '{"n": 30, "s": "t!"}'],
+      [args: [types: true], expected: '{"n": 2030, "s": "t!"}'],
+    ]
+  >;
+
+  /** A line that one person left half-written, where an old one was, is still there when they come back. */
+  export type LeftHalfWritten = Expect<Invoke<typeof leftHalfWritten, []>, "=", '"born": 18'>;
 
   /**
    * Every pair of 27 things two people can do to one file at once. Four end

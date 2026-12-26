@@ -9,7 +9,7 @@
 import type * as Y from "yjs";
 
 import { project, type Span } from "./parse";
-import { documentJudge, overlaps, within, type Judge } from "./settle";
+import { documentJudge, overlaps, within, type DocumentJudge, type Judge } from "./settle";
 import { nodeAt } from "./paths";
 import { isBalanced, laterCopies, listDebris, strayCommas } from "./list-repairs";
 import { spareWhole, wholeObjectsIn } from "./whole-objects";
@@ -26,7 +26,7 @@ const parses = (raw: string) => {
 };
 
 /** The format's judge: the shared rules with its policy, and its own lists kept to one of each id. */
-export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): Judge => {
+export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy" | "keyedLists">, sharedText?: Y.Text): DocumentJudge => {
   const projection = project(text, "json");
   const judge = documentJudge(projection, format.policy);
   const clean = projection.root !== undefined && projection.problems.length === 0;
@@ -155,11 +155,10 @@ export const formatJudge = (text: string, format: Pick<Format<unknown>, "policy"
       if (strayText.includes('\\"') && /^(?:[^"\\\u0000-\u001f]|\\.)*$/.test(strayText)) return true;
       return isBalanced(piecesOf(stray)) && judge.shouldDrop(stray, all);
     },
-    extra: () => [
-      ...(judge.extra?.() ?? []),
+    betweenItems: () => [
       ...laterCopies(text, projection, format.keyedLists!),
-      ...listDebris(text, projection, format.keyedLists!),
       ...(sharedText ? strayCommas(sharedText, text, projection, format.keyedLists!) : []),
     ],
+    extra: () => [...(judge.extra?.() ?? []), ...listDebris(text, projection, format.keyedLists!)],
   };
 };
