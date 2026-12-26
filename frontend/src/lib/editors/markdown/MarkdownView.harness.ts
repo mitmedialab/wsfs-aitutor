@@ -6,7 +6,9 @@ import * as Y from "yjs";
 import type { Payload } from "../../wsfs/content";
 import { render } from "./render";
 
-export { sleep } from "$lib/harness";
+import { sleep } from "$lib/harness";
+
+export { sleep };
 
 export const NOTES = "# Notes\n\nSome words.\n\n<details><summary>More</summary>\n\nThis is hidden.\n\n</details>\n";
 export const LINKS = "Read [the plan](plan.md), [gone](./gone.md) or [the end](#the-end), or [a site](https://example.com).\n\n## The end\n";
@@ -23,23 +25,28 @@ type Listener = (changes: { entry: string; kind: string }[]) => void;
 
 /**
  * `notes/README.md`, saying `source`, in a workspace of a few files, drawn
- * here rather than in a worker. What was opened, drawn and given back is kept.
+ * here rather than in a worker, in `drawsIn` ms. What was opened, drawn, when,
+ * and given back is kept.
  */
-export const fixture = (source: string) => {
+export const fixture = (source: string, drawsIn = 0) => {
   const text = new Y.Doc().getText("content");
   text.insert(0, source);
   const listeners = new Set<Listener>();
   const [opened, drawn, revoked]: string[][] = [[], [], []];
+  const times: { from: number; to: number }[] = [];
   let made = 0;
   // jsdom has neither of these.
   Object.assign(URL, {
     createObjectURL: (blob: Blob) => `blob:${(made += 1)} ${blob.type}`,
     revokeObjectURL: (address: string) => void revoked!.push(address),
   });
-  return {
+  const kept = {
     opened,
     drawn,
     revoked,
+    times,
+    /** How often what draws was ended. */
+    ended: 0,
     /** Somebody puts `words` where `was` is. */
     type: (was: string, words: string) => {
       const at = text.toString().indexOf(was);
@@ -56,11 +63,18 @@ export const fixture = (source: string) => {
         index: () => ({ at: (path: string) => (path in FILES ? { id: path } : undefined) }),
         watch: (listener: Listener) => (listeners.add(listener), () => listeners.delete(listener)),
       } as never,
-      draw: async (now: string) => {
-        drawn!.push(now);
-        if (now.includes(UNDRAWABLE)) throw new Error("It takes too long to draw");
-        return render(now);
+      drawer: {
+        draw: async (now: string) => {
+          drawn!.push(now);
+          const from = performance.now();
+          if (drawsIn > 0) await sleep(drawsIn);
+          times.push({ from, to: performance.now() });
+          if (now.includes(UNDRAWABLE)) throw new Error("It takes too long to draw");
+          return render(now);
+        },
+        end: () => void (kept.ended += 1),
       },
     },
   };
+  return kept;
 };

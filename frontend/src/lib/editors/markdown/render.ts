@@ -13,6 +13,7 @@
  * through `draw.ts`, and never this.
  */
 import type { Root, RootContent } from "hast";
+import type { Root as Source } from "mdast";
 import { toHtml } from "hast-util-to-html";
 import rehypeHighlight from "rehype-highlight";
 import rehypeRaw from "rehype-raw";
@@ -24,6 +25,7 @@ import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
+import { VFile } from "vfile";
 import { ID_PREFIX, leadAddresses } from "./addresses";
 import { setMathInPlace, touchingDollars } from "./math";
 
@@ -61,28 +63,70 @@ const SCHEMA: typeof defaultSchema = {
   },
 };
 
+/**
+ * HOW MUCH IS SHOWN. A short file can be a drawing without end -- a table is
+ * filled up to the width of its first row, and a title written once is on
+ * every link that names it -- and it is put in the page on the page's own
+ * thread. This much takes that less than half a second, and is more than 300 KB
+ * of Markdown with a formula in every paragraph. What comes after is left out,
+ * and said to be.
+ */
+const MOST = { elements: 100_000, characters: 6_000_000 };
+
+type Sized = { type: string; tagName?: string; value?: unknown; children?: Sized[]; properties?: object; align?: unknown[] | null };
+
+const lengthOf = (value: unknown) => (typeof value === "string" ? value.length : 0);
+
+/** Take what `node` will be from what is `left`, until there is nothing left. HTML not yet read is counted by its tags. */
+const take = (node: Sized, left: typeof MOST) => {
+  const { type, value, children = [], properties = {} } = node;
+  if (type === "table") left.elements -= children.length * (node.align?.length ?? 0);
+  left.elements -= type === "raw" || type === "html" ? (String(value).split("<").length - 1) / 2 : type === "text" ? 0 : 1;
+  left.characters -= lengthOf(value) + Object.values(properties).reduce((sum: number, one) => sum + lengthOf(one), 0);
+  for (const child of children) if (left.elements >= 0 && left.characters >= 0) take(child, left);
+};
+
+/** Only the first things in a file, as many as may be shown. Of Markdown and of HTML alike, and before every step that could make much of little. */
+const cutShort = (tree: Root | Source, file: VFile) => {
+  const left = { ...MOST };
+  const end = (tree.children as Sized[]).findIndex((node) => {
+    take(node, left);
+    return left.elements < 0 || left.characters < 0;
+  });
+  if (end === -1) return;
+  tree.children.length = end;
+  file.data.isCutShort = true;
+};
+
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
   .use(touchingDollars)
   .use(remarkAlert)
+  .use(() => cutShort)
   // The schema puts the prefix on every id; put here as well, notes would have it twice.
   .use(remarkRehype, { allowDangerousHtml: true, clobberPrefix: "" })
+  .use(() => cutShort)
   .use(rehypeRaw)
   .use(rehypeSlug)
   .use(rehypeSanitize, SCHEMA)
   .use(leadAddresses)
-  .use(setMathInPlace)
-  .use(rehypeHighlight);
+  .use(setMathInPlace, { most: MOST.characters })
+  .use(() => cutShort)
+  .use(rehypeHighlight)
+  .use(() => cutShort);
 
 /** What stands on lines of its own. Anything else at the top of the file came from its HTML, and is one line with its neighbors. */
 const STANDING = new Set([..."blockquote details div dl h1 h2 h3 h4 h5 h6 hr ol p pre section table ul".split(" ")]);
 const stands = (node: RootContent) => (node.type === "element" ? STANDING.has(node.tagName) : node.type === "raw");
 
+const LEFT_OUT = '<p class="left-out">The rest of this file is too much to show here. All of it is in its text.</p>';
+
 /** `source`, a Markdown file, as the blocks it is made of, in order. */
 export const render = (source: string): Block[] => {
-  const { children } = processor.runSync(processor.parse(source)) as Root;
+  const file = new VFile(source);
+  const { children } = processor.runSync(processor.parse(file), file) as Root;
   const groups: RootContent[][] = [];
   for (const node of children) {
     const last = groups.at(-1);
@@ -91,19 +135,20 @@ export const render = (source: string): Block[] => {
   }
   /** Something without a place of its own, such as the notes gathered at the end, is where the last thing was. */
   let line = 1;
-  return groups.flatMap((nodes) => {
+  const blocks = groups.flatMap((nodes) => {
     const html = toHtml({ type: "root", children: nodes }, { allowDangerousHtml: true });
     if (html.trim() === "") return [];
     const start = nodes[0]!.position?.start.line ?? line;
     line = Math.max(line, nodes.at(-1)!.position?.end.line ?? line);
     return [{ html, line: start, end: line }];
   });
+  return file.data.isCutShort ? [...blocks, { html: LEFT_OUT, line, end: line }] : blocks;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests. See `render.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { drawn, linesOf, reachOf } from "./render.harness";
+import type { drawn, extentOf, linesOf, reachOf, saidIn } from "./render.harness";
 
 declare namespace render {
   /** What GitHub adds to Markdown, and the HTML it lets through, as GitHub draws them. */
@@ -124,6 +169,32 @@ declare namespace render {
       /** a picture elsewhere is named and linked to, never asked for */
       [args: [source: "![A cat](https://example.com/cat.png)"], expected: '<p><a class="remote-picture" title="A picture at example.com, not loaded here" href="https://example.com/cat.png" target="_blank" rel="noopener noreferrer">A cat</a></p>'],
       [args: [source: "[![](//example.com/cat.png)](b.md)"], expected: '<p><a href="#b.md" data-address="b.md"><span class="remote-picture" title="A picture at example.com, not loaded here">cat.png</span></a></p>'],
+    ]
+  >;
+
+  /** Two formulas in one `<pre>` are both there, and so is what is around them. */
+  export type MathInHtml = Expect<
+    Invoke<typeof saidIn, [source: '<pre>a<code class="language-math">x</code>b<code class="language-math">y</code>c</pre>\n\nAfter.']>,
+    "=",
+    ["axbyc", "After."]
+  >;
+
+  /**
+   * A short file that would be a drawing without end is drawn as far as a
+   * page can take it, and says so. A formula past what KaTeX reads is a
+   * mistake in a file that is otherwise drawn.
+   */
+  export type Extents = Table<
+    typeof extentOf,
+    [
+      [args: [name: "a table filled up"], expected: { start: true; end: false; isCut: true; isHuge: false }],
+      [args: [name: "a title on every link"], expected: { start: true; end: false; isCut: true; isHuge: false }],
+      [args: [name: "a formula of its own commands"], expected: { start: true; end: true; isCut: false; isHuge: false }],
+      [args: [name: "formulas without end"], expected: { start: true; end: false; isCut: true; isHuge: false }],
+      [args: [name: "tags"], expected: { start: true; end: false; isCut: true; isHuge: false }],
+      [args: [name: "code of numbers"], expected: { start: true; end: false; isCut: true; isHuge: false }],
+      [args: [name: "brackets in brackets"], expected: { start: true; end: true; isCut: false; isHuge: false }],
+      [args: [name: "200 KB of words"], expected: { start: true; end: true; isCut: false; isHuge: false }],
     ]
   >;
 

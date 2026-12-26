@@ -27,11 +27,14 @@ const addressOf = (path: string, payload: Payload): string | undefined => {
   return URL.createObjectURL(new Blob([new Uint8Array(payload.bytes)], { type: "image/png" }));
 };
 
+/** Whose file it was when it was read, and where it can be seen. One that could not be read is read again the next time it is shown. */
+type Read = { entry: string | undefined; address: Promise<string | undefined>; hasFailed?: boolean };
+
 /** The pictures of one preview. `show` them each time it is drawn, and `dispose` of them with it. */
 export class Pictures {
   readonly #files: PictureFiles;
-  /** By path: whose file it was when it was read, and where it can be seen. */
-  readonly #read = new Map<string, { entry: string | undefined; address: Promise<string | undefined> }>();
+  /** By path. */
+  readonly #read = new Map<string, Read>();
   readonly #stop: () => unknown;
 
   /** `onChange` is called when a file shown here has changed, moved or come to be: show them again. */
@@ -53,23 +56,31 @@ export class Pictures {
     for (const image of root.querySelectorAll<HTMLImageElement>("img[data-address]")) {
       const target = targetOf(image.dataset.address ?? "", path);
       if (target?.to !== "file" || target.path === "") continue;
-      void this.#addressAt(target.path).then((address) => {
+      const known = this.#at(target.path);
+      void known.address.then((address) => {
+        // The file has changed since, and somebody else is reading what it is now.
+        if (this.#read.get(target.path) !== known) return;
         if (address === undefined) image.removeAttribute("src");
         else if (image.src !== address) image.src = address;
       });
     }
   }
 
-  #addressAt(path: string) {
-    let known = this.#read.get(path);
-    if (!known) {
-      const address = this.#files.read(path).then(
+  #at(path: string): Read {
+    const known = this.#read.get(path);
+    if (known && !known.hasFailed) return known;
+    const read: Read = {
+      entry: this.#files.index().at(path)?.id,
+      address: this.#files.read(path).then(
         (payload) => payload && addressOf(path, payload),
-        () => undefined,
-      );
-      this.#read.set(path, (known = { entry: this.#files.index().at(path)?.id, address }));
-    }
-    return known.address;
+        () => {
+          read.hasFailed = true;
+          return undefined;
+        },
+      ),
+    };
+    this.#read.set(path, read);
+    return read;
   }
 
   #forget(path: string) {
@@ -81,4 +92,25 @@ export class Pictures {
     this.#stop();
     for (const path of [...this.#read.keys()]) this.#forget(path);
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { shownAfter } from "./pictures.harness";
+
+declare namespace Pictures {
+  /** The picture shown, by which read of the file it is from. */
+  export type Reads = Table<
+    typeof shownAfter,
+    [
+      /** read once, however often it is shown */
+      [args: [steps: ["answer the last", "show"]], expected: { picture: "0"; reads: 1 }],
+      [args: [steps: ["answer the last", "change", "answer the last"]], expected: { picture: "1"; reads: 2 }],
+      /** the old picture, slow to arrive, doesn't take the place of the new */
+      [args: [steps: ["change", "answer the last", "answer the first"]], expected: { picture: "1"; reads: 2 }],
+      /** one that could not be read is read again, when it is shown again or has changed */
+      [args: [steps: ["fail the last", "show", "answer the last"]], expected: { picture: "1"; reads: 2 }],
+      [args: [steps: ["fail the last", "change", "answer the last"]], expected: { picture: "1"; reads: 2 }],
+    ]
+  >;
 }

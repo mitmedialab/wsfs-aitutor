@@ -3,7 +3,7 @@
  * on lines of its own, set by KaTeX.
  */
 import katex from "katex";
-import type { Element, Parents, Root } from "hast";
+import type { Element, ElementContent, Parents, Root } from "hast";
 import type { Construct, Extension } from "micromark-util-types";
 import type { Processor } from "unified";
 import { SKIP, visitParents } from "unist-util-visit-parents";
@@ -50,33 +50,63 @@ export function touchingDollars(this: Processor) {
  * so no command of its makes a link, loads a picture or sets a style, and
  * `maxSize` keeps `\rule{1000em}{1000em}` from being a page of black. Math that
  * can't be read is shown as it was written, in the app's color for mistakes.
+ *
+ * A formula that defines commands of its own may use them only so often: each
+ * use can be as long as the formula, and a line of them would be a million
+ * elements.
  */
-const setMath = (tex: string, displayMode: boolean) =>
-  katex.renderToString(tex, {
-    displayMode,
-    throwOnError: false,
-    errorColor: "var(--destructive)",
-    strict: false,
-    trust: false,
-    maxSize: 20,
-  });
+const setMath = (tex: string, displayMode: boolean): string | undefined => {
+  try {
+    return katex.renderToString(tex, {
+      displayMode,
+      throwOnError: false,
+      errorColor: "var(--destructive)",
+      strict: false,
+      trust: false,
+      maxSize: 20,
+      maxExpand: DEFINES.test(tex) ? 50 : 1000,
+    });
+  } catch {
+    /** Not a mistake it knows of: brackets so deep that it ran out of stack. */
+    return undefined;
+  }
+};
+
+const DEFINES = /\\([egx]?def|let|(re)?newcommand|providecommand)/;
 
 const isMath = (node: Element) =>
   node.tagName === "code" && Array.isArray(node.properties.className) && node.properties.className.includes("language-math");
 
 const textOf = (node: Element) => node.children.map((child) => (child.type === "text" ? child.value : "")).join("");
 
+/** `tex` as it was written, where KaTeX would have put its own of the same look. */
+const mistake = (tex: string): Element => ({
+  type: "element",
+  tagName: "span",
+  properties: { className: ["katex-error"] },
+  children: [{ type: "text", value: tex }],
+});
+
 /**
  * A rehype plugin: math set where it stands. Only after sanitizing, because
- * what KaTeX writes is trusted as it is (`raw`).
+ * what KaTeX writes is trusted as it is (`raw`). Once it has written `most`
+ * characters the rest is left as it is: there is more than will be shown.
  */
-export const setMathInPlace = () => (tree: Root) =>
-  visitParents(tree, "element", (node, ancestors) => {
-    if (!isMath(node)) return;
-    const parent = ancestors.at(-1) as Parents;
-    const isBlock = parent.type === "element" && parent.tagName === "pre";
-    const [replaced, holder] = isBlock ? [parent, ancestors.at(-2) as Parents] : [node, parent];
-    const math = { type: "raw", value: setMath(textOf(node), isBlock), position: replaced.position } as const;
-    holder.children.splice((holder.children as unknown[]).indexOf(replaced), 1, math as never);
-    return SKIP;
-  });
+export const setMathInPlace =
+  ({ most }: { most: number }) =>
+  (tree: Root) => {
+    let written = 0;
+    visitParents(tree, "element", (node, ancestors) => {
+      if (!isMath(node) || written > most) return;
+      const parent = ancestors.at(-1) as Parents;
+      const isBlock = parent.type === "element" && parent.tagName === "pre" && parent.children.length === 1;
+      const [replaced, holder] = isBlock ? [parent, ancestors.at(-2) as Parents] : [node, parent];
+      const tex = textOf(node);
+      const value = setMath(tex, isBlock);
+      written += value?.length ?? 0;
+      const math = value === undefined ? mistake(tex) : { type: "raw" as const, value };
+      const at = (holder.children as unknown[]).indexOf(replaced);
+      holder.children.splice(at, 1, { ...math, position: replaced.position } as ElementContent);
+      return SKIP;
+    });
+  };

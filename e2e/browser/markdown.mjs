@@ -306,6 +306,13 @@ try {
   await until(a, () => editor(a).isVisible(), 90_000);
   check(await until(a, async () => (await face(a, "both").count()) === 0), "with no room for both there are two buttons");
   check((await editor(a).isVisible()) && !(await isOnScreen(preview(a))), "the text is shown");
+  check(
+    await a.evaluate(() => {
+      const right = (name) => document.querySelector(`[data-region="${name}"]`).getBoundingClientRect().right;
+      return right("maximize") <= right("file-toolbar");
+    }),
+    "and every button above it is in the panel",
+  );
   await shot("narrow-text-dark");
   await face(a, "drawn").click();
   check((await until(a, () => isOnScreen(drawn(a, "h1")))) && !(await isOnScreen(editor(a))), "or the preview");

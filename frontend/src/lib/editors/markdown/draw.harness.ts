@@ -1,14 +1,15 @@
 /** What `draw.ts`'s tests call. Imported by `draw.ts` as a type only. */
 import { vi } from "vitest";
+import { startDrawer } from "./draw";
 import type { Answered } from "./render.worker";
 
 /** Files that take their time or can't be drawn; any other is a block that says what it is. */
 const answerTo = (source: string): Answered | undefined =>
   source === "endless" ? undefined : source === "broken" ? { failure: "it is broken" } : { blocks: [{ html: source, line: 1, end: 1 }] };
 
-/** `files` drawn at the same time by a worker that takes `loadsIn` ms to load: what each came to, and how many workers were started. */
-export const drawnTogether = async (files: readonly string[], loadsIn = 0) => {
-  let workers = 0;
+/** `files` drawn one after another, by workers that take `loadsIn` ms to load, and the preview closed: what each came to, and how many workers were started and ended. */
+export const drawnInTurn = async (files: readonly string[], loadsIn = 0) => {
+  let [workers, ended] = [0, 0];
   class FakeWorker {
     onmessage?: (event: { data: unknown }) => void;
     #isEnded = false;
@@ -25,21 +26,24 @@ export const drawnTogether = async (files: readonly string[], loadsIn = 0) => {
     }
     terminate() {
       this.#isEnded = true;
+      ended += 1;
     }
   }
   vi.useFakeTimers();
   vi.stubGlobal("Worker", FakeWorker);
-  vi.resetModules();
   try {
-    const { draw } = await import("./draw");
-    const drawn = files.map((file) =>
-      draw(file).then(
+    const { draw, end } = startDrawer();
+    const results: string[] = [];
+    for (const file of files) {
+      const drawn = draw(file).then(
         (blocks) => blocks.map(({ html }) => html).join(),
         (reason: Error) => reason.message,
-      ),
-    );
-    await vi.advanceTimersByTimeAsync(120_000);
-    return { results: await Promise.all(drawn), workers };
+      );
+      await vi.advanceTimersByTimeAsync(120_000);
+      results.push(await drawn);
+    }
+    end();
+    return { results, workers, ended };
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();

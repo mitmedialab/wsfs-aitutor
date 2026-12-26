@@ -30,13 +30,18 @@ export const ID_PREFIX = "user-content-";
 const WORKSPACE = "https://workspace.invalid";
 const WEB = new Set(["http:", "https:", "mailto:"]);
 
-const decoded = (text: string) => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
+/** One character, encoded: of one to four bytes, each `%` and two digits. */
+const ENCODED = /%[0-7][0-9a-f]|%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-7](?:%[89ab][0-9a-f]){3}/gi;
+
+/** Each character by itself, so that one that is no character (`100%.md`, `%ff`) is left as it is and the rest is decoded. */
+const decoded = (text: string) =>
+  text.replace(ENCODED, (character) => {
+    try {
+      return decodeURIComponent(character);
+    } catch {
+      return character;
+    }
+  });
 
 /** Where `address`, written in the file at `path`, leads; undefined for nowhere to follow it to. */
 export const targetOf = (address: string, path = ""): Target | undefined => {
@@ -102,6 +107,9 @@ declare namespace targetOf {
       [args: [address: "/data/x.csv", path: "notes/week 1/plan.md"], expected: { to: "file"; path: "data/x.csv" }],
       [args: [address: "folder/", path: "a.md"], expected: { to: "file"; path: "folder" }],
       [args: [address: "100%.md", path: "a.md"], expected: { to: "file"; path: "100%.md" }],
+      /** what can't be decoded leaves the rest of the name decoded */
+      [args: [address: "50%25%20or%20100%.md", path: "a.md"], expected: { to: "file"; path: "50% or 100%.md" }],
+      [args: [address: "b%C3%A9b%C3%A9/%ff%20.md", path: "a.md"], expected: { to: "file"; path: "bébé/%ff .md" }],
       [args: [address: "#a-heading", path: "a.md"], expected: { to: "here"; id: "a-heading" }],
       [args: [address: "https://example.com/a", path: "a.md"], expected: { to: "web"; href: "https://example.com/a" }],
       [args: [address: "//example.com/a", path: "a.md"], expected: { to: "web"; href: "https://example.com/a" }],

@@ -111,6 +111,7 @@
     "unified": "^11.0.5",
     "unist-util-visit-parents": "^6.0.1",
     "uuid": "^14.0.2",
+    "vfile": "^6.0.3",
     "vite-plugin-static-copy": "^3.2.0",
     "vscode": "npm:@codingame/monaco-vscode-extension-api@~20.2.1",
     "vscode-languageclient": "~9.0.1",

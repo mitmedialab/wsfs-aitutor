@@ -20,7 +20,7 @@
   import type { BesideProps } from "../../documents/views";
   import { ID_PREFIX, targetOf } from "./addresses";
   import { keep, type Kept } from "./blocks";
-  import { draw as drawInWorker } from "./draw";
+  import { startDrawer, type Drawer } from "./draw";
   import { Pictures } from "./pictures";
   import { keepTogether } from "./together";
   import type Self from "./MarkdownView.svelte";
@@ -28,21 +28,26 @@
   import type * as harness from "./MarkdownView.harness";
 
   type Props = Pick<BesideProps, "path" | "text" | "workspace" | "open" | "editor" | "shown"> & {
-    /** Makes the blocks of a file. The worker, except in tests, which have none. */
-    draw?: typeof drawInWorker;
+    /** What makes the blocks of a file. A worker, except in tests, which have none. */
+    drawer?: Drawer;
   };
 
-  let { path, text, workspace, open, editor, shown = true, draw = drawInWorker }: Props = $props();
+  let { path, text, workspace, open, editor, shown = true, drawer = startDrawer() }: Props = $props();
 
   let scroller = $state<HTMLElement>();
   let page = $state<HTMLElement>();
   let blocks = $state.raw<Kept[]>();
   let failure = $state<string>();
 
-  /** Often enough to be live, and one drawing at a time: a long file is drawn as fast as it can be. */
+  /**
+   * Often enough to be live. A file that takes longer than this to draw rests
+   * as long as it took, one given up on too, so that half of the time at least
+   * is left for everything else.
+   */
   const PAUSE_MS = 80;
 
   let isBehind = true;
+  let pause = PAUSE_MS;
   let isDrawing = false;
   let isGone = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -68,11 +73,13 @@
   const redraw = async () => {
     if (!isBehind || isDrawing || isGone || !shown) return;
     [isBehind, isDrawing] = [false, true];
-    const result = await draw(text.toString()).then(
+    const began = performance.now();
+    const result = await drawer.draw(text.toString()).then(
       (drawn) => ({ drawn }),
       (reason: unknown) => ({ reason: reason instanceof Error ? reason.message : String(reason) }),
     );
     isDrawing = false;
+    pause = Math.max(PAUSE_MS, performance.now() - began);
     if (isGone) return;
     if ("drawn" in result) put(keep(blocks ?? [], result.drawn));
     failure = "reason" in result ? result.reason : undefined;
@@ -82,7 +89,7 @@
     timer ??= setTimeout(() => {
       timer = undefined;
       void redraw();
-    }, PAUSE_MS);
+    }, pause);
   };
 
   $effect(() => {
@@ -124,6 +131,7 @@
 
   onDestroy(() => {
     isGone = true;
+    drawer.end();
     clearTimeout(timer);
     clearTimeout(noticeTimer);
   });
@@ -283,6 +291,28 @@
     fixture.type(h.UNDRAWABLE, "Third");
     await waitFor(() => expect(pocket.root.querySelector("article")?.textContent).toContain("Third"));
     expect(pocket.root.querySelector('[data-region="markdown-failure"]')).toBe(null);
+  })}
+{/snippet}
+
+<!--
+  A file slow to draw rests as long as it took before it is drawn again, with
+  what was typed meanwhile, and closing the preview ends what draws it.
+-->
+{#snippet slowFilesRest(MarkdownView: typeof Self, pocket: { root: HTMLElement; isClosed: Widen<false> }, h: typeof harness, test: Test)}
+  {@const fixture = h.fixture("First", 300)}
+  <div bind:this={pocket.root}>
+    {#if !pocket.isClosed}<MarkdownView {...fixture.props} />{/if}
+  </div>
+  {test(async ({ expect, waitFor }) => {
+    await waitFor(() => expect(fixture.drawn).toEqual(["First"]));
+    fixture.type("First", "Second");
+    await waitFor(() => expect(fixture.times).toHaveLength(2), { timeout: 4000 });
+    const [first, second] = fixture.times as [{ from: number; to: number }, { from: number; to: number }];
+    expect(fixture.drawn).toEqual(["First", "Second"]);
+    expect(second.from - first.to).toBeGreaterThan(250);
+    expect(fixture.ended).toBe(0);
+    pocket.isClosed = true;
+    await waitFor(() => expect(fixture.ended).toBe(1));
   })}
 {/snippet}
 

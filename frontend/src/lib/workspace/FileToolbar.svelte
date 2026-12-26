@@ -109,19 +109,20 @@
     <!-- One setting for every editor, so it sits in each file's toolbar
          rather than being hunted for elsewhere. See `features.svelte.ts`. -->
     <label
-      class="text-muted-foreground hover:text-foreground flex shrink-0 cursor-pointer items-center gap-1.5 px-1 text-xs select-none"
-      title="Completions as you type, and help when you hover"
+      class="text-muted-foreground hover:text-foreground flex min-w-0 cursor-pointer items-center gap-1.5 px-1 text-xs select-none"
+      title="Language features: completions as you type, and help when you hover"
       data-region="language-features"
     >
       <input
         type="checkbox"
-        class="accent-primary size-3.5 cursor-pointer"
+        class="accent-primary size-3.5 shrink-0 cursor-pointer"
         data-region="language-features-toggle"
         checked={Editor.languageFeatures.enabled}
         onchange={(event) =>
           (Editor.languageFeatures.enabled = event.currentTarget.checked)}
       />
-      Language features
+      <!-- The words give way in a narrow panel, before a button is pushed off its end. -->
+      <span class="truncate">Language features</span>
     </label>
   {/if}
   {#if beside && faces && openFile.sharedText}

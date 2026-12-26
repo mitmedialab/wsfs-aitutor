@@ -80,6 +80,12 @@
   font-size: 85%;
 }
 
+/* Said in place of what a page can't take. The app's own words, not the file's. */
+.markdown-preview .markdown-body .left-out {
+  color: var(--fgColor-muted);
+  font-style: italic;
+}
+
 /* A formula wider than the page scrolls by itself, as a wide table does. */
 .markdown-preview .markdown-body .katex-display {
   overflow-x: auto;

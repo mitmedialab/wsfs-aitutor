@@ -16,7 +16,7 @@ its preview, or as text, and compared as text.
 | `render.ts` | the text as HTML, block by block, and what may be in it |
 | `math.ts` | `$...$` and `$$...$$`, set by KaTeX |
 | `addresses.ts` | where links and pictures lead |
-| `render.worker.ts`, `draw.ts` | `render`, in a worker, given up on after 20 seconds |
+| `render.worker.ts`, `draw.ts` | `render`, in a worker of the preview's own, given up on after 10 seconds |
 | `blocks.ts` | which block of a new drawing is which of the last, and lines against heights |
 | `together.ts` | the text and the preview scrolled together, and the reader's place kept |
 | `pictures.ts` | the workspace's files as pictures |
@@ -69,4 +69,13 @@ a click:
 
 200 KB takes about a second to draw, off the page's own thread, so typing
 doesn't wait for it. Drawings come one after another, each of the newest
-text, and only blocks that changed are put in the page.
+text, and only blocks that changed are put in the page. A preview rests as long
+as its last drawing took, so one that is slow, or is given up on, leaves the
+computer half of its time.
+
+A short file can also be a very long drawing: a table is filled up to the width
+of its first row, a title is on every link that names it, a formula can define
+commands. So what comes out is limited too (`MOST` in `render.ts`), by whole
+blocks from the top, and the preview says that the rest is left out. It is
+counted before each step that could make much of little. The most that is let
+through held Chromium up for under half a second when it was measured.
