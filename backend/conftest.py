@@ -20,6 +20,7 @@ The `Test...` names beside the fixtures are for annotating a test's
 parameters: `test_course: TestCourse`.
 """
 
+import asyncio
 import os
 
 
@@ -211,16 +212,24 @@ async def empty_tables():
 
 
 @fixture(scope="function", autouse=True)
-async def watched_files_settled():
+async def nothing_left_running():
     """Each test ends once the app has acted on every file it wrote that the
-    app watches (`wsfs/watch.py`). A check still waiting when the test's
-    event loop closed would never run, and would be reported as a task
-    destroyed while pending, in whichever test happened to be running."""
+    app watches (`wsfs/watch.py`), and has written down every answer of the
+    tutor's. Work still going when the test's event loop closed would never
+    finish. A check is then reported as a task destroyed while pending, in
+    whichever test happens to be running. An insert keeps its lock, and the
+    next test waits for that for ever."""
     yield
     from wsfs import backend
 
     if backend.is_built():
         await backend.get_backend().watcher.wait_until_settled()
+    answers = [one for one in asyncio.all_tasks() if getattr(one.get_coro(), "__qualname__", "").startswith("Generations.")]
+    if answers:
+        _, endless = await asyncio.wait(answers, timeout=2)
+        for one in endless:
+            one.cancel()
+        await asyncio.gather(*answers, return_exceptions=True)
 
 
 @fixture(scope="session")
