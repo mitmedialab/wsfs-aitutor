@@ -195,7 +195,8 @@ can be relied on, IndexedDB included. So `Room.rescue` puts whatever the server
 has not answered for in `localStorage`, and sends the same in a request that
 outlives the page (`rescue` in
 [`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)). The next visit sends the note
-again, until it is answered (`recover`).
+again, until it is answered (`recover`). One that builds on what the server lacks
+is kept for two weeks, until the file is opened there.
 
 **Opening a file.** `Room.open` goes in this order:
 
@@ -371,8 +372,12 @@ backend in five ways and checks that it notices (`test_it_notices`).
    asked for everything (`RoomStore.forgetsAfter`). Whoever made an edit saves it,
    and that alone can leave the file short: a page may die with its typing in the
    room and in no save. So whoever has the room open looks once all is still, and
-   saves what is unsaved (`RoomStore.look`).
-   *Tests:* `RoomStore.Unsaved` (`room-store.ts`), `Room.LeftInTheMiddle`,
+   saves what is unsaved (`RoomStore.look`). What can't be saved, because the
+   server refuses it or everybody there may only read, is asked about less and
+   less often, down to some twice a minute. A page of somebody who may only read
+   says "Not all in the file" then.
+   *Tests:* `RoomStore.Unsaved` and `RoomStore.AskedWithNoEnd`
+   (`room-store.ts`), `describe.NotInTheFile` (`saved.ts`), `Room.LeftInTheMiddle`,
    `Room.ShutAgainAtOnce`, `Room.ManyType`, `Room.AnotherPagesTyping`, `Room.TypedWithNoService`, `Room.NoService` and
    `Room.HeardAfterAnOutage` (`room.svelte.ts`),
    `Rooms.ClosedWithSomethingUnsaved`, `Rooms.OpenWhatNobodySaved` and
@@ -610,7 +615,8 @@ SELECT entry_id, name, content_version FROM wsfs_heads WHERE workspace_id = '<id
    the file.
 3. What did the toolbar say? "Synced" is said only when the server has answered
    for everything on screen ([`saved.ts`](frontend/src/lib/workspace/saved.ts)).
-   "Not saved yet" means that it hadn't.
+   "Not saved yet" means that it hadn't, and "Not all in the file" that they
+   may only read it, and see something that was never saved.
 4. Was a second tab, a second computer or a second person in the file? Did the
    tutor or a program write it?
 5. Is the tab, or that browser on that computer, still there? **If so, don't let

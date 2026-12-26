@@ -117,6 +117,9 @@ export const OTHER_DOCUMENT = "the file has another document now";
 /** What a save is answered that says what no editor's document would. */
 export const NOT_AN_UPDATE = "this save can't be read";
 
+/** What anything is answered that names an entry the server doesn't have. Nothing of it is in anybody's history, since there is no file to have one. */
+export const ENTRY_UNKNOWN = "no such entry";
+
 /** Whether a save so refused is kept nowhere: the server can't read it by itself, so its text is kept from here. */
 export const isUnread = (reason: string) => reason === INCOMPLETE || reason === OTHER_DOCUMENT || reason === NOT_AN_UPDATE;
 

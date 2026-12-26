@@ -306,7 +306,28 @@ export const outliveAClassmate = async ({ readonly = false, isRefused = false }:
   await pass(250);
   const saidMeanwhile = mine.room()!.unsavedSince() !== undefined;
   await pass(120_000);
-  return { file: file(), saves, saidMeanwhile, saidAtTheEnd: mine.room()!.unsavedSince() !== undefined };
+  const room = mine.room()!;
+  return { file: file(), saves, saidMeanwhile, saidAtTheEnd: room.unsavedSince() !== undefined, isNotInTheFile: room.notInFileSince() !== undefined };
+};
+
+/**
+ * Somebody whose access has ended types, or, `readonly`, a room holds what a
+ * classmate typed and nobody saved. Whether the page asks the backend for the
+ * document more than once a quarter of a minute, over ten.
+ */
+export const askWithNoEnd = async ({ readonly = false }: { readonly?: boolean }) => {
+  const { openPage } = createWorld({ f: "a\n" });
+  const [mine, theirs] = [await openPage(undefined, { readonly }), await openPage(undefined, { by: "classmate" })];
+  await mine.open();
+  await theirs.open();
+  const { submit } = mine.client.transport;
+  mine.client.transport.submit = async (...given) => (given[1].op === "save" ? { rejected: true, reason: "read-only" } : submit(...given));
+  await pass(1_000);
+  const ask = vi.spyOn(mine.client.transport, "openDocument");
+  (readonly ? theirs : mine).type("typed\n", { isSaved: false });
+  theirs.kill();
+  await pass(600_000);
+  return { isOften: ask.mock.calls.length > 40 };
 };
 
 /**

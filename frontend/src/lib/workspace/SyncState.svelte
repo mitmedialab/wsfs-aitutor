@@ -70,6 +70,7 @@
         unansweredSince: file?.unansweredSince(),
         isOpen: room?.ready ?? false,
         isCaughtUp: room === undefined || room.isCaughtUp,
+        notInFileSince: room?.notInFileSince(),
         cutOffSince,
         replacedBy: room?.replacement === undefined ? undefined : room.replacement.mime,
       },

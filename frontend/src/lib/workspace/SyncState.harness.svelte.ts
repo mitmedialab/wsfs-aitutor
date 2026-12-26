@@ -9,7 +9,7 @@ export const standInFile = () => {
     get dirty() {
       return dirty;
     },
-    room: { ready: true, isLive: true, isCaughtUp: true, replacement: undefined } as never,
+    room: { ready: true, isLive: true, isCaughtUp: true, notInFileSince: () => undefined, replacement: undefined } as never,
     unansweredSince: () => since,
     /** Something was typed, `ago` milliseconds back. */
     type: (ago = 0) => {

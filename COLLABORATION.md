@@ -383,7 +383,8 @@ computer's own copy of its document, when it has one. When it has none:
 
 The file's bar tells the person which it is. "Saved, not live" is a file that is
 up to date and whose room can't be reached; "Not saved yet" is text the server
-has not answered for (`frontend/src/lib/workspace/saved.ts`).
+has not answered for; and "Not all in the file" tells somebody who may only read
+that some of what they see was never saved (`frontend/src/lib/workspace/saved.ts`).
 
 If the page goes first, what was typed is saved as it goes, and once more by the
 next page to open the workspace on that computer. If the browser is killed, that

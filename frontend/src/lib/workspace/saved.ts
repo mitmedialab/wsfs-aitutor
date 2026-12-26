@@ -32,6 +32,8 @@ export type Facts = {
   isOpen: boolean;
   /** The document has all that this browser has heard of. */
   isCaughtUp: boolean;
+  /** Since when there has been something on screen that isn't in the file, and that this person, who may only read it, can't save. */
+  notInFileSince: number | undefined;
   /** Since when nobody else's typing can arrive; undefined while it can. */
   cutOffSince: number | undefined;
   /** What the file became, when it stopped being the text on screen: its mime, or null for deleted. */
@@ -85,6 +87,12 @@ const CATCHING_UP: State = {
   why: "Your changes are saved. This is getting what others changed while the connection was away.",
 };
 
+const NOT_IN_FILE: State = {
+  look: "cut-off",
+  label: "Not all in the file",
+  why: "Some of what is on screen was typed and never saved. You may only read this file, so it can't be saved from here.",
+};
+
 const CUT_OFF: State = {
   look: "cut-off",
   label: "Saved, not live",
@@ -105,6 +113,7 @@ export const describe = (facts: Facts, now: number): State => {
   if (isLate(facts.unansweredSince)) return LATE;
   if (facts.unansweredSince !== undefined) return SAVING;
   if (!facts.isCaughtUp) return CATCHING_UP;
+  if (isLate(facts.notInFileSince)) return NOT_IN_FILE;
   if (isLate(facts.cutOffSince)) return CUT_OFF;
   return SYNCED;
 };
@@ -140,6 +149,15 @@ declare namespace describe {
       [args: [{ cutOffFor: 60_000; unansweredFor: 1_000 }], result: "Saving"],
       [args: [{ cutOffFor: 60_000; unansweredFor: 60_000 }], result: "Not saved yet"],
       [args: [{ replacedBy: null; unansweredFor: 60_000 }], result: "Not syncing"],
+    ]
+  >;
+
+  /** Somebody who may only read is told of text that no save has, but not of what a classmate is typing. */
+  export type NotInTheFile = Table<
+    typeof label,
+    [
+      [args: [{ notInFileFor: 4_999 }], result: "Synced"],
+      [args: [{ notInFileFor: 5_000 }], result: "Not all in the file"],
     ]
   >;
 }

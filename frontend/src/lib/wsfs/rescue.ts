@@ -7,7 +7,7 @@
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
 import { toBase64 } from "./bytes";
-import { isUnread, type Id, type SubmittedRequest } from "./contract";
+import { ENTRY_UNKNOWN, isUnread, type Id, type SubmittedRequest } from "./contract";
 import { mint, session } from "./identity";
 import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
@@ -68,8 +68,9 @@ export const rescueAndRecovery = ({
             continue;
           }
           // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
-          if (answer.rejected && isUnread(answer.reason) && Date.now() - note.at < STALE_MS) continue;
-          if (answer.rejected) inHistory.push(note.entry);
+          const isUnkept = answer.rejected && isUnread(answer.reason);
+          if (isUnkept && Date.now() - note.at < STALE_MS) continue;
+          if (answer.rejected && !isUnkept && answer.reason !== ENTRY_UNKNOWN) inHistory.push(note.entry);
           forget(keptUnder, note);
         }
         waiting = unanswered;
@@ -99,7 +100,8 @@ declare namespace connect.rescue {
    * taken once. The note goes when the server has it, in the file or in its
    * author's history. With no answer it is sent again, until there is one or
    * the page goes, and with an answer that something it builds on is missing it
-   * waits for the visit after.
+   * waits for the visit after, for two weeks. Nobody is told that something is
+   * in the history that isn't.
    */
   export type Again = Table<
     typeof leaveWithASave,
@@ -107,6 +109,8 @@ declare namespace connect.rescue {
       [args: ["taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
       [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 1; notesLeft: 0 }],
       [args: ["incomplete"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
+      [args: ["incomplete, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["no such file"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
     ]

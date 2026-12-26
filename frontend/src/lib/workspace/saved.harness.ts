@@ -6,10 +6,11 @@ const NOW = 1_000_000;
 type Waits = Partial<Pick<Facts, "isOpen" | "isCaughtUp" | "replacedBy">> & {
   unansweredFor?: number;
   cutOffFor?: number;
+  notInFileFor?: number;
 };
 
 /** The label for a file that is open and saved, but for what `waits` says. */
-export const label = ({ unansweredFor, cutOffFor, ...facts }: Waits) => {
+export const label = ({ unansweredFor, cutOffFor, notInFileFor, ...facts }: Waits) => {
   const since = (wait: number | undefined) => (wait === undefined ? undefined : NOW - wait);
   return describe(
     {
@@ -19,6 +20,7 @@ export const label = ({ unansweredFor, cutOffFor, ...facts }: Waits) => {
       ...facts,
       unansweredSince: since(unansweredFor),
       cutOffSince: since(cutOffFor),
+      notInFileSince: since(notInFileFor),
     },
     NOW,
   ).label;

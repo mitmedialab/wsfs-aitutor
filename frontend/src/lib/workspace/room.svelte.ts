@@ -285,6 +285,11 @@ export class Room {
     return this.#roomStore.unsavedSince();
   }
 
+  /** Since when it has held what isn't in the file, and this person, who may only read, can't save. */
+  notInFileSince(): number | undefined {
+    return this.#roomStore.notInFileSince();
+  }
+
   /**
    * Whether what others type can arrive right now. Asked rather than
    * watched: not every service says when its connection drops.
@@ -523,15 +528,15 @@ declare namespace Room {
   /**
    * What is in the room and in no save is saved by whoever has the file open,
    * though nobody there made an edit; until then the page says so. Never by
-   * somebody who may only read. A server that takes nothing is asked a few
+   * somebody who may only read, who is told that it isn't in the file. A server that takes nothing is asked a few
    * times, not for ever, and the page goes on saying so.
    */
   export type AnotherPagesTyping = Table<
     typeof outliveAClassmate,
     [
-      [args: [{}], expected: { file: "a\ntyped\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: false }],
-      [args: [{ readonly: true }], expected: { file: "a\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false }],
-      [args: [{ isRefused: true }], expected: { file: "a\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: true }],
+      [args: [{}], expected: { file: "a\ntyped\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: false; isNotInTheFile: false }],
+      [args: [{ readonly: true }], expected: { file: "a\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false; isNotInTheFile: true }],
+      [args: [{ isRefused: true }], expected: { file: "a\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: true; isNotInTheFile: false }],
     ]
   >;
 

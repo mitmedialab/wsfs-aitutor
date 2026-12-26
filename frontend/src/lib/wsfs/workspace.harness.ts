@@ -9,12 +9,12 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import { INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
+import { ENTRY_UNKNOWN, INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
 import { entry, folder } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
 import type { Entry } from "./outbox";
-import { listStashed } from "./stash";
+import { listStashed, stash } from "./stash";
 import { noNotes } from "./stash.harness";
 import type { StreamListener, Transport } from "./transport";
 import { connect, type Options } from "./workspace";
@@ -242,7 +242,7 @@ export const moveAndRefuse = async () => {
  * What a shared document held as the page went: what is sent, and noted, and
  * what the next page makes of the note, for a server that answers so.
  */
-export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "refused" | "no answer")[]) => {
+export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "incomplete, weeks later" | "no such file" | "refused" | "no answer")[]) => {
   noNotes();
   const page = await connectToFake({ answer: () => new Promise(() => {}) });
   const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
@@ -260,9 +260,10 @@ export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "refu
       const answer = answers.length > 1 ? answers.shift() : answers[0];
       if (answer === "no answer") throw new Error("offline");
       if (answer === "taken") return { rejected: false };
-      return { rejected: true, reason: answer === "incomplete" ? INCOMPLETE : "read-only" };
+      return { rejected: true, reason: answer?.startsWith("incomplete") ? INCOMPLETE : answer === "no such file" ? ENTRY_UNKNOWN : "read-only" };
     },
   });
+  if (answers[0] === "incomplete, weeks later") for (const note of listStashed("WS-1")) stash("WS-1", { ...note, at: 0 });
   const recovery = next.workspace.recover();
   if (answers.length === 1 && answers[0] === "no answer") {
     await tick(100);

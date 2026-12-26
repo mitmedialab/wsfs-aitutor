@@ -60,6 +60,7 @@ export class RoomStore {
   /** When the document last took in what the backend may lack. Undefined while that is nothing, or only what this machine's copy had, which has it still. */
   #changedAt: number | undefined;
   #quietTimer: ReturnType<typeof setTimeout> | undefined;
+  /** How often `look` has found what is unsaved now, and could not see it saved. */
   #asks = 0;
 
   /** What to ask the backend from, as a Yjs state vector. */
@@ -75,7 +76,8 @@ export class RoomStore {
   /** The backend has `update`, in answer to `state` or as somebody's write. */
   hear(update: Uint8Array): void {
     Y.applyUpdate(this.#stored, update);
-    this.#lookOnceQuiet();
+    // An answer to `look` is no reason to look again any sooner.
+    if (this.#asks === 0) this.#lookOnceQuiet();
   }
 
   /**
@@ -103,6 +105,7 @@ export class RoomStore {
   /** The document took something in, from anybody but the backend. */
   noteChange(): void {
     this.#changedAt = Date.now();
+    this.#asks = 0;
     this.#lookOnceQuiet();
   }
 
@@ -180,7 +183,16 @@ export class RoomStore {
 
   /** Since when this room has held what the backend isn't known to have, and no save is on its way with, or the server refused. */
   unsavedSince(): number | undefined {
-    if (this.room.rooms.readonly || this.room.replacement !== undefined || this.#changedAt === undefined) return undefined;
+    return this.room.rooms.readonly ? undefined : this.#beyondSince();
+  }
+
+  /** The same, for somebody who may only read, and so can't have it saved. */
+  notInFileSince(): number | undefined {
+    return this.room.rooms.readonly ? this.#beyondSince() : undefined;
+  }
+
+  #beyondSince(): number | undefined {
+    if (this.room.replacement !== undefined || this.#changedAt === undefined) return undefined;
     return this.#beyond(this.#sent?.had) === undefined ? undefined : (this.#untaken?.refusedAt ?? this.#changedAt);
   }
 
@@ -262,7 +274,7 @@ export class RoomStore {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { typeBesideSomethingElse, unsavedThrough } from "./room.harness";
+import type { askWithNoEnd, typeBesideSomethingElse, unsavedThrough } from "./room.harness";
 
 declare namespace RoomStore {
   /** What is typed is unsaved until the backend has it, whoever's save that was; refused, it still is. */
@@ -271,6 +283,19 @@ declare namespace RoomStore {
     Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "wait"]]>, "=", [true, true, true]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "a classmate saves it"]]>, "=", [true, false]>,
   ];
+
+  /**
+   * What never gets into the file is asked about for as long as the page is
+   * open, by everybody who has it open, so less and less often: some twice a
+   * minute.
+   */
+  export type AskedWithNoEnd = Table<
+    typeof askWithNoEnd,
+    [
+      [args: [{}], expected: { isOften: false }],
+      [args: [{ readonly: true }], expected: { isOften: false }],
+    ]
+  >;
 
   /**
    * Anybody can put into a room what is no text, and it is in everybody's
