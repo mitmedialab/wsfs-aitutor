@@ -248,7 +248,7 @@ select window_ as "window",
 from w;
 
 \echo
-\echo 'Files whose saves have been refused since the last one that was stored: what was typed may be in no version yet. Should be none; opening the file again in the browser it was typed in stores it.'
+\echo 'Files where one write after another has been refused since the last version that was stored: by a program, the tutor or a restore, since typing is never too late. Should be none; the refused texts are in the History of whoever they were written for.'
 select r.entry_id as file, w.user_id as owner, h.content_accepted_at as "last stored", max(r.timestamp) as "last refused", count(*) as refused
 from wsfs_refused_text_content r
 join wsfs_heads h on h.entry_id = r.entry_id
@@ -260,7 +260,7 @@ having count(*) >= 5
 order by "last refused" desc limit 10;
 
 \echo
-\echo 'Why writes were refused (this week). "content was already updated" is the normal race between two saves or tabs; anything new here is worth a look.'
+\echo 'Why writes were refused (this week). "content was already updated" is a program, the tutor or a restored version writing a file that had changed meanwhile, never typing; anything new here is worth a look.'
 select reason, count(*) as n from (
     select left(reason, 100) as reason from wsfs_refused_text_content where timestamp >= now() - make_interval(hours => :h)
     union all select left(reason, 100) from wsfs_refused_names     where timestamp >= now() - make_interval(hours => :h)

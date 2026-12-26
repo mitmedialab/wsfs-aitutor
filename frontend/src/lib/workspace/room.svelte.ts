@@ -337,10 +337,8 @@ export class Room {
   /**
    * Put the document down, having saved what is left and finished writing it.
    *
-   * The flush is awaited before the document is destroyed, because the whole
-   * point of the rung below the room is that a tab going away does not take
-   * the work with it -- and an update still on its way to storage when the
-   * document is torn down is exactly that loss.
+   * This machine's copy is written before the document is destroyed: what was
+   * typed last may be nowhere else, and would go with the tab.
    *
    * `next`: the room of the document that the file has instead. Nothing typed
    * here can be saved then. What this room says and the file doesn't is kept in

@@ -8,6 +8,10 @@ and its room goes by it, whatever service carries it. The rooms that this backen
 kept itself (`COLLABORATION=none`) are in its memory now. No page keeps typing as
 a draft until its room opens, so none says that a draft got out (`cleared`).
 
+The tables of rooms go at once and with no copy of them, which rules 5 and 7 of
+MIGRATIONS.md forbid once anything is deployed: nothing is yet. The text of each
+file is in its versions, and the documents are made of that as files are opened.
+
 Going back leaves the rooms where they are and says they are of a new
 generation, so that no browser merges what it kept of the ones before.
 

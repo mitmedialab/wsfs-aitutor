@@ -43,8 +43,8 @@ export type Enter = (
 /**
  * Keeping documents on THIS MACHINE, so a tab closing does not lose them.
  *
- * The rung below the room. Work reaches here the moment it is typed, before
- * anybody else could possibly have it, and it is what makes a crash survivable.
+ * Work reaches here the moment it is typed, before anybody else could possibly
+ * have it, and it is what makes a crash survivable.
  */
 export type Persist = {
   /** Which document of this file was kept here last, if one was. */

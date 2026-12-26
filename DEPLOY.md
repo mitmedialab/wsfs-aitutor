@@ -651,11 +651,9 @@ interrupted run is simply run again.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what
-  they typed is in that browser, and each save that was refused is kept.
-  `health.sh` lists such files. Have them reload, and open the file: that
-  stores it. (Versions before December 2026 could leave a file so whenever the
-  backend restarted while somebody typed, and a reload did not help until the
-  page was a newer one.)
+  they typed is in that browser, and each save that was refused is kept. The
+  end of what `health.sh` prints says why writes were refused. Have them
+  reload, and open the file.
 - **People are turned away with "busy" (503).** The backend admits a set
   number of requests at once (`backend/utils/admission.py`); the app retries
   them. Of those, six may be opening an activity: the others who open one wait

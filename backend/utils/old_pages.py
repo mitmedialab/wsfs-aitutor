@@ -34,8 +34,7 @@ class OldPages:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and serving is not None and _about_files_or_rooms(scope):
             headers = dict(scope["headers"])
-            # The other is what a page of the version before says, and names no service.
-            opened_under = headers.get(HEADER.encode(), headers.get(b"x-rooms-generation"))
+            opened_under = headers.get(HEADER.encode())
             if opened_under is not None and opened_under.decode("latin-1") != serving:
                 refusal = JSONResponse(
                     {"detail": "This page was opened before the app was updated. Reload it."},

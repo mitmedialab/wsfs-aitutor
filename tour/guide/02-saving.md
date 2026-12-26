@@ -38,7 +38,7 @@ The pump ([`writes.ts`](frontend/src/lib/wsfs/writes.ts)) has one write per file
 ```snippet
 file: frontend/src/lib/wsfs/transport.ts
 from: * BOUNDED IN TIME. A save that is never answered
-to: openDocument: async
+lines: 17
 ```
 
 Some answers mean "try again", and 503 is one of them. That matters for the next section:
@@ -247,7 +247,7 @@ An open file doesn't listen for changes to the file tree, for that reason. The w
 file: frontend/src/lib/workspace/room.svelte.ts
 from: hear(version: contract.Version, document?: string, update?: string): void {
 to: void this.catchUp();
-mark: Y.applyUpdate(this.doc, fromBase64(update), THE_FILE);
+mark: this.#hear(update);
 ```
 
 It's pinned twice. First, a type test beside the room, where the server hears of the restore three seconds late:
@@ -268,4 +268,4 @@ Second, an e2e check in a real browser, in one tab, so that no other can bring i
 DEV_ID=tour node e2e/browser/restore-open-file.mjs
 ```
 
-To see the bug for yourself, take the `applyUpdate` line out of `hear` in `room.svelte.ts` (the tour stack's Vite reloads it) and run the check again: it fails with `"# oops# kept"`. Put the line back.
+To see the bug for yourself, take the `this.#hear(update)` line out of `hear` in `room.svelte.ts` (the tour stack's Vite reloads it) and run the check again: it fails with `"# oops# kept"`. Put the line back.

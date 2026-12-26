@@ -542,21 +542,28 @@ backend in five ways and checks that it notices (`test_it_notices`).
     `keepCopiesFor.SharedComputer` (`collaborator.ts`), `authorize.SomebodyElse`
     (`api.ts`).
 
-## The five files
+## The files
 
 1. **[`documents.py`](backend/wsfs/documents.py)** is the file's document: made,
    stored in pieces, read back, edited, and kept in memory while it is in use. It
    judges nothing, and knows of no service.
-2. **[`merge.py`](backend/wsfs/merge.py)** makes a writer's change in a text that
+2. **[`updates.py`](backend/wsfs/updates.py)** reads what a browser or a service
+   sent, before anything is given it, and lets through only what typing and
+   deleting make (rule 3). Whatever else gives bytes to pycrdt goes through it.
+3. **[`service.py`](backend/wsfs/service.py)** judges each request and stores what
+   it did: a save (`_apply_save`), a write from outside (`_apply_write`), and
+   the version, its update and the answer in one transaction. It uses the other
+   three, and nothing else in the backend changes a file.
+4. **[`merge.py`](backend/wsfs/merge.py)** makes a writer's change in a text that
    has moved on (`merge`). It is the only place in the backend that compares
    texts. It touches no service and no database, and must stay that way. Don't ask
    it to be clever about what somebody meant: it never removes what was typed, and
    everything it is unsure of it keeps. Its tests make up thousands of edits.
-3. **[`writes.ts`](frontend/src/lib/wsfs/writes.ts)** is the pump: one write per
+5. **[`writes.ts`](frontend/src/lib/wsfs/writes.ts)** is the pump: one write per
    file on its way, in the order they were made, tried until answered. It knows
    nothing of rooms or Yjs. Don't have it merge, or drop a write because a newer
    one has the same text.
-4. **[`room.svelte.ts`](frontend/src/lib/workspace/room.svelte.ts)** is the
+6. **[`room.svelte.ts`](frontend/src/lib/workspace/room.svelte.ts)** is the
    document of an open file: how it comes, how it follows the backend's, and the
    service it joins. [`room-store.ts`](frontend/src/lib/workspace/room-store.ts)
    saves what is typed in it, and
@@ -564,7 +571,7 @@ backend in five ways and checks that it notices (`test_it_notices`).
    them may work out what somebody
    else's write changed and type that into its own document. That is the backend's
    work, and it is done once for everybody.
-5. **[`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)** is the last attempt as a
+7. **[`rescue.ts`](frontend/src/lib/wsfs/rescue.ts)** is the last attempt as a
    page goes, and what the next page does with what was left. Don't use it on a
    page that is alive: it goes around the queue. Nothing in `rescue` may wait for
    anything.

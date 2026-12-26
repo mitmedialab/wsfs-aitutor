@@ -42,12 +42,6 @@ async def test_an_old_page_can_touch_no_file_and_no_room(test_client: TestClient
     assert await status(test_client, method, path, None) == 401
 
 
-async def test_a_page_of_the_version_before_is_told_to_reload(test_client: TestClient):
-    """It says of which generation its rooms are, and its saves are of no document."""
-    answer = await test_client.post(f"{HERE}/initialize", headers={"X-Rooms-Generation": ""})
-    assert answer.status_code == 412
-
-
 async def test_an_old_page_may_ask_what_it_needs_to_open_again(test_client: TestClient):
     assert await status(test_client, "GET", "/collaboration/token", "liveblocks") == 401
     assert await status(test_client, "GET", "/healthz", "liveblocks") == 200
