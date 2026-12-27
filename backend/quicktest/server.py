@@ -101,7 +101,7 @@ def pin_environment(environ: MutableMapping[str, str]) -> None:
     Forced: `DB_NAME=quicktest`, `ENVIRONMENT=test`, and every key in
     `LLM_KEYS` set to "". Defaulted, so the shell that starts the server can
     set them on purpose: `BLOB_S3_BUCKET` empty (blobs go to `backend/blobs/`)
-    and `COLLABORATION=none`. Raises `WrongDatabase` without `DB_HOST` and
+    and a made-up `HOCUSPOCUS_SECRET`. Raises `WrongDatabase` without `DB_HOST` and
     `QUICKTEST_DB_SYSTEM_ID`, which the client takes from `db-env.sh`: with
     no `DB_HOST`, `.env`'s would be used, and that is not this checkout's.
     """
@@ -115,7 +115,7 @@ def pin_environment(environ: MutableMapping[str, str]) -> None:
     for key in LLM_KEYS:
         environ[key] = ""
     environ.setdefault("BLOB_S3_BUCKET", "")
-    environ.setdefault("COLLABORATION", "none")
+    environ.setdefault("HOCUSPOCUS_SECRET", "only-for-tests")
 
 
 def is_project_file(path: str | None) -> bool:

@@ -64,7 +64,7 @@ from routes.dependencies import (
     authorize_workspace_access,
     authorize_workspace_reach,
     authorize_workspace_write,
-    still_reaches,
+    reach_now,
 )
 from routes.storing import MB, Storer, authorize_storing
 
@@ -75,7 +75,7 @@ from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
 from . import documents
-from .host import HandedIn, HostAway, StoredDocument
+from .host import HandedIn, HostAway, StoredDocument, name_room
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
@@ -1352,15 +1352,27 @@ async def stream_events(
 ) -> StreamingResponse:
     """The token is the credential here -- EventSource cannot carry a
     header, which is why it is single-use and position-bound."""
-    # Whether its person may still be in the workspace is asked again every
-    # heartbeat, and the stream ends when they may not (`follow`). Said here
-    # rather than above, which the generated client carries.
+    # What its person may do in the workspace is asked again every heartbeat,
+    # and the stream ends when that is nothing (`follow`). Said here rather than
+    # above, which the generated client carries.
     async with backend.database.session() as session:
         after, user_id = await claim_token(session, workspace_id, token)
     queue: asyncio.Queue[StreamItem] = asyncio.Queue()
 
+    level = await reach_now(workspace_id, user_id)
+
     async def is_allowed() -> bool:
-        return await still_reaches(workspace_id, user_id)
+        """The documents' host asks nobody: it goes by the token it was shown.
+        Whoever may do something else now is taken out of its rooms, and comes
+        back with another token or not at all."""
+        nonlocal level
+        before, level = level, await reach_now(workspace_id, user_id)
+        if level != before:
+            async with backend.database.reading() as session:
+                open_files = await documents.list_of_workspace(session, workspace_id)
+            for entry, name in open_files:
+                backend.errands.close(name_room(entry, name), user_id)
+        return level is not None
 
     async def read_notices() -> list[Notice]:
         async with backend.database.session() as session:

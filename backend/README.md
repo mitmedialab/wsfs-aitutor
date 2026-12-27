@@ -52,9 +52,11 @@ It needs Docker and the backend's venv, `backend/.venv`. Make the venv once:
 - **No LLM key**, whatever `.env` or your shell says. A test never calls a
   real model.
 - **`ENVIRONMENT=test`**, as `cli/test.sh` sets it.
-- **Blobs** go to `backend/blobs/`, and collaboration is `none`, unless the
-  shell that starts the server sets `BLOB_S3_BUCKET` or `COLLABORATION` on
-  purpose.
+- **Blobs** go to `backend/blobs/`, unless the shell that starts the server
+  sets `BLOB_S3_BUCKET` on purpose.
+- **No documents' host** (`hocuspocus/`). Every test has a stand-in for it in
+  its own process (`wsfs/__tests__/stand_in_host.py`), which asks the backend's
+  real routes and merges with `pycrdt`. Only tests read Yjs in Python.
 
 Beyond that, the server keeps the environment of the command that started it.
 Run `--restart` after changing it. It restarts by itself when `.env`,
@@ -167,12 +169,12 @@ saves (a page saves about 27 times for each minute somebody works in it), run
 through the routes for their shape and multiplied in SQL. It came to about
 1.0 GB, or **3.3 MB for each student**, with their files' whole history.
 
-That was before the database held each file's document (`wsfs/documents.py`).
-A save now has its change of the document beside it, and every hundred of them
-are stored again as one piece. Measured apart, on made-up typing, that adds
-about 60 bytes for each save of code, and 260 for one made while a shape is
-dragged on a whiteboard. For the semester above it comes to between 1.1 and
-1.3 GB, or some 4 MB for each student. The shares are of the 1.0 GB:
+That was before the database held each file's document (`wsfs/documents.py`):
+one row for each file somebody typed in, with the whole of it as the documents'
+host last stored it. Measured apart, on made-up typing, a document takes about
+3.5 times its file's text, or 7 bytes for each save there was, so some 15 MB for
+the semester above. What browsers bring with their saves is let go of within
+seconds. The shares are of the 1.0 GB:
 
 | What | Share |
 |---|---|

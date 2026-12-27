@@ -271,12 +271,13 @@ async def authorize_workspace_write(
     return user_id
 
 
-async def still_reaches(workspace_id: ID, user_id: ID) -> bool:
-    """Whether somebody may still be in a workspace: what a live stream asks
-    as it goes, since its credential was checked only when it connected. Its
-    own connection, for the reasons `authorize_workspace_access` gives."""
+async def reach_now(workspace_id: ID, user_id: ID) -> filesystems.Access | None:
+    """What somebody may do in a workspace, if they may still be there: what a
+    live stream asks as it goes, since its credential was checked only when it
+    connected. Its own connection, for the reasons `authorize_workspace_access`
+    gives."""
     async with db.reading() as session:
-        return await filesystems.access(session, user_id, workspace_id) is not None
+        return await filesystems.access(session, user_id, workspace_id)
 
 
 async def _reach(workspace_id: ID, user_id: ID) -> filesystems.Access:

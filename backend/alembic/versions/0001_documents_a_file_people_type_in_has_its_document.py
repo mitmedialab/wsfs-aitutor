@@ -16,7 +16,7 @@ file is in its versions, and the documents begin with that as files are opened.
 Going back leaves the rooms where they are and says they are of a new
 generation, so that no browser merges what it kept of the ones before.
 
-Revision ID: documents
+Revision ID: 0001_documents
 Revises: initial
 Create Date: 2026-12-27
 
@@ -29,7 +29,7 @@ import sqlmodel.sql.sqltypes
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'documents'
+revision: str = '0001_documents'
 down_revision: Union[str, Sequence[str], None] = 'initial'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

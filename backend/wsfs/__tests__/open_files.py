@@ -21,7 +21,8 @@ from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 import pytest
-from pycrdt import TransactionEvent, merge_updates
+from fastapi import HTTPException
+from pycrdt import TransactionEvent
 from sqlmodel import col, select
 
 from conftest import TestSession, TestStudent, TestWorkspace
@@ -125,10 +126,31 @@ class World:
 
     async def document(self) -> UUID:
         """Which document the file has, or will have."""
+        document = await self.find_document()
+        assert document is not None
+        return document
+
+    async def find_document(self) -> UUID | None:
+        """None when the file holds bytes."""
         async with db.session() as session:
             node = await self.backend.schema.tree.node(session, self.workspace, self.entry)
             assert node is not None and node.content_version is not None
-            return node.metadata.document or node.content_version
+            is_text = await session.get(TextContent, node.content_version) is not None
+            return node.metadata.document or (node.content_version if is_text else None)
+
+    async def content_version(self) -> UUID:
+        """Of text or of bytes."""
+        async with db.session() as session:
+            node = await self.backend.schema.tree.node(session, self.workspace, self.entry)
+            assert node is not None and node.content_version is not None
+            return node.content_version
+
+    async def stored(self) -> str:
+        """What the document says, by what is stored of it and what waits for
+        the host."""
+        opened = await open_document(self.workspace, self.entry, self.user, self.backend)
+        seed = [] if opened.seed is None else [build_seed(opened.document, opened.seed)]
+        return text_of(stand_in_host.open_document(*seed, *map(b64decode, opened.updates)))
 
     async def versions(self) -> list[tuple[UUID, str]]:
         """Every version there has been of the text, oldest first."""
@@ -152,7 +174,10 @@ class World:
         kept beside it."""
         schema = Workspaces()
         async with db.session() as session:
-            row = await resolve_content(schema, session, self.workspace, self.entry, version)
+            try:
+                row = await resolve_content(schema, session, self.workspace, self.entry, version)
+            except HTTPException as missing:
+                raise AssertionError(f"nothing is kept of {version}") from missing
             if isinstance(row, RefusedText):
                 return await refusals.text_of(session, schema.text, row)
             assert isinstance(row, TextContent)
@@ -234,16 +259,21 @@ class Browser:
         has none yet; and then all that anybody else has."""
         self.document = self.disk.document = document
         self.since = self.disk.since.get(document, document)
-        self.unsaved: list[bytes] = []
+        self.has_unsaved = False
+        """Something was typed since the last save."""
         copy = self.disk.copies.get(document)
         seed = [build_seed(document, text)] if version == document else []
         self.doc = stand_in_host.open_document(*(copy or seed))
         self.disk.copies[document] = [self.doc.get_update()]
+        self.known = b"\0" if copy else self.doc.get_state()
+        """What the backend is known to have of the document. Of a copy, nobody
+        noted which of it was ever saved."""
+        self.had: dict[UUID, bytes] = {}
+        """What each save that isn't answered yet had of it."""
         _ = self.doc.observe(self._note)
         self.is_live = False
         if copy:
-            # Nobody noted which of it was ever saved.
-            self.unsaved, self.has_unsent = [self.doc.get_update()], True
+            self.has_unsaved = self.has_unsent = True
         await self.join()
 
     def close(self) -> None:
@@ -253,8 +283,7 @@ class Browser:
     def _note(self, event: TransactionEvent) -> None:
         self.disk.copies[self.document].append(event.update)
         if not self._is_from_elsewhere:
-            self.unsaved.append(event.update)
-            self.has_unsent = True
+            self.has_unsaved = self.has_unsent = True
 
     @contextmanager
     def _from_elsewhere(self) -> Iterator[None]:
@@ -318,9 +347,11 @@ class Browser:
             event = self.told.pop(0)
             if event.type is not Event.WRITE or event.transaction == self.since:
                 continue
-            if event.document is not None and event.document != self.document:
-                await self._begin(event.document, *await self.world.read())
-                continue
+            if event.document != self.document:
+                now = await self.world.find_document()
+                if now not in (None, self.document):
+                    await self._begin(now, *await self.world.read())
+                    continue
             if self.is_live:
                 self.sync()
             if self.is_live:
@@ -356,8 +387,9 @@ class Browser:
         self.type(new, at)
 
     def capture(self) -> Save:
-        """What is on screen, as a save that waits its turn."""
-        update = merge_updates(*self.unsaved) if self.unsaved else b"\x00\x00"
+        """What is on screen, as a save that waits its turn, with all of the
+        document that no answered save had."""
+        update = self.doc.get_update(self.known) if self.has_unsaved else b"\0\0"
         save = Save(
             transaction=mint(),
             id=self.world.entry,
@@ -367,7 +399,8 @@ class Browser:
             update=b64encode(update).decode(),
             live=self.is_live and not self.has_unsent,
         )
-        self.unsaved = []
+        self.has_unsaved = False
+        self.had[save.transaction] = self.doc.get_state()
         self.disk.queue.append(save)
         # The next one goes on from this.
         self._know(save.transaction)
@@ -375,7 +408,7 @@ class Browser:
 
     async def save(self, *, hears: bool = True) -> None:
         """Everything typed, in order. `hears`: the last answer arrives."""
-        if self.unsaved:
+        if self.has_unsaved:
             _ = self.capture()
         while self.disk.queue:
             first = self.disk.queue[0]
@@ -384,6 +417,8 @@ class Browser:
                 raise Lost
             _ = self.disk.queue.pop(0)
             if isinstance(answer, Acknowledgment):
+                if first.transaction in self.had:
+                    self.known = self.had[first.transaction]
                 if answer.draft and first.document == self.document:
                     await self.join()  # and so has what it hadn't seen
                 continue

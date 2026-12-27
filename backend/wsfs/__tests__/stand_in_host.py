@@ -164,17 +164,9 @@ class StandInHost:
 
     async def store(self, room: str, *, quiet: bool = True) -> int:
         """Answers with the status."""
-        live, (entry, name) = self.rooms[room], read_room(room)
-        self._make_storable(live)
-        body = {
-            "state": encode(live.doc.get_update()),
-            "text": text_of(live.doc),
-            "revision": self._next(live),
-            "quiet": quiet,
-            "absorbed": live.absorbed,
-            "user": None if live.user is None else str(live.user),
-        }
-        answer = await self.ask("PUT", f"{entry}/{name}", json=body)
+        live = self.rooms[room]
+        path, body = self.say(room, quiet=quiet)
+        answer = await self.ask("PUT", path, json=body)
         if answer.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
         elif answer.status_code == 200:
@@ -183,6 +175,19 @@ class StandInHost:
                 self._take_in(live, updates)
                 return await self.store(room, quiet=quiet)
         return answer.status_code
+
+    def say(self, room: str, *, quiet: bool) -> tuple[str, dict[str, Any]]:
+        """What it stores of the document as it is now, and where."""
+        live, (entry, name) = self.rooms[room], read_room(room)
+        self._make_storable(live)
+        return f"{entry}/{name}", {
+            "state": encode(live.doc.get_update()),
+            "text": text_of(live.doc),
+            "revision": self._next(live),
+            "quiet": quiet,
+            "absorbed": live.absorbed,
+            "user": None if live.user is None else str(live.user),
+        }
 
     async def settle(self, room: str) -> None:
         """Come for what waits, and store what the document says once nobody types."""

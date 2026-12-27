@@ -48,7 +48,7 @@ def test_a_key_in_backend_env_cannot_come_back(
         "DB_NAME",
         "ENVIRONMENT",
         "BLOB_S3_BUCKET",
-        "COLLABORATION",
+        "HOCUSPOCUS_SECRET",
         *THIS_CHECKOUT,
     ):
         monkeypatch.setenv(name, "placeholder")
@@ -71,20 +71,20 @@ def test_a_run_uses_the_quicktest_database_and_the_test_environment():
     assert environ["ENVIRONMENT"] == "test"
 
 
-def test_blobs_stay_on_disk_and_rooms_local_unless_the_shell_says_otherwise():
+def test_blobs_stay_on_disk_and_the_secret_is_made_up_unless_the_shell_says_otherwise():
     defaults = dict(THIS_CHECKOUT)
     pin_environment(defaults)
     assert defaults["BLOB_S3_BUCKET"] == ""
-    assert defaults["COLLABORATION"] == "none"
+    assert defaults["HOCUSPOCUS_SECRET"] == "only-for-tests"
 
     choices = {
         **THIS_CHECKOUT,
         "BLOB_S3_BUCKET": "a-test-bucket",
-        "COLLABORATION": "y-sweet",
+        "HOCUSPOCUS_SECRET": "another",
     }
     pin_environment(choices)
     assert choices["BLOB_S3_BUCKET"] == "a-test-bucket"
-    assert choices["COLLABORATION"] == "y-sweet"
+    assert choices["HOCUSPOCUS_SECRET"] == "another"
 
 
 @pytest.mark.parametrize("missing", sorted(THIS_CHECKOUT))

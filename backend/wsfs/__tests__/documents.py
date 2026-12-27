@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from base64 import b64decode, b64encode
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,10 +22,12 @@ from conftest import TestSession
 from database.models.user import User
 from database.root import db
 from database.sqlmodel_utils.associations import now
+from routes.filesystems import Access
 from utils.base58 import encode_uuid
-from wsfs import limits
+from wsfs import limits, main
 from wsfs.backend import get_backend
-from wsfs.contract import Acknowledgment, Delete, Event, Refusal, Rejection, SeenVersions
+from wsfs.contract import Acknowledgment, Delete, Event, InitializeRequest, Refusal, Rejection, SeenVersions
+from wsfs.host import name_room
 from wsfs.minted import mint
 from wsfs.models import DocumentUpdate, FileDocument, TextContent
 from wsfs.service import Workspaces
@@ -33,7 +36,6 @@ from wsfs.stream import Positions
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
 from .stand_in_host import STAND_IN, build_seed, open_document, text_of
-
 
 
 def test_everybody_begins_a_document_with_the_same_characters() -> None:
@@ -138,7 +140,7 @@ async def test_a_document_ends_with_the_text_and_later_text_begins_another(world
     await ada.save()
     ada.leave()
     ada.type("late\n")
-    room = await world.room()
+    late, room = ada.capture(), await world.room()
     await _write_bytes(world)
     await world.backend.errands.wait_until_done()
     assert world.host.closed == [(room, None)]
@@ -146,7 +148,7 @@ async def test_a_document_ends_with_the_text_and_later_text_begins_another(world
 
     again = await world.write("text again\n")
     assert await world.document() == again != first
-    late = ada.capture()
+    assert ada.document == again and ada.text() == "text again\n"
     assert late.document == first
     answer = await world.submit(late)
     assert isinstance(answer, Rejection) and answer.reason == Refusal.OTHER_DOCUMENT
@@ -421,3 +423,36 @@ async def test_a_file_says_which_document_it_has(world: World) -> None:
     async with db.session() as session:
         replayed = await Workspaces().stream.since(session, world.workspace, 0)
     assert [one.event.document for one in replayed] == [None, first]
+
+
+# -- who may be in a room --
+
+
+async def test_whoever_may_do_less_or_more_than_before_is_taken_out_of_the_rooms(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host goes by the token somebody joined with, and asks nobody again.
+    The stream asks at every heartbeat."""
+    document = await world.create_file("one\n")
+    _ = await Browser(world).open()
+    room, closed = name_room(world.entry, document), world.host.closed
+    levels: list[Access | None] = ["write", "write", "read", "read", None]
+    seen: list[int] = []
+
+    async def reach(*_: object) -> Access | None:
+        await world.backend.errands.wait_until_done()
+        seen.append(len(closed))
+        return levels.pop(0)
+
+    monkeypatch.setattr(main, "reach_now", reach)
+    quick = replace(world.backend, heartbeat_seconds=0.01)
+    async with quick.registry.visit(world.workspace) as controller:
+        opened = await controller.submit(
+            lambda: main.initialize_within(quick, controller, world.user, InitializeRequest(outbox=[]))
+        )
+    stream = await main.stream_events(world.workspace, opened.token, quick)
+    async for _ in stream.body_iterator:
+        pass
+    await quick.errands.wait_until_done()
+    assert seen == [0, 0, 0, 1, 1]
+    assert closed == [(room, world.user)] * 2

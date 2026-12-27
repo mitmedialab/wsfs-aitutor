@@ -11,7 +11,7 @@ this backend asks it for something, and how a browser is let in:
 
 `HOCUSPOCUS_URL` is where it is, and `HOCUSPOCUS_SECRET` is what the two know
 each other by, and what a browser's token is signed with. What the host asks of
-this backend is in `internal.py`.
+this backend is in `routes/internal_documents.py`.
 
 THE HOST MAY BE AWAY. No save needs it: what was typed is stored here first, and
 the host comes for it (`documents.list_waiting`). Only a write from outside to a
@@ -34,7 +34,7 @@ from typing import Any, Protocol, final
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 _log = logging.getLogger(__name__)
 
@@ -150,12 +150,12 @@ class Host:
 
     async def read(self, room: str, document: StoredDocument) -> LiveDocument:
         answer = await self._ask(room, "read", {"document": document.model_dump(mode="json")})
-        return LiveDocument.model_validate_json(answer.content)
+        return _read(LiveDocument, answer)
 
     async def edit(self, room: str, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
         asked = {"state": state, "edits": [edit.model_dump() for edit in edits], "user": str(user)}
         answer = await self._ask(room, "edit", asked)
-        return EditedDocument.model_validate_json(answer.content)
+        return _read(EditedDocument, answer)
 
     async def pull(self, room: str) -> None:
         _ = await self._ask(room, "pull", {})
@@ -174,6 +174,13 @@ class Host:
         if not answer.is_success:
             raise HostAway(f"{path}: {answer.status_code}")
         return answer
+
+
+def _read[Said: BaseModel](kind: type[Said], answer: httpx.Response) -> Said:
+    try:
+        return kind.model_validate_json(answer.content)
+    except ValidationError as problem:
+        raise HostAway(f"{answer.url.path} answered what isn't a {kind.__name__}") from problem
 
 
 @final

@@ -43,6 +43,7 @@ from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.dependencies import authorize_workspace_access
 from utils.time import now
 from wsfs import main as wsfs
+from wsfs.__tests__.stand_in_host import StandInHost
 from wsfs.backend import get_backend
 
 README = "# Data structures, fall\n\nBe kind, be curious. Office hours are on Tuesdays.\n"
@@ -273,6 +274,31 @@ async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSess
     # Asked in the course's own files there is nothing to write.
     _, staffs = await here.prepare_question(test_session, here.staff, here.course_files)
     assert "nothing to write here" in (await staffs.write_file({"path": "/tutor/x.md", "content": "x"}))["text"]
+
+
+async def test_a_note_somebody_has_open_is_refused_plainly_while_the_documents_host_is_away(
+    test_session: TestSession, documents_host: StandInHost
+):
+    here = await _Here.create(test_session)
+    view, writer = await here.prepare_question(test_session)
+    written = await writer.write_file({"path": "/tutor/progress.md", "content": "- one\n"})
+    note, tutors = UUID(written["data"]["entry"]), writer.mounts[2].workspace
+    assert tutors is not None
+    _ = await wsfs.open_document(tutors, note, here.student.id, get_backend())
+
+    documents_host.is_away = True
+    for answer in (
+        await writer.write_file({"path": "/tutor/progress.md", "content": "- two\n"}),
+        await writer.edit_file({"path": "/tutor/progress.md", "old_text": "one", "new_text": "two"}),
+    ):
+        assert answer["ok"] is False and "/tutor/progress.md was not written: somebody has had it open" in answer["text"]
+    assert await _text(view, "/tutor/progress.md") == "- one\n"
+    # One that nobody opened needs no host.
+    assert (await writer.write_file({"path": "/tutor/check.py", "content": "print(1)\n"}))["ok"]
+
+    documents_host.is_away = False
+    assert (await writer.edit_file({"path": "/tutor/progress.md", "old_text": "one", "new_text": "two"}))["ok"]
+    assert await _text(view, "/tutor/progress.md") == "- two\n"
 
 
 async def test_a_change_offered_in_a_folder_is_answered_before_the_student_sees_it(test_session: TestSession):

@@ -353,12 +353,12 @@ async def test_a_stream_says_where_each_file_stands_as_it_opens(
     initialize_response = await test_client.post(f"{at}/initialize", headers=header, json={"outbox": []})
     assert initialize_response.status_code == 200, initialize_response.text
 
-    async def gone(*_: object) -> bool:
-        return False
+    async def gone(*_: object) -> None:
+        return None
 
     from main import app
 
-    monkeypatch.setattr(wsfs, "still_reaches", gone)
+    monkeypatch.setattr(wsfs, "reach_now", gone)
     quick = dataclasses.replace(get_backend(), heartbeat_seconds=0.05)
     app.dependency_overrides[wsfs_backend.backend_dependency] = lambda: quick
     try:
