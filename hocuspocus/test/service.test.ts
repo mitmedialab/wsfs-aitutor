@@ -306,6 +306,26 @@ test("what is no text is taken out of the document too, whoever put it there", a
   assert.ok(onlyText(kept) && kept.getMap("more").size === 0 && kept.getArray("list").length === 0);
 });
 
+test("places in the text are counted once what is no text is out of it", async () => {
+  const ada = await open("ada");
+  const put = (at: number) => ada.doc.getText(CONTENT).insertEmbed(at, { picture: "of something" });
+  ada.doc.transact(() => {
+    put(0);
+    ada.type(1, "abc\r\ndef\n");
+  });
+  await until("stored", () => backend.text === "abc\ndef\none\n");
+  // Read before the next store has seen to it, and edited while there is another.
+  put(0);
+  await until("sent", ada.isSent);
+  const { said } = await world.ask("read", { document: backend.document });
+  put(0);
+  await until("sent", ada.isSent);
+  const at = said.text.indexOf("def");
+  const { said: edited } = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 3, insert: "DEF" }], user: null });
+  assert.deepEqual([said.text, edited.text], ["abc\ndef\none\n", "abc\nDEF\none\n"]);
+  await until("on her screen", () => ada.text() === edited.text && ada.doc.getText(CONTENT).length === edited.text.length);
+});
+
 test("a file with another document: nobody is let in, and whoever was in is told", async () => {
   const ada = await open("ada");
   backend.mood = "other";
