@@ -1,8 +1,7 @@
 #!/bin/bash
 
-# The tour's stack: the app as `./dev.sh` runs it, with live collaboration
-# (Y-Sweet, which needs no account) and the stand-in model in place of a real one,
-# and the tour's course, lab and teacher made in it.
+# The tour's stack: the app as `./dev.sh` runs it, with the stand-in model in
+# place of a real one, and the tour's course, lab and teacher made in it.
 #
 #   tour/demo.sh up              start it all; the app is at http://localhost:5173
 #   tour/demo.sh world           make (or find) the tour's course, lab and teacher
@@ -61,7 +60,7 @@ case "${1:-}" in
     up)
         stand_in_up
         if ! curl -sf http://localhost:5173/backend/readyz >/dev/null 2>&1; then
-            DEV_COMPOSE_OVERRIDE="$TOUR/stand-in-model/compose.yml" COLLABORATION="${COLLABORATION:-y-sweet}" \
+            DEV_COMPOSE_OVERRIDE="$TOUR/stand-in-model/compose.yml" \
                 nohup ./dev.sh --id "$DEV_ID" --skip-api >"$DEV_LOG" 2>&1 &
             wait_ready || exit 1
         fi

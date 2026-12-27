@@ -49,7 +49,7 @@ from: const TRANSIENT = new Set(
 lines: 1
 ```
 
-The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. The next visit from that browser sends whatever got no answer. What others wrote in the file meanwhile doesn't matter: a save says what was typed, and where, and goes in beside theirs. It is refused only if the file was deleted or isn't text any more, or if the person may no longer write there. The server keeps the text in the file's history then, as "not accepted", and a toast says to look there.
+The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. The next visit from that browser sends whatever got no answer. What others wrote in the file meanwhile is no reason to refuse it ([below](#two-people-save-at-once)). A save is refused only if the file was deleted, isn't text any more or has begun anew, or if the person may no longer write there. The server keeps the text in the file's history then, as "not accepted", and a toast says to look there.
 
 ```snippet
 file: frontend/src/lib/workspace/saved.ts
@@ -154,56 +154,79 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/held.py
 DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10s mid-typing; nothing is lost
 ```
 
-## A save that lands late
+## Two people save at once
 
-A save can wait in the outbox for minutes, or until the laptop is opened again the next day. Meanwhile others go on saving the same file. A whole text would be out of date by then: put in the file, it would take out what they stored; refused, it would leave this person's lines out.
+Two students have `stats.py` open. Both type, and half a second later both browsers save. What is the file now? And when one of them asks the tutor *what's wrong with my code?*, which code is theirs?
 
-So what is typed in an open file isn't saved as a text. Its editor is bound to a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. A **save** carries the characters typed since the last one, and which ones were deleted. The server has each file's document as well. It adds the characters to it, and the file says what the document does:
+Those are two questions, and the app keeps two answers.
+
+**What a person saw is their save.** It is the text on their screen, to the letter, whoever had typed it. Nothing is merged into it afterwards. A run and a question to the tutor name it, so the tutor reads what that student was looking at:
 
 ```snippet
 file: backend/wsfs/service.py
 from: async def _apply_save(
-to: await _announce(submission, rows))
-mark: _take_in(submission, document, request)
-mark: document.text
+to: return outcome
+mark: is_newest = request.content_version == node.content_version
+mark: _keep_beside(submission, request, Refusal.NOT_SEEN)
+mark: documents.hand_in(
 ```
 
-A save is never out of date, then, however late it comes and in whatever order. Sent twice, or brought by two people, it adds nothing the second time. Only one thing can be wrong with it: it may build on characters that the server hasn't got, as after a restored backup. The server takes none of it then. The browser asks what the server has, and sends all that its own document has beyond that:
+A save says which version of the file its author had seen (`content_version`). If that is still the newest, the save is what the file says now. If somebody else got in first, it is **kept beside the file**: stored under its id, readable for good, and answered `{"rejected": false, "draft": true}`. Nobody is told of an error, because there is none.
 
-```snippet
-file: frontend/src/lib/workspace/room-store.ts
-from: #beyond(sent?: Y.Snapshot)
-to: return Y.snapshotContainsUpdate(
-mark: Y.encodeStateAsUpdate(this.room.doc
-```
-
-**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is put into the document as the change its writer made to the text they had read, line by line, beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:
+**What the file says is what both of them typed.** That can't be worked out from two texts without guessing. So an open file is a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. The **documents' host** merges the two students' characters, and once they pause for a second it hands the outcome to the backend, which makes a version of it:
 
 ```snippet
 file: backend/wsfs/service.py
-from: async def _merge_into(
-to: return document.text
-mark: merge, document.text, change
+from: async def hold_document(
+to: return await _acknowledge(submission, await _append_text(submission, row, text))
+mark: documents.is_any_waiting(session, entry_id)
+mark: if text == line_feeds(standing):
 ```
 
-The tests spend afternoons at random with everything going wrong: the service loses a room or goes back in time, the backend dies before or after it commits, tabs are killed, programs write. Every word typed is numbered. In the end each must be in the file and on every screen, once:
+The backend never reads the document. It stores the bytes, and the text the host says they make.
+
+Neither student's typing depends on the host being there. A save also carries the characters that the server isn't known to have, and the backend keeps those until the host has come for them. They may reach the host twice, by the websocket and by the save: the same characters, so the text is there once.
+
+```snippet
+file: frontend/src/lib/workspace/room-store.ts
+from: #typed(): Typed {
+to: isLive: room.hasAll,
+mark: text: room.text.toString(),
+mark: update: this.#beyond()
+```
+
+So a save that waited in the outbox until the next day takes nobody's lines out. It is kept as what its author saw, and its characters go in beside everybody else's.
+
+**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. The backend asks the host what the document says, works out what the writer changed in the text they had read, line by line, and has the host make that change beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:
+
+```snippet
+file: backend/wsfs/service.py
+from: async def _merge_with_document(
+to: return await submission.host.edit(
+mark: submission.host.read(room, document)
+mark: merge, live.text, change
+```
+
+The tests spend afternoons at random with everything going wrong: the host is killed or goes away, the backend dies before or after it commits, tabs are killed, programs write. Each save is read back, and must be what was on that screen. Every word typed is numbered, and in the end each must be in the file, in its document and on every screen, once:
 
 ```snippet
 file: backend/wsfs/__tests__/protocol.py
-from: assert newcomer.text() == text
+from: text = await self.world.text()
 to: assert not (back :=
+mark: check_what_was_sent()
 ```
 
 ```run
 DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/protocol.py
 cd frontend && npx vitest run src/lib/workspace/rooms.ts      # the same, from the browser's side
+cd hocuspocus && npm ci && npm test                           # and from the host's
 ```
 
 [SYNCING.md](SYNCING.md#what-must-always-hold) has every rule of this kind, each with the test that fails without it. Read it before you change how anything is saved.
 
 ## History and restore
 
-The history route lists a file's versions, newest first. What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
+The history route lists a file's versions, newest first. What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. Saves kept beside the file are left out: what they typed is in the file with the rest. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
 
 ```snippet
 file: backend/wsfs/main.py
@@ -235,22 +258,27 @@ to: };
 DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/undelete.py
 ```
 
-### A bug this tour found
+### A restore in the file you have open
 
-The video above was the first thing recorded that restores a version in the only tab that has the file open, with live collaboration running, as production has it. The first recording showed a bug: after **Restore**, the editor still read `# oops`. A reload showed the restored text, so the server had it. And whatever was typed next was typed into `# oops` and saved over the restore.
+The video restores a version in the only tab that has the file open. The restored text is no typing of that tab's: it goes to the server as a write, and the editor must come to show it. Otherwise the next key would be typed into the old text, and saved over the restore.
 
-The tab heard its own write the moment it was queued, before the server had it. So it asked the server what was new, and nothing was. When the server's answer came, nothing announced it: a change that confirms a client's own work is silent by design (see the header of `frontend/src/lib/wsfs/changes.ts`).
-
-An open file doesn't listen for changes to the file tree, for that reason. The workspace's stream tells it of every write the server has accepted, whoever made it, along with what the write changed in the file's document:
+The change comes back the way a classmate's typing does. The host makes it in the document and sends it to every browser in the room, the one that asked for it included. A tab that can't reach the host asks the backend instead. The workspace's stream tells every open file of each version the server has accepted, whoever made it, and the room decides whether it has to ask:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
-from: hear(version: contract.Version, document?: string, update?: string): void {
-to: void this.catchUp();
-mark: this.#hear(update);
+from: hear(version: contract.Version, document = version): void {
+to: }
+mark: this.catchUp();
 ```
 
-It's pinned twice. First, a type test beside the room, where the server hears of the restore three seconds late:
+```snippet
+file: frontend/src/lib/workspace/room-store.ts
+from: hear(version: contract.Version): boolean {
+lines: 7
+mark: if (!this.room.isLive) return true;
+```
+
+Two checks hold it. A type test beside the room, where the server hears of the restore three seconds late:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
@@ -262,10 +290,8 @@ to: >;
 cd frontend && npx vitest run src/lib/workspace/room.svelte.ts -t CatchUpAfterOwnWrite
 ```
 
-Second, an e2e check in a real browser, in one tab, so that no other can bring it the text:
+And a check in a real browser, in one tab, so that no other can bring it the text:
 
 ```run
 DEV_ID=tour node e2e/browser/restore-open-file.mjs
 ```
-
-To see the bug for yourself, take the `this.#hear(update)` line out of `hear` in `room.svelte.ts` (the tour stack's Vite reloads it) and run the check again: it fails with `"# oops# kept"`. Put the line back.

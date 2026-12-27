@@ -83,34 +83,69 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, their editors share a Yjs document, a **room**, carried by the collaboration service: Y-Sweet here, and Liveblocks or Y-Sweet in production. The room is for live typing. The file system is the record: it has each file's document, which is what an editor opens and saves to, through the same outbox as always. A write that came from elsewhere (a script, a restore, a tutor's applied change) goes into the document too, and every browser is told what it added. [COLLABORATION.md](COLLABORATION.md) explains the services and how to switch between them. It also lists five rules that are easy to break from outside the room code. The first two:
+When two people have one file open, each browser has its own copy of the file's Yjs document, and all of them are connected to the **documents' host** ([`hocuspocus/`](hocuspocus/README.md)), a small Node service around [Hocuspocus](https://tiptap.dev/docs/hocuspocus). It serves each open file in a **room**, merges what people type, and sends it on at once with their carets. A second after they pause it hands the document to the backend, which keeps it.
+
+Each browser saves too, through the same outbox as always, and that records what its own person saw ([Saving](#saving)). A write that came from elsewhere (a script, a restore, a tutor's note) goes into the document through the host, so it reaches every screen like anybody's typing.
+
+A browser is let into a room by a token from the backend, which gives one only to somebody who may open that workspace. The token says whether they may type, and it runs out. The host then closes the connection, and the browser has to ask again:
+
+```snippet
+file: backend/routes/collaboration.py
+from: async def get_collaboration_token(
+to: return CollaborationToken(url=url, token=
+mark: may_enter(user_id, room)
+```
+
+[COLLABORATION.md](COLLABORATION.md) says who may join, what the host carries and what happens without it. It also lists five things about typing that are easy to break from outside the room code. The first two:
 
 ```snippet
 file: COLLABORATION.md
-from: ## In the browser, whatever the service
+from: ## Typing, in the browser
 to: settle, is undone by it, and what a tidy took out never comes back by it.
 ```
 
 Somebody else can also rename, move or delete the file you have open. Your editor goes along with a rename or a move, and typing isn't interrupted. A deletion closes the tab, and a notice says that the file was deleted, with a button that brings it back. The workspace knows which deletions were asked for in this browser's own file list, and says nothing about those (`tree-model.ts`, `removal`).
 
-### When the service goes away, or is changed for another
+### When the host goes away
 
-The database has every file's document; the service only carries it. Files open, are saved, and hear what others saved while the service is out of reach, and the browsers bring a room the service lost what it lacks ([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)). A browser gets the document from this backend, and joins the room after:
+People stop seeing each other type, and nothing else stops. A file opens from the backend, is saved to it, and hears from it what others saved ([COLLABORATION.md](COLLABORATION.md#when-the-host-is-away)). When the host is back, each browser brings what it has, the host takes in what was saved meanwhile, and everything is there once.
+
+A browser needn't even ask before it opens a file that nobody has typed in. The document begins with the file's text, and is named after the version that has it. The host makes the same characters of the same name, so the two are one:
+
+```snippet
+file: frontend/src/lib/workspace/seed.ts
+from: export const seedOf =
+to: };
+mark: doc.clientID
+```
+
+```snippet
+file: hocuspocus/src/seed.ts
+from: export const buildSeed =
+to: };
+mark: doc.clientID
+```
+
+Change one and you must change the other: a test on each side holds the same bytes. The rest of opening a file is this computer's own copy first, and then all that the backend has:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts
 from: async #open(): Promise<void> {
-to: this.#leave = leave;
+to: await this.catchUp();
+mark: await this.#keepAs(known);
+mark: seedOf(known, seed)
 mark: await this.catchUp();
 ```
 
-So moving a deployment from one service to another is a change of settings ([the steps](COLLABORATION.md#changing-service)). A tab left open through the move is still in the old rooms, where nobody else is any more. Each request says which service the page joined, and a page of another one is refused. It keeps what was typed on this computer's disk, reloads, and sends it:
+### A tab left open through an update
+
+A tab may still be running an older app, whose saves this server can't take. Each request says what the page's shared documents go through, and one that says anything else is refused. The page keeps what was typed on this computer's disk, reloads, and sends it:
 
 ```snippet
 file: backend/utils/old_pages.py
 from: async def __call__(
 to: await self.app(scope, receive, send)
-mark: opened_under.decode("latin-1") != serving
+mark: opened_under.decode("latin-1") != SERVING
 ```
 
 ```snippet
@@ -122,8 +157,8 @@ mark: keepEverythingTyped();
 
 ```run
 DEV_ID=tour ./backend/cli/quicktest.sh backend/utils/__tests__/old_pages.py
-cd frontend && npx vitest run src/lib/workspace/old-page.ts
-DEV_ID=tour ONLY=closing,cut node e2e/browser/service-away.mjs   # a tab closed right after a key; the service, then the backend, out of reach
+cd frontend && npx vitest run src/lib/workspace/old-page.ts src/lib/workspace/seed.ts
+DEV_ID=tour ONLY=closing,cut node e2e/browser/service-away.mjs   # a tab closed right after a key; the host, then the backend, out of reach
 ```
 
 The e2e scripts for typing together open two tabs and type in both at once:

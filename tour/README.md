@@ -7,7 +7,7 @@ they are. Every demo comes with the command that puts you in the same place,
 and every test it names with the line that runs it.
 
 ```bash
-tour/demo.sh up               # the app at http://localhost:5173, with the stand-in model and Y-Sweet
+tour/demo.sh up               # the app at http://localhost:5173, with the stand-in model
 tour/demo.sh state            # the places you can drop into; `state student` prints a sign-in link
 tour/demo.sh build            # the guide, into tour/dist/index.html (needs the recordings: below)
 tour/demo.sh pdf              # the same in black and white, tour/dist/a-tour-of-wsfs-aitutor.pdf

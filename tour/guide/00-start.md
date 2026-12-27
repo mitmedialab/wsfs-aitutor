@@ -1,7 +1,7 @@
 # Get the tour's stack running
 <!-- nav: Start -->
 
-Everything in this guide was recorded against a stack you can start with one command. It's the ordinary development stack (`./dev.sh`) with two changes. Live collaboration runs on Y-Sweet, which needs no account ([DEPLOY.md](DEPLOY.md) sets production up on Liveblocks, and either will do). And the tutor's model is a **stand-in**, and so is the fast model that guesses what each question will need: one small local server that answers the Anthropic Messages API from a script. So the demos cost nothing, need no key, and play out the same way every time.
+Everything in this guide was recorded against a stack you can start with one command. It's the ordinary development stack (`./dev.sh`): the frontend, the backend with its database, and the **documents' host**, a small Node service that people type together through, as in production ([DEPLOY.md](DEPLOY.md)). One thing is changed. The tutor's model is a **stand-in**, and so is the fast model that guesses what each question will need: one small local server that answers the Anthropic Messages API from a script. So the demos cost nothing, need no key, and play out the same way every time.
 
 ```run
 tour/demo.sh up                  # the stack (id "tour"), the stand-in, the tour's course and lab
@@ -83,7 +83,8 @@ To try a question of your own, add a scenario and ask it. The script is read aga
 
 | Path | What |
 | --- | --- |
-| `backend/wsfs/` | the workspace file system: every file, every version, the live rooms |
+| `backend/wsfs/` | the workspace file system: every file, every version, each open file's document as bytes |
+| `hocuspocus/` | the documents' host: merges what people type in one file, and sends it to each other |
 | `backend/routes/` | the HTTP API: workspaces, settings files, sign-in, admin |
 | `backend/llms/tutor/` | the tutor: the question route, the briefing, the tool loop, the server tools |
 | `backend/database/` | tables (SQLModel) and Alembic migrations |
@@ -95,4 +96,4 @@ To try a question of your own, add a scenario and ask it. The script is read aga
 | `e2e/browser/` | real-browser checks against a running stack |
 | `tour/` | this guide: the stand-in, the states, the recordings, the build |
 
-The repository's own docs go deeper on each part, and this guide links into them as it goes. They are [CONCEPTS.md](CONCEPTS.md) (people, courses, workspaces), [FILESYSTEMS.md](FILESYSTEMS.md), [TUTOR.md](TUTOR.md), [COLLABORATION.md](COLLABORATION.md), [SYNCING.md](SYNCING.md) and [DEPLOY.md](DEPLOY.md).
+The repository's own docs go deeper on each part, and this guide links into them as it goes. They are [CONCEPTS.md](CONCEPTS.md) (people, courses, workspaces), [FILESYSTEMS.md](FILESYSTEMS.md), [TUTOR.md](TUTOR.md), [COLLABORATION.md](COLLABORATION.md), [SYNCING.md](SYNCING.md), [hocuspocus/README.md](hocuspocus/README.md) and [DEPLOY.md](DEPLOY.md).

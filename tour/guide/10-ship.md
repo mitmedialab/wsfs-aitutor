@@ -9,17 +9,18 @@
 | a backend package | `DEV_ID=tour ./backend/cli/quicktest.sh backend/<package>/` | seconds to a minute |
 | anything in the backend, before you push | `./backend/cli/test.sh -q` | a few minutes, in containers of its own |
 | one frontend module or component | `cd frontend && npx vitest run src/<path>` (add `-t <name>` for one test) | seconds |
+| the documents' host | `cd hocuspocus && npm ci && npm test` | seconds |
 | the frontend, before you push | `cd frontend && npm run check && npm test` | a couple of minutes |
 | behavior in a real browser | `DEV_ID=tour node e2e/browser/<script>.mjs` with the stack up | 10 seconds to a few minutes |
 | the guide, after moving code it quotes | `tour/demo.sh build` | seconds; fails naming any snippet that no longer matches |
 
 Don't run `test.sh` while a browser script runs. Each `test.sh` run makes and removes a Docker network, and Chrome abandons page loads when that happens.
 
-[e2e/README.md](e2e/README.md) lists what each browser script checks. The ones that need two tabs typing at once (`cards`, `beat`, `notebook`, `board-text`, `molecule`, `storm`, …) assume a collaboration service, so run them against the tour's stack, which runs Y-Sweet. Without one (`COLLABORATION=none`) they fail by design. Deployment refuses `none` anyway.
+[e2e/README.md](e2e/README.md) lists what each browser script checks. The ones with two tabs typing at once (`cards`, `beat`, `notebook`, `board-text`, `molecule`, `storm`, …) go through the documents' host, which every stack runs, the tour's too.
 
 ## Shipping
 
-Production is one host with Docker: the backend, Postgres and Caddy (TLS, the static frontend, the security headers). [DEPLOY.md](DEPLOY.md) is the runbook, and its scripts are what it says to run. An update is:
+Production is one machine with Docker: the backend, the documents' host, Postgres and Caddy (TLS, the static frontend, the security headers). Run one backend and one documents' host, never two of either. [DEPLOY.md](DEPLOY.md) is the runbook, and its scripts are what it says to run. An update is:
 
 ```snippet
 file: DEPLOY.md
