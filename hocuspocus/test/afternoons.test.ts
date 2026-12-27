@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 /**
  * Afternoons at random with everything going wrong: this service stopped or
  * killed, the backend away, people leaving and coming back with what they typed
@@ -62,7 +63,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
       const at = place(said.text ?? "");
       await wait(pick(30));
       const added = word();
-      const edit = status === 200 && (await world.ask("edit", { state: said.state, edits: [{ at, remove: 0, insert: added }], user: null }));
+      const edit = status === 200 && (await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 0, insert: added }], user: null }));
       if (edit && edit.status === 200) backend.keepEdit(edit.said);
       else words -= 1; // Refused, and tried again by whoever wrote it.
     } else if (what < 16) {

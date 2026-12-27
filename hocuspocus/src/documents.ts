@@ -53,7 +53,10 @@ type Kept = {
   again?: NodeJS.Timeout;
   /** The backend has another document for the file, or none: nothing of this one is wanted. */
   isOver: boolean;
+  /** The last writes from outside that are in it, by the ids the backend gave them. */
+  writes: string[];
 };
+const WRITES_REMEMBERED = 50;
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
@@ -155,16 +158,23 @@ export class LiveDocuments {
    * Make a change that was worked out from what `read` gave. It is made in that,
    * and what comes of it is merged in the document like anybody's typing, so what
    * was typed since is in nobody's way.
+   *
+   * ONE `id` IS MADE ONCE. The backend asks again when it didn't hear the answer, or
+   * could not commit what it did with it, and the change is in the document by then.
    */
-  edit(room: string, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
+  edit(room: string, id: string, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
     const document = this.hocuspocus.documents.get(room);
     // This process is another than the one that was read from.
     if (document === undefined) throw new Refusal("away");
+    const { writes } = this.#keptOf(document);
+    if (writes.includes(id)) return this.#describe(document);
     const copy = new Y.Doc();
     Y.applyUpdate(copy, decode(state));
     const before = Y.encodeStateVector(copy);
     copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
     Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), madeFor(user));
+    writes.push(id);
+    writes.splice(0, writes.length - WRITES_REMEMBERED);
     return this.#describe(document);
   }
 
@@ -237,7 +247,7 @@ export class LiveDocuments {
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
       // Whoever stored `state` may have ended before it was a version of the file.
-      changes: 0, stored: 0, absorbed: null, told: null, saidQuiet: state === null, revision, user: null, typedAt: 0, failures: 0, isOver: false,
+      changes: 0, stored: 0, absorbed: null, told: null, saidQuiet: state === null, revision, user: null, typedAt: 0, failures: 0, isOver: false, writes: [],
     };
     this.#kept.set(document, kept);
     document.on("update", (_update: Uint8Array, origin: unknown) => {

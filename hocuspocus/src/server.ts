@@ -19,8 +19,8 @@ export type Service = { port: number; documents: LiveDocuments; stop: (graceMs?:
 /** What the backend asks of a document: `POST /documents/{room}/{what}`. */
 const ANSWERS: Record<string, (documents: LiveDocuments, room: string, body: any) => unknown> = {
   read: (documents, room, { document }: { document: Stored }) => documents.read(room, document),
-  edit: (documents, room, { state, edits, user }: { state: string; edits: Edit[]; user: string | null }) =>
-    documents.edit(room, state, edits, user),
+  edit: (documents, room, { id, state, edits, user }: { id: string; state: string; edits: Edit[]; user: string | null }) =>
+    documents.edit(room, id, state, edits, user),
   /** Not waited for: it is done sooner or later (`sweep`). */
   pull: (documents, room) => void documents.pull(room).catch(() => undefined),
   close: (documents, room, { user }: { user: string | null }) => documents.close(room, user),

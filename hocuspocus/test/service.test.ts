@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import * as Y from "yjs";
@@ -219,12 +220,29 @@ test("a write from outside goes in beside what somebody types meanwhile, in the 
   ada.type(0, "typed since 🎉\n");
   await until("sent", ada.isSent);
   const edits = [{ at: 0, remove: 3, insert: "ONE" }, { at: 4, remove: 0, insert: "two\n" }];
-  const answer = await world.ask("edit", { state: said.state, edits, user: "tutor" });
+  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits, user: "tutor" });
   assert.equal(answer.said.text, "typed since 🎉\nONE\ntwo\n");
   assert.ok(answer.said.revision > 0 && answer.said.absorbed === null);
   await until("ada sees it", () => ada.text() === answer.said.text);
   await until("stored", () => backend.text === answer.said.text);
   assert.equal(backend.versions.at(-1)?.user, "tutor");
+});
+
+test("a write from outside that is asked for again is made once", async () => {
+  const ada = await open("ada");
+  const write = async (id: string, insert: string) => {
+    const { said } = await world.ask("read", { document: backend.document });
+    return world.ask("edit", { id, state: said.state, edits: [{ at: 0, remove: 0, insert }], user: null });
+  };
+  assert.equal((await write("first", "b\n")).said.text, "b\none\n");
+  await until("ada has it", () => ada.text() === "b\none\n");
+  ada.type(0, "typed ");
+  await until("typed", ada.isSent);
+  const { status, said } = await write("first", "b\n");
+  assert.deepEqual([status, said.text], [200, "typed b\none\n"]);
+  assert.equal((await write("second", "a\n")).said.text, "a\ntyped b\none\n");
+  assert.ok((await write("first", "b\n")).said.revision > said.revision);
+  await until("stored", () => backend.text === "a\ntyped b\none\n");
 });
 
 test("a write from outside asks the backend nothing, and waits for nothing that waits for the backend", async () => {
@@ -237,7 +255,7 @@ test("a write from outside asks the backend nothing, and waits for nothing that 
   const { said } = await world.ask("read", { document: { ...rest, updates: [...updates, waiting] } });
   assert.equal(said.text, "one\nhanded in\n");
   await wait(150); // A store of it is under way by now, and waits too.
-  const answer = await world.ask("edit", { state: said.state, edits: [{ at: 0, remove: 0, insert: "0\n" }], user: null });
+  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at: 0, remove: 0, insert: "0\n" }], user: null });
   assert.equal(answer.said.text, "0\none\nhanded in\n");
   assert.equal(answer.said.absorbed, 7);
   await until("ada has it", () => ada.text() === "0\none\nhanded in\n");
@@ -252,7 +270,7 @@ test("an edit after this service started again is refused, to be asked from the 
   const { said } = await world.ask("read", { document: backend.document });
   await world.service.stop();
   await world.serve(0);
-  assert.equal((await world.ask("edit", { state: said.state, edits: [], user: null })).status, 503);
+  assert.equal((await world.ask("edit", { id: randomUUID(), state: said.state, edits: [], user: null })).status, 503);
 });
 
 test("what no file may have is taken out of the document too", async () => {
