@@ -176,10 +176,7 @@ export function bindStore(store: TLStore, records: TextRecords<TLRecord>, readon
   };
 }
 
-/**
- * The part of a Yjs awareness this needs. Liveblocks' own awareness class is
- * not y-protocols', so it is described rather than imported.
- */
+/** The part of a y-protocols awareness this needs. */
 export type Awareness = {
   doc: { clientID: number };
   setLocalStateField(field: string, value: never): void;
@@ -211,9 +208,11 @@ export function bindPresence(
     InstancePresenceRecordType.createId(String(self)),
   )(store);
 
+  let frame = 0;
   const stopSending = react("send presence", () => {
     const presence = ours.get() ?? null;
-    requestAnimationFrame(() =>
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() =>
       awareness.setLocalStateField("presence", presence as never),
     );
   });
@@ -246,9 +245,13 @@ export function bindPresence(
     });
   };
   awareness.on("update", onAwarenessUpdate);
+  // Whoever was here before this board was.
+  onAwarenessUpdate({ added: [...awareness.getStates().keys()], updated: [], removed: [] });
 
   return () => {
     stopSending();
+    // Or the cursor is sent once more, and stays in everybody's board.
+    cancelAnimationFrame(frame);
     awareness.off("update", onAwarenessUpdate);
     awareness.setLocalStateField("presence", null as never);
   };

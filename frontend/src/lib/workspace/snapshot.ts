@@ -68,8 +68,8 @@ export type Snapshot = {
 
 export type SnapshotOptions = {
   /**
-   * Submit every dirty editor first, in ONE pass, and record what was
-   * submitted.
+   * Submit every open file whose text on screen no version says yet, whoever
+   * typed it, in ONE pass, and record what was submitted.
    *
    * Without it a caller has to check `dirty`, store, and check again --
    * and something typed in between leaves it looping, or worse, describing
@@ -86,7 +86,8 @@ export type SnapshotOptions = {
  * Taken rather than watched: whoever asks is about to send it somewhere,
  * and what matters is that it describes the moment they asked. `dirty`
  * is the one to read first -- an entry showing it has a version named
- * here that the user has already moved past, so store before sending.
+ * here that the user has already moved past, so store before sending
+ * (`resolveDirty`, which also stores what only others typed).
  */
 export const createSnapshotTaker = ({
   workspace,
@@ -109,7 +110,8 @@ export const createSnapshotTaker = ({
     if (resolveDirty)
       for (const [entry, open] of openFiles) {
         const sharedText = open.sharedText;
-        if (!sharedText?.dirty) continue;
+        // Somebody who may only read can save nothing: theirs names the version the file is at.
+        if (sharedText === undefined || open.readonly || (!sharedText.dirty && sharedText.isAtItsVersion)) continue;
         /**
          * The transaction is known SYNCHRONOUSLY or not at all. A snapshot
          * describes the moment it was asked for, so waiting on the write
@@ -174,8 +176,8 @@ const collectStoredWrites = (snapshot: Snapshot) =>
  * What is on screen, stored and then submitted as a snapshot.
  *
  * `snapshot` describes it, `files` are the entries it names, and `submission` is the
- * transaction naming it on the server. Unsaved typing is stored first
- * (`resolveDirty`), so the snapshot names that write. Writes already on
+ * transaction naming it on the server. What is on screen and in no version is
+ * stored first (`resolveDirty`), so the snapshot names that write. Writes already on
  * their way are named by `workspace.snapshot` itself.
  */
 export const submitSnapshot = (
@@ -205,7 +207,24 @@ export const describeTabs = (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `snapshot.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { describeTabsOf } from "./snapshot.harness";
+import type { describeTabsOf, takeASnapshot } from "./snapshot.harness";
+
+declare namespace createSnapshotTaker {
+  /**
+   * A SNAPSHOT NAMES WHAT WAS ON SCREEN, to the letter, whoever typed it: it is
+   * saved first where no version says it yet, and not again where one does.
+   * Somebody who may only read can save nothing, so theirs names the file's version.
+   */
+  export type NamesTheScreen = Table<
+    typeof takeASnapshot,
+    [
+      [args: [{}], expected: { screen: "a\ntheirs\n"; named: "a\ntheirs\n"; saves: 1 }],
+      [args: [{ types: true }], expected: { screen: "mine\na\ntheirs\n"; named: "mine\na\ntheirs\n"; saves: 1 }],
+      [args: [{ saved: true }], expected: { screen: "a\ntheirs\n"; named: "a\ntheirs\n"; saves: 0 }],
+      [args: [{ readonly: true }], expected: { screen: "a\ntheirs\n"; named: "a\n"; saves: 0 }],
+    ]
+  >;
+}
 
 declare namespace describeTabs {
   /**

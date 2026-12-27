@@ -14,6 +14,7 @@ import type { Editor } from "../editors/code";
 import { EditableFile } from "../editors/code/models.svelte";
 import type { Awareness } from "../editors/code/presence";
 import { chosenName } from "../call/name.svelte";
+import { lineFeeds } from "../line-ends";
 import { nameOf, holderOf } from "./paths";
 import { MappedDebouncer, type Submission, type Workspace } from "../wsfs";
 import type { Room } from "./room.svelte";
@@ -337,6 +338,20 @@ export class SharedTextFile {
     );
   }
 
+  /**
+   * Whether a version says what is on screen: the one that a snapshot names if
+   * nothing more is saved. Not the same as not being `dirty`, which is about this
+   * person's typing. What a classmate typed a moment ago is on screen as well,
+   * and in no version yet. True where nobody can type, so there is nothing to save.
+   */
+  get isAtItsVersion(): boolean {
+    const onScreen = this.room?.typedText;
+    if (onScreen === undefined) return true;
+    const path = this.rooms.path(this.id);
+    const version = path === undefined ? undefined : this.workspace.readCached(path);
+    return version?.kind === "text" && lineFeeds(version.text) === onScreen;
+  }
+
   #disposed = false;
 
   /** Save what was typed and not saved yet: the tab is closed, or the page hidden, which may be the last that happens to it. */
@@ -378,21 +393,33 @@ export class SharedTextFile {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `open-file.harness.ts`.
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { openWhileTheBackendIsAway } from "./open-file.harness";
 
 declare namespace SharedTextFile {
   /**
    * An editor shows what the file says at once, and takes no typing until the
-   * file's document is here, which it then shows. For somebody who may only read
-   * it never does.
+   * file's document is here, which it then shows. A document that nobody has
+   * typed in begins here, so nobody waits for that. For somebody who may only
+   * read, the editor never takes any.
    */
-  export type TypedInOnceItsDocumentIsHere = Expect<
-    Invoke<typeof openWhileTheBackendIsAway, []>,
-    "=",
-    {
-      waiting: { mine: { says: "a\n"; readonly: true }; readers: { says: "a\n"; readonly: true } };
-      here: { mine: { says: "a\nwritten\n"; readonly: false }; readers: { says: "a\nwritten\n"; readonly: true } };
-    }
+  export type TypedInOnceItsDocumentIsHere = Table<
+    typeof openWhileTheBackendIsAway,
+    [
+      [
+        args: [{ isTypedIn: true }],
+        expected: {
+          waiting: { mine: { says: "a\n"; readonly: true }; readers: { says: "a\n"; readonly: true } };
+          here: { mine: { says: "a\ntyped\nwritten\n"; readonly: false }; readers: { says: "a\ntyped\nwritten\n"; readonly: true } };
+        },
+      ],
+      [
+        args: [{}],
+        expected: {
+          waiting: { mine: { says: "a\n"; readonly: false }; readers: { says: "a\n"; readonly: true } };
+          here: { mine: { says: "a\nwritten\n"; readonly: false }; readers: { says: "a\nwritten\n"; readonly: true } };
+        },
+      ],
+    ]
   >;
 }

@@ -1,6 +1,6 @@
 /**
  * What `presence.ts`'s tests call: people in one shared file, each with a copy
- * of its text and an awareness (y-protocols', as Y-Sweet's provider has), the
+ * of its text and an awareness (y-protocols', as Hocuspocus's provider has), the
  * copies and awarenesses hearing each other at once. Each person's editor is
  * stood in for by what presence asks of one, and what it was told to draw is
  * read back the way a person reads it: `caret 1:13 remote-1`. No monaco.

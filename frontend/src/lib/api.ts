@@ -495,9 +495,9 @@ export const authorizedHeaders = async (): Promise<HeadersInit> => {
 };
 
 /**
- * Have every request say which collaboration service this page was opened
- * under (`collaboration/index.ts`). The server does nothing for a page of
- * another one (412): see `workspace/old-page.ts`.
+ * Have every request say what carries this page's shared documents
+ * (`collaboration/index.ts`). The server does nothing for a page that says
+ * something else than it runs (412): see `workspace/old-page.ts`.
  */
 export const openedUnder = (service: string): void => {
   OpenAPI.HEADERS = { "X-Collaboration-Service": service };

@@ -10,8 +10,8 @@
  *
  * The account's email is never used instead. It would reach anybody in the
  * room, a guest included, whom the workspace's owner's email is kept from
- * (`FILESYSTEMS.md`), and it would pass through the collaboration service,
- * which is told nothing about who anybody is.
+ * (`FILESYSTEMS.md`), and Hocuspocus would send it on to everybody who has the
+ * file open.
  */
 const NAME_KEY = "wsfs-call-name";
 

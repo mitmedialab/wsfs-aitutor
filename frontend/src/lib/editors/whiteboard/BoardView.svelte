@@ -27,7 +27,7 @@
     path: string;
     /** The file's shared text: what the board reads and writes. */
     text: Y.Text;
-    /** The room's awareness, for cursors; undefined where the service carries none. */
+    /** The room's awareness, for cursors. Without one, nobody else's are shown. */
     awareness?: Awareness;
     /** Called after every write, so the file gets stored. */
     onWrite?: () => void;

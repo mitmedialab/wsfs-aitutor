@@ -1,7 +1,7 @@
 /**
- * A page opened under another collaboration service (COLLABORATION.md, "Changing
- * service") is in rooms nobody else joins any more. The server does nothing it
- * asks (412, `backend/utils/old_pages.py`), so it opens again, by itself. So
+ * A page left open since before the app was updated may be in rooms that nobody
+ * else joins. The server does nothing it asks (412,
+ * `backend/utils/old_pages.py`), so it opens again, by itself. So
  * does the page of somebody after whom another person signed in in this browser
  * (`makeWay` in `api.ts`): what waits is theirs, and is sent when they are back.
  *

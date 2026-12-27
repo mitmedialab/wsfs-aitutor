@@ -1,8 +1,8 @@
 <!--
   @component
   One workspace, opened, and drawn: asked of the server (`opening.ts`), its
-  queue of unsent work kept in this browser, its rooms joined through the
-  deployment's collaboration service, and the client connected; then
+  queue of unsent work kept in this browser, its rooms joined through
+  Hocuspocus, and the client connected; then
   `WorkspacePane`, or why it could not open. Fills its parent's height.
 
   ```svelte
@@ -186,9 +186,7 @@
       });
       unwatch = persistence.unwatch;
 
-      // Whichever service this deployment chose (`COLLABORATION`): its own
-      // rooms under `none`, Y-Sweet or Liveblocks otherwise.
-      enter = (await collaboration()).enter;
+      enter = await collaboration();
       const openAgain = reopener();
       openAgainWith(openAgain);
       const transport = http(BACKEND, authorizedHeaders, reauthorize, undefined, openAgain);

@@ -269,7 +269,7 @@ function Toolbar() {
 export type BoardOptions = {
   /** The board's records, read from and written to the file's shared text. */
   records: TextRecords<TLRecord>;
-  /** The file room's awareness, for cursors; undefined where the service carries none. */
+  /** The file room's awareness, for cursors. Without one, nobody else's are shown. */
   awareness?: Awareness;
   /** Show the board without letting anybody change it. */
   readonly?: boolean;

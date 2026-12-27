@@ -47,7 +47,7 @@
   }: {
     /** The open workspace, from `connect`. */
     workspace: WSFS;
-    /** How a room joins its shared document: the collaboration service. */
+    /** How a room joins its shared document: see `Workspace.svelte`. */
     enter: Enter;
     /** What is wrong with writing the queue down, if anything. */
     storage?: StorageTrouble;

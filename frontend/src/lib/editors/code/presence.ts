@@ -7,8 +7,7 @@
  * whiteboard's cursors are, in the fields y-monaco and y-codemirror use:
  * `selection`, an `anchor` and a `head` that are each a Yjs relative
  * position, so a caret stays by its character whatever is typed around it;
- * and `user`, `{ name, color }`. Nothing of it is stored. Under
- * `COLLABORATION=none` a room has no awareness, and nobody is drawn.
+ * and `user`, `{ name, color }`. Nothing of it is stored.
  *
  * APART FROM THE BINDING (`binding.ts`), since this person may give a new name
  * at any time. Following it there would mean making the binding again, which
@@ -21,10 +20,8 @@ import { COLORS, colorIndexOf, colorOf } from "../people";
 import { placesOf } from "./places";
 
 /**
- * The part of a Yjs awareness this needs. Liveblocks' awareness class is not
- * y-protocols', so it is described rather than imported. Liveblocks'
- * `getStates` also leaves this client out, where y-protocols' has it, so
- * this client is skipped by its id.
+ * The part of a y-protocols awareness this needs. Its `getStates` has this
+ * client among the others.
  */
 export type Awareness = {
   getStates(): Map<number, unknown>;
@@ -36,7 +33,7 @@ export type Awareness = {
 /**
  * Who else is in a file and who this person is to them, as an editor reads
  * it. The name is a getter, so that reading it where Svelte watches follows
- * it. The awareness is undefined where the service carries none.
+ * it. The awareness is undefined until the file's room is joined.
  */
 export type Presence = {
   readonly awareness?: Awareness;

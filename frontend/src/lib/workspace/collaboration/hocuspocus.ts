@@ -10,8 +10,12 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/pro
 import { jitter } from "../../wsfs/loop";
 import type { Enter } from "../room.svelte";
 
-/** How long a connection may say nothing before it is made again, in ms. The server pings more often than this. */
-const SILENCE_MS = 15_000;
+/**
+ * How long a connection may say nothing before it is made again, in ms. Where
+ * nobody types, all that is heard is this page's own presence, which it renews
+ * every 15 s and the server sends back: so well over that.
+ */
+const SILENCE_MS = 30_000;
 /** The most that is left between two tries, in ms: at connecting, and at being let in. */
 const LONGEST_WAIT_MS = 15_000;
 
@@ -39,6 +43,8 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
       name: room,
       document,
       token: () => token(room),
+      // A new connection: the provider asks to be let in by itself, and must not be made to ask twice.
+      onOpen: () => clearTimeout(timer),
       onAuthenticated: () => void (wait = 1_000),
       onAuthenticationFailed: ({ reason }) => askAgain(reason),
       onClose: ({ event }) => askAgain(event.reason),

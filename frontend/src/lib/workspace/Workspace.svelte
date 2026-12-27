@@ -124,13 +124,12 @@
     /** The open workspace, from `connect`. */
     workspace: Workspace;
     /**
-     * How a room joins the shared document: the collaboration service, as
-     * the host chose it (`collaboration/liveblocks.ts` today).
+     * How a room joins the shared document: through Hocuspocus
+     * (`collaboration/hocuspocus.ts`).
      *
-     * `Provider` is this codebase's own type, not any service's, so the
-     * service is swapped by handing in a different `Enter` -- and a test
-     * that wants to say "given a room reaching nobody" answers the
-     * provider's questions itself.
+     * `Provider` is this codebase's own type, so a test that wants to say
+     * "given a room reaching nobody" hands in an `Enter` of its own and
+     * answers the provider's questions itself.
      */
     enter: Enter;
     /** Every editor as it mounts -- for type tracking later, and for a test

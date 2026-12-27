@@ -4,20 +4,29 @@ import { createWorld, pass, type Page } from "./world.harness";
 
 /**
  * Two people who never had the file open here open it while the backend is
- * away, one of whom may only read. What each one's editor shows, and whether it
- * can be typed in, then and once the backend is back. A program wrote meanwhile.
+ * away, one of whom may only read. `isBegun`: somebody else has typed in it
+ * before. What each one's editor shows, and whether it can be typed in, then and
+ * once the backend is back. A program wrote meanwhile.
  */
-export const openWhileTheBackendIsAway = async () => {
-  const { server, openPage, backendAway } = createWorld({ f: "a\n" });
+export const openWhileTheBackendIsAway = async ({ isBegun = false }: { isBegun?: boolean }) => {
+  const { server, file, openPage, backendAway } = createWorld({ f: "a\n" });
+  if (isBegun) {
+    const before = await openPage(undefined, { by: "classmate" });
+    await before.open();
+    before.type("b\n");
+    await pass(5_000);
+    before.kill();
+  }
   const pages = [await openPage(), await openPage(undefined, { by: "teacher", readonly: true })];
+  for (const page of pages) await page.workspace.read("f");
   backendAway(true, pages);
-  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", "a\n", rooms, {}, workspace, readonly);
+  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", file(), rooms, {}, workspace, readonly);
   const files = { mine: open(pages[0]!, false), readers: open(pages[1]!, true) };
-  const look = (file: SharedTextFile) => ({ says: file.source, readonly: file.file.readonly });
+  const look = (one: SharedTextFile) => ({ says: one.source, readonly: one.file.readonly });
   const lookAtBoth = () => ({ mine: look(files.mine), readers: look(files.readers) });
   await pass(5_000);
   const waiting = lookAtBoth();
-  server.store("f", "a\nwritten\n");
+  server.store("f", `${file()}written\n`);
   backendAway(false, pages);
   await pass(20_000);
   return { waiting, here: lookAtBoth() };

@@ -8,8 +8,9 @@
  * longer than a healthy save ever does, it is "Not saved yet", and says what
  * to do about it.
  *
- * The collaboration service has no part in "Synced": it doesn't say that a
- * connection died, nor does it save anything.
+ * Hocuspocus has no part in "Synced", which is about this person's own saves:
+ * each is kept by the server exactly as it was on screen. Whether other
+ * people's typing arrives is said apart ("Saved, not live").
  */
 
 /**

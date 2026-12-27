@@ -43,9 +43,9 @@ that somebody has written in since it was added or moved is not taken back
 either, and the editor says so: it would go from around their words, and leave a
 file that no program reads (`StructuredEditor.undo`).
 
-Which service shares a document live, and what a replacement for it has to
-provide, is in `COLLABORATION.md` at the top of the repository; how a room
-keeps work through a lost network is in `lib/workspace/room.svelte.ts`.
+How Hocuspocus shares a document live is in `COLLABORATION.md` at the top of the
+repository; how a room keeps work through a lost network is in
+`lib/workspace/room.svelte.ts`.
 
 ## For the tutor
 
