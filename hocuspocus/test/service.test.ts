@@ -250,6 +250,32 @@ test("what no file may have is taken out of the document too", async () => {
   await until("and on her screen", () => ada.text() === backend.text);
 });
 
+test("what is no text is taken out of the document too, whoever put it there", async () => {
+  const [ada, ben] = [await open("ada"), await open("ben")];
+  const text = ada.doc.getText(CONTENT);
+  ada.doc.transact(() => {
+    text.insertEmbed(2, { picture: "of something" });
+    text.insertEmbed(4, new Y.Map([["in", "the text"]]));
+    text.insert(4, "typed ");
+    text.format(0, 1, { bold: true });
+    ada.doc.getMap("more").set("a", new Y.Text("hidden"));
+    ada.doc.getArray("list").push([1, 2]);
+  });
+  const onlyText = (doc: Y.Doc) => {
+    const delta = doc.getText(CONTENT).toDelta() as { insert: unknown; attributes?: object }[];
+    return delta.every(({ insert, attributes }) => typeof insert === "string" && attributes === undefined);
+  };
+  await until("stored", () => backend.text.includes("typed "));
+  for (const { doc } of [ada, ben]) {
+    await until("only text is left", () => onlyText(doc) && doc.getMap("more").size === 0 && doc.getArray("list").length === 0);
+    assert.equal(textOf(doc), backend.text);
+  }
+  assert.equal(backend.text.replace("typed ", ""), "one\n");
+  const kept = new Y.Doc();
+  Y.applyUpdate(kept, new Uint8Array(Buffer.from(backend.state as string, "base64")));
+  assert.ok(onlyText(kept) && kept.getMap("more").size === 0 && kept.getArray("list").length === 0);
+});
+
 test("a file with another document: nobody is let in, and whoever was in is told", async () => {
   const ada = await open("ada");
   backend.mood = "other";

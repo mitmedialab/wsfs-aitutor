@@ -72,6 +72,17 @@ const makeEdits = (text: Y.Text, edits: Edit[]) => {
   }
 };
 
+/**
+ * What is in a document beside the characters of its text. Whoever may type can
+ * put it there, though no editor of ours does: pictures and formats in the text,
+ * and maps, lists and texts of other names. It would be in everybody's for good.
+ */
+const listOthers = (document: Y.Doc, text: Y.Text): Y.Item[] =>
+  [...document.store.clients.values()].flat().filter(
+    (item): item is Y.Item =>
+      item instanceof Y.Item && !item.deleted && !(item.parent === text && item.parentSub === null && item.content instanceof Y.ContentString),
+  );
+
 /** Who somebody is; and with `read`, what the backend says the document is. */
 type Context = { user: string; given?: Stored };
 
@@ -131,7 +142,7 @@ export class LiveDocuments {
     setTimeout(() => void connection.disconnect({ unloadImmediately: false }), this.#timing.heldMs).unref();
     const document = connection.document as Document;
     this.#takeIn(document, given.updates);
-    return { text: document.getText(CONTENT).toString(), state: encode(Y.encodeStateAsUpdate(document)) };
+    return { text: this.#tidy(document).toString(), state: encode(Y.encodeStateAsUpdate(document)) };
   }
 
   /**
@@ -256,16 +267,23 @@ export class LiveDocuments {
     if (this.#isUnstored(document)) this.#storeSoon(document);
   }
 
+  /** Take out of a document all that no file's text has, for everybody. Answers its text. */
+  #tidy(document: Document): Y.Text {
+    const text = document.getText(CONTENT);
+    const how = { ...madeFor(this.#keptOf(document).user), skipStoreHooks: true };
+    const others = listOthers(document, text);
+    if (others.length > 0) document.transact((transaction) => others.forEach((item) => item.delete(transaction)), how);
+    // After that: a picture in the text takes up a place in it, and none in the string.
+    const unstorable = [...text.toString().matchAll(UNSTORABLE)];
+    const edits = unstorable.map(({ index, 0: one }) => ({ at: index, remove: one.length, insert: one === "\0" ? "\ufffd" : "\n" }));
+    if (edits.length > 0) document.transact(() => makeEdits(text, edits), how);
+    return text;
+  }
+
   /** What the backend is to keep of a document. */
   #describe(document: Document): Omit<Store, "quiet" | "user"> {
     const kept = this.#keptOf(document);
-    const text = document.getText(CONTENT);
-    const unstorable = [...text.toString().matchAll(UNSTORABLE)];
-    if (unstorable.length > 0)
-      document.transact(
-        () => makeEdits(text, unstorable.map(({ index, 0: one }) => ({ at: index, remove: one.length, insert: one === "\0" ? "\ufffd" : "\n" }))),
-        { ...madeFor(kept.user), skipStoreHooks: true },
-      );
+    const text = this.#tidy(document);
     // Later than any before it, of an earlier process too: the backend passes over what is older than it has.
     kept.revision = Math.max(kept.revision + 1, Date.now() * 1000);
     return {
