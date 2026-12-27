@@ -24,7 +24,7 @@ from database.root import db
 from database.sqlmodel_utils.associations import now
 from routes.filesystems import Access
 from utils.base58 import encode_uuid
-from wsfs import limits, main
+from wsfs import documents, limits, main
 from wsfs.backend import get_backend
 from wsfs.contract import Acknowledgment, Delete, Event, InitializeRequest, Refusal, Rejection, SeenVersions
 from wsfs.host import name_room
@@ -457,3 +457,18 @@ async def test_whoever_may_do_less_or_more_than_before_is_taken_out_of_the_rooms
     await quick.errands.wait_until_done()
     assert seen == [0, 0, 0, 1, 1]
     assert closed == [(room, world.user)] * 2
+
+
+async def test_a_document_is_asked_for_by_name(world: World) -> None:
+    """The file may have another by the time that it is read."""
+    document = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.leave()
+    world.host.acts = False
+    ada.type("two\n")
+    await ada.save()
+    async with db.session() as session:
+        assert await documents.read(session, Workspaces().text, world.entry, uuid4()) is None
+        assert await documents.list_updates(session, world.entry, uuid4(), after=0) == []
+        stored = await documents.read(session, Workspaces().text, world.entry, document)
+    assert stored is not None and len(stored.updates) == 1

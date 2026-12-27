@@ -371,10 +371,10 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     what they had been looking at when they asked.
 
     NOT `WithMintedID`, and not keyed by the transaction. A transaction id is spent
-    once on one APPLIED change, but a client whose connection drops re-sends
-    the same request, and a request refused twice was genuinely sent twice --
-    so the id is an indexed column and repeats are rows. `WithID` mints the
-    surrogate.
+    once on one APPLIED change, and may be refused more than once before that,
+    for one reason and then another, so the id is an indexed column and
+    repeats are rows. `WithID` mints the surrogate. The same text refused again
+    for the same reason is not kept again (`refusals._is_kept`).
 
     NOT `WithPosition` either, which is the point. Positions are the event
     stream and the delta chain, and nothing here is in either: a reader

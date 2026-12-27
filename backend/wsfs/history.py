@@ -25,6 +25,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import ColumnElement, exists, tuple_
+from sqlalchemy.orm import aliased
 from sqlmodel import col, desc, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -32,10 +34,6 @@ from .contract import Kind, Occurrence, Refusal, Standing, Version
 from .minted import minted_at
 from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, TextContent
 from .watch import People
-
-
-KEPT_BESIDE = {Refusal.NOT_SHARED, Refusal.NOT_SEEN}
-"""Why a version is kept beside the file without having been refused."""
 
 
 def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime | None):
@@ -48,11 +46,10 @@ def _standing(reason: str) -> Standing:
     """A draft and a refusal share a table and mean opposite things.
 
     One is the system declining; the other is a client asking to keep work it
-    could not share, or a save by somebody who had not seen what others had
-    just typed. Telling a user the second was "refused" would report
+    could not share. Telling a user the second was "refused" would report
     their own caution as a failure.
     """
-    return Standing.DRAFT if reason in KEPT_BESIDE else Standing.REFUSED
+    return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
 
 
 async def _list_applied_versions(
@@ -111,12 +108,28 @@ async def _mine(
     before: datetime | None,
     limit: int,
 ) -> list[Version]:
+    """Each transaction once, as it was answered last: what was refused may be
+    asked again, and done then, and that is in the logs.
+
+    NOT THE SAVES KEPT BESIDE THE FILE (`Refusal.NOT_SEEN`). Two people who type
+    at once each make many, and what they typed is in the file with the rest.
+    They are kept for whoever names them, a snapshot above all.
+    """
     versions: list[Version] = []
     for table in REFUSED_CONTENT:
-        where = [
+        later = aliased(table)
+        where: list[ColumnElement[bool]] = [
             col(table.entry_id) == entry_id,
             col(table.workspace_id) == workspace_id,
             col(table.user_id) == user_id,
+            col(table.reason) != Refusal.NOT_SEEN,
+            ~exists().where(
+                col(later.transaction) == col(table.transaction),
+                col(later.entry_id) == entry_id,
+                col(later.user_id) == user_id,
+                tuple_(col(later.timestamp), col(later.id)) > tuple_(col(table.timestamp), col(table.id)),
+            ),
+            *(~exists().where(col(log.id) == col(table.transaction), col(log.entry_id) == entry_id) for log in CONTENT),
         ]
         if before is not None:
             where.append(col(table.timestamp) < before)
@@ -135,7 +148,7 @@ async def _mine(
                 standing=_standing(row.reason),
                 kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
                 size=_measure(row),
-                why=None if row.reason in KEPT_BESIDE else row.reason,
+                why=None if row.reason == Refusal.NOT_SHARED else row.reason,
             )
             for row in rows
         )

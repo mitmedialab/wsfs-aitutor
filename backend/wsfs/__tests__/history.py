@@ -10,10 +10,12 @@ Its pages join: each asks for what came before the oldest the last one
 showed, and nothing is shown twice or skipped.
 """
 
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import event, text
+from sqlmodel import col, select
 
 from conftest import TestActivity, TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
 from database.models.course_activity import ActivityRoleAccessBlock, ActivityUserAccessBlock, WorkspaceConfig
@@ -25,8 +27,10 @@ from routes.auth import create_access_token
 from wsfs import models as wsfs
 from wsfs.blobs import digest_of
 from wsfs.main import place
+from wsfs.minted import mint
 
 from .records import _Client, _student_in  # pyright: ignore[reportPrivateUsage]
+from .stand_in_host import StandInHost
 
 
 async def test_each_saved_version_says_who_saved_it(
@@ -178,7 +182,8 @@ async def test_a_page_is_read_from_the_files_own_index_already_in_order(
     reads: list[tuple[str, tuple[object, ...]]] = []
 
     def note(conn, cursor, statement, parameters, *rest):
-        if "FROM wsfs_text_content" in statement or "FROM wsfs_blob_content" in statement:
+        _, _, source = statement.partition("\nFROM ")  # what it is a page of, not what it looks up
+        if source.startswith(("wsfs_text_content", "wsfs_blob_content")):
             reads.append((statement, parameters))
 
     event.listen(db.engine.sync_engine, "before_cursor_execute", note)
@@ -201,3 +206,91 @@ async def test_a_page_is_read_from_the_files_own_index_already_in_order(
             plan = "\n".join(row[0] for row in rows)
             assert "_entry_position" in plan and "Sort" not in plan, plan
         await connection.rollback()
+
+
+async def test_nothing_is_listed_twice_and_a_save_kept_beside_not_at_all(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    documents_host: StandInHost,
+):
+    """The list has one row for each transaction (`History.svelte`), whatever
+    was asked more than once and whatever was answered. Two people who type at
+    once each save what the other hasn't seen: that is no news to either, and
+    it reads back by its id."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    entry, first = await me.create("main.py", "one\n")
+    _ = await test_client.post(f"{me.at}/documents/{entry}", headers=[test_student_header])
+    documents_host.acts = False  # these saves are texts alone, and it would say that they aren't in the document
+    second, _ = await me.write(entry, first, "two\n")
+
+    def save(text: str) -> dict[str, str]:
+        named = {"op": "save", "id": str(entry), "document": str(first), "content_version": str(first)}
+        return {**named, "content": text, "update": "AAA=", "transaction": str(mint())}
+
+    beside = save("beside\n")
+    _, answer = await me.submit(**beside)
+    assert answer["draft"] is True
+
+    # Refused twice, for one reason and then for another.
+    stale: dict[str, Any] = {"content_version": str(first), "content": {"type": "text", "content": "stale\n"}}
+    stale |= {"op": "write", "id": str(entry), "transaction": str(mint())}
+    for _ in range(2):
+        _, answer = await me.submit(**stale)
+        assert answer["rejected"] is True
+    refused = (await test_session.exec(select(wsfs.RefusedText).where(col(wsfs.RefusedText.transaction) == UUID(stale["transaction"])))).all()
+    assert len(refused) == 1, "it is kept once"
+    versions = {f"{name}_version": str(first) for name in ("name", "parent", "deleted")} | {"content_version": str(second)}
+    _, answer = await me.submit(op="delete", id=str(entry), seen_versions=versions)
+    assert answer["rejected"] is False
+    _, answer = await me.submit(**stale)
+    assert answer["rejected"] is True
+
+    # Refused, and then done.
+    late = {**save("late\n"), "content_version": str(second)}
+    _, answer = await me.submit(**late)
+    assert answer["rejected"] is True
+    _, answer = await me.submit(op="undelete", id=str(entry))
+    assert answer["rejected"] is False
+    _, answer = await me.submit(**late)
+    assert answer["rejected"] is False and not answer.get("draft")
+
+    for size in (1, 2, 100):
+        shown: list[tuple[str, str]] = []
+        before: dict[str, str] = {}
+        while True:
+            page = (await test_client.get(
+                f"{me.at}/entries/{entry}/history", params={"limit": size, **before}, headers=[test_student_header]
+            )).json()
+            shown += [(one["transaction"], one["standing"]) for one in page["versions"]]
+            if not page["more"]:
+                break
+            before = {"before": page["versions"][-1]["at"]["accepted_at"]}
+        assert shown == [
+            (late["transaction"], "applied"),
+            (stale["transaction"], "refused"),
+            (str(second), "applied"),
+            (str(first), "applied"),
+        ]
+    assert await me.text_of(entry, UUID(beside["transaction"])) == "beside\n"
+
+
+async def test_a_transaction_that_says_something_else_the_second_time_is_kept_twice(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    entry, first = await me.create("main.py", "one\n")
+    _ = await me.write(entry, first, "two\n")
+    transaction = str(mint())
+    for text in ("a\n", "b\n"):
+        _, answer = await me.write(entry, first, text, transaction=transaction)
+        assert answer["rejected"] is True
+    assert len((await test_session.exec(select(wsfs.RefusedText))).all()) == 2

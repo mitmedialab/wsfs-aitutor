@@ -153,8 +153,8 @@ async def _find_named_refusal(
     what THIS client sent before, and one client must not be able to describe
     its text as a diff against another's.
 
-    Newest first, because a transaction re-sent after a dropped connection is
-    refused again and leaves a second row -- and the newest is the one whose
+    Newest first, because a transaction may be refused again, for another
+    reason, and leaves a second row then -- and the newest is the one whose
     text a client counting on this would have been holding.
     """
     if predecessor is None:
@@ -304,6 +304,8 @@ async def _record_content(
         )
 
     assert isinstance(body, TextBody)
+    if await _is_kept(submission, request, reason, body.content):
+        return None
     base, basis = await _base_for(submission, request, presented_version)
     row = RefusedText(
         **common,
@@ -316,6 +318,28 @@ async def _record_content(
     submission.session.add(row)
     await _remember(submission, row, body.content)
     return None
+
+
+async def _is_kept(submission: Any, request: SubmittedRequest, reason: str, content: str) -> bool:
+    """Whether this very text was kept already for the same reason. A request is
+    sent again when its answer is lost, and with every Initialize until one
+    is answered. An id used twice for different texts is kept twice."""
+    rows = await submission.session.exec(
+        select(RefusedText).where(
+            col(RefusedText.transaction) == request.transaction,
+            col(RefusedText.entry_id) == request.id,
+            col(RefusedText.user_id) == submission.user,
+            col(RefusedText.reason) == reason,
+            col(RefusedText.size) == len(content.encode()),
+        )
+    )
+    for row in rows:
+        try:
+            if await text_of(submission.session, submission.text, row) == content:
+                return True
+        except DamagedText:
+            continue
+    return False
 
 
 async def _base_for(
