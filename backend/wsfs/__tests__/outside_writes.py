@@ -17,6 +17,7 @@ from uuid import UUID
 import pytest
 
 from conftest import TestSession
+from database.models.workspace import Workspace
 from database.root import db
 from wsfs import main, service
 from wsfs.contract import (
@@ -38,6 +39,16 @@ from wsfs.minted import mint
 from wsfs.models import FileDocument
 
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
+
+
+async def _names(world: World) -> set[str]:
+    async with db.session() as session:
+        return {node.name for node in await world.backend.schema.tree.nodes(session, world.workspace)}
+
+
+async def _name(world: World) -> str:
+    [name] = await _names(world)
+    return name
 
 
 async def test_a_write_reaches_everybody_who_has_the_file_open(world: World) -> None:
@@ -277,10 +288,7 @@ async def test_the_tutor_is_told_plainly_and_a_browser_to_come_back(
     _ = await world.create_file("one\n")
     _ = await Browser(world).open()
     world.host.is_away = True
-    name = None
-    async with db.session() as session:
-        [node] = await world.backend.schema.tree.nodes(session, world.workspace)
-        name = node.name
+    name = await _name(world)
     with pytest.raises(HostAway) as problem:
         _ = await main.revise(workspace=world.workspace, path=name, edit=lambda _: "two\n", user=world.user)
     assert await world.text() == "one\n"
@@ -288,6 +296,53 @@ async def test_the_tutor_is_told_plainly_and_a_browser_to_come_back(
 
     answer = await documents_away(Request({"type": "http", "method": "POST", "path": "/x", "headers": []}), problem.value)
     assert answer.status_code == 503 and int(answer.headers["Retry-After"]) > 0
+
+
+async def test_files_placed_together_are_placed_together_or_not_at_all(world: World) -> None:
+    """One of them is open, and the host is away."""
+    _ = await world.create_file("one\n")
+    name = await _name(world)
+    student = await Browser(world).open()
+    student.type("typed\n", at=0)
+    student.sync()
+    files = {"a.txt": "new\n", name: "one\ntwo\n"}
+    world.host.is_away = True
+    with pytest.raises(HostAway):
+        _ = await main.place(workspace=world.workspace, files=files, user=world.user)
+    assert await _names(world) == {name} and await world.text() == "one\n"
+
+    world.host.is_away = False
+    placed = await main.place(workspace=world.workspace, files=files, user=world.user)
+    assert placed.refused_paths == [] and await _names(world) == {name, "a.txt"}
+    await world.tell()
+    assert await world.text() == "typed\none\ntwo\n" == student.text()
+
+
+async def test_a_copy_of_a_workspace_has_documents_of_its_own(world: World, test_session: TestSession) -> None:
+    """Begun at its own versions, from what the files say. The host isn't asked."""
+    _ = await world.create_file("one\n")
+    student = await Browser(world).open()
+    student.type("typed\n")
+    await student.save()
+    source, student_document = world.entry, student.document
+    copy = await Workspace(
+        kind="tutor", name="a copy", for_workspace_id=world.workspace, user_id=world.user
+    ).create(test_session)
+    world.host.is_away = True
+    _ = await main.clone(source=world.workspace, target=copy.id, user=world.user)
+    world.host.is_away = False
+    async with db.session() as session:
+        [node] = await world.backend.schema.tree.nodes(session, copy.id)
+        assert node.metadata.document is None
+    there = World(copy.id, world.user)
+    there.entry = node.id
+    assert node.id != source
+    opened = await Browser(there).open()
+    opened.type("in the copy\n")
+    await opened.save()
+    assert await there.text() == "one\ntyped\nin the copy\n" == await there.room_text()
+    assert await world.text() == "one\ntyped\n" == await world.room_text()
+    assert await there.document() != student_document == await world.document()
 
 
 async def test_a_file_nobody_opened_is_just_text(world: World) -> None:
