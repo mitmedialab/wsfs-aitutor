@@ -45,6 +45,7 @@ fi
 source "$BACKEND_DIR/cli/host.sh"
 APP="${AI_TUTOR_BACKEND_CONTAINER:-wsfs-aitutor-backend}"
 DB="${AI_TUTOR_DB_CONTAINER:-wsfs-aitutor-db}"
+TOGETHER="${AI_TUTOR_HOCUSPOCUS_CONTAINER:-wsfs-aitutor-hocuspocus}"
 CADDY_LOG="${CADDY_LOG:-$BACKEND_DIR/caddy_logs/access.log}"
 STATIC_DIR="${HOST_STATIC_DIR:-$BACKEND_DIR/static}"
 # In the home directory, out of the checkout.
@@ -89,7 +90,7 @@ else
     echo "  frontend: no BUILD_INFO in $STATIC_DIR"
 fi
 echo "  checkout: $(git -C "$REPO_DIR" log -1 --format='%h %s (%cr)') on $(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)"
-for c in "$APP" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
+for c in "$APP" "$TOGETHER" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
     printf '  %-24s %s\n' "$c" "$(state "$c")"
 done
 echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" 2>/dev/null || echo down)"
@@ -188,7 +189,7 @@ for line in sys.stdin:
     if path.startswith("/raw/"):
         old_tabs += 1
     static = path.startswith(("/_app/", "/raw/")) or re.search(r"\.[a-z0-9]{1,5}$", path)
-    long_lived = path.endswith("/stream")
+    long_lived = path.endswith("/stream") or path == "/collaboration"
     if code >= 500 or code == 0:
         failed[route] += 1
     h = hour[t.astimezone(TZ).strftime("%m-%d %H:00")]

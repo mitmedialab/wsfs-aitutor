@@ -118,7 +118,7 @@ esac
 """
 
 
-def _restore(host: _Host, *options: str, settings: str = "COLLABORATION=liveblocks\n") -> subprocess.CompletedProcess[str]:
+def _restore(host: _Host, *options: str, settings: str = "") -> subprocess.CompletedProcess[str]:
     dump = host.root / "a.dump"
     _ = dump.write_text("a dump")
     _ = (host.root / "backend" / ".env").write_text(settings)
@@ -164,7 +164,7 @@ def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"sta
     _ = (host.root / "backend" / "static" / "index.html").write_text("")
     _ = (host.root / "backend" / ".env").write_text(
         "ENVIRONMENT=production\nSITE_ADDRESS=tutor.example.edu\nURL_BASE=https://tutor.example.edu\n"
-        "JWT_SECRET_KEY=made-up\nDB_PASSWORD=made-up\nCOLLABORATION=liveblocks\nLIVEBLOCKS_SECRET_KEY=made-up\n"
+        "JWT_SECRET_KEY=made-up\nDB_PASSWORD=made-up\nHOCUSPOCUS_SECRET=made-up\n"
     )
     host.program(
         "docker",
@@ -195,6 +195,51 @@ def test_a_new_database_needs_no_backup(host: _Host):
     done = _deploy(host, "exit 0")
     assert done.returncode == 0, done.stderr
     assert "pg_dump" not in host.calls("docker")
+
+
+def test_the_documents_host_is_replaced_while_the_backend_it_stores_with_still_serves(host: _Host):
+    """What people have open is in its memory: it stores that as it stops."""
+    done = _deploy(host, "exit 0")
+    assert done.returncode == 0, done.stderr
+    calls = host.calls("docker")
+    assert calls.index("up -d --no-build --no-deps hocuspocus") < calls.index("up -d --no-build app")
+
+
+def test_production_does_not_start_without_the_secret_of_the_documents_host(host: _Host):
+    _ = _deploy(host, "exit 0")
+    settings = host.root / "backend" / ".env"
+    _ = settings.write_text(settings.read_text().replace("HOCUSPOCUS_SECRET=made-up", "HOCUSPOCUS_SECRET="))
+    before = host.calls("docker")
+    done = host.script("prod.sh")
+    assert done.returncode == 1 and "HOCUSPOCUS_SECRET" in done.stderr
+    assert host.calls("docker") == before
+
+
+def test_a_documents_host_that_does_not_answer_is_said_and_is_not_kept_as_a_good_version(host: _Host):
+    _ = _deploy(host, "exit 0")
+    host.program("docker", 'case "$*" in "exec wsfs-aitutor-hocuspocus"*) exit 1 ;; "inspect "*|"ps "*) echo 0 ;; esac')
+    (host.root / "docker.calls").unlink()
+    done = host.script("prod.sh")
+    assert done.returncode == 1 and "the documents' host doesn't" in done.stderr
+    assert "Production is at" not in done.stdout
+    assert "tag " not in host.calls("docker")
+
+
+def test_going_back_takes_the_documents_host_along(host: _Host):
+    _ = _deploy(host, "exit 0")
+    host.program(
+        "docker",
+        """case "$*" in
+            "image inspect"*:previous) echo old ;;
+            "image inspect"*|"inspect -f {{.Image}}"*) echo new ;;
+            "inspect "*|"ps "*) echo 0 ;;
+        esac""",
+    )
+    done = host.script("prod.sh", "--previous")
+    assert done.returncode == 0, done.stderr
+    calls = host.calls("docker").splitlines()
+    for image in ("wsfs-aitutor-app", "wsfs-aitutor-hocuspocus"):
+        assert f"tag {image}:previous {image}:latest" in calls
 
 
 def test_a_site_that_caddy_does_not_pass_on_is_not_said_to_be_up(host: _Host):

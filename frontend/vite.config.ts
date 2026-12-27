@@ -23,6 +23,8 @@ const mode = process.env.mode ?? "development";
 // baked into the client and cannot double as this. Set by `dev.sh` to the
 // backend's container name when this runs in a sibling container.
 const backend = process.env.BACKEND_URL ?? "http://localhost:8001";
+// And the documents' host, through which people type together (`hocuspocus/`).
+const hocuspocus = process.env.HOCUSPOCUS_URL ?? "http://localhost:1234";
 
 /**
  * What test discovery never walks into: the two test libraries themselves
@@ -161,6 +163,8 @@ const config = defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/backend/, ""),
       },
+      // A websocket, at the address it has in production (`backend/Caddyfile`).
+      "/collaboration": { target: hocuspocus, ws: true },
     },
   },
   worker: { format: "es" },

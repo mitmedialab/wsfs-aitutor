@@ -31,6 +31,27 @@ services:
       db:
         condition: service_healthy
 
+  # The documents' host, through which people type in one file together
+  # (hocuspocus/README.md). It keeps nothing on
+  # a disk: the backend does. ONE OF IT, beside one backend. The two know each
+  # other by HOCUSPOCUS_SECRET.
+  hocuspocus:
+    container_name: ${AI_TUTOR_HOCUSPOCUS_CONTAINER:-wsfs-aitutor-hocuspocus}
+    build:
+      context: ../../hocuspocus
+    # It stores everything before it ends, and gives that 20 seconds
+    # (hocuspocus/src/server.ts). It depends on the backend so that compose
+    # stops it first, while there is still somebody to store with.
+    stop_grace_period: 30s
+    depends_on:
+      - app
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:1234/health').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   ephemeral-db:
     extends: db-credentials
     container_name: ${AI_TUTOR_EPHEMERAL_DB_CONTAINER:-wsfs-aitutor-ephemeral-db}

@@ -83,6 +83,12 @@ answers() {
         "import urllib.request; urllib.request.urlopen('http://localhost:80/readyz', timeout=5)" >/dev/null 2>&1
 }
 
+# Whether the documents' host (hocuspocus/) is up, asked likewise.
+documents_answer() {
+    docker exec "$AI_TUTOR_HOCUSPOCUS_CONTAINER" node -e \
+        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1
+}
+
 # Python for the backend's container: print what /readyz answers, whether it
 # is ready or not.
 # shellcheck disable=SC2034

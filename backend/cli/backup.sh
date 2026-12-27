@@ -1,9 +1,8 @@
 #!/bin/bash
 
 # Back up this host, and check the backup: the database, and whatever else of
-# people's work is on this disk (uploaded files, when there is no bucket; and
-# Y-Sweet's rooms, when Y_SWEET_STORE says where they are). See DEPLOY.md,
-# "Backups", for what it does not hold. restore.sh puts one back.
+# people's work is on this disk (uploaded files, when there is no bucket). See
+# DEPLOY.md, "Backups", for what it does not hold. restore.sh puts one back.
 #
 #   ./backend/cli/backup.sh             make one
 #   ./backend/cli/backup.sh <label>     ... with a word in its name, as prod.sh
@@ -23,7 +22,6 @@
 #                        BACKUP_COPY_COMMAND='rsync -a "$BACKUP_DIR/" me@elsewhere:wsfs/'
 # KEEP_HOURS, KEEP_DAYS  every backup from the last KEEP_HOURS (24) is kept,
 #                      and the last of each day for KEEP_DAYS (14)
-# Y_SWEET_STORE        the folder Y-Sweet keeps its rooms in, when on this host
 # BACKUP_WAIT_SECONDS  how long to wait for a backup being made to end (900)
 #
 # Leaves with 1, having said why (to ALERT_* too), when any part of it fails.
@@ -45,14 +43,13 @@ WAIT="$(option BACKUP_WAIT_SECONDS)"; WAIT="${WAIT:-900}"
 
 NAME="wsfs-aitutor-$(date -u +%Y%m%dT%H%M%SZ)${LABEL:+-$LABEL}"
 OUT="$DIR/$NAME.dump"
-ROOMS="$DIR/$NAME.y-sweet.tar.gz"
 step="making $DIR"
 
 finish() {
     local status=$?
     # Written under another name until it is checked, so that a backup cut
     # short is never taken for a whole one.
-    rm -f -- "$OUT.partial" "$ROOMS.partial"
+    rm -f -- "$OUT.partial"
     if [ "$status" -ne 0 ]; then
         notify "BACKUP FAILED while $step. $([ -e "$OUT" ] && echo "The database's dump is whole: $OUT" || echo "No new backup was made.")" || true
         exit 1
@@ -108,17 +105,6 @@ if [ -z "$(setting BLOB_S3_BUCKET)" ]; then
     files=", $copied new uploaded files"
 fi
 
-STORE="$(option Y_SWEET_STORE)"
-if [ -n "$STORE" ]; then
-    step="copying Y-Sweet's rooms ($STORE)"
-    # 1 is "a file changed while it was read": Y-Sweet goes on writing.
-    tar -C "$STORE" -czf "$ROOMS.partial" . || [ $? -eq 1 ]
-    gzip --test "$ROOMS.partial"
-    chmod 600 "$ROOMS.partial"
-    mv "$ROOMS.partial" "$ROOMS"
-    files="$files, Y-Sweet's rooms"
-fi
-
 step="deleting old backups"
 recent="$(date -u -d "$KEEP_HOURS hours ago" +%Y%m%dT%H%M%SZ)"
 oldest="$(date -u -d "$KEEP_DAYS days ago" +%Y%m%dT%H%M%SZ)"
@@ -131,7 +117,7 @@ find "$DIR" -maxdepth 1 -name 'wsfs-aitutor-*.dump' -printf '%f\n' | sort -r | w
         if [ "$old" != "wsfs-aitutor-$made.dump" ]; then continue; fi
         if [ "${made:0:8}" != "$kept_day" ]; then kept_day="${made:0:8}"; continue; fi
     fi
-    rm -f -- "$DIR/$old" "$DIR/${old%.dump}.y-sweet.tar.gz"
+    rm -f -- "$DIR/$old"
 done
 
 # After the deleting, so that a copy that keeps failing never fills the disk.

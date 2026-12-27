@@ -41,6 +41,19 @@
 		}
 	}
 
+	# The documents' host (hocuspocus/), where people type together: one websocket for each page
+	# that has a file open, for as long as it has. This path alone: what is
+	# under it (`/collaboration/token`) is the backend's.
+	handle /collaboration {
+		reverse_proxy hocuspocus.:1234
+	}
+
+	# What only the documents' host asks of the backend, and never by way of here
+	# (backend/routes/internal_documents.py).
+	handle /internal/* {
+		respond 404
+	}
+
 	# Streams (a settings file's standing, the tutor's answer) pass through
 	# as they are written: Caddy flushes `text/event-stream` at once.
 	#

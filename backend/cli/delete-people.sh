@@ -15,8 +15,7 @@
 # their part the other person's file could not be read again.
 #
 # What stays: uploaded files, of which one may belong to several people; the
-# texts files were made with (`wsfs_texts`); what the collaboration service
-# keeps of files they had open; and the backups.
+# texts files were made with (`wsfs_texts`); and the backups.
 # See backend/scripts/delete_people.py.
 
 set -euo pipefail

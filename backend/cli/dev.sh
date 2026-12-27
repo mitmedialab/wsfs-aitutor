@@ -13,18 +13,6 @@ setting() {
         | tail -n 1 | sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
-# WHICH COLLABORATION SERVICE (see COLLABORATION.md). Under y-sweet, its
-# container starts beside the backend, which is pointed at it unless
-# Y_SWEET_CONNECTION_STRING names another.
-export COLLABORATION="$(setting COLLABORATION)"
-export COLLABORATION="${COLLABORATION:-none}"
-services=(app db)
-if [ "$COLLABORATION" = y-sweet ]; then
-    services+=(y-sweet)
-    Y_SWEET_CONNECTION_STRING="$(setting Y_SWEET_CONNECTION_STRING)"
-    [ -n "$Y_SWEET_CONNECTION_STRING" ] && export Y_SWEET_CONNECTION_STRING
-fi
-
 # WHERE A LAUNCH FROM A COURSE LANDS (see LTI.md): the compose file's default
 # unless set.
 LTI_TOOL_URL="$(setting LTI_TOOL_URL)"
@@ -36,7 +24,7 @@ LTI_TOOL_URL="$(setting LTI_TOOL_URL)"
 files=(-f "$DOCKER_DIR/dev.compose.yml")
 [ -n "${DEV_COMPOSE_OVERRIDE:-}" ] && files+=(-f "$DEV_COMPOSE_OVERRIDE")
 
-docker compose "${files[@]}" --profile y-sweet down
+docker compose "${files[@]}" down
 
-docker compose "${files[@]}" up --build "${services[@]}"
+docker compose "${files[@]}" up --build app hocuspocus db
 

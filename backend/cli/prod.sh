@@ -1,16 +1,18 @@
 #!/bin/bash
 
 # Start production on this host, or update it to this checkout: build the
-# backend's image, then (re)start the backend, Postgres and Caddy, and wait
-# until the site answers. Migrations run as the backend starts. See
+# backend's image and that of the documents' host (hocuspocus/, through which
+# people type in one file together), then (re)start them, Postgres and Caddy,
+# and wait until the site answers. Migrations run as the backend starts. See
 # DEPLOY.md.
 #
 #   ./backend/cli/prod.sh            serving the frontend in backend/static
 #   ./backend/cli/prod.sh <dir>      ... or the one built in <dir>
-#   ./backend/cli/prod.sh --previous  go back: start the backend that ran
-#                                    before this one, without building. If
-#                                    this one migrated the database, that is
-#                                    undone first, after a backup.
+#   ./backend/cli/prod.sh --previous  go back: start the backend and
+#                                    the documents' host that ran before
+#                                    these, without building. If these
+#                                    migrated the database, that is undone
+#                                    first, after a backup.
 #
 # Reads backend/.env, and refuses to start without what production needs in
 # it. The frontend is built first, by backend/cli/build-frontend.sh.
@@ -38,7 +40,10 @@ fi
 # here: `serving`, the last one that answered, and `previous`, the one that
 # did before it. Docker may drop an image as soon as no tag names it, even one
 # that is running.
+# The documents' host has the same three, and goes forward and back with the
+# backend.
 IMAGE="$COMPOSE_PROJECT_NAME-app"
+HOST_IMAGE="$COMPOSE_PROJECT_NAME-hocuspocus"
 
 # --- What production needs in backend/.env ------------------------------------
 
@@ -60,17 +65,7 @@ esac
 case "$(setting DB_PASSWORD)" in
     "" | postgres) missing+=("DB_PASSWORD (not the example's; openssl rand -hex 24)") ;;
 esac
-case "$(setting COLLABORATION)" in
-    liveblocks) [ -n "$(setting LIVEBLOCKS_SECRET_KEY)" ] || missing+=("LIVEBLOCKS_SECRET_KEY") ;;
-    y-sweet)
-        # A server without a key lets anybody who reaches it into any room.
-        case "$(setting Y_SWEET_CONNECTION_STRING)" in
-            ys://?*@?* | yss://?*@?*) ;;
-            *) missing+=("Y_SWEET_CONNECTION_STRING, with the server's token (yss://<server_token>@<host>; COLLABORATION.md)") ;;
-        esac
-        ;;
-    *) missing+=("COLLABORATION (liveblocks or y-sweet)") ;;
-esac
+[ -n "$(setting HOCUSPOCUS_SECRET)" ] || missing+=("HOCUSPOCUS_SECRET (openssl rand -hex 32): without it anybody could open any file")
 if [ ${#missing[@]} -gt 0 ]; then
     echo "backend/.env is not ready for production. Set:" >&2
     printf '    %s\n' "${missing[@]}" >&2
@@ -150,8 +145,10 @@ site_answers() {
 }
 SITE="$(setting SITE_ADDRESS)"
 PORT="${AI_TUTOR_HTTPS_PORT:-443}"
-image_id() { docker image inspect -f '{{.Id}}' "$IMAGE:$1" 2>/dev/null || true; }
-running() { docker inspect -f "{{.$1}}" "$AI_TUTOR_BACKEND_CONTAINER" 2>/dev/null || true; }
+image_id() { docker image inspect -f '{{.Id}}' "${2:-$IMAGE}:$1" 2>/dev/null || true; }
+running() { docker inspect -f "{{.$1}}" "${2:-$AI_TUTOR_BACKEND_CONTAINER}" 2>/dev/null || true; }
+# Both images of one tag, to tell two versions apart by.
+version() { printf '%s %s' "$(image_id "$1")" "$(image_id "$1" "$HOST_IMAGE")"; }
 # The newest revision an image's code knows, from `alembic heads`.
 newest_revision() {
     local said
@@ -187,13 +184,13 @@ if [ "$GO_BACK" -eq 1 ]; then
     # From one that answers, to the one before it. From one that never did, to
     # the last that did.
     back=previous
-    [ "$(running Image)" = "$(image_id serving)" ] || back=serving
+    [ "$(running Image) $(running Image "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" = "$(version serving)" ] || back=serving
     if [ -z "$(image_id "$back")" ]; then
         echo "This host has no backend from before this one ($IMAGE:$back)." >&2
         echo "Check out the commit to go back to, and run ./backend/cli/prod.sh." >&2
         exit 1
     fi
-    "$BACKEND_DIR/cli/prod-compose.sh" stop app
+    "$BACKEND_DIR/cli/prod-compose.sh" stop app hocuspocus
     "$BACKEND_DIR/cli/prod-compose.sh" up -d db
     wait_for_db
     applied="$(applied_revision)"
@@ -210,8 +207,10 @@ if [ "$GO_BACK" -eq 1 ]; then
         fi
     fi
     docker tag "$IMAGE:$back" "$IMAGE:latest"
+    # None from before the first update that had it: then this one stays.
+    [ -z "$(image_id "$back" "$HOST_IMAGE")" ] || docker tag "$HOST_IMAGE:$back" "$HOST_IMAGE:latest"
 else
-    "$BACKEND_DIR/cli/prod-compose.sh" build app
+    "$BACKEND_DIR/cli/prod-compose.sh" build app hocuspocus
 fi
 
 # A database this image would migrate is backed up first: the backup is the
@@ -229,6 +228,10 @@ if [ -n "$applied" ] && [ "$applied" != "$wanted" ]; then
     hold_backups
 fi
 
+# Before the backend, while the one that serves is still there: the documents'
+# host stores what people have open as it stops, and the new one waits for a
+# backend.
+"$BACKEND_DIR/cli/prod-compose.sh" up -d --no-build --no-deps hocuspocus
 "$BACKEND_DIR/cli/prod-compose.sh" up -d --no-build app db caddy
 restarts="$(running RestartCount)"
 
@@ -244,12 +247,14 @@ fi
 
 echo "Waiting for the backend (migrations run first)…"
 for _ in $(seq 1 90); do
-    if answers; then
-        if [ "$(image_id latest)" != "$(image_id serving)" ]; then
-            # Going back leaves `previous`: a second --previous must not return
-            # to the version just left.
-            [ "$GO_BACK" -eq 1 ] || [ -z "$(image_id serving)" ] || docker tag "$IMAGE:serving" "$IMAGE:previous"
-            docker tag "$IMAGE:latest" "$IMAGE:serving"
+    if answers && documents_answer; then
+        if [ "$(version latest)" != "$(version serving)" ]; then
+            for image in "$IMAGE" "$HOST_IMAGE"; do
+                # Going back leaves `previous`: a second --previous must not return
+                # to the version just left.
+                [ "$GO_BACK" -eq 1 ] || [ -z "$(image_id serving "$image")" ] || docker tag "$image:serving" "$image:previous"
+                docker tag "$image:latest" "$image:serving"
+            done
         fi
         # A first certificate takes some seconds.
         for _ in $(seq 1 30); do
@@ -266,17 +271,23 @@ for _ in $(seq 1 90); do
         exit 1
     fi
     # Docker starts it again each time it exits: it is not going to answer.
-    if [ "$(running RestartCount)" -ge $((restarts + 3)) ]; then break; fi
+    if [ "$(running RestartCount)" -ge $((restarts + 3)) ] || [ "$(running RestartCount "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" -ge 3 ]; then break; fi
     sleep 2
 done
 
+if answers; then
+    echo "The backend answers, but the documents' host doesn't ($(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1)): nobody sees what others type. Its log:" >&2
+    docker logs --tail 60 "$AI_TUTOR_HOCUSPOCUS_CONTAINER" >&2 || true
+    echo "To go back to the version before, if there was one: ./backend/cli/prod.sh --previous" >&2
+    exit 1
+fi
 # Up, and not ready: a full disk, say. It says which.
 docker exec "$AI_TUTOR_BACKEND_CONTAINER" python -c "$SAY_READY" >&2 2>/dev/null || true
 echo "The backend did not answer: it $([ "$(running RestartCount)" -gt "$restarts" ] && echo "stops as it starts" || echo "is still starting after three minutes"). Its log:" >&2
 docker logs --tail 60 "$AI_TUTOR_BACKEND_CONTAINER" >&2 || true
 if [ "$GO_BACK" -eq 0 ] && [ -n "$(image_id serving)" ]; then
     echo >&2
-    if [ "$(image_id latest)" = "$(image_id serving)" ]; then
+    if [ "$(version latest)" = "$(version serving)" ]; then
         # Going back would undo a version, and its migrations, that did run.
         echo "The site is down. This same version ran here before: put right what changed since, in backend/.env say, and run ./backend/cli/prod.sh again." >&2
     else

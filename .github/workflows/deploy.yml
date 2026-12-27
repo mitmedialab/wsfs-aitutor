@@ -35,8 +35,7 @@ jobs:
           set_to URL_BASE https://localhost
           set_to JWT_SECRET_KEY "$(openssl rand -hex 32)"
           set_to DB_PASSWORD "$(openssl rand -hex 24)"
-          set_to COLLABORATION y-sweet
-          set_to Y_SWEET_CONNECTION_STRING "ys://$(openssl rand -hex 16)@localhost:8080"
+          set_to HOCUSPOCUS_SECRET "$(openssl rand -hex 32)"
       - name: Start production
         run: ./backend/cli/prod.sh
       - name: It answers over HTTPS, and serves the frontend

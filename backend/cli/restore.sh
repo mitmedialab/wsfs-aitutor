@@ -13,10 +13,9 @@
 # Whatever fails on the way, the database is the one it was.
 #
 # Uploaded files the backup holds and this host lacks are put back. No file
-# here is overwritten or deleted. Y-Sweet's rooms are put back only into an
-# empty Y_SWEET_STORE: rooms already there are newer.
+# here is overwritten or deleted.
 #
-# It leaves the backend stopped. Start it with ./backend/cli/prod.sh.
+# It leaves the backend and the documents' host (hocuspocus/) stopped. Start them with ./backend/cli/prod.sh.
 
 set -euo pipefail
 
@@ -67,9 +66,7 @@ if ! migrated="$(query "$DB" -c "select to_regclass('public.alembic_version')" 2
     holds_data=1
     echo "The database here now: $(describe "$DB" 2>/dev/null || echo "can't be read")."
 else
-    # The rooms are not in the backup but in the service backend/.env names.
-    echo "This host has no database yet. If it is for practice, give its backend/.env another"
-    echo "collaboration service first: what is typed here goes into the rooms it names (DEPLOY.md, \"Practice it\")."
+    echo "This host has no database yet."
 fi
 if [ "$YES" -ne 1 ]; then
     [ "$holds_data" -eq 0 ] || echo "It will be replaced with the backup. (A dump of it is made first.)"
@@ -79,9 +76,11 @@ fi
 
 # --- Restore into a new database ------------------------------------------------
 
-if [ -n "$(docker ps -q --filter "name=^${AI_TUTOR_BACKEND_CONTAINER}\$")" ]; then
+if [ -n "$(docker ps -q --filter "name=^${AI_TUTOR_BACKEND_CONTAINER}\$" --filter "name=^${AI_TUTOR_HOCUSPOCUS_CONTAINER}\$")" ]; then
     echo "Stopping the backend…"
-    "$BACKEND_DIR/cli/prod-compose.sh" stop app
+    # The other first, which compose sees to: it stores what is open, and that
+    # is then in the dump made below.
+    "$BACKEND_DIR/cli/prod-compose.sh" stop app hocuspocus
 fi
 
 saved=1
@@ -127,15 +126,6 @@ if [ -z "$(setting BLOB_S3_BUCKET)" ]; then
     fi
     absent="$(blobs_missing "$DB")"
     [ "$absent" -eq 0 ] || echo "NOTE: $absent uploaded files, plots or pictures are named in the backup and are not in backend/blobs: they will show as missing." >&2
-fi
-STORE="$(option Y_SWEET_STORE)"
-rooms="${DUMP%.dump}.y-sweet.tar.gz"
-if [ "$(setting COLLABORATION)" = "y-sweet" ] && [ -n "$STORE" ] && [ -z "$(ls -A "$STORE" 2>/dev/null)" ]; then
-    if [ -f "$rooms" ]; then
-        mkdir -p "$STORE"
-        tar -C "$STORE" -xzf "$rooms"
-        echo "Put Y-Sweet's rooms back in $STORE. Restart Y-Sweet if it is running."
-    fi
 fi
 
 echo "Restored: $restored. Start the backend: ./backend/cli/prod.sh"

@@ -1,30 +1,42 @@
 # Deploying
 
 How to run wsfs-aitutor for real people, on one Linux host with Docker. It
-assumes Liveblocks for collaboration, an S3 bucket for files, and a model
-provider's key for the tutor. Other choices are noted where they differ.
+assumes an S3 bucket for files, and a model provider's key for the tutor. Other
+choices are noted where they differ.
 
 ## What runs
 
 ```
 browser ──https──▶ Caddy (ports 80, 443) ──▶ backend (FastAPI) ──▶ Postgres
                    certificates, compression     the app's pages      (a docker
-                                                  and its API, one    volume)
-                                                  origin
-                         the backend also calls: Liveblocks, S3, the model
-                         providers, your sign-in provider, and Zoom if set
+                        │                        and its API, one      volume)
+                        │                        origin
+                        │                             ▲
+                        │ /collaboration              ▼
+                        └───────────────────▶ the documents' host (Hocuspocus)
+                                              merges what people type in one
+                                              file, and sends it to each other
+
+                         the backend also calls: S3, the model providers,
+                         your sign-in provider, and Zoom if set
 ```
 
-All three run in Docker, started by `backend/cli/prod.sh` from
+All four run in Docker, started by `backend/cli/prod.sh` from
 `backend/docker/prod.compose.yml`. The backend is built on the host from the
 checkout. The frontend is built separately: it is static files in
 `backend/static`. Caddy sends its scripts, styles and compilers
 (`_app/immutable/`) from there, compressed when they were built, and the
 backend serves the pages. The backend's own port, 8001, is published on the
-host's loopback only. Postgres is published nowhere.
+host's loopback only. Postgres and the documents' host are published nowhere.
 
 One backend process serves every workspace, and it must stay one: see
-`WEB_CONCURRENCY` in `backend/.env.example`.
+`WEB_CONCURRENCY` in `backend/.env.example`. There is one documents' host
+beside it, and that must stay one too: with two, people in the same file might
+not see each other type. It keeps nothing on a disk. It hands each file's
+document to the backend a second after somebody typed, and all of them as it
+stops. While it is away people type on, and their saves reach the backend; they
+don't see each other type until it is back. [`hocuspocus/README.md`](hocuspocus/README.md)
+says what it is made of, and [SYNCING.md](SYNCING.md) how it all fits together.
 
 ## What the host needs
 
@@ -65,11 +77,6 @@ does.
 
 ## Before you start: the services
 
-- **Liveblocks.** A project of its own for this deployment, not the one used
-  in development, and its secret key (`sk_...`). Look up two limits of its plan:
-  rooms in a month (each text file is one), and people in one room (20 in the
-  project this was tried with), which matters for a file a whole class opens. See
-  [COLLABORATION.md](COLLABORATION.md#liveblocks-hosted).
 - **An S3 bucket.** Private (block all public access), with versioning on, so
   that an overwritten or deleted object can be recovered. Browsers never reach
   it, so it needs no CORS rules. An IAM user for the backend, with only this
@@ -133,7 +140,7 @@ production:
 | `URL_BASE` | `https://tutor.example.edu` |
 | `DB_PASSWORD` | a new one: `openssl rand -hex 24`. Set it before the first start: the database is made with it, and changing it here later changes nothing there |
 | `JWT_SECRET_KEY` | a new one: `openssl rand -hex 32`. Changing it signs everybody out |
-| `COLLABORATION`, `LIVEBLOCKS_SECRET_KEY` | `liveblocks`, and the project's secret key |
+| `HOCUSPOCUS_SECRET` | a new one: `openssl rand -hex 32`. The backend and the documents' host know each other by it, and it signs what lets a browser into a file. Changing it later loses nothing: open pages ask again |
 | `BLOB_S3_BUCKET`, `BLOB_S3_PREFIX`, `AWS_REGION`, `BLOB_S3_ACCESS_KEY_ID`, `BLOB_S3_SECRET_ACCESS_KEY` | the bucket, a prefix such as `blobs/`, its region, and the IAM user's keys |
 | `CLAUDE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | the providers you use |
 | `TUTOR_PREFILL_MODEL`, `TYPESAFE_API_KEY` | optional: a decider that guesses what else to send with each question ([TUTOR.md](TUTOR.md), "The prefill"). Unset, OpenRouter's Clef Flash whenever `OPENROUTER_API_KEY` is set, whichever model answers: it is sent each question and a few lines about what is on screen ([THIRD_PARTY.md](THIRD_PARTY.md) lists it all); `off` asks nobody, and sends small files, boards and documents by a fixed rule alone |
@@ -175,8 +182,8 @@ same way), which a browser fetches only when a program names one.
 
 It refuses to start while `backend/.env` lacks what production needs, and
 says what is missing, or while another program listens on port 80 or 443. Then
-it builds the backend's image, starts Postgres, the backend and Caddy, and
-waits until the site answers. The backend brings the database up to date (its
+it builds the images of the backend and the documents' host, starts them, Postgres
+and Caddy, and waits until the site answers. The backend brings the database up to date (its
 migrations) every time it starts. The first start also has Caddy get the
 certificate, which takes a few seconds once DNS and ports are right.
 
@@ -230,7 +237,8 @@ In this order: a page of the last version works with the new backend, as every
 page that was open does, and one of the new version may ask an older backend
 for what it doesn't have.
 
-`prod.sh` builds the new image while the old version serves, then replaces the
+`prod.sh` builds the new images while the old version serves, then replaces the
+documents' host, which first gives the old backend all it has, and then the
 backend: ten to twenty seconds in which requests fail, longer on a busy host,
 which the app retries. What people type meanwhile stays in their page and is
 saved after. An answer the tutor was writing is cut short: what it had written
@@ -256,8 +264,8 @@ When a new version turns out bad, or never answers:
 ./backend/cli/prod.sh --previous
 ```
 
-starts the backend that ran before it, whose image is kept on the host, in
-about half a minute. If the new version had changed the database, that is
+starts the backend and the documents' host that ran before it, whose images are
+kept on the host, in about half a minute. If the new version had changed the database, that is
 undone first (its migrations' `downgrade`), after a backup
 (`...-before-going-back.dump`). What people saved since the deploy is kept,
 but for what only the new version knew how to store.
@@ -284,7 +292,7 @@ the backup made just before the deploy ([Restoring one](#restoring-one); its
 name ends in `-before-deploy`), then `./backend/cli/prod.sh --previous`. What
 was saved since the deploy is then only in the dump `restore.sh` makes.
 
-`docker image prune -a` deletes the kept image; without `-a` it doesn't.
+`docker image prune -a` deletes the kept images; without `-a` it doesn't.
 
 ### Building the frontend elsewhere
 
@@ -364,8 +372,7 @@ line above on the host too, and the script then brings all it missed.
 | The database: accounts, courses, all work and its history, chats, runs | yes |
 | Uploaded files, with no bucket (`backend/blobs`) | yes, in `blobs/` beside the dumps, each once |
 | Uploaded files, with a bucket | **no**: turn on the bucket's versioning |
-| Y-Sweet's rooms, on this host | only when `Y_SWEET_STORE` in `backend/.env` names the folder it keeps them in |
-| Y-Sweet's rooms elsewhere; Liveblocks's | **no**. They hold only what was typed in the last seconds and not yet saved |
+| What the documents' host has in memory | **no**: what was typed in the last seconds. It is in the browsers it was typed in too |
 | `backend/.env`: every key and password | **no**. Keep a copy where your other secrets are. A new host needs it |
 | Caddy's certificate, logs | no. Caddy gets a new one |
 
@@ -377,31 +384,29 @@ line above on the host too, and the script then brings all it missed.
 ```
 
 It reads the dump whole first, says what it is about to replace, and asks. Then
-it stops the backend, dumps the present database, restores the backup beside
+it stops the documents' host, which stores what people have open, and the
+backend, dumps the present database, restores the backup beside
 it, and swaps the two only once the restore is complete: if anything fails,
 the database is the one it was. Everything saved since the backup is lost from
 the app, but is in the dump it made (`...-before-restore.dump`).
 
 **On a new host,** do steps 1 to 3 of [First deployment](#first-deployment)
 with the `backend/.env` you kept, copy the backups to it, and run the two
-commands above in place of step 4. Rooms the collaboration service has lost
-need nothing: each file's document is in the database, and browsers bring it to
-the room as they open the file
-([COLLABORATION.md](COLLABORATION.md#when-the-service-loses-something)).
+commands above in place of step 4. Each file's document is in the database, so
+nothing else needs moving. A new `HOCUSPOCUS_SECRET` does as well as the old.
 Then do steps 6 and 7 again: neither the crontab
 nor what it runs came with the backup.
 
 **Moving from a host that still runs,** stop its backend first
-(`./backend/cli/prod-compose.sh stop app`), then back up there, so that nothing
-is saved after the backup. Restore on the new host, point the DNS name at it,
-and only then start (Caddy gets no certificate before). Never start the old one
-again: with one collaboration service, the browsers of both would be in the same
-rooms.
+(`./backend/cli/prod-compose.sh stop app hocuspocus`), then back up there, so that
+nothing is saved after the backup. Restore on the new host, point the DNS name at
+it, and only then start (Caddy gets no certificate before). Don't start the old
+one again: what somebody saved there would be on neither the new one nor in its
+backups.
 
-**On the same host,** the collaboration service still has its rooms, and they
-are newer than the backup. As a file is opened, what was typed in it since
-comes back from its room, or from the browser it was typed in, so less is lost
-than the backup lacks. That can't be turned off: to be rid of
+**On the same host,** people's browsers have what they typed, and that is newer
+than the backup. As a file is opened, what was typed in it since comes back from
+the browser it was typed in, so less is lost than the backup lacks. That can't be turned off: to be rid of
 something that was typed, restore an earlier version from the file's History.
 A file that nobody had opened yet when the backup was made has another document
 from then on, and none of that comes back into it by itself. What a browser has of
@@ -412,12 +417,9 @@ folder is gone too. So ask people to leave their pages open.
 The dump the restore made has everything that was stored.
 
 **Practice it** before the term, on another machine: a backup is only known to
-be good once it has been restored. That machine must not have the real
-collaboration service: what somebody types there would go into the students'
-files. In its `backend/.env`, before `restore.sh`, change
+be good once it has been restored. In its `backend/.env`, before `restore.sh`,
+change
 
-- `LIVEBLOCKS_SECRET_KEY` to another project's, or `Y_SWEET_CONNECTION_STRING`
-  to another Y-Sweet server's. The rooms are made there as files are opened;
 - `SITE_ADDRESS` and `URL_BASE` to a name of its own that points at it, for
   which your sign-in provider needs a redirect URI too;
 - `BACKUP_COPY_COMMAND`, `ALERT_WEBHOOK_URL` and `ALERT_COMMAND` to nothing.
@@ -483,8 +485,8 @@ Nobody is told anything until you set this up.
    41 4 * * * cd ~/wsfs-aitutor && ./backend/cli/alert.sh --nightly >/dev/null 2>&1
    ```
 
-   The first checks that the site answers over HTTPS and the backend is ready,
-   the space left on each disk, the newest backup's age, and the requests and
+   The first checks that the site answers over HTTPS, that the backend is ready
+   and the documents' host answers, the space left on each disk, the newest backup's age, and the requests and
    the tutor's answers that failed in the last ten minutes. The second adds
    what reads the whole database: whether every version of every file can still
    be read, and every stored file is there ([Damaged work](#damaged-work)). You
@@ -534,6 +536,7 @@ password.
 | see the containers | `./backend/cli/prod-compose.sh ps` |
 | follow the backend's log | `./backend/cli/prod-compose.sh logs -f app` |
 | restart the backend | `./backend/cli/prod-compose.sh restart app` |
+| restart the documents' host | `./backend/cli/prod-compose.sh restart hocuspocus`: open pages come back to it by themselves |
 | open the database | `./backend/cli/prod-compose.sh exec db psql -U postgres` |
 | see how it is doing | `./backend/cli/health.sh` (`--hourly`, `--sample`: see its top) |
 | give somebody, or their school, all that is kept about them | `./backend/cli/export-person.sh their@email` (read only; a zip: every version of their files, their chats, runs and pictures) |
@@ -551,6 +554,8 @@ Logs:
   What is printed before the app starts, a failing migration for one, is only
   in Docker's own: `prod-compose.sh logs app`, which starts afresh with each
   deploy;
+- the documents' host's, which says little but trouble, is in Docker's alone:
+  `prod-compose.sh logs hocuspocus`;
 - every request, in `backend/caddy_logs` (rolled at 100 MB, ten kept), under
   the same id (`request_id`). The browser gets it too, as `X-Request-Id`.
 
@@ -561,12 +566,6 @@ A computer whose clock is ahead makes the save log's main index grow to twice
 its size, and harms nothing else. If the database seems large for its saves,
 rebuild it between terms; the app can stay up: `REINDEX INDEX CONCURRENTLY
 wsfs_text_content_pkey`, in `psql`.
-
-To change collaboration service later (to Y-Sweet, say), see
-[COLLABORATION.md](COLLABORATION.md#changing-service). Y-Sweet runs on a server of its own, from the files in
-[`backend/docker/y-sweet-server/`](backend/docker/y-sweet-server/). `Y_SWEET_STORE`
-stays empty for it: the backups on this host cannot reach its rooms, and need
-not.
 
 ### Deleting somebody's work
 
@@ -653,6 +652,13 @@ interrupted run is simply run again.
   done, and the next start goes on from there; going back undoes them. A bucket
   it can't reach also stops it: check the `BLOB_S3_*` settings and the IAM
   policy.
+- **People in one file don't see each other type,** or `prod.sh` or `alert.sh`
+  says the documents' host doesn't answer. What they type is saved all the same.
+  `./backend/cli/prod-compose.sh logs hocuspocus` says why: `backend: ...` lines
+  are the backend not answering it, and `401` there means the two were started
+  with different values of `HOCUSPOCUS_SECRET`, which `prod.sh` puts right.
+  With a proxy of your own in front of Caddy, check that it lets websockets
+  through to `/collaboration`.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what

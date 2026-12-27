@@ -7,11 +7,12 @@
 # Starts the two processes that a full local stack needs and interleaves
 # their output under a tag apiece:
 #
-#   backend     ./backend/cli/dev.sh    FastAPI + postgres, :8001
+#   backend     ./backend/cli/dev.sh    FastAPI + postgres, :8001, and the
+#                                       documents' host (hocuspocus/), :1234
 #   frontend    frontend/               the SvelteKit app you open, :5173
 #
 # ONLY THE LAST ADDRESS MATTERS. The frontend's vite server proxies `/backend`
-# to :8001 (see `frontend/vite.config.ts`), so http://localhost:5173 is the
+# to :8001 and `/collaboration` to :1234 (see `frontend/vite.config.ts`), so http://localhost:5173 is the
 # whole stack: `/app/` (the workspace), `/login`, `/admin`, and `/vests` (the
 # component tests).
 #
@@ -46,7 +47,7 @@ while [ $# -gt 0 ]; do
         --skip-api) SKIP_API=1; shift ;;
         --id) [ $# -ge 2 ] || { echo "--id needs a name" >&2; exit 1; }; export DEV_ID="$2"; shift 2 ;;
         --id=*) export DEV_ID="${1#--id=}"; shift ;;
-        -h|--help) sed -n '3,32p' "$0" | sed 's/^# \?//'; exit 0 ;;
+        -h|--help) sed -n '3,33p' "$0" | sed 's/^# \?//'; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
@@ -111,10 +112,7 @@ stack_down() {
         done
     fi
 
-    # Every profile, as `backend/cli/dev.sh` does: compose leaves alone the
-    # services of a profile it isn't told about, so a stack started under
-    # COLLABORATION=y-sweet would keep its Y-Sweet running.
-    docker compose -f backend/docker/dev.compose.yml --profile y-sweet down --remove-orphans
+    docker compose -f backend/docker/dev.compose.yml down --remove-orphans
     docker rm -f "$AI_TUTOR_API_CONTAINER" >/dev/null 2>&1
     rm -f "$PIDFILE"
     echo "stopped."
@@ -176,8 +174,7 @@ shutdown() {
     # which a script starts with Ctrl-C ignored -- and the TERM it gets instead
     # ends it with its containers still running: "stopped." above a backend
     # that went on serving.
-    # Its Y-Sweet too, as in `stack_down`.
-    docker compose -f backend/docker/dev.compose.yml --profile y-sweet stop >/dev/null 2>&1
+    docker compose -f backend/docker/dev.compose.yml stop >/dev/null 2>&1
 
     # LEFT STOPPED RATHER THAN REMOVED, which is what Ctrl-C on
     # `./backend/cli/dev.sh` on its own does too -- and that script clears them
@@ -274,6 +271,7 @@ fi
 if [ -z "${BACKEND_URL:-}" ] && [ "$PORT_PENDING" -eq 0 ] && [ -n "$SELF_ID" ] &&
     docker inspect "$SELF_ID" >/dev/null 2>&1; then
     export BACKEND_URL="http://$BACKEND_CONTAINER:80"
+    export HOCUSPOCUS_URL="${HOCUSPOCUS_URL:-http://$AI_TUTOR_HOCUSPOCUS_CONTAINER:1234}"
     say "docker is a sibling's -- proxying /backend to $BACKEND_URL"
 
     # IN THE BACKGROUND, because the network is compose's to make and does not
@@ -393,7 +391,10 @@ if [ "$PORT_PENDING" -eq 1 ]; then
         exit 1
     fi
     export BACKEND_URL="http://localhost:$port"
-    say "backend is on :$port -- proxying /backend to $BACKEND_URL"
+    # Started after the backend and up in a moment, so it has a port by now.
+    port=$(docker port "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 1234/tcp 2>/dev/null | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' | head -1)
+    export HOCUSPOCUS_URL="${HOCUSPOCUS_URL:-http://localhost:${port:-1234}}"
+    say "backend is up -- proxying /backend to $BACKEND_URL, and /collaboration to $HOCUSPOCUS_URL"
 fi
 
 start frontend "$C_FRONTEND" frontend  npm run dev

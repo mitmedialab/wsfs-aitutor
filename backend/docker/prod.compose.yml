@@ -1,5 +1,6 @@
 # The production host's services: the backend (which also serves the built
-# frontend), Postgres, and Caddy for HTTPS. Started by backend/cli/prod.sh,
+# frontend), the documents' host (hocuspocus), through which people type together,
+# Postgres, and Caddy for HTTPS. Started by backend/cli/prod.sh,
 # which reads backend/.env for the values below. See DEPLOY.md.
 #
 # The frontend is built before this runs (backend/cli/build-frontend.sh, on
@@ -43,6 +44,8 @@ services:
       # deploy. This file stays (utils/logs.py); cli/health.sh and
       # cli/alert.sh read it.
       LOG_FILE: /app/backend_logs/backend.log
+      # With the dot: that name and no other (Caddyfile). The secret goes along.
+      HOCUSPOCUS_URL: http://hocuspocus.:1234
     logging: &logging
       driver: json-file
       options:
@@ -50,6 +53,18 @@ services:
         max-file: "5"
     networks: &app-network
       - app-network
+
+  # The documents' host. Reached by Caddy and by the backend, and published nowhere.
+  hocuspocus:
+    extends:
+      file: common.compose.yml
+      service: hocuspocus
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://app.:80
+      HOCUSPOCUS_SECRET: ${HOCUSPOCUS_SECRET:-}
+    logging: *logging
+    networks: *app-network
 
   db:
     extends:
@@ -102,6 +117,7 @@ services:
       - caddy_config:/config
     depends_on:
       - app
+      - hocuspocus
     logging: *logging
     networks: *app-network
 

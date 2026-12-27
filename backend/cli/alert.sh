@@ -57,6 +57,10 @@ elif [[ "$ready" != *'"status":"ready"'* ]]; then
     wrong ready "the backend is not ready: $ready"
 fi
 
+if ! documents_answer; then
+    wrong together "the documents' host doesn't answer, so nobody sees what others type (docker says: $(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1))"
+fi
+
 # --- Disks, and backups -------------------------------------------------------------
 
 mkdir -p "$(backup_dir)"
