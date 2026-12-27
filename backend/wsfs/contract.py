@@ -351,8 +351,8 @@ class Save(TransactionRequest):
     last save that was answered, whoever typed it. More than that does no harm.
     Nobody here reads it: it waits for the host."""
     live: bool = False
-    """The host has all of `update` already: the author's browser is connected
-    to it, and has nothing unsent. Otherwise the host is told to come for it."""
+    """Nothing reads this: the host is told of every save. A browser says here
+    whether it is connected to the host and has nothing unsent."""
 
 
 class SeenEntry(BaseModel):

@@ -324,25 +324,47 @@ async def test_an_update_that_can_t_be_kept_is_refused_and_the_text_is_not_lost(
 
 
 async def test_the_host_comes_for_what_it_may_not_have(world: World):
-    """And isn't told of what it has already."""
+    """And is told of what it has already: whether its author's page knew all
+    that the file said, the page can't say."""
     first = await world.create_file("one\n")
     room = name_room(world.entry, first)
     student, behind = await Browser(world).open(), await Browser(world).open()
     student.type("two\n")
     student.sync()
     await student.save()
-    assert world.host.pulls == []
+    assert world.host.pulls == [room]
     student.type("three\n")
     student.leave()
     await student.save()
-    assert world.host.pulls == [room]
+    assert world.host.pulls == [room] * 2
     behind.since = first
     behind.has_unsent = False
     save = behind.capture()
     assert save.live is True
     answer = await world.submit(save)
     assert isinstance(answer, Acknowledgment) and answer.draft
-    assert world.host.pulls == [room, room], "whoever is behind is put together with the rest at once"
+    assert world.host.pulls == [room] * 3, "whoever is behind is put together with the rest at once"
+
+
+async def test_a_page_that_only_heard_of_the_newest_version_takes_nothing_out_of_the_file(world: World):
+    """Its connection to the host has stalled, and the event stream goes on. Its
+    person typed nothing, and runs the file: what the page saves names the
+    newest version, says that the host has everything, and lacks the words."""
+    _ = await world.create_file("a")
+    author, onlooker = await Browser(world).open(), await Browser(world).open()
+    world.streams_lag = True
+    author.type(" theirs")
+    author.sync()
+    await author.save()
+    await world.rest()
+    onlooker.told.clear()
+    onlooker.since = await world.content_version()
+    save = onlooker.capture()
+    assert (save.content, save.live, save.update) == ("a", True, "AAA=")
+    answer = await world.submit(save)
+    assert isinstance(answer, Acknowledgment) and not answer.draft
+    assert await world.text() == "a theirs" == await world.room_text()
+    assert await world.read_version(save.transaction) == "a"
 
 
 async def test_a_save_needs_no_host(world: World):

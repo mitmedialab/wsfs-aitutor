@@ -1226,8 +1226,10 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     else:
         outcome = await _keep_beside(submission, request, Refusal.NOT_SEEN)
     await documents.hand_in(session, node.id, request.document, update, submission.user)
-    if not (request.live and is_newest):
-        submission.told.pulls.add(name_room(node.id, request.document))
+    # Of every save, even one that brought nothing: its author's page may have
+    # heard of a version whose words it never got, and says that it knows it.
+    # The host stores after a pull, and then the file says what everybody typed.
+    submission.told.pulls.add(name_room(node.id, request.document))
     return outcome
 
 
