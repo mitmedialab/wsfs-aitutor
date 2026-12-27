@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, type Id, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, isSave, type Id, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -311,7 +311,9 @@ export const connect = (options: Options): Workspace => {
     ];
     for (const transaction of applied) {
       const request = queue.find(transaction)?.request;
-      const { draft = false } = (request ?? {}) as { draft?: boolean };
+      /** Not said of a save, which may be beside the file. It is, as far as anybody can tell, if the file is at something else. */
+      const isBeside = request !== undefined && isSave(request) && !shown.includes(transaction);
+      const { draft = isBeside } = (request ?? {}) as { draft?: boolean };
       flight.settle(transaction, { rejected: false, draft });
     }
     ruled.forEach(recordAnswer);
@@ -504,7 +506,7 @@ export const connect = (options: Options): Workspace => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting } from "./own-saves.harness";
+import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting, writeAfterASaveBeside } from "./own-saves.harness";
 import type {
   saveAfterAnOutage,
   savesTypedWhileAClassmateStored,
@@ -553,6 +555,17 @@ declare namespace connect.ownSaves {
     Invoke<typeof appendTwice, []>,
     "=",
     { file: "run 1\nrun 2\n"; readBack: "run 1\nrun 2\n" }
+  >;
+
+  /**
+   * What a program adds to a save that is kept beside the file was made from
+   * that save, and so from the version it was typed on. Said to be made from the
+   * classmate's, it would take their line out. It is refused, and kept.
+   */
+  export type AfterASaveBeside = Expect<
+    Invoke<typeof writeAfterASaveBeside, []>,
+    "=",
+    { shown: "start\nmine\n"; file: "start\ntheirs\n"; beside: "start\nmine\n"; refused: ["start\nmine\nrun 1\n"] }
   >;
 
   /** The first of three lands before a reconnect or a reload: the other two go after it, and neither is refused. */
@@ -882,17 +895,17 @@ declare namespace connect.openDocument {
   >;
 
   /**
-   * Each write is told of with what it changed, before anybody hears that the
-   * file was written; one too long to send comes without, and so does whatever
-   * was missed while the connection was away.
+   * Each write is told of with the file's document, if it has one, before
+   * anybody hears that the file was written. What was missed while the
+   * connection was away is told of once it is back: every file, as it is then.
    */
   export type Told = Expect<
     Invoke<typeof hearOfDocuments, []>,
     "=",
     {
-      onTheStream: ["MAIN TX-1 AAA=", "MAIN TX-2 ask"];
+      onTheStream: ["MAIN TX-1 in D-1", "MAIN TX-2 in none"];
       toldBefore: true;
-      afterAReconnect: ["MAIN TX-3 ask"];
+      afterAReconnect: ["MAIN TX-3 in D-2"];
       afterStopping: [];
     }
   >;

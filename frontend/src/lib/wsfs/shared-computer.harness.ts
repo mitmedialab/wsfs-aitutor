@@ -1,15 +1,19 @@
 /**
  * Two people who use one browser, one after the other, in a workspace that is
- * both of theirs: what the first leaves waiting is theirs. Imported by
- * `kept.ts` as a type only.
+ * both of theirs: what the first leaves waiting is theirs. And one person with a
+ * file open in two tabs. Imported by `kept.ts` and `indexed.ts` as types only.
  */
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { onTestFinished, vi } from "vitest";
-import * as Y from "yjs";
 import { persistenceMechanism } from "./indexed";
+import { typed } from "./fixtures.harness";
 import { judgingServer, tick } from "./judging-server.harness";
 import { keepUnder } from "./kept";
+import type { Workspace } from "./types";
 import { connect } from "./workspace";
+
+/** An update with nothing in it: what the file says is what this is about, and not its document. */
+const NOTHING = new Uint8Array([0, 0]);
 
 /**
  * Ada types with no connection and goes. Ben signs in, opens the same
@@ -41,10 +45,8 @@ export const takeTurns = async (what: "a save waiting" | "typing as the page wen
   await ada.workspace.read("f");
   if (what === "a save waiting") ada.workspace.write("f", "start\nAda's\n").settled.catch(() => undefined);
   else {
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(server.document("f")));
-    doc.getText("content").insert("start\n".length, "Ada's\n");
-    ada.workspace.rescue("E-f", server.documentName("f"), Y.encodeStateAsUpdate(doc));
+    const document = server.documentName("f");
+    ada.workspace.rescue("E-f", typed("start\nAda's\n", { document, since: document, update: NOTHING }));
   }
   await tick(30);
   await ada.leave();
@@ -52,4 +54,107 @@ export const takeTurns = async (what: "a save waiting" | "typing as the page wen
   const inBetween = server.text("f");
   await (await visit("ada")).leave();
   return { inBetween, file: server.text("f"), savedBy: server.savedBy("f") };
+};
+
+/** Long enough that a save behind another is kept as its difference. */
+const LONG = "a line of the file, long enough for a difference to be the smaller\n".repeat(6);
+const SAVES = 4;
+/** The first two say the same in both tabs, so both name the same bytes. */
+const textOf = (tab: string, nth: number) =>
+  LONG + Array.from({ length: nth + 1 }, (_, n) => (n < 2 ? `both ${n}\n` : `tab ${tab} ${n}\n`)).join("");
+
+/**
+ * One person has a file open in two tabs, A and B, and types in both with no
+ * connection: `SAVES` saves in each, one behind another. Then the connection is
+ * back: which saves the server never had as they were typed, what a tab gave up
+ * as lost, and how many still wait on the disk. Several browsers do it at once,
+ * each a little later than the one before.
+ */
+export const saveInTwoTabs = async (
+  how: "both come back" | "A is closed, and a third tab opened" | "A is closed, and a third tab opened once B has sent its own" | "B comes back first" | "B is opened while A's wait",
+) => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  onTestFinished(() => void vi.unstubAllGlobals());
+
+  const browser = async (nth: number) => {
+    const server = judgingServer({ f: LONG });
+    const keptUnder = keepUnder("WS-1", `ada ${nth}`);
+    const lost: string[] = [];
+    const typedTexts = new Map<string, { name: string; text: string }>();
+    /** A tab, which has a connection for long enough to load, and keeps it if it `staysOnline`. */
+    const open = async (staysOnline = false) => {
+      const { transport, online } = server.client("ada");
+      const store = await persistenceMechanism(keptUnder);
+      const { bytes, outboxStore, restoredOutbox } = store;
+      const timing = { watchdogMs: 60_000, minBackoffMs: 5, maxBackoffMs: 20 };
+      const onLoss = (entries: { transaction: string }[]) => void lost.push(...entries.map(({ transaction }) => typedTexts.get(transaction)?.name ?? transaction));
+      const workspace = connect({ workspace: "WS-1", keptUnder, transport, timing, bytes, outboxStore, restoredOutbox, onLoss });
+      onTestFinished(() => workspace.stop());
+      await tick(50);
+      if (!staysOnline) online(false);
+      return { workspace, online, flush: store.flush };
+    };
+    const document = server.documentName("f");
+    const type = (tab: string, workspace: Workspace) => {
+      let since = document;
+      for (let n = 0; n < SAVES; n += 1) {
+        const text = textOf(tab, n);
+        const { transaction, settled } = workspace.save("E-f", typed(text, { document, since, update: NOTHING }));
+        settled.catch(() => undefined);
+        typedTexts.set(transaction, { name: `${tab}${n + 1}`, text });
+        since = transaction;
+      }
+    };
+    const missing = () => [...typedTexts].filter(([transaction, { text }]) => server.everHad.get(transaction) !== text).map(([, { name }]) => name);
+
+    const a = await open();
+    if (how === "B is opened while A's wait") {
+      type("A", a.workspace);
+      await tick(40);
+      await a.flush();
+    }
+    // It finds what A left on the disk, and sends that while A still has it too.
+    const b = await open();
+    if (how !== "B is opened while A's wait") type("A", a.workspace);
+    type("B", b.workspace);
+    await tick(40);
+    await Promise.all([a.flush(), b.flush()]);
+    const onDisk = (await persistenceMechanism(keptUnder)).restoredOutbox.entries;
+    const chained = onDisk.filter(({ basis }) => basis !== undefined).length;
+
+    if (how === "A is closed, and a third tab opened") {
+      a.workspace.stop();
+      await open(true);
+      await tick(nth * 3);
+      b.online(true);
+    } else if (how === "A is closed, and a third tab opened once B has sent its own") {
+      a.workspace.stop();
+      b.online(true);
+      for (let n = 0; n < 400 && missing().some((name) => name.startsWith("B")); n += 1) await tick();
+      await tick(100); // B lets go of what only its own saves needed
+      await open(true);
+    } else {
+      b.online(true);
+      if (how === "B comes back first") await tick(1 + nth * 4);
+      a.online(true);
+    }
+    for (let n = 0; n < 400 && missing().length > 0 && lost.length === 0; n += 1) await tick();
+    // What was answered leaves the disk a little later.
+    let waiting = -1;
+    for (let n = 0; n < 20 && waiting !== 0; n += 1) {
+      await tick(100);
+      waiting = (await persistenceMechanism(keptUnder)).restoredOutbox.entries.length;
+    }
+    return { missing: missing(), lost, waiting, chained };
+  };
+
+  const browsers = await Promise.all(Array.from({ length: 6 }, (_, nth) => browser(nth)));
+  return {
+    missing: browsers.flatMap(({ missing }, nth) => missing.map((name) => `${nth}: ${name}`)),
+    lost: browsers.flatMap(({ lost }, nth) => lost.map((name) => `${nth}: ${name}`)),
+    waiting: browsers.map(({ waiting }) => waiting),
+    /** That there was anything to lose: saves kept as their difference from another, in each tab that was typed in while the other waited. */
+    isChained: browsers.every(({ chained }) => chained >= (how === "B is opened while A's wait" ? SAVES - 1 : 2 * (SAVES - 1))),
+  };
 };

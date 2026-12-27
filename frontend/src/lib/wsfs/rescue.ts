@@ -67,8 +67,9 @@ export const rescueAndRecovery = ({
             continue;
           }
           // Of a file the server lost there is no history to have it in. It is kept until somebody who has the file open makes it again.
-          if (answer.rejected && answer.reason === ENTRY_UNKNOWN && Date.now() - note.at < STALE_MS) continue;
-          if (answer.rejected) inHistory.push(note.entry);
+          const isLost = answer.rejected && answer.reason === ENTRY_UNKNOWN;
+          if (isLost && Date.now() - note.at < STALE_MS) continue;
+          if (answer.rejected && !isLost) inHistory.push(note.entry);
           forget(keptUnder, note);
         }
         waiting = unanswered;
@@ -97,17 +98,17 @@ declare namespace connect.rescue {
    * continuation. The next page sends it again under the same name, so it is
    * taken once. The note goes when the server has it, in the file or in its
    * author's history. With no answer it is sent again, until there is one or
-   * the page goes, and with an answer that something it builds on is missing it
-   * waits for the visit after, for two weeks. Nobody is told that something is
-   * in the history that isn't.
+   * the page goes. Of a file that the server doesn't have, it waits for the
+   * visit after, for two weeks. Nobody is told that something is in the history
+   * that isn't.
    */
   export type Again = Table<
     typeof leaveWithASave,
     [
       [args: ["taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
       [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 1; notesLeft: 0 }],
-      [args: ["incomplete"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
-      [args: ["incomplete, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["no such file"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
+      [args: ["no such file, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; inHistory: 0; notesLeft: 0 }],
       [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
     ]

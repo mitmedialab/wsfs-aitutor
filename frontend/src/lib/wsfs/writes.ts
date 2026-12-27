@@ -130,8 +130,6 @@ export type Pump = {
    * from here that would be answered.
    */
   settle: (transaction: Transaction, answer: Response) => void;
-  /** Whether this page has sent it, and still waits to be answered. */
-  awaits: (transaction: Transaction) => boolean;
   /** Cancel every retry this is waiting to make. */
   stop: () => void;
 };
@@ -571,8 +569,6 @@ export const pump = (wiring: Wiring): Pump => {
       );
       for (const entry of entries) void drain(entry);
     },
-
-    awaits: (transaction) => inFlight.has(transaction) && !acceptedTransactions.has(transaction),
 
     stop: () => {
       stopped = true;

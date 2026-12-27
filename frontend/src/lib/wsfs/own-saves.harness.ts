@@ -7,6 +7,7 @@
 import { onTestFinished } from "vitest";
 import { filesystem } from "./adapters/kernel";
 import { inMemory } from "./bytes";
+import { typed } from "./fixtures.harness";
 import { judgingServer, tick } from "./judging-server.harness";
 import { createInMemoryStorage } from "./kept";
 import { connect, type Options } from "./workspace";
@@ -85,6 +86,30 @@ export const cutBetweenSaves = async (what: "the connection" | "the page") => {
   }
   await until(() => server.text("f").endsWith("3\n"));
   return { file: server.text("f").slice(LONG.length), refused: server.refused.length };
+};
+
+/**
+ * What somebody typed is saved on the version before a classmate's, which this
+ * page has heard of, and a program here adds a line to what the file shows.
+ */
+export const writeAfterASaveBeside = async () => {
+  const server = judgingServer({ f: "start\n" });
+  const me = server.client();
+  const workspace = await visit(me.transport);
+  const { document, version: since } = await workspace.openDocument("E-f");
+  server.store("f", "start\ntheirs\n");
+  await tick();
+  me.way.takesSaves = false;
+  const save = workspace.save("E-f", typed("start\nmine\n", { document, since, update: new Uint8Array([0, 0]) }));
+  save.settled.catch(() => undefined);
+  const read = await workspace.read("f");
+  const shown = read?.kind === "text" ? read.text : "";
+  const write = workspace.write("f", `${shown}run 1\n`);
+  write.settled.catch(() => undefined);
+  await tick();
+  me.way.takesSaves = true;
+  await until(() => server.everHad.has(write.transaction));
+  return { shown, file: server.text("f"), beside: server.everHad.get(save.transaction), refused: server.refused };
 };
 
 /** The same numbers for the same seed. */

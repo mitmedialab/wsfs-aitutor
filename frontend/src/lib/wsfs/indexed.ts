@@ -816,7 +816,8 @@ export const startPersistence = async (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { saveInTwoTabs } from "./shared-computer.harness";
 import type {
   bytesAcrossALoad,
   evictableWhen,
@@ -1174,6 +1175,29 @@ declare namespace startPersistence {
     "=",
     ["This browser is not keeping a copy of your work on this computer"]
   >;
+}
+
+declare namespace persistenceMechanism {
+  /**
+   * TWO TABS OF ONE PERSON, each with saves of one file waiting behind one
+   * another, some of the same text: every save reaches the server as it was
+   * typed, no tab takes one for lost, and nothing is left on the disk. Whichever
+   * comes back first, or if one is closed and a third finds what both left.
+   */
+  export type SavesOfTwoTabs = Configure<
+    { timeout: 40_000 },
+    Table<
+      typeof saveInTwoTabs,
+      [
+        [args: ["both come back"], expected: AllSent],
+        [args: ["A is closed, and a third tab opened"], expected: AllSent],
+        [args: ["A is closed, and a third tab opened once B has sent its own"], expected: AllSent],
+        [args: ["B comes back first"], expected: AllSent],
+        [args: ["B is opened while A's wait"], expected: AllSent],
+      ]
+    >
+  >;
+  type AllSent = { missing: []; lost: []; waiting: [0, 0, 0, 0, 0, 0]; isChained: true };
 }
 
 declare namespace bytesWhileStoring {

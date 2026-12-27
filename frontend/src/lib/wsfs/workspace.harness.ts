@@ -9,11 +9,11 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import { INCOMPLETE, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
-import { entry, folder } from "./fixtures.harness";
+import { ENTRY_UNKNOWN, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
+import { entry, folder, typed } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
-import type { Entry } from "./outbox";
+import { queue, textOf, type Entry } from "./outbox";
 import { listStashed, stash } from "./stash";
 import { noNotes } from "./stash.harness";
 import type { StreamListener, Transport } from "./transport";
@@ -91,7 +91,7 @@ const server = ({
     store: logCall("store"),
     storeAsset: logCall("storeAsset"),
     fetchAsset: logCall("fetchAsset", new Blob(["abc"])),
-    openDocument: logCall("openDocument", { version: "V-DOC", document: "D-1", state: "AA==", update: "AAA=" }),
+    openDocument: logCall("openDocument", { version: "V-DOC", document: "D-1", seed: null, updates: ["AA=="] }),
     ask: logCall("ask", { token: "K" }),
     hear: logCall("hear"),
     stopAnswer: logCall("stopAnswer"),
@@ -242,7 +242,7 @@ export const moveAndRefuse = async () => {
  * What a shared document held as the page went: what is sent, and noted, and
  * what the next page makes of the note, for a server that answers so.
  */
-export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "incomplete, weeks later" | "refused" | "no answer")[]) => {
+export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no such file, weeks later" | "refused" | "no answer")[]) => {
   noNotes();
   const page = await connectToFake({ answer: () => new Promise(() => {}) });
   const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
@@ -250,8 +250,8 @@ export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "inco
   page.transport.submit = (id, request, options) => (
     asked.push({ ...options, notesWhenAsked: listStashed("WS-1").length }), submit(id, request, options)
   );
-  page.workspace.rescue("MAIN", "D-1", new Uint8Array([7, 8]), "T-1");
-  page.workspace.rescue("MAIN", "D-1", new Uint8Array([7, 8]), "T-1"); // hidden, and then closed
+  page.workspace.rescue("MAIN", typed("on screen"), "T-1");
+  page.workspace.rescue("MAIN", typed("on screen"), "T-1"); // hidden, and then closed
   const [sent] = page.requests;
   const beforeYielding = new Set(page.requests.map(({ transaction }) => transaction)).size;
   page.workspace.stop();
@@ -260,20 +260,20 @@ export const leaveWithASave = async (...answers: ("taken" | "incomplete" | "inco
       const answer = answers.length > 1 ? answers.shift() : answers[0];
       if (answer === "no answer") throw new Error("offline");
       if (answer === "taken") return { rejected: false };
-      return { rejected: true, reason: answer?.startsWith("incomplete") ? INCOMPLETE : "read-only" };
+      return { rejected: true, reason: answer?.startsWith("no such file") ? ENTRY_UNKNOWN : "read-only" };
     },
   });
-  if (answers[0] === "incomplete, weeks later") for (const note of listStashed("WS-1")) stash("WS-1", { ...note, at: 0 });
+  if (answers[0] === "no such file, weeks later") for (const note of listStashed("WS-1")) stash("WS-1", { ...note, at: 0 });
   const recovery = next.workspace.recover();
   if (answers.length === 1 && answers[0] === "no answer") {
     await tick(100);
     next.workspace.stop();
   }
   const { inHistory } = await recovery;
-  const again = next.requests.map((request) => ({ transaction: request.transaction, update: (request as Save).update }));
+  const again = next.requests;
   return {
     sent: { op: sent.op, transaction: sent.transaction, ...asked.at(-1), beforeYielding },
-    isSentAgain: again.every((one) => one.transaction === "T-1" && one.update === (sent as Save).update) && again.length > 0,
+    isSentAgain: again.length > 0 && again.every((one) => JSON.stringify(one) === JSON.stringify(sent)) && (sent as Save).content === "on screen",
     timesSent: again.length > 2 ? "until the page goes" : again.length,
     inHistory: inHistory.length,
     notesLeft: listStashed("WS-1").length,
@@ -594,10 +594,86 @@ export const saveAfterARename = async () => {
   const { workspace, requests, push } = await connectToFake();
   push({ type: "name", id: "MAIN", transaction: "V-2", value: "renamed.py" });
   await tick();
-  await workspace.save("MAIN", "D-1", new Uint8Array([7, 8]), "from the room").settled;
+  const { transaction, settled } = workspace.save("MAIN", typed("from the room"));
+  await settled;
   return {
     paths: workspace.index().paths().sort(),
-    wire: requests.map((request) => request.op === "save" && { id: request.id, update: request.update }),
+    wire: requests.map((request) => ({
+      ...request,
+      transaction: request.transaction === transaction ? "the save" : request.transaction,
+      offset: offsetOf(request),
+    })),
+  };
+};
+
+/**
+ * Two saves of a file with no connection, the second typed after more was
+ * heard of: how they wait, and what is sent of them in the end. The second is
+ * stored as its difference from the first, which parts a character in two.
+ */
+export const saveBehindASave = async (until: "the connection is back" | "the page is opened again") => {
+  const texts = ["\u{1F642}", "\u{1F643}\ttyped\r\nafter"].map((end) => `${"a line of the file\r\n".repeat(5)}${end}`);
+  const [memory, bytes] = [createInMemoryStorage(), inMemory()];
+  const page = await connectToFake({ bytes, outboxStore: memory.outboxStore });
+  page.offline(true);
+  const saves = [page.workspace.save("MAIN", typed(texts[0]!)), page.workspace.save("MAIN", typed(texts[1]!, { since: "V-7", isLive: true }))];
+  for (const { settled } of saves) settled.catch(() => undefined);
+  while (memory.restoreOutbox().entries.length < 2) await tick();
+  const nameOf = (transaction: string) => ["first", "second"][saves.findIndex((one) => one.transaction === transaction)];
+  const textFor = (transaction: string) => texts[saves.findIndex((one) => one.transaction === transaction)];
+
+  const { entries } = memory.restoreOutbox();
+  const waiting = await Promise.all(
+    entries.map(async (item) => ({
+      transaction: nameOf(item.request.transaction),
+      content: (item.request as { content: unknown }).content,
+      isWhole: item.basis === undefined,
+      readsBack: (await textOf(item, queue(entries), bytes)) === textFor(item.request.transaction),
+    })),
+  );
+
+  let server = page;
+  if (until === "the connection is back") {
+    page.offline(false);
+    page.workspace.nudge();
+  } else {
+    page.workspace.stop();
+    server = await connectToFake({ bytes, outboxStore: memory.outboxStore, restoredOutbox: memory.restoreOutbox() });
+  }
+  const sent = () => [...server.presentations.flat(), ...server.requests] as Save[];
+  for (let n = 0; n < 100 && sent().length < 2; n += 1) await tick();
+  return {
+    waiting,
+    sent: sent().map(({ transaction, content_version, live, content }) => ({
+      transaction: nameOf(transaction),
+      against: content_version,
+      live,
+      isExact: content === textFor(transaction),
+    })),
+  };
+};
+
+/** A save that the server keeps beside the file, which is at another version by then. */
+export const saveKeptBeside = async (how: "sent" | "presented by a reconnect") => {
+  const memory = createInMemoryStorage();
+  const { workspace } = await connectToFake({
+    answer: () => (how === "sent" ? { rejected: false, draft: true } : new Promise(() => {})),
+    tree: [entry("MAIN", "main.py", { content_version: "V-THEIRS" })],
+    outboxStore: memory.outboxStore,
+  });
+  const { transaction, settled } = workspace.save("MAIN", typed("mine"));
+  if (how === "presented by a reconnect") {
+    while (memory.restoreOutbox().entries.length === 0) await tick();
+    workspace.nudge();
+  }
+  const answer = await settled;
+  await tick();
+  return {
+    answer,
+    waiting: memory.restoreOutbox().entries.length,
+    isAnswered: memory.restoreOutbox().answeredTransactions.includes(transaction),
+    isUnanswered: workspace.unansweredSince("MAIN") !== undefined,
+    read: body(await workspace.read("main.py")),
   };
 };
 
@@ -696,7 +772,7 @@ export const openANewFile = async () => {
   const { workspace, calls, push } = await connectToFake();
   const creation = workspace.create("lib/new.py", "hi");
   await creation.settled;
-  const opening = workspace.openDocument(creation.entry, "AA==");
+  const opening = workspace.openDocument(creation.entry);
   await tick();
   const beforeTheStream = calls.filter(([method]) => method === "openDocument").length;
   push({ type: "create", id: creation.entry, transaction: creation.transaction, value: entry(creation.entry, "new.py", { parent: "LIB" }) });
@@ -713,7 +789,7 @@ export const openAfterAReconnect = async () => {
   const { workspace, calls, tree } = await connectToFake();
   const creation = workspace.create("lib/new.py", "hi");
   await creation.settled;
-  const opening = workspace.openDocument(creation.entry, "AA==");
+  const opening = workspace.openDocument(creation.entry);
   await tick();
   const beforeTheSnapshot = calls.filter(([method]) => method === "openDocument").length;
   tree.push(entry(creation.entry, "new.py", { parent: "LIB" }));
@@ -833,7 +909,7 @@ export const openWithoutTheEntry = async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   const contentReads = () => calls.filter(([method]) => method === "openDocument").length;
-  const opening = workspace.openDocument(creation.entry, "AA==");
+  const opening = workspace.openDocument(creation.entry);
   await vi.advanceTimersByTimeAsync(29_999);
   const justBefore = contentReads();
   await vi.advanceTimersByTimeAsync(1);
@@ -845,19 +921,19 @@ export const openWithoutTheEntry = async () => {
 export const hearOfDocuments = async () => {
   const { workspace, push, tree } = await connectToFake();
   const heard: string[] = [];
-  const say = ({ entry, version, update }: { entry: string; version: string; update?: string }) => heard.push(`${entry} ${version} ${update ?? "ask"}`);
+  const say = ({ entry, version, document }: { entry: string; version: string; document?: string }) => heard.push(`${entry} ${version} in ${document ?? "none"}`);
   const stop = workspace.followDocuments(say);
   let toldBefore = false;
   workspace.watch(() => (toldBefore ||= heard.length > 0));
-  push({ type: "write", id: "MAIN", transaction: "TX-1", update: "AAA=" });
+  push({ type: "write", id: "MAIN", transaction: "TX-1", document: "D-1" });
   push({ type: "write", id: "MAIN", transaction: "TX-2" });
   const onTheStream = heard.splice(0);
-  tree.splice(0, tree.length, ...tree.map((one) => (one.id === "MAIN" ? { ...one, content_version: "TX-3" } : one)));
+  tree.splice(0, tree.length, ...tree.map((one) => (one.id === "MAIN" ? { ...one, content_version: "TX-3", document: "D-2" } : one)));
   workspace.nudge();
   await tick(60);
   const afterAReconnect = heard.splice(0).filter((one) => one.startsWith("MAIN"));
   stop();
-  push({ type: "write", id: "MAIN", transaction: "TX-4", update: "AAA=" });
+  push({ type: "write", id: "MAIN", transaction: "TX-4", document: "D-1" });
   return { onTheStream, toldBefore, afterAReconnect, afterStopping: heard };
 };
 

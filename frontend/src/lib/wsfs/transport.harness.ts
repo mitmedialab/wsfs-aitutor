@@ -263,7 +263,7 @@ const CALLS = {
   storeAsset: (wire) =>
     wire.storeAsset("WS-1", "D-1", new Uint8Array([1, 2, 3]), "image/png", "tutor figure"),
   fetchAsset: async (wire) => ({ blob: (await wire.fetchAsset("WS-1", "D-1")).size }),
-  openDocument: (wire) => wire.openDocument("WS-1", "E-1", "AA=="),
+  openDocument: (wire) => wire.openDocument("WS-1", "E-1"),
   ask: (wire) => wire.ask("WS-1", { message_id: "M-1", text: "why?" }),
   hear: async (wire) => {
     const result: string[] = [];
@@ -410,7 +410,7 @@ export const submitNeverAnswered = async () => {
 export const openOnABadLine = async (line: "silent" | "silent halfway" | "slow") => {
   const original = globalThis.fetch;
   onTestFinished(() => void (globalThis.fetch = original));
-  const pieces = ['{"version":', '"V-9",', '"state":"AA==",', '"update":', '"AAA="}'];
+  const pieces = ['{"version":', '"V-9",', '"document":"D-1",', '"seed":null,', '"updates":["AA=="]}'];
   globalThis.fetch = ((_: string, { signal }: RequestInit = {}) =>
     new Promise((answer, reject) => {
       signal?.addEventListener("abort", () => reject(signal.reason));
@@ -426,7 +426,7 @@ export const openOnABadLine = async (line: "silent" | "silent halfway" | "slow")
       answer(new Response(body, { status: 200 }));
     })) as typeof fetch;
   const wire = http("/wsfs", async () => ({}), undefined, { ...IMPATIENT, submitTimeoutMs: 60 });
-  const opening = wire.openDocument("WS-1", "E-1", "AA==").then(
+  const opening = wire.openDocument("WS-1", "E-1").then(
     ({ version }) => version as string,
     (reason: Error) => reason.name,
   );

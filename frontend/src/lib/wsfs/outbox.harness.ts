@@ -6,7 +6,7 @@ import { inMemory } from "./bytes";
 import { create, enqueue, rename, write } from "./fixtures.harness";
 import type { Change, OutboxStore } from "./kept";
 import { encodeDelta, presentQueue, queue, textOf, type Entry } from "./outbox";
-import type { SubmittedRequest } from "./contract";
+import type { Body, SubmittedRequest } from "./contract";
 
 const request = (item: Entry) => item.request as SubmittedRequest;
 
@@ -151,8 +151,8 @@ export const replayQueue = async () => {
       transaction: one.transaction,
       content:
         "content" in one && one.content
-          ? one.content.type === "text"
-            ? one.content.content
+          ? (one.content as Body).type === "text"
+            ? (one.content as { content: string }).content
             : "binary"
           : undefined,
     })),

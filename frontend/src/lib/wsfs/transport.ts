@@ -1156,8 +1156,8 @@ declare namespace http {
        * it as this workspace's.
        */
       [args: [call: "fetchAsset"], expected: GetRequest<"/wsfs/workspaces/WS-1/blobs/D-1">],
-      /** A file's document is asked for with what this browser has of it, as `DocumentRequest` reads it. */
-      [args: [call: "openDocument"], expected: Json<"/wsfs/workspaces/WS-1/documents/E-1", { state: "AA==" }>],
+      /** A file's document is asked for by the file alone: what the server has of it is answered whole. */
+      [args: [call: "openDocument"], expected: Json<"/wsfs/workspaces/WS-1/documents/E-1", {}>],
       /** A question is the `UserQuery` it was given, verbatim, at `/chat`. */
       [args: [call: "ask"], expected: Json<"/wsfs/workspaces/WS-1/chat", { message_id: "M-1"; text: "why?" }>],
       /** The answer is heard with a GET at `/chat/stream`, the token in the query. */
@@ -1277,8 +1277,8 @@ declare namespace http {
     typeof answerWith,
     [
       [
-        args: [call: "openDocument", script: [{ status: 200; json: { version: "V-9"; state: "AA=="; update: "AAA=" } }]],
-        expected: { requests: 1; result: { version: "V-9"; state: "AA=="; update: "AAA=" } },
+        args: [call: "openDocument", script: [{ status: 200; json: { document: "D-1"; version: "V-9"; seed: null; updates: ["AA=="] } }]],
+        expected: { requests: 1; result: { document: "D-1"; version: "V-9"; seed: null; updates: ["AA=="] } },
       ],
       /**
        * An entry that is not this workspace's, or no text (404), is thrown at once: being

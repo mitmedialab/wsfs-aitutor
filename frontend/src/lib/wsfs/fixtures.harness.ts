@@ -3,8 +3,9 @@
  * by several modules' harnesses. Test code only: nothing outside a
  * `*.harness.ts` imports it.
  */
-import type { Metadata, SubmittedRequest } from "./contract";
+import type { Metadata, Save, SubmittedRequest } from "./contract";
 import type { Entry } from "./outbox";
+import type { Typed } from "./types";
 
 /** A confirmed entry, every token `V-1` unless a test says otherwise. */
 export const entry = (
@@ -49,6 +50,28 @@ export const write = (id: string, transaction: string, text = "typed") =>
     content: { type: "text", content: text },
     draft: false,
   } as never);
+
+/** What is on screen in an open file: typed in its document `D-1`, on `V-1`, unless a test says otherwise. */
+export const typed = (text: string, more: Partial<Typed> = {}): Typed => ({
+  text,
+  document: "D-1",
+  since: "V-1",
+  update: new Uint8Array([7, 8]),
+  isLive: false,
+  ...more,
+});
+
+/** A save of such a text, as the server is sent it. */
+export const save = (id: string, transaction: string, text: string): Save => ({
+  op: "save",
+  transaction,
+  id,
+  document: "D-1",
+  content_version: "V-1",
+  content: text,
+  update: "Bwg=",
+  live: false,
+});
 
 export const create = (
   id: string,

@@ -516,6 +516,8 @@ import type {
   restoreOldVersion,
   restoreBytes,
   saveAfterARename,
+  saveBehindASave,
+  saveKeptBeside,
   writeANewPath,
   writeMoreThanARequestHolds,
   writeOnTheNextLine,
@@ -671,17 +673,72 @@ declare namespace connect.write {
     }
   >;
 
-  /** A save takes an ENTRY: a document holds an id, and the file has been renamed under it. */
+  /**
+   * A save takes an ENTRY: a document holds an id, and the file has been
+   * renamed under it. It is sent with the text on screen, the version that was
+   * typed on, and what the document has that the server may not.
+   */
   export type SaveAfterARename = Expect<
     Invoke<typeof saveAfterARename, []>,
     "=",
     {
       paths: ["lib", "renamed.py"];
       wire: [
-        { id: "MAIN"; update: "Bwg=" },
+        {
+          op: "save";
+          transaction: "the save";
+          id: "MAIN";
+          document: "D-1";
+          content_version: "V-1";
+          content: "from the room";
+          update: "Bwg=";
+          live: false;
+          offset: "filled";
+        },
       ];
     }
   >;
+}
+
+declare namespace connect.save {
+  /**
+   * ONE TYPED WITH NO CONNECTION, behind another, waits as text in the byte
+   * store, and its row in the outbox has none. Both go once there is a
+   * connection, or in the next page: each with its own text to the letter, and
+   * its own version, whatever became of the one in front.
+   */
+  export type BehindAnother = Table<
+    typeof saveBehindASave,
+    [
+      [args: ["the connection is back"], expected: SentAsTyped],
+      [args: ["the page is opened again"], expected: SentAsTyped],
+    ]
+  >;
+  type SentAsTyped = {
+    waiting: [
+      { transaction: "first"; content: null; isWhole: true; readsBack: true },
+      { transaction: "second"; content: null; isWhole: false; readsBack: true },
+    ];
+    sent: [
+      { transaction: "first"; against: "V-1"; live: false; isExact: true },
+      { transaction: "second"; against: "V-7"; live: true; isExact: true },
+    ];
+  };
+
+  /**
+   * A save that is kept beside the file is no failure, and no event follows
+   * it: it leaves the outbox with its answer, whoever made it is told which it
+   * was, and the file is shown as the server has it. By a reconnect, too,
+   * whose answer doesn't say which: the file is at another version then.
+   */
+  export type KeptBeside = Table<
+    typeof saveKeptBeside,
+    [
+      [args: ["sent"], expected: Told],
+      [args: ["presented by a reconnect"], expected: Told],
+    ]
+  >;
+  type Told = { answer: { rejected: false; draft: true }; waiting: 0; isAnswered: true; isUnanswered: false; read: "server's MAIN" };
 }
 
 declare namespace connect.create {

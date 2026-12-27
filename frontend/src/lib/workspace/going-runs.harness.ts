@@ -5,6 +5,7 @@
  */
 import { onTestFinished, vi } from "vitest";
 import type { Output } from "../kernels/python";
+import { save } from "../wsfs/fixtures.harness";
 import { listStashed, stash } from "../wsfs/stash";
 import { createGoingRuns, recoverRuns } from "./going-runs";
 
@@ -147,7 +148,7 @@ export const closeOnManyLoudPrograms = async (workspaces: number) => {
     await vi.advanceTimersByTimeAsync(10);
     page.leave();
   }
-  stash("WS", { entry: "E", transaction: "TX", document: "D-1", update: `${"a long file\n".repeat(25_000)}typed last`, at: 0, session: "S" });
+  stash("WS", { entry: "E", save: save("E", "TX", `${"a long file\n".repeat(25_000)}typed last`), at: 0, session: "S" });
   const snapshots = listNotes().map((one) => (JSON.parse(one) as { snapshot: string }).snapshot);
-  return { typing: listStashed("WS").map((one) => one.update.slice(-10)), hasTheLastRun: snapshots.includes(`S-${workspaces - 1}`) };
+  return { typing: listStashed("WS").map((one) => one.save.content.slice(-10)), hasTheLastRun: snapshots.includes(`S-${workspaces - 1}`) };
 };

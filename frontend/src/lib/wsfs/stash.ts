@@ -97,12 +97,27 @@ import type { noStorage, readBesideMalformedRows, roundTrip } from "./stash.harn
 declare namespace listStashed {
   /**
    * Read back newest first, one for each page that left one, scoped to its
-   * workspace, and gone once somebody takes responsibility.
+   * workspace, and gone once somebody takes responsibility. The whole save is
+   * in it, its text to the letter, so that it can be sent as it was.
    */
   export type RoundTrip = Expect<
     Invoke<typeof roundTrip, []>,
     "=",
-    { mine: ["E-2 page 2", "E-1 page 2", "E-1 page 1"]; update: "typed"; theirs: 1; afterForget: ["E-2 page 2", "E-1 page 1"] }
+    {
+      mine: ["E-2 page 2", "E-1 page 2", "E-1 page 1"];
+      oldest: {
+        op: "save";
+        transaction: "T-1";
+        id: "E-1";
+        document: "D-1";
+        content_version: "V-1";
+        content: "typed\r\n\t\u{1F642}";
+        update: "Bwg=";
+        live: false;
+      };
+      theirs: 1;
+      afterForget: ["E-2 page 2", "E-1 page 1"];
+    }
   >;
 
   /** A row that can't be read is dropped, and every good one among them is found. */

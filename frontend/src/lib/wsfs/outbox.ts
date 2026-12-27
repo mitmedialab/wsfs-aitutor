@@ -193,7 +193,8 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
   /** Point what was made after `gone`, itself made from `made`, past it. Answers the items that changed. */
   const pointPast = (gone: Transaction, made: Made | undefined, landed: boolean): Entry[] => {
     const past = (one: Made): Made => {
-      if (!landed) return one.after === gone ? { ...one, after: made?.after } : one;
+      // A save says the version it was typed on, which may be older than what the server said when this was made after it.
+      if (!landed) return one.after === gone ? { version: made?.version ?? one.version, after: made?.after } : one;
       return { version: gone, after: one.after === gone ? undefined : one.after };
     };
     /** Oldest first, so whatever was made after one of these comes after it. */

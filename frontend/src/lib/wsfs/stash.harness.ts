@@ -3,7 +3,8 @@
  * of every note before and after. Imported by `stash.ts` as a type only.
  */
 import { onTestFinished } from "vitest";
-import { forget, listStashed, stash } from "./stash";
+import { save } from "./fixtures.harness";
+import { forget, listStashed, stash, type StashedSave } from "./stash";
 
 export const noNotes = () => {
   const tidy = () => {
@@ -13,19 +14,19 @@ export const noNotes = () => {
   onTestFinished(tidy);
 };
 
-const note = (entry: string, update: string, at: number, session = "page") => ({ entry, transaction: `T-${at}`, document: "D-1", update, at, session });
+const note = (entry: string, text: string, at: number, session = "page"): StashedSave => ({ entry, save: save(entry, `T-${at}`, text), at, session });
 
 export const roundTrip = () => {
   noNotes();
-  stash("WS-A", note("E-1", "typed", 1, "page 1"));
+  stash("WS-A", note("E-1", "typed\r\n\t\u{1F642}", 1, "page 1"));
   stash("WS-A", note("E-1", "typed too", 2, "page 2"));
   stash("WS-A", note("E-2", "also", 3, "page 2"));
   stash("WS-B", note("E-3", "elsewhere", 4));
   const list = () => listStashed("WS-A").map(({ entry, session }) => `${entry} ${session}`);
   const mine = list();
-  const update = listStashed("WS-A").at(-1)?.update;
+  const oldest = listStashed("WS-A").at(-1)?.save;
   forget("WS-A", note("E-1", "", 0, "page 2"));
-  return { mine, update, theirs: listStashed("WS-B").length, afterForget: list() };
+  return { mine, oldest, theirs: listStashed("WS-B").length, afterForget: list() };
 };
 
 export const readBesideMalformedRows = () => {
