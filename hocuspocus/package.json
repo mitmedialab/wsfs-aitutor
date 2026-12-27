@@ -1,0 +1,23 @@
+{
+  "name": "wsfs-aitutor-hocuspocus",
+  "description": "Serves the files people have open together, and hands them to the backend to keep. See README.md.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test --test-timeout=30000 test/*.test.ts",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@hocuspocus/server": "4.11.0",
+    "crossws": "0.4.17",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.32"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "4.11.0",
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}

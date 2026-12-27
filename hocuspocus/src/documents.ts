@@ -1,0 +1,332 @@
+/**
+ * The documents people have open, over Hocuspocus, which merges what they type
+ * and sends it to each other. What is here is what the backend needs besides:
+ *
+ *   - A DOCUMENT IS NEVER PUT DOWN BEFORE THE BACKEND HAS IT. A store that failed
+ *     is tried again for as long as it takes. Hocuspocus alone keeps such a
+ *     document only until somebody else joins and leaves.
+ *   - What a browser could give the backend but not this service (`Waiting`) is
+ *     taken in, whether or not anybody has the file open.
+ *   - Whoever writes a file without having it open (the tutor, a program) has
+ *     their change made in the document.
+ *
+ * All of it may be lost with this process: every browser brings back what it
+ * has and this lacks, and nothing is there twice (`seed.ts`).
+ */
+import { Hocuspocus, type Document } from "@hocuspocus/server";
+import * as Y from "yjs";
+
+import { Refusal, readRoom, type Backend, type Store, type Stored, type Waiting } from "./backend.ts";
+import { buildSeed, CONTENT } from "./seed.ts";
+import { readToken } from "./token.ts";
+
+/** At `at` in the text, `remove` UTF-16 units go and then `insert` comes. */
+export type Edit = { at: number; remove: number; insert: string };
+
+export type Timing = {
+  /** How long nobody types before it is stored, and how long they may go on before it is all the same. */
+  quietMs: number;
+  mostMs: number;
+  /** After a store that failed, the next try: twice as long each time, up to the longest. */
+  againMs: number;
+  longestAgainMs: number;
+  /** How long a document that was read stays open for the `edit` to come. */
+  heldMs: number;
+};
+export const TIMING: Timing = { quietMs: 1_000, mostMs: 5_000, againMs: 1_000, longestAgainMs: 30_000, heldMs: 10_000 };
+
+/** What is known of a document beside what is in it. */
+type Kept = {
+  /** How often it changed, and how often it had when the backend last took it. */
+  changes: number;
+  stored: number;
+  /** The last of what waited that is in it, and that the backend knows is. */
+  absorbed: number | null;
+  told: number | null;
+  /** Whether what was stored last was stored as `quiet`. */
+  saidQuiet: boolean;
+  revision: number;
+  /** Who typed last, and when anybody who has it open did. */
+  user: string | null;
+  typedAt: number;
+  failures: number;
+  again?: NodeJS.Timeout;
+  /** The backend has another document for the file, or none: nothing of this one is wanted. */
+  isOver: boolean;
+};
+
+const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
+
+/** A change made here and not by a connection: Hocuspocus's own shape for it. */
+const madeFor = (user: string | null) => ({ source: "local" as const, context: { user } });
+
+/** What no file's text has: an editor ends lines with "\n" alone, and no Postgres column takes U+0000. */
+const UNSTORABLE = /\r\n?|\0/g;
+
+/** `edits`, in order and not over each other, each placed in the text as it is now. */
+const makeEdits = (text: Y.Text, edits: Edit[]) => {
+  for (const { at, remove, insert } of edits.toReversed()) {
+    if (remove > 0) text.delete(at, remove);
+    if (insert !== "") text.insert(at, insert);
+  }
+};
+
+/** Who somebody is; and with `read`, what the backend says the document is. */
+type Context = { user: string; given?: Stored };
+
+export class LiveDocuments {
+  readonly hocuspocus: Hocuspocus<Context>;
+  readonly #backend: Backend;
+  readonly #timing: Timing;
+  readonly #kept = new WeakMap<Document, Kept>();
+  readonly #pulling = new Map<string, Promise<void>>();
+  /** The documents being asked of the backend now, and how to have one without its answer. */
+  readonly #loading = new Map<string, (given: Stored) => void>();
+  /** "finishing": nobody types any more. "finished": nothing is stored any more, for the next process may have the documents. */
+  #stage: "running" | "finishing" | "finished" = "running";
+
+  constructor(backend: Backend, secret: string, timing = TIMING) {
+    this.#backend = backend;
+    this.#timing = timing;
+    this.hocuspocus = new Hocuspocus({
+      quiet: true,
+      debounce: timing.quietMs,
+      maxDebounce: timing.mostMs,
+      onAuthenticate: async ({ token, documentName, connectionConfig, instance }) => {
+        const pass = readToken(secret, token, documentName);
+        if (pass === undefined) throw new Refusal("not-allowed");
+        // One that is over is still here for as long as it takes to put it down.
+        const document = instance.documents.get(documentName);
+        if (document !== undefined && this.#keptOf(document).isOver) throw new Refusal("other-document");
+        connectionConfig.readOnly = !pass.write;
+        return { user: pass.user };
+      },
+      onLoadDocument: ({ document, context }) => this.#load(document, context.given),
+      afterLoadDocument: async ({ document }) => {
+        if (this.#isUnstored(document)) this.#storeSoon(document);
+      },
+      onStoreDocument: ({ document }) => this.#store(document),
+      beforeUnloadDocument: async ({ document }) => {
+        if (!this.#isUnstored(document) || this.#stage === "finished") return;
+        // After a failure there is a next try already.
+        if (this.#keptOf(document).failures === 0) this.#storeSoon(document, true);
+        throw undefined; // Not put down.
+      },
+    });
+  }
+
+  /**
+   * The document's text now, and the document, for `edit` to be told where the
+   * edits are. `given` is what the backend would answer `load`.
+   *
+   * THE BACKEND IS NEVER ASKED ANYTHING while it waits for this or for `edit`. It
+   * asks with the workspace locked, and what it would be asked waits for that
+   * lock. Nor is anything waited for that may be waiting for it: a store of this
+   * document, or its loading for somebody who is opening the file.
+   */
+  async read(room: string, given: Stored): Promise<{ text: string; state: string }> {
+    this.#loading.get(room)?.(given);
+    const connection = await this.hocuspocus.openDirectConnection(room, { user: "", given });
+    setTimeout(() => void connection.disconnect({ unloadImmediately: false }), this.#timing.heldMs).unref();
+    const document = connection.document as Document;
+    this.#takeIn(document, given.updates);
+    return { text: document.getText(CONTENT).toString(), state: encode(Y.encodeStateAsUpdate(document)) };
+  }
+
+  /**
+   * Make a change that was worked out from what `read` gave. It is made in that,
+   * and what comes of it is merged in the document like anybody's typing, so what
+   * was typed since is in nobody's way.
+   */
+  edit(room: string, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
+    const document = this.hocuspocus.documents.get(room);
+    // This process is another than the one that was read from.
+    if (document === undefined) throw new Refusal("away");
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, decode(state));
+    const before = Y.encodeStateVector(copy);
+    copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
+    Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), madeFor(user));
+    return this.#describe(document);
+  }
+
+  /**
+   * Take in what waits for this document at the backend. One at a time for each,
+   * and whoever asks meanwhile has it done once more, for what came after.
+   */
+  pull(room: string): Promise<void> {
+    const before = this.#pulling.get(room) ?? Promise.resolve();
+    const pulling = before.catch(() => undefined).then(() => this.#pull(room));
+    this.#pulling.set(room, pulling);
+    const forget = () => void (this.#pulling.get(room) === pulling && this.#pulling.delete(room));
+    pulling.then(forget, forget);
+    return pulling;
+  }
+
+  /** Take in everything that waits. */
+  async sweep(): Promise<void> {
+    for (const { entry, name } of await this.#backend.waiting()) await this.pull(`${entry}-${name}`).catch(() => undefined);
+  }
+
+  /** Disconnect one person, whose access changed, or everybody. They may ask to come back. */
+  close(room: string, user: string | null): void {
+    const document = this.hocuspocus.documents.get(room);
+    for (const connection of document?.getConnections() ?? [])
+      if (user === null || connection.context.user === user)
+        connection.close({ code: 4403, reason: user === null ? "document-over" : "access-changed" });
+  }
+
+  /** Store everything, for as long as `graceMs`, and then nothing more. Answers what could not be. */
+  async finish(graceMs: number): Promise<string[]> {
+    const endsAt = Date.now() + graceMs;
+    this.#stage = "finishing";
+    this.hocuspocus.closeConnections();
+    const finishOne = async (document: Document) => {
+      while (this.#isUnstored(document)) {
+        const isStored = await document.saveMutex.runExclusive(() => this.#store(document)).then(() => true, () => false);
+        if (Date.now() >= endsAt) break;
+        if (!isStored) await new Promise((resolve) => setTimeout(resolve, this.#timing.againMs / 2));
+      }
+      return this.#isUnstored(document) ? [document.name] : [];
+    };
+    const lost = (await Promise.all([...this.hocuspocus.documents.values()].map(finishOne))).flat();
+    this.#stage = "finished";
+    for (const document of this.hocuspocus.documents.values()) {
+      clearTimeout(this.#keptOf(document).again);
+      document.destroy();
+    }
+    return lost;
+  }
+
+  #keptOf(document: Document): Kept {
+    const kept = this.#kept.get(document);
+    if (kept === undefined) throw new Error(`${document.name} was never loaded`);
+    return kept;
+  }
+
+  #isUnstored(document: Document): boolean {
+    const { isOver, changes, stored, absorbed, told, saidQuiet } = this.#keptOf(document);
+    return !isOver && (changes > stored || absorbed !== told || !saidQuiet);
+  }
+
+  async #load(document: Document, given?: Stored): Promise<void> {
+    const room = readRoom(document.name);
+    const { promise, resolve } = Promise.withResolvers<Stored>();
+    this.#loading.set(document.name, resolve);
+    const asked = given ?? Promise.race([this.#backend.load(room), promise]);
+    const { state, seed, revision, updates } = await Promise.resolve(asked).finally(() => this.#loading.delete(document.name));
+    if (this.#stage === "finished") throw new Refusal("away");
+    Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
+    const kept: Kept = {
+      // Whoever stored `state` may have ended before it was a version of the file.
+      changes: 0, stored: 0, absorbed: null, told: null, saidQuiet: state === null, revision, user: null, typedAt: 0, failures: 0, isOver: false,
+    };
+    this.#kept.set(document, kept);
+    document.on("update", (_update: Uint8Array, origin: unknown) => {
+      kept.changes += 1;
+      kept.user = readUser(origin) ?? kept.user;
+      if (isTyping(origin)) kept.typedAt = Date.now();
+    });
+    this.#takeIn(document, updates);
+  }
+
+  #takeIn(document: Document, updates: Waiting[]): void {
+    const kept = this.#keptOf(document);
+    for (const { id, update, user } of updates) {
+      if (kept.absorbed !== null && id <= kept.absorbed) continue;
+      try {
+        Y.applyUpdate(document, decode(update), madeFor(user));
+      } catch (problem) {
+        // The text it goes with is a version of the file: nothing is lost by going on.
+        console.error(`${document.name}: update ${id} can't be read, and is left out`, problem);
+      }
+      kept.absorbed = id;
+    }
+  }
+
+  async #pull(room: string): Promise<void> {
+    const document = this.hocuspocus.documents.get(room);
+    if (document === undefined) {
+      // To load it is to take in what waits, and to put it down is to store it.
+      const connection = await this.hocuspocus.openDirectConnection(room, { user: "" });
+      return connection.disconnect();
+    }
+    this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates);
+    if (this.#isUnstored(document)) this.#storeSoon(document);
+  }
+
+  /** What the backend is to keep of a document. */
+  #describe(document: Document): Omit<Store, "quiet" | "user"> {
+    const kept = this.#keptOf(document);
+    const text = document.getText(CONTENT);
+    const unstorable = [...text.toString().matchAll(UNSTORABLE)];
+    if (unstorable.length > 0)
+      document.transact(
+        () => makeEdits(text, unstorable.map(({ index, 0: one }) => ({ at: index, remove: one.length, insert: one === "\0" ? "\ufffd" : "\n" }))),
+        { ...madeFor(kept.user), skipStoreHooks: true },
+      );
+    // Later than any before it, of an earlier process too: the backend passes over what is older than it has.
+    kept.revision = Math.max(kept.revision + 1, Date.now() * 1000);
+    return {
+      state: encode(Y.encodeStateAsUpdate(document)),
+      text: text.toString(),
+      revision: kept.revision,
+      absorbed: kept.absorbed,
+    };
+  }
+
+  async #store(document: Document): Promise<void> {
+    if (this.#stage === "finished" || !this.#isUnstored(document)) return;
+    const kept = this.#keptOf(document);
+    clearTimeout(kept.again);
+    const quiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
+    const what = { ...this.#describe(document), quiet, user: kept.user };
+    const { changes } = kept;
+    try {
+      const { updates } = await this.#backend.store(readRoom(document.name), what);
+      // With more to take in, the backend made no version of it: somebody's save is newer.
+      const isAll = updates.length === 0;
+      Object.assign(kept, { stored: changes, told: what.absorbed, saidQuiet: quiet && isAll, failures: 0 });
+      this.#takeIn(document, updates);
+      if (!quiet || !isAll) this.#storeSoon(document, quiet);
+    } catch (problem) {
+      if (problem instanceof Refusal && problem.reason !== "away") return this.#end(document);
+      kept.failures += 1;
+      const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (kept.failures - 1));
+      kept.again = setTimeout(() => this.#storeSoon(document, true), wait);
+      throw problem;
+    }
+  }
+
+  /** Have it stored by Hocuspocus, which puts it down afterwards if nobody has it open. */
+  #storeSoon(document: Document, now = false): void {
+    if (this.hocuspocus.documents.get(document.name) !== document && now) return;
+    void this.hocuspocus.storeDocumentHooks(
+      document,
+      {
+        instance: this.hocuspocus,
+        clientsCount: document.getConnectionsCount(),
+        document,
+        documentName: document.name,
+        lastContext: { user: this.#keptOf(document).user ?? "" },
+        lastTransactionOrigin: madeFor(null),
+      },
+      now,
+    );
+  }
+
+  /** The backend doesn't want it. Whoever is here goes on in the file's document as it is now. */
+  #end(document: Document): void {
+    console.warn(`${document.name}: the file has another document, or is no text any more`);
+    this.#keptOf(document).isOver = true;
+    this.close(document.name, null);
+  }
+}
+
+const isTyping = (origin: unknown) => (origin as { source?: string } | null)?.source === "connection";
+
+const readUser = (origin: unknown): string | null => {
+  const from = origin as { source?: string; connection?: { context: { user: string } }; context?: { user: string | null } } | null;
+  return (from?.source === "connection" ? from.connection?.context.user : from?.context?.user) || null;
+};
