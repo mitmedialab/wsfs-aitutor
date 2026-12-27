@@ -18,8 +18,9 @@ it flags something safe, add a line to `scripts/scan-allow.txt` saying why.
   and who may read or write each.
 - [SYNCING.md](SYNCING.md): how typing gets from an editor to the database and
   to other screens, and what must stay true of it. Read it before changing
-  `documents.py`, `merge.py`, `room.svelte.ts`, `room-store.ts`, `writes.ts` or
-  `rescue.ts`.
+  `documents.py`, `host.py`, `service.py`, `merge.py`, `hocuspocus/src/`,
+  `room.svelte.ts`, `room-store.ts`, `rooms.ts`, `seed.ts`, `snapshot.ts`,
+  `writes.ts` or `rescue.ts`.
 - [TUTOR.md](TUTOR.md): the tutor's providers, prompt, tools and settings.
 - [e2e/DRIVING-THE-APP.md](e2e/DRIVING-THE-APP.md): read it before driving
   the app in a browser. The traps that cost an afternoon are written down
