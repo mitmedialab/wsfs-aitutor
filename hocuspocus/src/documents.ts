@@ -264,7 +264,9 @@ export class LiveDocuments {
       return connection.disconnect();
     }
     this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates);
-    if (this.#isUnstored(document)) this.#storeSoon(document);
+    // Even with nothing taken in: while the file was deleted, no version was made of what is typed in it.
+    this.#keptOf(document).saidQuiet = false;
+    this.#storeSoon(document);
   }
 
   /** Take out of a document all that no file's text has, for everybody. Answers its text. */

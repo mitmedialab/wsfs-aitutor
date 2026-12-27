@@ -34,8 +34,11 @@ export class FakeBackend {
   readonly versions: { text: string; user: string | null }[] = [];
   readonly stores: Store[] = [];
   waiting: Waiting[] = [];
-  /** "away": it answers nothing; "locked": nor does it end the call; "other": the file has another document. */
-  mood: "here" | "away" | "locked" | "other" = "here";
+  /**
+   * "away": it answers nothing; "locked": nor does it end the call; "other": the file has another document;
+   * "deleted": the file is, so what is stored makes no version.
+   */
+  mood: "here" | "away" | "locked" | "other" | "deleted" = "here";
   /** How often it was asked anything. */
   asked = 0;
   #last = 0;
@@ -70,7 +73,7 @@ export class FakeBackend {
     this.state = store.state;
     this.revision = store.revision;
     this.waiting = updates;
-    if (store.quiet && updates.length === 0 && store.text !== this.text) {
+    if (this.mood !== "deleted" && store.quiet && updates.length === 0 && store.text !== this.text) {
       this.text = store.text;
       this.versions.push({ text: store.text, user: store.user });
     }

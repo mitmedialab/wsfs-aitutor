@@ -99,6 +99,18 @@ test("pull takes in what waits for a file nobody has open, and puts it down agai
   assert.equal(backend.versions.at(-1)?.user, "ada");
 });
 
+test("what was typed in a file while it was deleted is in it once it is back", async () => {
+  const ada = await open("ada");
+  backend.mood = "deleted";
+  ada.type(0, "word ");
+  await until("stored", () => backend.kept === "word one\n" && backend.stores.at(-1)?.quiet === true);
+  await wait(200);
+  assert.equal(backend.text, "one\n");
+  backend.mood = "here";
+  await world.ask("pull");
+  await until("a version", () => backend.text === "word one\n");
+});
+
 test("what waited while this service was away is taken in as it starts, and later without being told", async () => {
   await world.service.stop(0);
   const { doc, update } = typedAlone("a\n");
