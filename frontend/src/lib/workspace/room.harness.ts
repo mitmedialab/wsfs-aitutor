@@ -5,9 +5,9 @@
  */
 import { vi } from "vitest";
 import * as Y from "yjs";
-import { toBase64 } from "../wsfs/bytes";
+import { fromBase64, toBase64 } from "../wsfs/bytes";
 import type { Transport } from "../wsfs";
-import { NOT_AN_UPDATE } from "../wsfs/contract";
+import type { Save } from "../wsfs/contract";
 import { listStashed } from "../wsfs/stash";
 import { Room } from "./room.svelte";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
@@ -24,12 +24,12 @@ const outcomeOf = (promise: Promise<unknown>) =>
 
 /**
  * Two people open a file and type while the service is away, and a third may
- * only read. What everybody's page says before the service is back, whether the
- * next save has only what was typed on that page, and what the room says after.
+ * only read. A program that writes it is told that it can't, and writes it once
+ * the service is back. What everybody's page says before that, whether the last
+ * save has only what was typed on that page, and what the document says after.
  */
-export const workWithNoService = async ({ mostUpdate = Infinity }: { mostUpdate?: number }) => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
-  server.limits.mostUpdate = mostUpdate;
+export const workWithNoService = async () => {
+  const { server, service, shared, file, openPage } = createWorld({ f: "a\n" });
   service.away(true);
   const pages = [await openPage(), await openPage(undefined, { by: "classmate" }), await openPage(undefined, { by: "teacher", readonly: true })];
   for (const page of pages) await page.open();
@@ -37,16 +37,54 @@ export const workWithNoService = async ({ mostUpdate = Infinity }: { mostUpdate?
   await pass(1_000);
   pages[1]!.type("theirs\n");
   await pass(1_000);
-  server.store("f", `${file()}written\n`);
-  await pass(1_000);
+  const isWritten = server.store("f", `${file()}written\n`);
   const meanwhile = pages.map((page) => page.says());
   const save = vi.spyOn(pages[0]!.workspace, "save");
   const { doc } = pages[0]!.room()!;
   pages[0]!.type("last\n");
-  const authors = Y.decodeUpdate(save.mock.calls[0]![2]).structs.map(({ id }) => id.client);
+  const authors = Y.decodeUpdate(save.mock.calls[0]![1].update).structs.map(({ id }) => id.client);
+  await pass(1_000);
   service.away(false);
+  server.store("f", `${file()}written\n`);
   await pass(5_000);
-  return { file: file(), meanwhile, isOnlyItsOwn: authors.every((author) => author === doc.clientID), room: service.says("E-f"), versions: server.versions("f").length };
+  return {
+    isWritten,
+    file: file(),
+    meanwhile,
+    isOnlyItsOwn: authors.every((author) => author === doc.clientID),
+    document: shared(),
+    isEverywhere: pages.every((page) => page.says() === file()),
+    versions: server.versions("f"),
+  };
+};
+
+/**
+ * Two people type at once while the service is away, so neither had seen the
+ * other's. What the file says at each version it is given in two minutes, by its
+ * lines in the order of the alphabet, since they typed in the same place; and
+ * whether the server has each save to the letter. Then the service is back.
+ */
+export const typeAtOnceWithNoService = async () => {
+  const { server, service, saves, shared, file, openPage } = createWorld({ f: "a\n" });
+  service.away(true);
+  const pages = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  for (const page of pages) await page.open();
+  pages[0]!.type("mine\n");
+  pages[1]!.type("theirs\n");
+  await pass(120_000);
+  const sort = (text: string) => text.split("\n").sort().join(" ").trim();
+  const versions = server.versions("f").map(sort);
+  const isEverywhere = pages.every((page) => page.says() === file());
+  const unsaved = pages.some((page) => page.room()!.unsavedSince() !== undefined);
+  service.away(false);
+  await pass(60_000);
+  return {
+    versions,
+    isEverywhere,
+    unsaved,
+    isToTheLetter: [...saves].every(([transaction, { screen }]) => server.everHad.get(transaction) === screen),
+    isSameOnceBack: shared() === file() && server.versions("f").length === versions.length,
+  };
 };
 
 /** A file whose lines end in "\r\n" is open for a while, then typed in. `asked` is how often its document was asked for. */
@@ -64,25 +102,28 @@ export const openAFileFromWindows = async () => {
 };
 
 /**
- * Somebody who may only read opens a file whose room the service brought back
- * as it was before the last line, with nobody else there. Then a program writes.
+ * Somebody who may only read opens a file whose last line was typed while the
+ * service was away, by somebody who has gone since. Then the service is back,
+ * and half a minute later, by when it has looked for what it missed, a program
+ * writes.
  */
 export const readAlone = async () => {
-  const { server, service, openPage } = createWorld({ f: "a\n" });
+  const { server, service, shared, openPage } = createWorld({ f: "a\n" });
   const author = await openPage();
   await author.open();
-  await pass(500);
-  const old = Y.encodeStateAsUpdate(service.room("E-f"));
+  service.away(true);
   author.type("typed\n");
   await pass(2_000);
   author.kill();
-  service.goBack("E-f", old);
   const reader = await openPage(undefined, { by: "teacher", readonly: true });
   await reader.open();
   const opened = reader.says();
+  service.away(false);
+  await pass(35_000);
+  const document = shared();
   server.store("f", "a\ntyped\nwritten\n");
   await pass(2_000);
-  return { opened, room: service.says("E-f"), then: reader.says(), unsaved: reader.room()!.unsavedSince() !== undefined };
+  return { opened, document, then: reader.says(), unsaved: reader.room()!.unsavedSince() !== undefined };
 };
 
 /**
@@ -91,7 +132,7 @@ export const readAlone = async () => {
  * program writes it meanwhile; and then the connection is back.
  */
 export const openOnThisMachinesCopy = async () => {
-  const { server, service, file, openPage, backendAway } = createWorld({ f: "a\n" });
+  const { server, service, shared, file, openPage, backendAway } = createWorld({ f: "a\n" });
   const machine = createMachine();
   const page = await openPage(machine);
   await page.open();
@@ -104,12 +145,12 @@ export const openOnThisMachinesCopy = async () => {
   for (const tab of tabs) await tab.open();
   const opened = tabs.map((tab) => tab.says());
   tabs[0]!.type("and more\n");
+  service.away(false);
   server.store("f", "a\nwritten\n");
   await pass(10_000);
   backendAway(false, tabs);
-  service.away(false);
   await pass(60_000);
-  return { opened, file: file().split("\n").sort().join(" ").trim(), isEverybodyTold: tabs.every((tab) => tab.says() === file()) && service.says("E-f") === file() };
+  return { opened, file: file().split("\n").sort().join(" ").trim(), isEverybodyTold: tabs.every((tab) => tab.says() === file()) && shared() === file() };
 };
 
 /**
@@ -169,7 +210,7 @@ export const becomeBytes = async ({ isBusy = false, readonly = false }: { isBusy
 
 /** This page puts an old version back while the file is open, on a slow connection. What the room says of it. */
 export const restoreAVersion = async () => {
-  const { server, service, file, openPage } = createWorld({ f: "first\n" });
+  const { server, shared, file, openPage } = createWorld({ f: "first\n" });
   server.store("f", "second\n");
   const page = await openPage();
   await page.open();
@@ -177,7 +218,7 @@ export const restoreAVersion = async () => {
   page.client.transport.submit = async (...given) => (await new Promise((wake) => setTimeout(wake, 3_000)), submit(...given));
   void page.workspace.restore("E-f", "V-1-f");
   await pass(10_000);
-  return { file: file(), room: service.says("E-f"), page: page.says() };
+  return { file: file(), document: shared(), page: page.says() };
 };
 
 /**
@@ -224,7 +265,7 @@ export const shutAgainAtOnce = async () => {
   return { shown: shown?.kind === "text" ? shown.text : shown?.kind, versions: server.versions("f").length };
 };
 
-/** A classmate saves ten times in five seconds while this page has the file open. How often it asks for the whole text, and whether it knows it. */
+/** A classmate saves ten times in five seconds while this page has the file open. How often it asks for the whole text, and whether it always knows it half a second later. */
 export const watchAClassmate = async () => {
   const { server, openPage } = createWorld({ f: "a\n" });
   const [mine, theirs] = [await openPage(), await openPage(undefined, { by: "classmate" })];
@@ -244,10 +285,10 @@ export const watchAClassmate = async () => {
 
 /** Ten people type ten thousand characters and nobody pauses, or saves. Whether the page of somebody who watched is held up as they stop. */
 export const watchManyType = async () => {
-  const { service, openPage } = createWorld({ f: "a\n" });
+  const { room, openPage } = createWorld({ f: "a\n" });
   const page = await openPage();
   const { doc } = (await page.open())!;
-  const shared = service.room("E-f");
+  const shared = room();
   const others = Array.from({ length: 10 }, () => {
     const other = new Y.Doc();
     Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
@@ -268,29 +309,34 @@ export const watchManyType = async () => {
 
 // ── who saves what ───────────────────────────────────────────────────────────
 
-/** Typed while the service is away and the backend is not: the file, seconds later; and the room, once it is back. */
+/**
+ * Typed while the service is away and the backend is not: the file, seconds
+ * later. Then the service is back, and before it has heard of that a program
+ * writes the file.
+ */
 export const typeWhileTheServiceIsAway = async () => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const { server, service, shared, file, openPage } = createWorld({ f: "a\n" });
   const page = await openPage();
   await page.open();
   service.away(true);
   page.type("typed\n");
   await pass(2_000);
   const meanwhile = file();
-  server.store("f", `${file()}written\n`);
-  await pass(5_000);
   service.away(false);
+  server.store("f", `${file()}written\n`);
   await pass(60_000);
-  return { meanwhile, file: file(), room: service.says("E-f"), page: page.says() };
+  return { meanwhile, file: file(), document: shared(), page: page.says() };
 };
 
 /**
- * A classmate types and their page dies before it saves. What the file says in
- * a minute, with this page open, how many saves it took, and whether this page
- * said meanwhile that something is not saved.
+ * A classmate types and their page dies before it saves. `isKilled`: so does the
+ * service, once this page has what they typed and before it told the backend,
+ * and it stays away. What the file says two minutes later, with this page open,
+ * how many saves this page made, and whether it said meanwhile that something is
+ * not saved.
  */
-export const outliveAClassmate = async ({ readonly = false, isRefused = false }: { readonly?: boolean; isRefused?: boolean }) => {
-  const { file, openPage } = createWorld({ f: "a\n" });
+export const outliveAClassmate = async ({ isKilled = false, readonly = false, isRefused = false }: { isKilled?: boolean; readonly?: boolean; isRefused?: boolean }) => {
+  const { service, file, openPage } = createWorld({ f: "a\n" });
   const [mine, theirs] = [await openPage(undefined, { readonly }), await openPage(undefined, { by: "classmate" })];
   await mine.open();
   await theirs.open();
@@ -302,8 +348,12 @@ export const outliveAClassmate = async ({ readonly = false, isRefused = false }:
   };
   await pass(10_000);
   theirs.type("typed\n", { isSaved: false });
-  theirs.kill();
   await pass(250);
+  theirs.kill();
+  if (isKilled) {
+    service.away(true);
+    service.kill();
+  }
   const saidMeanwhile = mine.room()!.unsavedSince() !== undefined;
   await pass(120_000);
   const room = mine.room()!;
@@ -311,52 +361,32 @@ export const outliveAClassmate = async ({ readonly = false, isRefused = false }:
 };
 
 /**
- * Somebody whose access has ended types, or, `readonly`, a room holds what a
- * classmate typed and nobody saved. Whether the page asks the backend for the
- * document more than once a quarter of a minute, over ten.
+ * Somebody whose access has ended types, or, `readonly`, a page holds what a
+ * classmate typed and nobody saved, and the service is killed before it told the
+ * backend, and stays away. Whether the page asks the backend for anything more
+ * than once a quarter of a minute, over ten.
  */
 export const askWithNoEnd = async ({ readonly = false }: { readonly?: boolean }) => {
-  const { openPage } = createWorld({ f: "a\n" });
+  const { service, openPage } = createWorld({ f: "a\n" });
   const [mine, theirs] = [await openPage(undefined, { readonly }), await openPage(undefined, { by: "classmate" })];
   await mine.open();
   await theirs.open();
   const { submit } = mine.client.transport;
-  mine.client.transport.submit = async (...given) => (given[1].op === "save" ? { rejected: true, reason: "read-only" } : submit(...given));
+  let saves = 0;
+  mine.client.transport.submit = async (...given) => {
+    if (given[1].op !== "save") return submit(...given);
+    saves += 1;
+    return { rejected: true, reason: "read-only" };
+  };
   await pass(1_000);
   const ask = vi.spyOn(mine.client.transport, "openDocument");
   (readonly ? theirs : mine).type("typed\n", { isSaved: false });
+  await pass(250);
   theirs.kill();
+  service.away(true);
+  service.kill();
   await pass(600_000);
-  return { isOften: ask.mock.calls.length > 40 };
-};
-
-/**
- * Somebody's own program puts a picture in the text and a map beside it, in a
- * room with two people in it. Then both type, and close the file. `isRefused`:
- * the server can't read any save it is in.
- */
-export const typeBesideSomethingElse = async ({ isRefused = false }: { isRefused?: boolean }) => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
-  const pages = [await openPage(), await openPage(undefined, { by: "classmate" })];
-  for (const page of pages) await page.open();
-  for (const { client } of pages) {
-    const { submit } = client.transport;
-    client.transport.submit = async (...given) => (isRefused && given[1].op === "save" ? { rejected: true, reason: NOT_AN_UPDATE } : submit(...given));
-  }
-  const shared = service.room("E-f");
-  shared.getText("content").insertEmbed(0, { image: "x" });
-  shared.getMap("x").set("k", 1);
-  await pass(10_000);
-  pages[0]!.type("mine\n");
-  await pass(20_000);
-  pages[1]!.type("theirs\n");
-  await pass(60_000);
-  const rooms = pages.map((page) => page.room()!);
-  const isAllText = rooms.every(({ text }) => text.length === text.toString().length);
-  const unsaved = rooms.map((room) => room.unsavedSince() !== undefined);
-  for (const page of pages) await page.rooms.close("E-f");
-  await pass(5_000);
-  return { file: file(), isAllText, unsaved, kept: server.refused.at(-1) };
+  return { isOften: ask.mock.calls.length + saves > 40 };
 };
 
 /**
@@ -367,7 +397,7 @@ export const typeBesideSomethingElse = async ({ isRefused = false }: { isRefused
  * was told that the file is there no more, which closes its tab.
  */
 export const loseTheFile = async ({ isApart = false, isEmpty = false }: { isApart?: boolean; isEmpty?: boolean }) => {
-  const { server, service, openPage, backendAway } = createWorld({ f: isEmpty ? "" : "a\n", g: "g\n" });
+  const { server, service, shared, openPage, backendAway } = createWorld({ f: isEmpty ? "" : "a\n", g: "g\n" });
   const pages = [await openPage(), await openPage(undefined, { by: "classmate" }), await openPage(undefined, { by: "teacher", readonly: true })];
   for (const page of pages) await page.open();
   if (!isEmpty) pages[0]!.type("typed\n");
@@ -385,7 +415,7 @@ export const loseTheFile = async ({ isApart = false, isEmpty = false }: { isApar
   pages[1]!.type("on\n");
   await pass(30_000);
   const file = server.text("f");
-  const said = [...pages.map((page) => page.says()), service.says("E-f")];
+  const said = [...pages.map((page) => page.says()), shared()];
   return {
     files: server.names(),
     file: file.replace(/mine|theirs/, "one's"),
@@ -397,9 +427,10 @@ export const loseTheFile = async ({ isApart = false, isEmpty = false }: { isApar
   };
 };
 
-/** Whether the page says that something is unsaved, after each step. */
-export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a classmate saves it" | "wait")[]) => {
-  const { openPage, server } = createWorld({ f: "a\n" });
+/** The service is away. Whether the page says that something is unsaved, after each step. */
+export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a classmate saves it" | "the service is back" | "wait")[]) => {
+  const { openPage, server, service } = createWorld({ f: "a\n" });
+  service.away(true);
   const page = await openPage();
   const room = (await page.open())!;
   const { submit } = page.client.transport;
@@ -408,9 +439,12 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
     page.client.transport.submit = async (...given) => (step === "be refused" ? { rejected: true, reason: "read-only" } : submit(...given));
     if (step === "type") page.type("typed\n", { isSaved: false });
     else if (step === "save" || step === "be refused") void room.send();
+    else if (step === "the service is back") service.away(false);
     else if (step === "a classmate saves it") {
       const update = toBase64(Y.encodeStateAsUpdate(room.doc));
-      void server.client("classmate").transport.submit("WS-1", { op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, update, offset: 0 });
+      void server.client("classmate").transport.submit("WS-1", {
+        op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: "V-1-f", content: room.text.toString(), update, live: false, offset: 0,
+      });
     }
     await pass(500);
     said.push(room.unsavedSince() !== undefined);
@@ -419,18 +453,22 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
 };
 
 /**
- * The server lost what this page has and it doesn't know of: it was put back
- * to a copy of an hour ago. The next word is typed on top of what is missing.
- * `isCut`: the connection goes as that is sent, and nobody is told what became of it.
+ * The server was put back to a copy of an hour ago, and lacks what this page
+ * typed since. Nobody is told. The next word is typed on top of what is missing.
+ * `isCut`: the connection goes as that is sent, and nobody is told what became
+ * of it. `isAlone`: the service is away, so the page alone has what is missing.
+ * What the file and the page say in a minute, and the document once the service
+ * is back.
  */
-export const typeAfterTheServerWentBack = async ({ isCut = false }: { isCut?: boolean }) => {
-  const { server, file, openPage } = createWorld({ f: "a\n" });
+export const typeAfterTheServerWentBack = async ({ isCut = false, isAlone = false }: { isCut?: boolean; isAlone?: boolean }) => {
+  const { server, service, shared, file, openPage } = createWorld({ f: "a\n" });
   const page = await openPage();
   await page.open();
-  const before = Y.encodeStateAsUpdate(server.document("f"));
+  service.away(isAlone);
+  const putBack = server.backUp("f");
   page.type("typed\n");
   await pass(5_000);
-  server.putBack("f", before);
+  putBack();
   const { submit } = page.client.transport;
   if (isCut)
     page.client.transport.submit = async () => {
@@ -439,34 +477,39 @@ export const typeAfterTheServerWentBack = async ({ isCut = false }: { isCut?: bo
     };
   page.type("and more\n");
   await pass(60_000);
-  return { file: file(), page: page.says() };
+  const said = { file: file(), page: page.says(), unsaved: page.room()!.unsavedSince() !== undefined };
+  service.away(false);
+  await pass(5_000);
+  return { ...said, document: shared() };
 };
 
 /**
- * Something is typed, and half a second later the page goes: while the text of
- * what a classmate just saved is on its way, or as the backend, which went back
- * to a backup, has refused a save for what it lacks, and says what it has at once
- * or not for a while. Whether the page said that something is unsaved, the file
- * soon after, and the file once it was opened again on this machine.
+ * With the service away, something is typed, and half a second later the page
+ * goes: while what a classmate just saved is on its way, or as the backend, which
+ * went back to a backup, has kept a save beside the file, and says what it has
+ * at once or not for a while. Whether the page said that something is unsaved,
+ * the file soon after, what the next page on this machine shows, and the file
+ * once the service is back. Each by its lines, in the order of the alphabet: two
+ * people typed in the same place.
  */
-export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal" | "a refusal, and silence") => {
+export const leaveInTheMiddle = async (of: "a classmate's save" | "a save beside the file" | "a save beside the file, and silence") => {
   const { server, service, file, openPage } = createWorld({ f: "a\n" });
   const machine = createMachine();
   const [mine, theirs] = [await openPage(machine), await openPage(undefined, { by: "classmate" })];
   await mine.open();
   await theirs.open();
   await pass(5_000);
-  const before = Y.encodeStateAsUpdate(server.document("f"));
+  service.away(true);
   if (of !== "a classmate's save") {
     theirs.kill();
+    const putBack = server.backUp("f");
     mine.type("saved\n");
     await pass(5_000);
-    if (of === "a refusal, and silence") slowDown(mine.client.transport, "openDocument", 10_000);
-    server.putBack("f", before);
+    if (of === "a save beside the file, and silence") slowDown(mine.client.transport, "openDocument", 10_000);
+    putBack();
     mine.type("mine\n");
   } else {
-    service.away(true);
-    slowDown(mine.client.transport, "content", 1_000);
+    slowDown(mine.client.transport, "openDocument", 2_000);
     theirs.type("theirs\n");
     await pass(750);
     mine.type("mine\n", { isSaved: false });
@@ -476,9 +519,14 @@ export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal" | 
   mine.leave();
   await pass(5_000);
   const soon = file();
-  await (await openPage(machine)).open();
+  const next = await openPage(machine);
+  await next.open();
   await pass(30_000);
-  return { said, file: soon, then: file() };
+  const page = next.says()!;
+  service.away(false);
+  await pass(30_000);
+  const lines = (text: string) => text.split("\n").sort().join(" ").trim();
+  return { said, file: lines(soon), page: lines(page), then: lines(file()) };
 };
 
 // ── a file that has another document ─────────────────────────────────────────
@@ -489,8 +537,9 @@ export const leaveInTheMiddle = async (of: "a classmate's save" | "a refusal" | 
  * has the first one: open, `types` in it, and hears of the second as its save is
  * refused, or from a program that writes the file (`isWritten`). Or it was
  * `gone` with something unsaved, and is back, before the backend is or after.
- * The page, and what is typed in it then, the file, the room, what is in the
- * author's history, and how often they were told of that.
+ * The page, and what is typed in it then, the file, its document, what is in the
+ * author's history and was never the file's, how often they were told of that,
+ * and whether what the page said before is a version or in that history.
  */
 export const goOnInAnotherDocument = async ({
   types = false,
@@ -505,7 +554,7 @@ export const goOnInAnotherDocument = async ({
   gone?: "and back before the backend" | "and back";
   readonly?: boolean;
 }) => {
-  const { server, service, file, openPage, backendAway } = createWorld({ f: "a\n" });
+  const { server, shared, file, openPage, backendAway } = createWorld({ f: "a\n" });
   const machine = createMachine();
   let page = await openPage(machine, { readonly });
   let shown = await page.open();
@@ -531,18 +580,20 @@ export const goOnInAnotherDocument = async ({
   }
   if (types) page.type("typed\n");
   if (isWritten) server.store("f", `${file()}written\n`);
+  const before = shown!.text.toString();
   await pass(60_000);
-  const said = { page: shown!.text.toString(), file: file(), history: server.refused, told: page.inHistory.length };
+  const isKept = [...server.versions("f"), ...server.refused].includes(before);
+  const said = { page: shown!.text.toString(), file: file(), history: server.refused, told: page.inHistory.length, isKept };
   if (!readonly) page.type("on\n");
   await pass(60_000);
   // Somebody who may only read brings the new room nothing.
-  const isTheSame = shown === page.room() && page.says() === file() && (readonly || service.says("E-f") === file());
+  const isTheSame = shown === page.room() && page.says() === file() && (readonly || shared() === file());
   return { ...said, then: file(), isTheSame, isSaved: page.room()!.unsavedSince() === undefined };
 };
 
 /** Two tabs of one browser, and a classmate, have the file open as its backend makes another document of it; each types. */
 export const allGoOnInAnotherDocument = async () => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const { server, shared, file, openPage } = createWorld({ f: "a\n" });
   const machine = createMachine();
   const pages = [await openPage(machine), await openPage(machine), await openPage(undefined, { by: "classmate" })];
   for (const page of pages) await page.open();
@@ -553,7 +604,7 @@ export const allGoOnInAnotherDocument = async () => {
   await pass(60_000);
   return {
     file: file().split("\n").sort().join(" ").trim(),
-    isEverybodyTold: pages.every((page) => page.says() === file()) && service.says("E-f") === file(),
+    isEverybodyTold: pages.every((page) => page.says() === file()) && shared() === file(),
     isInHistory: server.refused.every((text) => text === "a\ntyped\ntyped\ntyped\n"),
     toldOf: pages.map((page) => page.inHistory.length),
   };
@@ -574,13 +625,14 @@ export const leaveAfterTyping = async ({ isLost = false, isAllSaved = false }: {
   page.type("saved\n");
   await pass(5_000);
   if (!isAllSaved) page.type("typed last\n", { isSaved: false });
-  const asked: { keepalive: boolean; carries: string }[] = [];
+  const asked: { keepalive: boolean; says: string; carries: string }[] = [];
   const { submit } = page.client.transport;
   page.client.transport.submit = async (...given) => {
     const [, request, options] = given;
-    const { structs } = Y.decodeUpdate(Uint8Array.from(atob((request as unknown as { update: string }).update), (one) => one.charCodeAt(0)));
+    const { content, update } = request as Save;
+    const { structs } = Y.decodeUpdate(fromBase64(update));
     const carries = structs.map((one) => ("content" in one && one.content instanceof Y.ContentString ? one.content.str : "?")).join("|");
-    asked.push({ keepalive: options?.keepalive ?? false, carries });
+    asked.push({ keepalive: options?.keepalive ?? false, says: content, carries });
     if (isLost) throw new Error("gone");
     return submit(...given);
   };
@@ -628,9 +680,19 @@ export const reopenWhileClosing = async () => {
   };
 };
 
-/** A file closed, or the whole workspace put away, while the backend has yet to answer for it. */
+/** Somebody types a line in a file and goes. Its document can't begin on a page from then on, so whoever opens it has to be given it. */
+const typeAndGo = async (openPage: ReturnType<typeof createWorld>["openPage"]) => {
+  const page = await openPage(undefined, { by: "classmate" });
+  await page.open();
+  page.type("b\n");
+  await pass(5_000);
+  page.kill();
+};
+
+/** A file that others have typed in closed, or the whole workspace put away, while the backend has yet to answer for it. */
 export const closeWhileOpening = async ({ everything }: { everything: boolean }) => {
   const { service, openPage } = createWorld({ f: "a\n" });
+  await typeAndGo(openPage);
   const page = await openPage();
   const { openDocument } = page.client.transport;
   page.client.transport.openDocument = async (...given) => (await new Promise((wake) => setTimeout(wake, 5_000)), openDocument(...given));
@@ -679,11 +741,12 @@ export const closeWithSomethingUnsaved = async ({ minutes }: { minutes: number }
 };
 
 /**
- * A file opened while the service is away, the backend with it at first, and
- * then both are back. And one that was closed during the outage.
+ * A file that others have typed in, opened while the service is away, the
+ * backend with it at first, and then both are back. And one that was closed during the outage.
  */
 export const openThroughAnOutage = async () => {
   const { service, openPage, backendAway } = createWorld({ f: "a\n" });
+  await typeAndGo(openPage);
   const [page, other] = [await openPage(), await openPage()];
   backendAway(true, [page, other]);
   service.away(true);
@@ -702,12 +765,19 @@ export const openThroughAnOutage = async () => {
   };
 };
 
-/** A file whose room holds a line the file has not got, opened while the server answers no save. */
+/**
+ * A file that this machine has a line of which was never saved, opened while the
+ * service is away and the server answers no save.
+ */
 export const openWhileSavesFail = async () => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
-  const page = await openPage();
-  Y.applyUpdate(service.room("E-f"), Y.encodeStateAsUpdate(server.document("f")));
-  service.room("E-f").getText("content").insert(0, "typed\n");
+  const { service, file, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const before = await openPage(machine);
+  await before.open();
+  service.away(true);
+  before.type("typed\n", { at: 0, isSaved: false });
+  before.kill();
+  const page = await openPage(machine);
   page.client.way.takesSaves = false;
   const isOpen = (await page.open())?.ready;
   await pass(5_000);
@@ -717,31 +787,29 @@ export const openWhileSavesFail = async () => {
 };
 
 /**
- * A file opened whose room says something else: more, nothing any more, or, as
- * the service lost it, nothing yet. What the page, the file and the room say a
- * little later, and how many versions were made.
+ * A file opened whose document says something else in the service: more, or
+ * nothing any more. Or the service has just been killed, and has none of it.
+ * What the page, the file and the document say a little later, and how many
+ * versions were made.
  */
-export const openARoom = async ({ file, typed, takenOut, isLost }: { file: string; typed?: string; takenOut?: boolean; isLost?: boolean }) => {
+export const openARoom = async ({ file, typed, takenOut, isKilled }: { file: string; typed?: string; takenOut?: boolean; isKilled?: boolean }) => {
   const world = createWorld({ f: file });
-  const { service, server, openPage } = world;
+  const { service, server, shared, openPage } = world;
   const page = await openPage();
-  const room = service.room("E-f");
-  if (!isLost) Y.applyUpdate(room, Y.encodeStateAsUpdate(server.document("f")));
-  if (typed) room.getText("content").insert(file.length, typed);
-  if (takenOut) room.getText("content").delete(0, file.length);
+  const text = world.room().getText("content");
+  if (typed) text.insert(file.length, typed);
+  if (takenOut) text.delete(0, file.length);
+  if (isKilled) service.kill();
   await page.open();
   await pass(10_000);
-  return { page: page.says(), file: world.file(), room: service.says("E-f"), versions: server.versions("f").length };
+  return { page: page.says(), file: world.file(), document: shared(), versions: server.versions("f").length };
 };
 
 /** A program writes the file just as it is opened, once the backend has answered and before the room is joined. */
 export const openBesideAProgram = async ({ typed = "" }: { typed?: string }) => {
-  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const { server, shared, file, room, openPage } = createWorld({ f: "a\n" });
   const page = await openPage();
-  if (typed) {
-    Y.applyUpdate(service.room("E-f"), Y.encodeStateAsUpdate(server.document("f")));
-    service.room("E-f").getText("content").insert(0, typed);
-  }
+  if (typed) room().getText("content").insert(0, typed);
   const { enter } = page.rooms;
   let isWritten = false;
   Object.assign(page.rooms, {
@@ -753,7 +821,7 @@ export const openBesideAProgram = async ({ typed = "" }: { typed?: string }) => 
   });
   await page.open();
   await pass(20_000);
-  return { file: file(), room: service.says("E-f"), page: page.says() };
+  return { file: file(), document: shared(), page: page.says() };
 };
 
 /**
@@ -761,7 +829,7 @@ export const openBesideAProgram = async ({ typed = "" }: { typed?: string }) => 
  * this machine opens the file.
  */
 export const openAfterTypingOffline = async () => {
-  const { server, service, file, openPage, backendAway } = createWorld({ f: "a\n" });
+  const { server, service, shared, file, openPage, backendAway } = createWorld({ f: "a\n" });
   const machine = createMachine();
   const page = await openPage(machine);
   await page.open();
@@ -770,11 +838,11 @@ export const openAfterTypingOffline = async () => {
   page.type("typed offline\n");
   await pass(5_000);
   page.kill();
-  server.store("f", "written\na\n");
   service.away(false);
+  server.store("f", "written\na\n");
   backendAway(false, []);
   const next = await openPage(machine);
   await next.open();
   await pass(20_000);
-  return { file: file(), room: service.says("E-f"), page: next.says() };
+  return { file: file(), document: shared(), page: next.says() };
 };

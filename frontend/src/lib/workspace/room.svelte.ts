@@ -356,6 +356,7 @@ import type {
   restoreAVersion,
   shutAgainAtOnce,
   typeAfterTheServerWentBack,
+  typeAtOnceWithNoService,
   typeWhileTheServiceIsAway,
   watchAClassmate,
   watchManyType,
@@ -366,24 +367,34 @@ declare namespace Room {
   /**
    * A file needs no service: it is opened, typed in, saved and read, by
    * somebody who may only read too, and everybody sees every version as it is
-   * made, also when what changed is too long to be sent to everybody. A save has
-   * only what was typed, not what the backend sent. The room has it all once
-   * there is one, and is no reason for another version.
+   * made. A save has only what was typed, not what the backend sent. The document
+   * has it all once the service is back, and that is no reason for another
+   * version. Only a program has to wait for the service, and is told so.
    */
-  export type NoService = Table<
-    typeof workWithNoService,
-    [
-      [args: [{}], expected: WorkedWithNoService],
-      [args: [{ mostUpdate: 10 }], expected: WorkedWithNoService],
-    ]
+  export type NoService = Expect<
+    Invoke<typeof workWithNoService, []>,
+    "=",
+    {
+      isWritten: false;
+      file: "a\nmine\ntheirs\nlast\nwritten\n";
+      meanwhile: ["a\nmine\ntheirs\n", "a\nmine\ntheirs\n", "a\nmine\ntheirs\n"];
+      isOnlyItsOwn: true;
+      document: "a\nmine\ntheirs\nlast\nwritten\n";
+      isEverywhere: true;
+      versions: ["a\n", "a\nmine\n", "a\nmine\ntheirs\n", "a\nmine\ntheirs\nlast\n", "a\nmine\ntheirs\nlast\nwritten\n"];
+    }
   >;
-  type WorkedWithNoService = {
-    file: "a\nmine\ntheirs\nwritten\nlast\n";
-    meanwhile: ["a\nmine\ntheirs\nwritten\n", "a\nmine\ntheirs\nwritten\n", "a\nmine\ntheirs\nwritten\n"];
-    isOnlyItsOwn: true;
-    room: "a\nmine\ntheirs\nwritten\nlast\n";
-    versions: 5;
-  };
+
+  /**
+   * Two people who type at once are both kept as they were, the one as a version
+   * and the other beside the file, and then the file says what both make. That is
+   * one more version, however long the service is away.
+   */
+  export type TypedAtOnce = Expect<
+    Invoke<typeof typeAtOnceWithNoService, []>,
+    "=",
+    { versions: ["a", "a mine", "a mine theirs"]; isEverywhere: true; unsaved: false; isToTheLetter: true; isSameOnceBack: true }
+  >;
 
   /** A file whose lines end as on Windows has line feeds on every page. It is as it was until somebody types, and nobody takes that for something still to be saved. */
   export type FromWindows = Expect<
@@ -392,11 +403,11 @@ declare namespace Room {
     { opened: { page: "a\nb\n"; file: "a\r\nb\r\n"; versions: 1; unsaved: false; asked: 1 }; typed: { page: "a\nb\nc\n"; file: "a\nb\nc\n"; versions: 2; unsaved: false } }
   >;
 
-  /** Somebody who may only read sees all the file says, though they are alone in a room that is behind it and may not bring it up. */
+  /** Somebody who may only read sees all the file says, though they are alone with it and the service has not heard of it. It has soon after it is back. */
   export type ReaderAlone = Expect<
     Invoke<typeof readAlone, []>,
     "=",
-    { opened: "a\ntyped\n"; room: "a\n"; then: "a\ntyped\nwritten\n"; unsaved: false }
+    { opened: "a\ntyped\n"; document: "a\ntyped\n"; then: "a\ntyped\nwritten\n"; unsaved: false }
   >;
 
   /**
@@ -412,32 +423,33 @@ declare namespace Room {
 
   /**
    * Nobody waits for the backend where this machine's copy says what the file
-   * does, or where there is nothing to wait for.
+   * does, or where nobody has opened the file yet: its document begins here then.
    */
   export type OpensAtOnce = Expect<
     Invoke<typeof openAtOnce, []>,
     "=",
-    { isOpen: ["same", "made"]; made: "typed\n"; isSaved: true }
+    { isOpen: ["same", "never", "made"]; made: "typed\n"; isSaved: true }
   >;
 
   /**
    * THE FILE HAS ANOTHER DOCUMENT, with the same text or an older one: nothing
    * is in it twice, whatever the page and its machine have of the first. The page
    * goes on in the second. What it said that the file doesn't is in its author's
-   * history, once, and they are told; not what somebody who may only read had.
+   * history, once, and they are told: not again, if it was a version already, and
+   * not what somebody who may only read had.
    */
   export type AnotherDocument = Table<
     typeof goOnInAnotherDocument,
     [
-      [args: [{ types: true }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
-      [args: [{ isWritten: true }], expected: { page: "a\nb\nwritten\n"; file: "a\nb\nwritten\n"; history: ["a\nb\n"]; told: 1; then: "a\nb\nwritten\non\n"; isTheSame: true; isSaved: true }],
-      [args: [{ isOlder: true; types: true }], expected: { page: "a\n"; file: "a\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\non\n"; isTheSame: true; isSaved: true }],
-      [args: [{ gone: "and back" }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ types: true }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ isWritten: true }], expected: { page: "a\nb\nwritten\n"; file: "a\nb\nwritten\n"; history: []; told: 1; isKept: true; then: "a\nb\nwritten\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ isOlder: true; types: true }], expected: { page: "a\n"; file: "a\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ gone: "and back" }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
       [
         args: [{ gone: "and back before the backend" }],
-        expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\nand offline\n"]; told: 1; then: "a\nb\non\n"; isTheSame: true; isSaved: true },
+        expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\nand offline\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true },
       ],
-      [args: [{ readonly: true; isWritten: true }], expected: { page: "a\nwritten\n"; file: "a\nwritten\n"; history: []; told: 0; then: "a\nwritten\n"; isTheSame: true; isSaved: true }],
+      [args: [{ readonly: true; isWritten: true }], expected: { page: "a\nwritten\n"; file: "a\nwritten\n"; history: []; told: 0; isKept: true; then: "a\nwritten\n"; isTheSame: true; isSaved: true }],
     ]
   >;
   export type AnotherDocumentForAll = Expect<
@@ -463,17 +475,17 @@ declare namespace Room {
   /** A file opened for a moment on this machine's copy, which is older: that is no version, and nobody is shown it. */
   export type ShutAgainAtOnce = Expect<Invoke<typeof shutAgainAtOnce, []>, "=", { shown: "a\nwritten since\n"; versions: 2 }>;
 
-  /** Whoever has a file open knows what it says at every version, and asks for none. */
-  export type KnowsEveryVersion = Expect<Invoke<typeof watchAClassmate, []>, "=", { asked: 0; isKnown: true }>;
+  /** Whoever has a file open knows what it says at every version. That is its author's own text, and is asked for once. */
+  export type KnowsEveryVersion = Expect<Invoke<typeof watchAClassmate, []>, "=", { asked: 10; isKnown: true }>;
 
-  /** However much others type while nobody saves it, a page that takes note of it is not held up, and saves it. */
+  /** However much others type while nobody saves it, a page that takes note of it is not held up, and the file says it. */
   export type ManyType = Expect<Invoke<typeof watchManyType, []>, "=", { isHeldUp: false; file: 10_002 }>;
 
-  /** A version put back from here is in the room as well, however late the server hears of it. */
+  /** A version put back from here is in the document as well, however late the server hears of it. */
   export type CatchUpAfterOwnWrite = Expect<
     Invoke<typeof restoreAVersion, []>,
     "=",
-    { file: "first\n"; room: "first\n"; page: "first\n" }
+    { file: "first\n"; document: "first\n"; page: "first\n" }
   >;
 
   /**
@@ -492,47 +504,60 @@ declare namespace Room {
   export type TypedWithNoService = Expect<
     Invoke<typeof typeWhileTheServiceIsAway, []>,
     "=",
-    { meanwhile: "a\ntyped\n"; file: "a\ntyped\nwritten\n"; room: "a\ntyped\nwritten\n"; page: "a\ntyped\nwritten\n" }
+    { meanwhile: "a\ntyped\n"; file: "a\ntyped\nwritten\n"; document: "a\ntyped\nwritten\n"; page: "a\ntyped\nwritten\n" }
   >;
 
   /**
-   * What is in the room and in no save is saved by whoever has the file open,
-   * though nobody there made an edit; until then the page says so. Never by
-   * somebody who may only read, who is told that it isn't in the file. A server that takes nothing is asked a few
-   * times, not for ever, and the page goes on saying so.
+   * What somebody typed and never saved is saved by the service, and nobody need
+   * do anything. If that dies before it has, whoever has the file open saves it,
+   * though nobody there made an edit; until then the page says so. Never somebody
+   * who may only read, who is told that it isn't in the file. A server that takes
+   * nothing is asked once, not for ever, and the page goes on saying so.
    */
   export type AnotherPagesTyping = Table<
     typeof outliveAClassmate,
     [
-      [args: [{}], expected: { file: "a\ntyped\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: false; isNotInTheFile: false }],
-      [args: [{ readonly: true }], expected: { file: "a\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false; isNotInTheFile: true }],
-      [args: [{ isRefused: true }], expected: { file: "a\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: true; isNotInTheFile: false }],
+      [args: [{}], expected: { file: "a\ntyped\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false; isNotInTheFile: false }],
+      [args: [{ isKilled: true }], expected: { file: "a\ntyped\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: false; isNotInTheFile: false }],
+      [args: [{ isKilled: true; readonly: true }], expected: { file: "a\n"; saves: 0; saidMeanwhile: false; saidAtTheEnd: false; isNotInTheFile: true }],
+      [args: [{ isKilled: true; isRefused: true }], expected: { file: "a\n"; saves: 1; saidMeanwhile: true; saidAtTheEnd: true; isNotInTheFile: false }],
     ]
   >;
 
-  /** What the server turns out to lack is sent again with the next word, and is there once. */
+  /**
+   * What the server turns out to lack it is given again after the next word, by
+   * the service or, if that is away, by the page. It is there once.
+   */
   export type AfterTheServerWentBack = Table<
     typeof typeAfterTheServerWentBack,
     [
-      [args: [{}], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
-      [args: [{ isCut: true }], expected: { file: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n" }],
+      [args: [{}], expected: BackAgain],
+      [args: [{ isCut: true }], expected: BackAgain],
+      [args: [{ isAlone: true }], expected: BackAgain],
+      [args: [{ isAlone: true; isCut: true }], expected: BackAgain],
     ]
   >;
+  type BackAgain = { file: "a\ntyped\nand more\n"; document: "a\ntyped\nand more\n"; page: "a\ntyped\nand more\n"; unsaved: false };
 
-  /** A page that goes while it is still being worked out what the backend has says that something is unsaved, and leaves it behind. */
+  /**
+   * A page that goes while it is still being worked out what the backend has says
+   * that something is unsaved, and leaves it behind. If the file doesn't say it
+   * at once, the next page shows it, and the file says it once the service is back.
+   */
   export type LeftInTheMiddle = Table<
     typeof leaveInTheMiddle,
     [
-      [args: ["a classmate's save"], expected: { said: true; file: "a\ntheirs\nmine\n"; then: "a\ntheirs\nmine\n" }],
-      [args: ["a refusal"], expected: { said: true; file: "a\nsaved\nmine\n"; then: "a\nsaved\nmine\n" }],
-      [args: ["a refusal, and silence"], expected: { said: true; file: "a\n"; then: "a\nsaved\nmine\n" }],
+      [args: ["a classmate's save"], expected: { said: true; file: "a theirs"; page: "a mine theirs"; then: "a mine theirs" }],
+      [args: ["a save beside the file"], expected: { said: true; file: "a mine saved"; page: "a mine saved"; then: "a mine saved" }],
+      [args: ["a save beside the file, and silence"], expected: { said: true; file: "a"; page: "a mine saved"; then: "a mine saved" }],
     ]
   >;
 
   /**
    * As the page goes, what the server has not answered for is sent in a request
-   * that outlives it -- that, and not the whole document, since a browser takes
-   * little from a page that is going -- and noted on this machine. Got there or
+   * that outlives it -- what the screen says, and of the document that alone,
+   * since a browser takes little from a page that is going -- and noted on this
+   * machine. Got there or
    * not, it is in the file once.
    */
   export type AsThePageGoes = Table<
@@ -541,7 +566,7 @@ declare namespace Room {
       [
         args: [{}],
         expected: {
-          asked: [{ keepalive: true; carries: "typed last\n" }];
+          asked: [{ keepalive: true; says: "a\nsaved\ntyped last\n"; carries: "typed last\n" }];
           notes: 1;
           then: "a\nsaved\ntyped last\n";
           file: "a\nsaved\ntyped last\n";
@@ -552,7 +577,7 @@ declare namespace Room {
       [
         args: [{ isLost: true }],
         expected: {
-          asked: [{ keepalive: true; carries: "typed last\n" }];
+          asked: [{ keepalive: true; says: "a\nsaved\ntyped last\n"; carries: "typed last\n" }];
           notes: 1;
           then: "a\nsaved\n";
           file: "a\nsaved\ntyped last\n";

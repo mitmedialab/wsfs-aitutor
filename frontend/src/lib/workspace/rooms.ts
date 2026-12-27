@@ -177,9 +177,9 @@ declare namespace Rooms {
   /**
    * WHATEVER GOES WRONG, NOTHING TYPED IS LOST OR SAID TWICE: two people,
    * one in two tabs, a third who may only read, a program that writes, a
-   * service and a backend that go away and come back, a room that goes back in
-   * time, lost answers, changes too long for the stream, pages that are
-   * closed or killed, and a file that gets another document. What went wrong, on
+   * service and a backend that go away and come back, a service that is
+   * killed, lost answers, pages that are closed or killed, and a file that gets
+   * another document. What went wrong, on
    * a few afternoons at random.
    */
   export type BadAfternoons = Table<
@@ -212,7 +212,7 @@ declare namespace Rooms {
   export type OpenedThroughAnOutage = Expect<
     Invoke<typeof openThroughAnOutage, []>,
     "=",
-    { opened: "a\n"; closedMeanwhile: false; joined: 1 }
+    { opened: "a\nb\n"; closedMeanwhile: false; joined: 1 }
   >;
 
   /** A file closed while its room is opening leaves nothing connected behind it. */
@@ -238,7 +238,7 @@ declare namespace Rooms {
     ]
   >;
 
-  /** A room opens while the server is answering no save; what it owes the file goes on being tried. */
+  /** A room opens while the server is answering no save, and the service is away; what it owes the file goes on being tried. */
   export type OpenedWhileSavesFail = Expect<
     Invoke<typeof openWhileSavesFail, []>,
     "=",
@@ -256,20 +256,20 @@ declare namespace Rooms {
   >;
 
   /**
-   * Opening a file saves what the room holds and the file does not: typing
-   * that reached the room, and nobody saved. A text somebody took out is
-   * that too, all of it even. A room that says what the file says makes no
-   * version.
+   * What the document says and nobody saved is in the file, and on the screen of
+   * whoever opens it: typing that reached the service. A text somebody took out
+   * is that too, all of it even. A document that says what the file says makes
+   * no version.
    */
   export type OpenWhatNobodySaved = Table<
     typeof openARoom,
     [
-      [args: [{ file: "a\n" }], expected: { page: "a\n"; file: "a\n"; room: "a\n"; versions: 1 }],
-      [args: [{ file: "a\n"; typed: "b\n" }], expected: { page: "a\nb\n"; file: "a\nb\n"; room: "a\nb\n"; versions: 2 }],
-      [args: [{ file: "a\n"; takenOut: true }], expected: { page: ""; file: ""; room: ""; versions: 2 }],
-      /** One the service lost, or that nobody ever joined, is not a file somebody emptied. */
-      [args: [{ file: "a\n"; isLost: true }], expected: { page: "a\n"; file: "a\n"; room: "a\n"; versions: 1 }],
-      [args: [{ file: ""; isLost: true }], expected: { page: ""; file: ""; room: ""; versions: 1 }],
+      [args: [{ file: "a\n" }], expected: { page: "a\n"; file: "a\n"; document: "a\n"; versions: 1 }],
+      [args: [{ file: "a\n"; typed: "b\n" }], expected: { page: "a\nb\n"; file: "a\nb\n"; document: "a\nb\n"; versions: 2 }],
+      [args: [{ file: "a\n"; takenOut: true }], expected: { page: ""; file: ""; document: ""; versions: 2 }],
+      /** One that the service has only just begun with again is not a file somebody emptied. */
+      [args: [{ file: "a\n"; isKilled: true }], expected: { page: "a\n"; file: "a\n"; document: "a\n"; versions: 1 }],
+      [args: [{ file: ""; isKilled: true }], expected: { page: ""; file: ""; document: ""; versions: 1 }],
     ]
   >;
 
@@ -277,8 +277,8 @@ declare namespace Rooms {
   export type OpenBesideAProgram = Table<
     typeof openBesideAProgram,
     [
-      [args: [{}], expected: { file: "a\nwritten\n"; room: "a\nwritten\n"; page: "a\nwritten\n" }],
-      [args: [{ typed: "b\n" }], expected: { file: "b\na\nwritten\n"; room: "b\na\nwritten\n"; page: "b\na\nwritten\n" }],
+      [args: [{}], expected: { file: "a\nwritten\n"; document: "a\nwritten\n"; page: "a\nwritten\n" }],
+      [args: [{ typed: "b\n" }], expected: { file: "b\na\nwritten\n"; document: "b\na\nwritten\n"; page: "b\na\nwritten\n" }],
     ]
   >;
 
@@ -300,6 +300,6 @@ declare namespace Rooms {
   export type OpenAfterTypingOffline = Expect<
     Invoke<typeof openAfterTypingOffline, []>,
     "=",
-    { file: "written\na\ntyped offline\n"; room: "written\na\ntyped offline\n"; page: "written\na\ntyped offline\n" }
+    { file: "written\na\ntyped offline\n"; document: "written\na\ntyped offline\n"; page: "written\na\ntyped offline\n" }
   >;
 }

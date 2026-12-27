@@ -192,9 +192,9 @@ export class RoomStore {
         }
         this.#refused = undefined;
         this.#stored = together(this.#stored, sent.had);
-        if (answer.draft !== true) return;
+        this.#isBeside = answer.draft === true;
+        if (!this.#isBeside) return;
         // Typed on something older than the file: Hocuspocus says what both make, or the next save does, on what the file says now.
-        this.#isBeside = true;
         if (room.isLive) this.#since = this.#head;
         else void room.catchUp();
         this.#lookSoon();
@@ -253,40 +253,31 @@ export class RoomStore {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { askWithNoEnd, typeBesideSomethingElse, unsavedThrough } from "./room.harness";
+import type { askWithNoEnd, unsavedThrough } from "./room.harness";
 
 declare namespace RoomStore {
-  /** What is typed is unsaved until the backend has it, whoever's save that was; refused, it still is. */
+  /**
+   * What is typed is unsaved until the backend has it, whoever's save that was,
+   * or the service, which gives it to the backend. Refused, it still is, whether
+   * or not the service has it.
+   */
   export type Unsaved = [
     Expect<Invoke<typeof unsavedThrough, [["type", "save"]]>, "=", [true, false]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "wait"]]>, "=", [true, true, true]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "a classmate saves it"]]>, "=", [true, false]>,
+    Expect<Invoke<typeof unsavedThrough, [["type", "the service is back"]]>, "=", [true, false]>,
+    Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "the service is back"]]>, "=", [true, true, true]>,
   ];
 
   /**
-   * What never gets into the file is asked about for as long as the page is
-   * open, by everybody who has it open, so less and less often: some twice a
-   * minute.
+   * What never gets into the file is no reason to go on asking the backend: for
+   * as long as the page is open, it asks at most a few times a minute.
    */
   export type AskedWithNoEnd = Table<
     typeof askWithNoEnd,
     [
       [args: [{}], expected: { isOften: false }],
       [args: [{ readonly: true }], expected: { isOften: false }],
-    ]
-  >;
-
-  /**
-   * Anybody can put into a room what is no text, and it is in everybody's
-   * document from then on. Nobody's typing is held up by it, and it is gone with
-   * the first save. If a save can't be read all the same, its text is kept in
-   * its author's history, and the page says that it is unsaved.
-   */
-  export type SomethingElseInTheRoom = Table<
-    typeof typeBesideSomethingElse,
-    [
-      [args: [{}], expected: { file: "a\nmine\ntheirs\n"; isAllText: true; unsaved: [false, false]; kept: undefined }],
-      [args: [{ isRefused: true }], expected: { file: "a\n"; isAllText: false; unsaved: [true, true]; kept: "a\nmine\ntheirs\n" }],
     ]
   >;
 }

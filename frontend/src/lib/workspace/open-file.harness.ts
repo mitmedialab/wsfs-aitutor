@@ -4,23 +4,23 @@ import { createWorld, pass, type Page } from "./world.harness";
 
 /**
  * Two people who never had the file open here open it while the backend is
- * away, one of whom may only read. `isBegun`: somebody else has typed in it
+ * away, one of whom may only read. `isTypedIn`: somebody else has typed in it
  * before. What each one's editor shows, and whether it can be typed in, then and
  * once the backend is back. A program wrote meanwhile.
  */
-export const openWhileTheBackendIsAway = async ({ isBegun = false }: { isBegun?: boolean }) => {
+export const openWhileTheBackendIsAway = async ({ isTypedIn = false }: { isTypedIn?: boolean }) => {
   const { server, file, openPage, backendAway } = createWorld({ f: "a\n" });
-  if (isBegun) {
+  if (isTypedIn) {
     const before = await openPage(undefined, { by: "classmate" });
     await before.open();
-    before.type("b\n");
+    before.type("typed\n");
     await pass(5_000);
     before.kill();
   }
   const pages = [await openPage(), await openPage(undefined, { by: "teacher", readonly: true })];
   for (const page of pages) await page.workspace.read("f");
   backendAway(true, pages);
-  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", file(), rooms, {}, workspace, readonly);
+  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", "a\n", rooms, {}, workspace, readonly);
   const files = { mine: open(pages[0]!, false), readers: open(pages[1]!, true) };
   const look = (one: SharedTextFile) => ({ says: one.source, readonly: one.file.readonly });
   const lookAtBoth = () => ({ mine: look(files.mine), readers: look(files.readers) });
