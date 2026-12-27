@@ -2,7 +2,8 @@
   @component
   Takes back the tutor's last change to a document, and nothing of anybody
   else's. There only while there is one to take back. Where somebody has written
-  in what the tutor added, it stays, and a toast says so.
+  in what the tutor wrote, that change stays and can't be taken back any more, and
+  a toast says so. The next press takes back the change before it.
 -->
 <script lang="ts" generics="T">
   import Undo from "@lucide/svelte/icons/undo-2";

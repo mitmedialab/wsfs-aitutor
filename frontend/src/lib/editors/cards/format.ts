@@ -151,7 +151,7 @@ export const describe = (deck: Deck) => {
 
 // ── tests ────────────────────────────────────────────────────────────────────
 import type { Configure, Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo, undoMove, undoWhatWasTypedIn } from "./format.harness";
+import type { everyPair, fewLost, gradeTogether, halfDone, holdsUp, inTurn, together, tutorUndo, undoMove, undoPastWhatWasTypedIn, undoWhatWasTypedIn } from "./format.harness";
 
 declare namespace DECK {
   /** two people at once, each a keystroke at a time, then hearing each other and settling */
@@ -288,7 +288,7 @@ declare namespace DECK {
     ]
   >;
 
-  /** a card that somebody has typed in since is not taken back: their words would be left between the cards, and no program could read the deck */
+  /** a card that somebody has typed in since is not taken back, nor is anything written: their words would be left between the cards, and no program could read the deck */
   export type UndoWhatWasTypedIn = Table<
     typeof undoWhatWasTypedIn,
     [
@@ -297,6 +297,17 @@ declare namespace DECK {
       [args: ["person", "insert"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Yes"; goesOn: true }],
       [args: ["person", "move"], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Mitochondria"; goesOn: true }],
       [args: ["tutor", "move", { isAtOnce: true }], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!Mitochondria"; goesOn: true }],
+      [args: ["tutor", "insert", { isTypingOn: true }], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!mYes"; goesOn: true }],
+      [args: ["person", "move", { isTypingOn: true }], expected: { undone: "something was written in it since"; same: true; valid: true; back: "!!mMitochondria"; goesOn: true }],
+    ]
+  >;
+
+  /** a step that can't be taken back writes nothing and is passed over: the next press takes back the one before it */
+  export type UndoPastWhatWasTypedIn = Table<
+    typeof undoPastWhatWasTypedIn,
+    [
+      [args: [], expected: { presses: ["something was written in it since, nothing written", "true, written", "nothing to undo, nothing written"]; cards: ["n1: !!Yes", "a: Mitochondria", "b: The nucleus", "c: Ribosomes"] }],
+      [args: [{ isRestored: true }], expected: { presses: ["something was written in it since, nothing written", "true, written", "nothing to undo, nothing written"]; cards: ["n1: !!Yes", "a: Mitochondria", "b: The nucleus", "c: Ribosomes"] }],
     ]
   >;
 

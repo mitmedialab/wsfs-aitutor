@@ -16,7 +16,7 @@
 
   import { Button } from "../components/ui/button";
   import JsonNode from "./JsonNode.svelte";
-  import { StructuredEditor, type ShownConflict } from "./structured";
+  import { StructuredEditor, type Outcome, type ShownConflict } from "./structured";
   import { anchor, resolve } from "./shared";
   import type { Action } from "./compile";
   import type { Node } from "./parse";
@@ -64,11 +64,12 @@
     noticeTimer = setTimeout(() => (notice = undefined), 4000);
   };
 
-  const act = (action: Action) => {
-    const outcome = editor.apply(action);
+  const sayIfNot = (outcome: Outcome) => {
     if (!outcome.ok) say(outcome.why);
     return outcome.ok;
   };
+
+  const act = (action: Action) => sayIfNot(editor.apply(action));
 
   /**
    * The value being edited, held by ANCHOR rather than by offset or path:
@@ -126,10 +127,7 @@
         variant="ghost"
         title="Undo the last change made here"
         disabled={!view.canUndo}
-        onclick={() => {
-          const outcome = editor.undo();
-          if (!outcome.ok) say(outcome.why);
-        }}
+        onclick={() => sayIfNot(editor.undo())}
         data-region="json-undo"
       >
         <Undo />
@@ -139,7 +137,7 @@
         variant="ghost"
         title="Redo"
         disabled={!view.canRedo}
-        onclick={() => editor.redo()}
+        onclick={() => sayIfNot(editor.redo())}
         data-region="json-redo"
       >
         <Redo />

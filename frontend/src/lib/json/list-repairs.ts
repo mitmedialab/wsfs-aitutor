@@ -18,7 +18,7 @@ import type * as Y from "yjs";
 import { compile, targetOf, type Edit } from "./compile";
 import { project, type Node, type Projection, type Segment, type Span } from "./parse";
 import { overlaps } from "./settle";
-import { conflictsIn, forksIn } from "./shared";
+import { conflictsIn, firstItem, forksIn } from "./shared";
 import { nodeAt } from "./paths";
 
 /** Later copies of an id in a keyed list: removed, as compiled against this text, so the same on every client. */
@@ -104,8 +104,7 @@ export const isBalanced = (piece: string) => {
 const deletionsIn = (sharedText: Y.Text) => {
   const deletions: { at: number; client: number }[] = [];
   let visible = 0;
-  type Item = { id: { client: number }; deleted: boolean; countable: boolean; length: number; right: Item | null };
-  for (let item = (sharedText as unknown as { _start: Item | null })._start; item !== null; item = item.right) {
+  for (let item = firstItem(sharedText); item !== null; item = item.right) {
     if (!item.countable) continue;
     if (item.deleted) deletions.push({ at: visible, client: item.id.client });
     else visible += item.length;
