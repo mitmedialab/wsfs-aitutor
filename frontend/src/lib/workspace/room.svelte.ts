@@ -232,7 +232,17 @@ export class Room {
 
   #takeIn({ document, version, seed, updates }: contract.OpenedDocument): void {
     if (this.document === undefined) void this.#keepAs(document);
-    const all = Y.mergeUpdates([...(seed == null ? [] : [seedOf(document, seed)]), ...updates.map(fromBase64)]);
+    const stored = new Y.Doc();
+    if (seed != null) Y.applyUpdate(stored, seedOf(document, seed));
+    for (const update of updates)
+      try {
+        Y.applyUpdate(stored, fromBase64(update));
+      } catch (problem) {
+        // The text it was saved with is a version of the file: nothing is lost by going on, as Hocuspocus does.
+        console.warn(`${this.entry}: an update can't be read, and is left out`, problem);
+      }
+    const all = Y.encodeStateAsUpdate(stored);
+    stored.destroy();
     Y.applyUpdate(this.doc, all, THE_FILE);
     this.#roomStore.hasStored(all, version);
   }
@@ -350,6 +360,7 @@ import type {
   openAFileFromWindows,
   openAtOnce,
   openOnThisMachinesCopy,
+  openPastAnUnreadableUpdate,
   outlastAnOutage,
   outliveAClassmate,
   readAlone,
@@ -393,7 +404,7 @@ declare namespace Room {
   export type TypedAtOnce = Expect<
     Invoke<typeof typeAtOnceWithNoService, []>,
     "=",
-    { versions: ["a", "a mine", "a mine theirs"]; isEverywhere: true; unsaved: false; isToTheLetter: true; isSameOnceBack: true }
+    { versions: ["a", "a one", "a mine theirs"]; isEverywhere: true; unsaved: false; isToTheLetter: true; isSameOnceBack: true }
   >;
 
   /** A file whose lines end as on Windows has line feeds on every page. It is as it was until somebody types, and nobody takes that for something still to be saved. */
@@ -419,6 +430,13 @@ declare namespace Room {
     Invoke<typeof openOnThisMachinesCopy, []>,
     "=",
     { opened: ["a\ntyped before\n", "a\ntyped before\n"]; file: "a and more typed before written"; isEverybodyTold: true }
+  >;
+
+  /** One update that can't be read keeps nobody from the file, nor from what others typed. */
+  export type PastAnUnreadableUpdate = Expect<
+    Invoke<typeof openPastAnUnreadableUpdate, []>,
+    "=",
+    { opened: "a\ntheirs\n"; isCaughtUp: true; file: "a\ntheirs\nmine\n" }
   >;
 
   /**

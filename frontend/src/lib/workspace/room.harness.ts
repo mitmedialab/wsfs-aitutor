@@ -63,6 +63,7 @@ export const workWithNoService = async () => {
  * other's. What the file says at each version it is given in two minutes, by its
  * lines in the order of the alphabet, since they typed in the same place; and
  * whether the server has each save to the letter. Then the service is back.
+ * Whose save is first is chance, so either is "a one".
  */
 export const typeAtOnceWithNoService = async () => {
   const { server, service, saves, shared, file, openPage } = createWorld({ f: "a\n" });
@@ -72,7 +73,7 @@ export const typeAtOnceWithNoService = async () => {
   pages[0]!.type("mine\n");
   pages[1]!.type("theirs\n");
   await pass(120_000);
-  const sort = (text: string) => text.split("\n").sort().join(" ").trim();
+  const sort = (text: string) => text.split("\n").sort().join(" ").trim().replace(/^a (mine|theirs)$/, "a one");
   const versions = server.versions("f").map(sort);
   const isEverywhere = pages.every((page) => page.says() === file());
   const unsaved = pages.some((page) => page.room()!.unsavedSince() !== undefined);
@@ -845,4 +846,25 @@ export const openAfterTypingOffline = async () => {
   await next.open();
   await pass(20_000);
   return { file: file(), document: shared(), page: next.says() };
+};
+
+/**
+ * While the service is away a classmate saves what they typed, and among what
+ * waits for it is an update that nobody can read. What somebody who then opens the
+ * file sees, and what is in it once they have typed.
+ */
+export const openPastAnUnreadableUpdate = async () => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  service.away(true);
+  const classmate = await openPage(undefined, { by: "classmate" });
+  await classmate.open();
+  server.spoil("f");
+  classmate.type("theirs\n");
+  await pass(1_000);
+  const page = await openPage();
+  await page.open();
+  const opened = page.says();
+  if (page.room()?.ready) page.type("mine\n");
+  await pass(1_000);
+  return { opened, isCaughtUp: page.room()?.isCaughtUp, file: file() };
 };

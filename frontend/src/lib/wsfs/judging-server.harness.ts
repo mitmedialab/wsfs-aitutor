@@ -275,6 +275,8 @@ export const judgingServer = (starters: Record<string, string>) => {
       waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.length ? [{ entry: id, document: row.name }] : [])),
     },
     useHost: (one: Host) => void (host = one),
+    /** What waits for Hocuspocus has an update among it that nobody can read. */
+    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), update: new Uint8Array([1, 1]), by: "nobody" }),
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),

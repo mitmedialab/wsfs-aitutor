@@ -20,6 +20,9 @@ const SILENCE_MS = 30_000;
 /** The most that is left between two tries, in ms: at connecting, and at being let in. */
 const LONGEST_WAIT_MS = 15_000;
 
+/** How soon a reader's page asks again whether the server has all that is on it, in ms. */
+const READER_ASKS_MS = 2_000;
+
 /** What the server says to a page whose file has another document now, or is no text any more (`hocuspocus/`). */
 const OVER = new Set(["other-document", "not-text", "document-over"]);
 
@@ -38,8 +41,26 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
     const askAgain = (reason = "") => {
       if (OVER.has(reason)) return isOver();
       clearTimeout(timer);
+      // Nothing went wrong: every token runs out, and the next is there for the asking.
+      if (reason === "token-expired") return void provider.authenticate();
       timer = setTimeout(() => void provider.authenticate(), jitter(wait));
       wait = Math.min(wait * 2, LONGEST_WAIT_MS);
+    };
+
+    /**
+     * Nothing that somebody who may only read sends is taken in or acknowledged,
+     * though the server may have it by another way. What it does answer is a whole
+     * exchange, if it lacks nothing. So for as long as it hasn't said so, it is asked.
+     */
+    let asking: ReturnType<typeof setTimeout> | undefined;
+    const askForReader = () => {
+      clearTimeout(asking);
+      if (provider.authorizedScope !== "readonly" || !provider.isAuthenticated || !provider.hasUnsyncedChanges) return;
+      provider.forceSync();
+      asking = setTimeout(askForReader, READER_ASKS_MS);
+    };
+    const noteUpdate = (_: Uint8Array, origin: unknown) => {
+      if (origin !== provider) askForReader();
     };
 
     /**
@@ -62,10 +83,17 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
       token: () => token(room),
       // A new connection: the provider asks to be let in by itself, and must not be made to ask twice.
       onOpen: () => clearTimeout(timer),
-      onAuthenticated: () => void (wait = 1_000),
+      onAuthenticated: () => {
+        wait = 1_000;
+        clearTimeout(asking);
+        // By then it has answered, if all is well.
+        asking = setTimeout(askForReader, READER_ASKS_MS);
+      },
       onAuthenticationFailed: ({ reason }) => askAgain(reason),
       onClose: ({ event }) => askAgain(event.reason),
     });
+    // After the provider's own listener, which counts the update as not acknowledged.
+    document.on("update", noteUpdate);
     provider.attach();
 
     return {
@@ -73,22 +101,18 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
         return provider.isAuthenticated && provider.synced;
       },
       /**
-       * Somebody who may only read has nothing of their own to hand over. What
-       * reaches them from the backend is sent on all the same, and never
-       * acknowledged, so it isn't counted. (The scope is told anew each time one
-       * is let in.)
-       *
        * It can be true a moment early, when a page asked twice to be let in. Nothing
        * is lost by that: each save's update is at the backend, and Hocuspocus takes
        * it in at its next store or sweep.
        */
       get hasAll() {
-        const isAllSent = provider.authorizedScope === "readonly" || !provider.hasUnsyncedChanges;
-        return provider.isAuthenticated && provider.synced && isAllSent;
+        return provider.isAuthenticated && provider.synced && !provider.hasUnsyncedChanges;
       },
       awareness: provider.awareness,
       destroy: () => {
         clearTimeout(timer);
+        clearTimeout(asking);
+        document.off("update", noteUpdate);
         window.removeEventListener("pagehide", rememberPresence);
         window.removeEventListener("pageshow", restorePresence);
         provider.destroy();
