@@ -32,7 +32,8 @@ class CollaborationToken(BaseModel):
     """Where the documents' host is, for a browser (`HOCUSPOCUS_PUBLIC_URL`).
     Null where that is this page's own host, at `/collaboration`."""
     token: str | None = None
-    """Lets this person into the room, for an hour. Null when none was asked for."""
+    """Lets this person into the room, for ten minutes (`TOKEN_SECONDS`). Null
+    when none was asked for."""
     writable: bool = False
     """Whether they may type in it."""
 

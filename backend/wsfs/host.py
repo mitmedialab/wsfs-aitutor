@@ -43,9 +43,10 @@ WAIT_SECONDS = 5.0
 """How long it is waited for. The workspace is held meanwhile, and for less than
 `limits.IDLE_TIMEOUT`."""
 
-TOKEN_SECONDS = 60 * 60
-"""How long a browser may join a room with one token. One that is connected
-stays so, until `close`."""
+TOKEN_SECONDS = 10 * 60
+"""How long a browser may be in a room with one token. The host disconnects it
+then, and it comes back with another, if its person still may: `close` is only
+sooner, and nothing hangs on its being heard."""
 
 
 def name_room(entry: UUID, document: UUID) -> str:
@@ -189,6 +190,27 @@ def _read[Said: BaseModel](kind: type[Said], answer: httpx.Response) -> Said:
 
 
 @final
+class Unreachable:
+    """The host, for the rest of a unit of work that found it away. Asking again
+    for each file would hold the workspace `WAIT_SECONDS` longer every time."""
+
+    def __init__(self, problem: HostAway) -> None:
+        self._problem = problem
+
+    async def read(self, room: str, document: StoredDocument) -> LiveDocument:
+        raise HostAway(f"{room}: not asked, after {self._problem}")
+
+    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
+        raise HostAway(f"{room}: not asked, after {self._problem}")
+
+    async def pull(self, room: str) -> None:
+        raise HostAway(f"{room}: not asked, after {self._problem}")
+
+    async def close(self, room: str, user: UUID | None) -> None:
+        raise HostAway(f"{room}: not asked, after {self._problem}")
+
+
+@final
 class Errands:
     """What the host is told, which nobody waits for. A pull that doesn't reach
     it isn't tried again: the host asks what is waiting."""
@@ -231,8 +253,8 @@ class Errands:
             _ = await asyncio.wait(self._running, timeout=WAIT_SECONDS)
 
 
-implementations: list[type[IHost]] = [Host]
-"""Listed so that the type checker holds it to `IHost`."""
+implementations: list[type[IHost]] = [Host, Unreachable]
+"""Listed so that the type checker holds them to `IHost`."""
 
 
 def read_secret() -> str:

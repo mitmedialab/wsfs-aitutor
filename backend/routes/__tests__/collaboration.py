@@ -20,7 +20,7 @@ from database.models.workspace_subscription import WorkspaceSubscription
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.__tests__.filesystems import a_course, created, someone, tables
 from routes import filesystems
-from wsfs.host import TOKEN_SECONDS, name_room, read_secret
+from wsfs.host import name_room, read_secret
 from wsfs.models import Entry, Type
 
 
@@ -75,7 +75,7 @@ async def test_only_somebody_in_the_workspace_may_have_its_rooms(
     answer = (await ask(room)).json()
     assert answer["writable"] is True
     says = read_token(answer["token"])
-    assert 0 <= time.time() + TOKEN_SECONDS - says.pop("exp") < 60
+    assert 9 * 60 < says.pop("exp") - time.time() <= 10 * 60, "nobody stays for longer without being asked again"
     assert says == {"room": room, "user": str(test_student.id), "write": True}
 
     entry = UUID(room[:36])

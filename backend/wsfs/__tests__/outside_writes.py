@@ -304,6 +304,35 @@ async def test_an_outbox_with_such_a_write_opens_the_workspace_all_the_same(worl
     assert opened.text() == "three\n"
 
 
+async def test_a_host_that_hangs_is_waited_for_once(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An outbox may have writes to many files, and holds the workspace. The next
+    outbox asks again."""
+    writes: list[Write] = []
+    for _ in range(3):
+        first = await world.create_file("one\n")
+        _ = await Browser(world).open()
+        writes.append(
+            Write(transaction=mint(), id=world.entry, content_version=first, content=TextBody(content="two\n"))
+        )
+    asked: list[str] = []
+    read = world.host.read
+
+    async def hang(room: str, _: Any) -> Any:
+        asked.append(room)
+        raise HostAway("it took too long")
+
+    async def initialize() -> list[UUID]:
+        async with world.backend.registry.visit(world.workspace) as controller:
+            body = InitializeRequest(outbox=[*writes])
+            answer = await controller.submit(lambda: initialize_within(world.backend, controller, world.user, body))
+        return answer.applied_transactions
+
+    monkeypatch.setattr(world.host, "read", hang)
+    assert await initialize() == [] and len(asked) == 1
+    monkeypatch.setattr(world.host, "read", read)
+    assert await initialize() == [write.transaction for write in writes]
+
+
 async def test_the_tutor_is_told_plainly_and_a_browser_to_come_back(
     world: World, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:

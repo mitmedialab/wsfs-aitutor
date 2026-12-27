@@ -37,7 +37,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, final
 from uuid import UUID
@@ -75,7 +75,7 @@ from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
 from . import documents
-from .host import HandedIn, HostAway, StoredDocument, name_room
+from .host import HandedIn, HostAway, StoredDocument, Unreachable, name_room
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
@@ -299,6 +299,7 @@ async def reconcile(
         except HostAway as problem:
             _log.warning("workspace %s: a write is left for later: %s", submission.workspace, problem)
             unanswered.note(request)
+            submission = replace(submission, host=Unreachable(problem))
             continue
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
