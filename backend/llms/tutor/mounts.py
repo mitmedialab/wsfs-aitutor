@@ -579,8 +579,9 @@ class FolderWriter:
             )
         except HostAway:
             raise _Refusal(
-                f"{mount.at}/{inside} was not written: somebody has had it open, and such a file can't be "
-                "changed at the moment. Nothing of it was lost. Try once more later in this answer, or go on without."
+                f"{mount.at}/{inside} may or may not have been written: somebody has had it open, and it can't be "
+                "said at the moment whether such a file was changed. What it said before is not lost. Read the file "
+                "before you write it again, or go on without."
             )
         self.view.reload(mount.at)
         if outcome.refused_paths:

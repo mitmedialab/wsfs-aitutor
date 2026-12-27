@@ -853,8 +853,9 @@ async def place(
     Over the route it is `authorize` that says who; called directly it is
     this argument, which is the one difference between the two doors.
 
-    Raises `HostAway`, with nothing written, when a file people may be
-    typing in is to change and the documents' host can't be asked.
+    Raises `HostAway` when a file people may be typing in is to change and
+    the documents' host can't be asked. Nothing is written here then, though
+    the host may have made a change whose answer was lost (`host.py`).
 
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given

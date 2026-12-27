@@ -16,7 +16,8 @@ this backend is in `routes/internal_documents.py`.
 THE HOST MAY BE AWAY. No save needs it: what was typed is stored here first, and
 the host comes for it (`documents.list_waiting`). Only a write from outside to a
 file with a document can't be made without it: that raises `HostAway`, and
-nothing of the write is stored.
+nothing of the write is stored here. If it was the answer that didn't come, the
+document may have it all the same, and then so has the file a moment later.
 """
 
 from __future__ import annotations
@@ -122,9 +123,13 @@ class IHost(Protocol):
         stored, and doesn't ask: only the caller's own transaction may see it."""
         ...
 
-    async def edit(self, room: str, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
+    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
         """Make these edits, none of which overlap, in the document as `read`
-        gave it. What was typed since is kept."""
+        gave it. What was typed since is kept.
+
+        `id` is the write's transaction. One that the host has made already
+        changes nothing: its answer was lost, or the write it was part of
+        wasn't stored, and what people typed in it since would be there twice."""
         ...
 
     async def pull(self, room: str) -> None:
@@ -152,8 +157,8 @@ class Host:
         answer = await self._ask(room, "read", {"document": document.model_dump(mode="json")})
         return _read(LiveDocument, answer)
 
-    async def edit(self, room: str, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
-        asked = {"state": state, "edits": [edit.model_dump() for edit in edits], "user": str(user)}
+    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
+        asked = {"id": str(id), "state": state, "edits": [edit.model_dump() for edit in edits], "user": str(user)}
         answer = await self._ask(room, "edit", asked)
         return _read(EditedDocument, answer)
 

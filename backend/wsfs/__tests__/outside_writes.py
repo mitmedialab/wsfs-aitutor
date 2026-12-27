@@ -241,6 +241,30 @@ async def test_a_change_the_host_made_and_the_backend_did_not_is_there_once(
     assert await world.text() == "one\ntwo\nthree\n" == await world.room_text()
 
 
+async def test_what_somebody_typed_in_a_change_whose_answer_was_lost_is_not_said_twice(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = await world.create_file("a\n")
+    student = await Browser(world).open()
+    write = Write(transaction=mint(), id=world.entry, content_version=first, content=TextBody(content="b\nc\n"))
+    edit = world.host.edit
+
+    async def no_answer(*asked: Any) -> Any:
+        _ = await edit(*asked)
+        raise HostAway("the answer was lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.host, "edit", no_answer)
+        with pytest.raises(HostAway):
+            _ = await world.submit(write)
+    student.sync()
+    student.type(" typed", at=1)
+    student.sync()
+    assert isinstance(await world.submit(write), Acknowledgment)
+    assert await world.text() == "b typed\nc\n" == await world.room_text()
+    assert await world.read_version(write.transaction) == "b\nc\n"
+
+
 async def test_an_outbox_with_such_a_write_opens_the_workspace_all_the_same(world: World) -> None:
     """The write, and all that goes on from it, stays in the browser's queue.
     What has nothing to do with it is answered."""

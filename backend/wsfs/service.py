@@ -1125,7 +1125,7 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
         await _anchor_text(submission, row, body)
         return await _acknowledge(submission, rows)
     merged = await _merge_with_document(
-        submission, name_room(node.id, name), document, Change(before=started_from, after=body.content)
+        submission, name_room(node.id, name), request.transaction, document, Change(before=started_from, after=body.content)
     )
     _ = await documents.store(
         session, node.id, state=b64decode(merged.state), revision=merged.revision, absorbed=merged.absorbed
@@ -1160,14 +1160,14 @@ host's time, in a text of a megabyte. See `merge.join_nearest`."""
 
 
 async def _merge_with_document(
-    submission: Submission, room: str, document: StoredDocument, change: Change
+    submission: Submission, room: str, id: UUID, document: StoredDocument, change: Change
 ) -> EditedDocument:
     """Have the host make `change` in the document, among what people are typing
     in it. That has line feeds, whatever the writer's lines end with."""
     live = await submission.host.read(room, document)
     change = Change(before=line_feeds(change.before), after=line_feeds(change.after))
     edits = join_nearest(live.text, await asyncio.to_thread(merge, live.text, change), MOST_EDITS)
-    return await submission.host.edit(room, live.state, _place_in_utf16(live.text, edits), submission.user)
+    return await submission.host.edit(room, id, live.state, _place_in_utf16(live.text, edits), submission.user)
 
 
 def _place_in_utf16(text: str, edits: Sequence[Edit]) -> list[PlacedEdit]:

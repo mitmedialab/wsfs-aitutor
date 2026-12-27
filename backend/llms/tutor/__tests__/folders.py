@@ -291,7 +291,7 @@ async def test_a_note_somebody_has_open_is_refused_plainly_while_the_documents_h
         await writer.write_file({"path": "/tutor/progress.md", "content": "- two\n"}),
         await writer.edit_file({"path": "/tutor/progress.md", "old_text": "one", "new_text": "two"}),
     ):
-        assert answer["ok"] is False and "/tutor/progress.md was not written: somebody has had it open" in answer["text"]
+        assert answer["ok"] is False and "/tutor/progress.md may or may not have been written: somebody has had it open" in answer["text"]
     assert await _text(view, "/tutor/progress.md") == "- one\n"
     # One that nobody opened needs no host.
     assert (await writer.write_file({"path": "/tutor/check.py", "content": "print(1)\n"}))["ok"]

@@ -84,6 +84,8 @@ class _Room:
     absorbed: int | None = None
     user: UUID | None = None
     """Who typed last."""
+    made: list[UUID] = field(default_factory=list)
+    """Each write from outside that is in it."""
 
 
 @dataclass
@@ -112,15 +114,17 @@ class StandInHost:
         self._take_in(live, document.updates)
         return LiveDocument(text=text_of(live.doc), state=encode(live.doc.get_update()))
 
-    async def edit(self, room: str, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
+    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
         self._answer()
         live = self.rooms.get(room)
         if live is None:
             raise HostAway("it was started again since")
-        copy = open_document(b64decode(state))
-        make_edits(copy, edits)
-        live.doc.apply_update(copy.get_update(live.doc.get_state()))
-        live.user = user
+        if id not in live.made:
+            copy = open_document(b64decode(state))
+            make_edits(copy, edits)
+            live.doc.apply_update(copy.get_update(live.doc.get_state()))
+            live.user = user
+            live.made.append(id)
         self._make_storable(live)
         return EditedDocument(
             state=encode(live.doc.get_update()), text=text_of(live.doc), revision=self._next(live), absorbed=live.absorbed
