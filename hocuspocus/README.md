@@ -56,6 +56,7 @@ backend (`FakeBackend` in [`test/people.ts`](test/people.ts)).
 - The store it makes when somebody has typed without a pause is the last one if
   they stop at that moment. `documents.ts` asks for one more.
 - The browser's side doesn't ask again after it was refused, nor join again after
-  `close`: call `provider.authenticate()`.
+  `close`: call `provider.authenticate()`. It is closed as its token runs out
+  (`token-expired`), so that somebody who may no longer type is found out.
 - The browser's side is told that something is "synced" once it is in this
   service's memory, not once it is stored.

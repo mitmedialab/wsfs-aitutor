@@ -83,8 +83,8 @@ const listOthers = (document: Y.Doc, text: Y.Text): Y.Item[] =>
       item instanceof Y.Item && !item.deleted && !(item.parent === text && item.parentSub === null && item.content instanceof Y.ContentString),
   );
 
-/** Who somebody is; and with `read`, what the backend says the document is. */
-type Context = { user: string; given?: Stored };
+/** Who somebody is and until when their token lasts; and with `read`, what the backend says the document is. */
+type Context = { user: string; until?: number; given?: Stored };
 
 export class LiveDocuments {
   readonly hocuspocus: Hocuspocus<Context>;
@@ -111,7 +111,13 @@ export class LiveDocuments {
         const document = instance.documents.get(documentName);
         if (document !== undefined && this.#keptOf(document).isOver) throw new Refusal("other-document");
         connectionConfig.readOnly = !pass.write;
-        return { user: pass.user };
+        return { user: pass.user, until: pass.exp * 1000 };
+      },
+      // Their right to be here is asked about again: their browser comes back with a new token, if it gets one.
+      connected: async ({ connection, context }) => {
+        const wait = Math.max(0, (context.until ?? 0) - Date.now());
+        const expiry = setTimeout(() => connection.close({ code: 4401, reason: "token-expired" }), wait).unref();
+        connection.onClose(() => clearTimeout(expiry));
       },
       onLoadDocument: ({ document, context }) => this.#load(document, context.given),
       afterLoadDocument: async ({ document }) => {

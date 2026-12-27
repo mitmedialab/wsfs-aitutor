@@ -3,7 +3,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import * as Y from "yjs";
 
 import { buildSeed, CONTENT } from "../src/seed.ts";
-import { encode, NAME, textOf, until, wait, World, type FakeBackend } from "./people.ts";
+import { encode, NAME, ROOM, textOf, until, wait, World, type FakeBackend } from "./people.ts";
 
 let world: World;
 let backend: FakeBackend;
@@ -322,12 +322,35 @@ test("a token that ran out lets nobody in", async () => {
   assert.equal(late.text(), "");
 });
 
-test("a token is looked at on joining, and no more", async () => {
+test("whoever joined is put out as their token runs out, loses nothing, and is back with a new one", async () => {
+  const ada = world.join("ada", { exp: Date.now() / 1000 + 0.3 });
+  const ben = await open("ben");
+  await until("open", ada.isSent);
+  await until("ada is told", () => ada.closed.includes("token-expired"));
+  assert.deepEqual(ben.closed, []);
+  ada.type(0, "typed after ");
+  await wait(200);
+  assert.equal(ben.text(), "one\n"); // Nobody lets her in with the old one.
+  assert.equal(world.service.documents.hocuspocus.documents.get(ROOM)?.getConnectionsCount(), 1);
+  const again = world.join("ada", { doc: ada.doc });
+  await until("back", () => again.isSent() && ben.text() === "typed after one\n");
+});
+
+test("a token that runs out while its document is opened lets nobody stay", async () => {
+  backend.mood = "locked";
+  const ada = world.join("ada", { exp: Date.now() / 1000 + 0.2 });
+  await wait(300);
+  backend.mood = "here";
+  await until("told", () => ada.closed.includes("token-expired"));
+});
+
+test("somebody who left before their token ran out is let go of", async () => {
   const ada = world.join("ada", { exp: Date.now() / 1000 + 0.3 });
   await until("open", ada.isSent);
+  ada.leave();
+  const again = await open("ada");
   await wait(400);
-  ada.type(0, "still here ");
-  await until("stored", () => backend.text === "still here one\n");
+  assert.deepEqual(again.closed, []);
 });
 
 test("one person is put out, what they had typed stays, and they may come back", async () => {
