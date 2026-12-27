@@ -1,19 +1,18 @@
-"""A room's save (`contract.Save`), as a browser sends it: by the transaction
-route and by Initialize, and what is answered.
+"""A save (`contract.Save`) is what one person's screen said, and is kept so.
 
-What saves do to the file is in `protocol.py` and `lost_rooms.py`; here is who
-may make one, what becomes of one that is refused, and what is told of it.
+RULE 1, first: whatever becomes of a save, its text reads back by its id as it
+was sent, letter for letter, and a snapshot that names it finds it there. Then
+what a save does to the file, who may make one, and what is told of it.
 """
 
 import asyncio
 import json
-from base64 import b64decode, b64encode
-from hashlib import sha256
+from base64 import b64encode
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
-from pycrdt import Doc, Map
 from sqlmodel import col, select
 
 from conftest import TestClient, TestSession, TestStudent, TestStudentHeader, TestWorkspace
@@ -23,23 +22,15 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs import limits, main, service
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
+from wsfs.contract import Acknowledgment, BinaryBody, Refusal, Rejection, Write
 from wsfs.controller import StreamItem
-from wsfs.documents import CONTENT, open_document
+from wsfs.host import name_room
 from wsfs.minted import mint
 from wsfs.stream import CommittedEvent
 
-from .open_files import Browser, World, make_world
+from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from .records import _Client, _student_in
-
-
-def _sent(update: bytes) -> str:
-    return b64encode(update).decode()
-
-
-async def _open(client: TestClient, me: _Client, entry: UUID) -> tuple[Doc[Any], bytes, str]:
-    """The document of a file just opened, what the backend has of it, and its name."""
-    answer = (await client.post(f"{me.at}/documents/{entry}", json={}, headers=[me.header])).json()
-    return open_document(b64decode(answer["update"])), b64decode(answer["state"]), answer["document"]
+from .stand_in_host import CONTENT, STAND_IN, build_seed, open_document
 
 
 @pytest.fixture
@@ -54,146 +45,277 @@ async def me(
     return await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
 
 
-async def test_a_save_is_a_version_that_says_what_the_document_does(test_client: TestClient, me: _Client):
+def _say(entry: UUID, document: UUID, since: UUID, text: str, update: bytes = b"\x00\x00", **more: Any) -> dict[str, Any]:
+    return {
+        "op": "save",
+        "id": str(entry),
+        "document": str(document),
+        "content_version": str(since),
+        "content": text,
+        "update": b64encode(update).decode(),
+        **more,
+    }
+
+
+ON_SCREEN = [
+    "",
+    "one\n",
+    "no end to the last line",
+    "\n\n  tabs\tand spaces  \n\n",
+    "é🙂 \u200b\u2028 e\u0301 𝔘",
+    "a\r\nb\rc\n",
+    "x" * 200_000,
+]
+"""Texts of every kind. An editor has no "\\r", and if one ever did it would be kept."""
+
+
+@pytest.fixture
+def as_it_is_stored():
+    """Nobody puts together what everybody typed: these saves are texts alone."""
+    STAND_IN.acts = False
+
+
+async def _check(me: _Client, entry: UUID, created: UUID, version: UUID, text: str) -> None:
+    """The text reads back by its id, and through a snapshot that names it."""
+    assert await me.text_of(entry, version) == text
+    snapshot, answer = await me.snapshot(entry, created, version)
+    assert answer["rejected"] is False, answer
+    [named] = (await me.named_in(snapshot)).values()
+    assert await me.text_of(entry, UUID(named["content_version"])) == text
+
+
+@pytest.mark.usefixtures("as_it_is_stored")
+@pytest.mark.parametrize("text", ON_SCREEN, ids=lambda text: ascii(text[:8]))
+async def test_a_save_by_somebody_who_saw_the_newest_version_is_what_the_file_says_to_the_letter(me: _Client, text: str):
+    entry, first = await me.create("main.py", "begun\n")
+    version, answer = await me.submit(**_say(entry, first, first, text))
+    assert answer == {"rejected": False, "draft": False}
+    await _check(me, entry, first, version, text)
+    assert await _newest(me, entry) == version
+
+
+@pytest.mark.usefixtures("as_it_is_stored")
+@pytest.mark.parametrize("text", ON_SCREEN, ids=lambda text: ascii(text[:8]))
+async def test_a_save_by_somebody_behind_is_kept_beside_to_the_letter(me: _Client, text: str):
+    entry, first = await me.create("main.py", "begun\n")
+    newest, _ = await me.submit(**_say(entry, first, first, "begun\na classmate's\n"))
+    version, answer = await me.submit(**_say(entry, first, first, text))
+    assert answer == {"rejected": False, "draft": True}
+    await _check(me, entry, first, version, text)
+    assert await _newest(me, entry) == newest and await me.text_of(entry, newest) == "begun\na classmate's\n"
+
+
+async def _newest(me: _Client, entry: UUID) -> UUID:
+    answer = await me.client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": []})
+    [version] = [one["content_version"] for one in answer.json()["entries"] if one["id"] == str(entry)]
+    return UUID(version)
+
+
+async def _delete(me: _Client, entry: UUID, first: UUID, newest: UUID) -> None:
+    versions = {f"{name}_version": str(first) for name in ("name", "parent", "deleted")} | {"content_version": str(newest)}
+    _, answer = await me.submit(op="delete", id=str(entry), seen_versions=versions)
+    assert answer["rejected"] is False, answer
+
+
+REFUSED = [
+    Refusal.OTHER_DOCUMENT,
+    Refusal.NOT_AN_UPDATE,
+    Refusal.ENTRY_DELETED,
+    Refusal.ENTRY_UNKNOWN,
+    Refusal.UNREADABLE,
+]
+
+
+@pytest.mark.parametrize("why", REFUSED)
+@pytest.mark.parametrize("text", ["typed é🙂\n", ""], ids=["typed", "nothing"])
+async def test_a_save_that_is_refused_is_kept_to_the_letter(
+    me: _Client, test_session: TestSession, why: str, text: str
+):
+    entry, first = await me.create("main.py", "begun\n")
+    save = _say(entry, first, first, text)
+    if why == Refusal.OTHER_DOCUMENT:
+        save["document"] = str(mint())
+    elif why == Refusal.NOT_AN_UPDATE:
+        save["update"] = "not base64!"
+    elif why == Refusal.ENTRY_DELETED:
+        await _delete(me, entry, first, first)
+    elif why == Refusal.ENTRY_UNKNOWN:
+        save["id"] = str(entry := mint())
+    elif why == Refusal.UNREADABLE:
+        [row] = await test_session.exec(select(wsfs.TextContent))
+        row.size += 1
+        await test_session.commit()
+    version, answer = await me.submit(**save)
+    assert (answer["rejected"], answer["reason"]) == (True, why)
+    assert await me.text_of(entry, version) == text
+
+
+async def test_a_save_by_somebody_who_may_only_read_is_kept_and_changes_nothing(world: World):
+    first = await world.create_file("one\n")
+    reader = await Browser(world, writable=False).open()
+    reader.type("two\n")
+    save = reader.capture()
+    answer = await world.submit(save, writable=False)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.READ_ONLY
+    assert await world.read() == (first, "one\n")
+    assert await world.beside() == [(Refusal.READ_ONLY, "one\ntwo\n")]
+    await world.check_what_was_sent()
+    assert await world.room_text() == "one\n"
+
+
+async def test_a_save_of_a_file_that_became_bytes_is_kept(world: World):
+    _ = await world.create_file("one\n")
+    student = await Browser(world).open()
+    student.close()
+    student.type("typed\n")
+    await _write_bytes(world)
+    answer = await world.submit(student.capture())
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.NOT_TEXT
+    await world.check_what_was_sent()
+
+
+async def _write_bytes(world: World) -> None:
+    class _HoldsAll:
+        async def holds(self, digest: str) -> bool:
+            return True
+
+    version, _ = await world.read()
+    body = BinaryBody(hash="0" * 64, size=3, mime="image/png")
+    held, world.backend = world.backend, replace(world.backend, blobs=_HoldsAll())  # pyright: ignore[reportArgumentType]
+    answer = await world.submit(Write(transaction=mint(), id=world.entry, content_version=version, content=body))
+    assert isinstance(answer, Acknowledgment), answer
+    world.backend = held
+
+
+async def test_many_saves_in_a_row_beside_the_file_each_read_back(me: _Client):
+    """Each goes on from the one before, which its author's screen had and the
+    file never did."""
+    entry, first = await me.create("main.py", "begun\n")
+    _ = await me.submit(**_say(entry, first, first, "begun\na classmate's\n"))
+    since, texts, said = first, dict[UUID, str](), "begun\n"
+    for n in range(12):
+        said = f"{said}line {n} é🙂\n" if n % 4 else said.replace("begun\n", "") + "🙂"
+        since, answer = await me.submit(**_say(entry, first, since, said))
+        assert answer["draft"] is True, answer
+        texts[since] = said
+    assert {version: await me.text_of(entry, version) for version in texts} == texts
+
+
+async def test_a_save_sent_again_is_done_once(me: _Client, test_client: TestClient, test_session: TestSession):
+    """Beside the file too: by then its author may have seen the newest
+    version, and it must not become what the file says."""
     entry, first = await me.create("main.py", "one\n")
-    ada, state, name = await _open(test_client, me, entry)
-    bo = open_document(ada.get_update())
-    ada[CONTENT] += "Ada's\n"
-    bo[CONTENT].insert(0, "Bo's\n")
-
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(bo.get_update(state)))
-    assert answer["rejected"] is False and answer["digest"] == sha256(b"Bo's\none\n").hexdigest()
-    later, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(ada.get_update(state)))
-    both = "Bo's\none\nAda's\n"
-    assert answer["digest"] == sha256(both.encode()).hexdigest() != sha256(str(ada[CONTENT]).encode()).hexdigest()
-    assert [await me.text_of(entry, one) for one in (first, version, later)] == ["one\n", "Bo's\none\n", both]
-
-    # Nothing new in it: a version all the same, since the author's browser may name it.
-    again, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(ada.get_update(state)))
-    assert answer["rejected"] is False and await me.text_of(entry, again) == both
-
-
-async def test_a_save_sent_again_is_done_once(test_client: TestClient, me: _Client):
-    entry, _ = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    doc[CONTENT] += "two\n"
-    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": _sent(doc.get_update(state))}
-    for _ in range(2):
+    for since in (first, first):  # the second is behind
+        save = _say(entry, first, since, "one\ntwo\n", transaction=str(mint()), update=b"\x01\x02\x03")
         _, answer = await me.submit(**save)
-        assert answer["rejected"] is False
-    answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
-    assert answer["applied_transactions"] == [save["transaction"]]
-    assert answer["entries"][0]["content_version"] == save["transaction"]
+        for _ in range(2):
+            _, again = await me.submit(**save)
+            assert again == answer
+        reply = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
+        assert reply["applied_transactions"] == [save["transaction"]]
+        assert await me.text_of(entry, UUID(save["transaction"])) == "one\ntwo\n"
+    assert len((await test_session.exec(select(wsfs.TextContent))).all()) == 2
+    assert len((await test_session.exec(select(wsfs.RefusedText))).all()) == 1
 
 
-async def test_saves_that_waited_offline_are_applied_in_their_order(test_client: TestClient, me: _Client):
+async def test_saves_that_waited_offline_are_each_kept_in_their_order(me: _Client, test_client: TestClient):
+    """The first is behind what a program wrote meanwhile, and so are all that
+    go on from it. What everybody typed is put together all the same."""
     entry, first = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    outbox: list[dict[str, str]] = []
+    opened = (await test_client.post(f"{me.at}/documents/{entry}", headers=[me.header])).json()
+    assert (opened["document"], opened["seed"]) == (str(first), "one\n")
+    doc = open_document(build_seed(first, "one\n"))
+    outbox: list[dict[str, Any]] = []
+    since = first
     for line in ("two\n", "three\n"):
+        before = doc.get_state()
         doc[CONTENT] += line
-        update = _sent(doc.get_update(state))
-        outbox.append({"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": update})
-        state = doc.get_state()
+        transaction = mint()
+        outbox.append(_say(entry, first, since, str(doc[CONTENT]), doc.get_update(before), transaction=str(transaction)))
+        since = transaction
     _, answer = await me.write(entry, first, "a program's\none\n")
     assert answer["rejected"] is False
     answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": outbox})).json()
     assert answer["applied_transactions"] == [one["transaction"] for one in outbox]
-    assert await me.text_of(entry, UUID(outbox[0]["transaction"])) == "a program's\none\ntwo\n"
-    assert await me.text_of(entry, UUID(outbox[1]["transaction"])) == "a program's\none\ntwo\nthree\n"
+    for one in outbox:
+        assert await me.text_of(entry, UUID(one["transaction"])) == one["content"]
+    await get_backend().errands.wait_until_done()
+    assert await me.text_of(entry, await _newest(me, entry)) == "a program's\none\ntwo\nthree\n"
 
 
-async def test_a_write_made_from_less_than_the_save_it_follows_takes_nothing_out(test_client: TestClient, me: _Client):
-    """A file is closed with its save waiting, and a program adds a line to
-    what its author's browser shows. The save turns out to say more."""
-    entry, first = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    doc[CONTENT] += "typed\n"
-    shown = str(doc[CONTENT])
-    _ = await me.write(entry, first, "a classmate's\none\n")
-    saved, _ = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
+async def test_a_file_deleted_meanwhile_comes_back_with_what_was_saved_since(world: World):
+    first = await world.create_file("one\n")
+    student = await Browser(world).open()
+    student.type("two\n")
+    from wsfs.contract import Delete, SeenVersions, Undelete
 
-    def add_a_line(to: str) -> dict[str, str]:
-        return {"made_from": sha256(to.encode()).hexdigest(), "text": to + "a program's\n"}
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
+    save = student.capture()
+    answer = await world.submit(save)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.ENTRY_DELETED
+    assert await world.read_version(save.transaction) == "one\ntwo\n"
 
-    _, answer = await me.write(entry, saved, **add_a_line(shown))
-    assert answer["reason"] == "content was already updated", answer
-    said = "a classmate's\none\ntyped\n"
-    version, answer = await me.write(entry, saved, **add_a_line(said))
-    assert answer["rejected"] is False and await me.text_of(entry, version) == said + "a program's\n"
-
-
-async def test_a_save_with_a_gap_is_asked_for_the_rest_and_nothing_of_it_is_kept(test_client: TestClient, me: _Client):
-    entry, first = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    doc[CONTENT] += "never arrived\n"
-    after_it = doc.get_state()
-    doc[CONTENT] += "two\n"
-    update = _sent(doc.get_update(after_it))
-    save = {"op": "save", "transaction": str(mint()), "id": str(entry), "document": name, "update": update}
-    _, answer = await me.submit(**save)
-    assert answer["reason"] == "this save builds on characters the server doesn't have"
-    answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
-    assert [one["reason"] for one in answer["rejected_transactions"]] == ["this save builds on characters the server doesn't have"]
-    assert answer["entries"][0]["content_version"] == str(first)
-
-    # The browser asks what there is, and sends all it has beyond that.
-    _, has, _ = await _open(test_client, me, entry)
-    assert has == state
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert answer["rejected"] is False
-    assert await me.text_of(entry, version) == "one\nnever arrived\ntwo\n"
+    world.host.pulls.clear()
+    assert isinstance(await world.submit(Undelete(transaction=mint(), id=world.entry)), Acknowledgment)
+    assert world.host.pulls == [name_room(world.entry, first)]
+    await student.reconnect()
+    student.sync()
+    await world.rest()
+    assert await world.text() == "one\ntwo\n"
 
 
-async def test_what_is_no_update_is_refused_and_changes_nothing(test_client: TestClient, me: _Client):
-    entry, first = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    # The last one ended the process.
-    for nonsense in ("not base64!", _sent(b"nonsense"), "", "AQFNAAQBB2NvbnRlbnQCYYAA"):
-        _, answer = await me.submit(op="save", id=str(entry), document=name, update=nonsense)
-        assert answer["reason"] == "this save can't be read"
-    doc[CONTENT] += "two\n"
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert await me.text_of(entry, version) == "one\ntwo\n"
+async def test_the_host_comes_for_what_it_may_not_have(world: World):
+    """And isn't told of what it has already."""
+    first = await world.create_file("one\n")
+    room = name_room(world.entry, first)
+    student, behind = await Browser(world).open(), await Browser(world).open()
+    student.type("two\n")
+    student.sync()
+    await student.save()
+    assert world.host.pulls == []
+    student.type("three\n")
+    student.leave()
+    await student.save()
+    assert world.host.pulls == [room]
+    behind.since = first
+    behind.has_unsent = False
+    save = behind.capture()
+    assert save.live is True
+    answer = await world.submit(save)
+    assert isinstance(answer, Acknowledgment) and answer.draft
+    assert world.host.pulls == [room, room], "whoever is behind is put together with the rest at once"
 
 
-async def test_something_else_in_the_room_stops_nobody_s_typing(test_client: TestClient, me: _Client):
-    """It is in the document of everybody there, and so in every save from then on."""
-    entry, _ = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    doc[CONTENT].insert_embed(1, {"image": "x"})
-    doc["x"] = Map({"k": 1})
-    doc[CONTENT] += "two\n"
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert answer["rejected"] is False and await me.text_of(entry, version) == "one\ntwo\n"
-
-    # A write from outside is placed where it belongs, and whoever asks is told that the picture is gone.
-    version, answer = await me.write(entry, version, "one\nwritten\ntwo\n")
-    assert answer["rejected"] is False and await me.text_of(entry, version) == "one\nwritten\ntwo\n"
-    there, _, _ = await _open(test_client, me, entry)
-    doc.apply_update(there.get_update(doc.get_state()))
-    doc[CONTENT] += "three\n"
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert answer["rejected"] is False
-    assert await me.text_of(entry, version) == str(doc[CONTENT]) == "one\nwritten\ntwo\nthree\n"
+async def test_a_save_needs_no_host(world: World):
+    """It is stored, and the host has it once it is back."""
+    _ = await world.create_file("one\n")
+    student = await Browser(world).open()
+    world.host.is_away = True
+    student.type("two\n")
+    await student.save()
+    assert await world.text() == "one\ntwo\n"
+    world.host.restart()
+    world.host.is_away = False
+    assert await world.room_text() == "one\ntwo\n"
 
 
-async def test_a_save_of_a_file_deleted_meanwhile_is_kept_in_its_author_s_history(test_client: TestClient, me: _Client):
-    entry, first = await me.create("main.py", "one\n")
-    doc, state, name = await _open(test_client, me, entry)
-    versions = {f"{name}_version": str(first) for name in ("name", "parent", "deleted", "content")}
-    _, answer = await me.submit(op="delete", id=str(entry), seen_versions=versions)
-    assert answer["rejected"] is False, answer
-    doc[CONTENT] += "two\n"
-    save, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert answer["reason"] == "entry was deleted"
-    assert await me.text_of(entry, save) == "one\ntwo\n"
-
-    # Brought back, it says what it did, and takes the same save under another name.
-    _, answer = await me.submit(op="undelete", id=str(entry))
-    assert answer["rejected"] is False, answer
-    version, answer = await me.submit(op="save", id=str(entry), document=name, update=_sent(doc.get_update(state)))
-    assert answer["rejected"] is False and await me.text_of(entry, version) == "one\ntwo\n"
+async def test_what_is_told_of_a_save(world: World):
+    """One that became what the file says is told to everybody, with the file's
+    document. One beside it is nobody else's business."""
+    first = await world.create_file("one\n")
+    student, classmate = await Browser(world).open(), await Browser(world).open()
+    world.streams_lag = True
+    student.type("two\n")
+    student.leave()
+    classmate.leave()
+    await student.save()
+    classmate.type("three\n")
+    world.host.acts = False
+    await classmate.save()
+    [event] = student.told
+    assert (event.type, event.document, event.value) == ("write", first, None)
+    assert event.transaction in world.sent
 
 
 async def test_a_file_that_everybody_makes_again_is_made_once(test_client: TestClient, me: _Client):
@@ -208,36 +330,19 @@ async def test_a_file_that_everybody_makes_again_is_made_once(test_client: TestC
     assert await me.text_of(entry, first) == "mine\n"
 
 
-async def test_somebody_who_may_only_read_changes_nothing(
-    test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace
-):
-    from wsfs.contract import Refusal, Rejection
-
-    here: World = await make_world(test_session, test_student, test_workspace, "none")
-    first = await here.create_file("one\n")
-    reader = await Browser(here).open()
-    reader.type("two\n")
-    reader.capture()
-    [save] = reader.disk.queue
-    answer = await here.submit(save, writable=False)
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.READ_ONLY
-    assert await here.read() == (first, "one\n")
-    assert await here.refused() == [(Refusal.READ_ONLY, "one\ntwo\n")]
-    # Nor does the document that is kept in memory have it.
-    assert (await Browser(here).open()).text() == "one\n"
-
-
-async def test_a_file_nobody_has_opened_has_no_document(test_session: TestSession, me: _Client, test_client: TestClient):
+async def test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too(me: _Client):
+    """Not mistaken: a browser told that the version is unknown throws away what
+    it has."""
     entry, first = await me.create("main.py", "one\n")
-    _ = await me.write(entry, first, "two\n")
-    pieces = select(wsfs.DocumentPiece).where(col(wsfs.DocumentPiece.entry_id) == entry)
-    assert (await test_session.exec(pieces)).all() == []
-    doc, _, _ = await _open(test_client, me, entry)
-    assert str(doc[CONTENT]) == "two\n"
-    for nonsense in ("%%%", "AQ=="):
-        answer = await test_client.post(f"{me.at}/documents/{entry}", json={"state": nonsense}, headers=[me.header])
-        assert answer.status_code == 422, answer.text
-    assert len((await test_session.exec(pieces)).all()) == 1
+    _ = await me.submit(**_say(entry, first, first, "a classmate's\n"))
+    beside, answer = await me.submit(**_say(entry, first, first, "mine\n"))
+    assert answer["draft"] is True
+    _, answer = await me.write(entry, beside, "mine, and a program's\n")
+    assert answer["reason"] == Refusal.ALREADY_WRITTEN
+    _, answer = await me.write(entry, mint(), "of nothing\n")
+    assert answer["reason"] == Refusal.UNKNOWN_VERSION
+    later, answer = await me.submit(**_say(entry, first, beside, "mine\nmore\n"))
+    assert answer["draft"] is True and await me.text_of(entry, later) == "mine\nmore\n"
 
 
 @pytest.mark.parametrize("comes_back_by", ["the write again", "initialize", "a classmate's write"])

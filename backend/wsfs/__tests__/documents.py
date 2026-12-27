@@ -1,315 +1,423 @@
-"""A file's Yjs document, by itself and as the database keeps it."""
+"""A file's Yjs document as it is stored (`wsfs/documents.py`), and what the
+documents' host asks of it (`routes/internal_documents.py`).
+
+The host is stood in for (`stand_in_host.py`), by hand where a test asks for
+something it wouldn't do.
+"""
 
 from __future__ import annotations
 
-import time
-from base64 import b64encode
-from collections.abc import Awaitable, Callable
+import asyncio
+from base64 import b64decode, b64encode
+from datetime import timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from pycrdt import merge_updates
-from sqlmodel import col, delete, select, update
+from sqlalchemy import update
+from sqlmodel import col, select
 
-from conftest import TestSession, TestStudent, TestWorkspace
+from conftest import TestSession
+from database.models.user import User
 from database.root import db
-from wsfs import documents
-from wsfs.contract import Refusal, Rejection, Save
-from wsfs.documents import CONTENT, Document, Documents, Incomplete, build_seed, line_feeds, open_document
-from wsfs.merge import Change, Edit, merge
-from wsfs.models import DocumentPiece, TextContent, TextContentCache
+from database.sqlmodel_utils.associations import now
+from utils.base58 import encode_uuid
+from wsfs import limits
+from wsfs.backend import get_backend
+from wsfs.contract import Acknowledgment, Delete, Event, Refusal, Rejection, SeenVersions
+from wsfs.minted import mint
+from wsfs.models import DocumentUpdate, FileDocument, TextContent
 from wsfs.service import Workspaces
-from wsfs.updates import read_state
+from wsfs.stream import Positions
 
-from .open_files import Browser, Disk, World, make_world, text_in, world  # noqa: F401 (a fixture)
-
-NAME, VERSION = UUID(int=1), UUID(int=2)
-
-
-@pytest.fixture
-async def here(test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace) -> World:
-    return await make_world(test_session, test_student, test_workspace, "none")
+from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
+from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
+from .stand_in_host import STAND_IN, build_seed, open_document, text_of
 
 
-def _typed(on: bytes, *lines: str) -> list[bytes]:
-    """The changes of somebody who opens the document `on` and types these."""
-    doc = open_document(on)
-    changes: list[bytes] = []
-    _ = doc.observe(lambda event: changes.append(event.update))
-    for line in lines:
-        doc[CONTENT] += line
-    return changes
+
+def test_everybody_begins_a_document_with_the_same_characters() -> None:
+    """The bytes that `hocuspocus/test/seed.test.ts` and the frontend's test hold."""
+    name = UUID("22222222-2222-4222-8222-22222222abcd")
+    seed = build_seed(name, "h\u00e9llo\r\nw\u00f6rld \U0001f389\rend")
+    assert b64encode(seed).decode() == "AQHN14qRAgAEAQdjb250ZW50FmjDqWxsbwp3w7ZybGQg8J+OiQplbmQA"
+    assert b64encode(build_seed(name, "")).decode() == "AAA="
 
 
-def test_two_documents_of_one_text_are_two() -> None:
-    """Which is why each has a name: nothing else tells their characters apart."""
-    seed = build_seed("one\n")
-    assert text_in(seed, seed) == "one\n"
-    assert text_in(seed, build_seed("one\n")) == "one\none\n"
-
-
-def test_whoever_asks_gets_what_they_lack_deletions_too() -> None:
-    seed = build_seed("one\ntwo\n")
-    ada = open_document(seed)
-    del ada[CONTENT][: len("one\n")]
-    without_one = ada.get_update()
-    ada[CONTENT] += "three\n"
-    whole = ada.get_update()
-    document = Document(NAME)
-    document.take_in(whole)
-    for held in (b"", seed, without_one, whole):
-        missing = document.encode(open_document(held).get_state())
-        assert text_in(held, missing) == text_in(held, missing, missing) == "two\nthree\n"
-
-
-def test_what_is_typed_here_is_under_an_id_that_every_service_keeps() -> None:
-    """Y-Sweet reads 32 bits of a Yjs client id, and pycrdt makes ids of 53.
-    What was written into a room was then other characters there than here, and
-    said twice wherever the two met."""
-    for _ in range(20):
-        document = Document(NAME)
-        document.edit([Edit(at=0, insert="x")])
-        (client,) = read_state(document.state)
-        assert client < 2**32
-
-
-def test_a_document_has_line_feeds_whatever_is_put_into_it() -> None:
-    document = Document(NAME)
-    document.take_in(build_seed("é\r\nb\rc\r\r\nd\r\n"))
-    assert document.text == "é\nb\nc\n\nd\n" == line_feeds("é\r\nb\rc\r\r\nd\r\n")
-    reader = document.encode()
-    _ = document.collect()
-    document.take_in(*_typed(reader, "e\r\nf\x00\r"))
-    document.make_storable()
-    assert document.text == "é\nb\nc\n\nd\ne\nf�\n"
-    change = document.collect()
-    assert change is not None and text_in(reader, change) == document.text
-    document.make_storable()
-    assert document.collect() is None
-
-
-def test_a_large_text_full_of_what_it_may_not_have_is_put_right_in_no_time() -> None:
-    document = Document(NAME)
-    document.take_in(*_typed(b"", "\x00x\r\n" * 250_000))
-    began = time.monotonic()
-    document.make_storable()
-    assert time.monotonic() - began < 2, "it took 26 s, and nobody else was answered meanwhile"
-    assert document.text == "�x\n" * 250_000
-
-
-def test_a_line_typed_in_a_long_file_stays_there_when_a_program_changes_all_the_others() -> None:
-    """More places than used to be edited one by one: the text between them was
-    taken out and put back as new characters, and `by ADA` ended up at the top."""
-    before = "".join(f"a{number} = 1\n# note {number}\n" for number in range(700))
-    document = Document(NAME)
-    document.take_in(build_seed(before))
-    ada = open_document(document.encode())
-    at = before.index("# note 150\n") + len("# note 150")
-    typed: list[bytes] = []
-    _ = ada.observe(lambda event: typed.append(event.update))
-    ada[CONTENT].insert(at, " by ADA")
-    after = before.replace("= 1", "= 2")
-    document.edit(merge(before, Change(before=before, after=after)))
-    document.take_in(*typed)
-    assert document.text == after.replace("# note 150\n", "# note 150 by ADA\n")
-
-
-def test_a_save_with_a_gap_is_told_from_one_without() -> None:
-    seed = build_seed("one\ntwo\n")
-    first, second = _typed(seed, "three\n", "four\n")
-
-    def holding(*updates: bytes) -> Document:
-        document = Document(NAME)
-        for one in updates:
-            document.take_in(one)
-        return document
-
-    assert holding(seed, first, second).text == "one\ntwo\nthree\nfour\n"
-    assert holding(seed, merge_updates(first, second), first).text == "one\ntwo\nthree\nfour\n"
-    with pytest.raises(Incomplete):
-        holding(seed, second)
-
-    # A deletion of something that never arrived would be lost without a word.
-    ada = open_document(merge_updates(seed, first))
-    deletion: list[bytes] = []
-    _ = ada.observe(lambda event: deletion.append(event.update))
-    del ada[CONTENT][len("one\ntwo\n") : len("one\ntwo\nthree\n")]
-    with pytest.raises(Incomplete):
-        holding(seed, *deletion)
-    assert holding(seed, first, *deletion).text == "one\ntwo\n"
-
-    for nonsense in (b"nonsense", b""):
-        with pytest.raises(ValueError):
-            holding(seed, nonsense)
-
-
-async def _save_lines(world: World, count: int) -> Browser:
-    _ = await world.create_file("start\n")
-    student = await Browser(world).open()
-    for number in range(count):
-        student.type(f"{number}\n")
-        await student.save()
-    return student
-
-
-async def test_a_document_saved_many_times_is_read_back_in_a_few_steps(
-    here: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(documents, "PIECE", 10)
-    student = await _save_lines(here, 35)
+async def _row(entry: UUID) -> FileDocument | None:
     async with db.session() as session:
-        pieces = (await session.exec(select(DocumentPiece).order_by(col(DocumentPiece.position)))).all()
-    assert len(pieces) == 4
-    here.restart_backend()
-    student.type("last\n")
-    await student.save()
-    assert await here.text() == student.text()
-    here.restart_backend()
-    assert (await Browser(here).open()).text() == student.text()
+        return await session.get(FileDocument, entry)
 
 
-async def _damage_a_change() -> None:
-    changed = update(TextContent).where(col(TextContent.size) == len("start\n0\n1\n"))
+async def _updates(entry: UUID) -> list[int]:
     async with db.session() as session:
-        await session.exec(changed.values(update=None))
-        await session.commit()
+        rows = await session.exec(
+            select(DocumentUpdate.id).where(col(DocumentUpdate.entry_id) == entry).order_by(col(DocumentUpdate.id))
+        )
+        return [id for id in rows if id is not None]
 
 
-async def _damage_the_pieces() -> None:
-    async with db.session() as session:
-        await session.exec(update(DocumentPiece).values(update=b"x"))
-        await session.commit()
+async def _load(entry: UUID, name: UUID) -> tuple[int, Any]:
+    answer = await STAND_IN.ask("GET", f"{entry}/{name}")
+    return answer.status_code, answer.json()
 
 
-async def _forget_every_document() -> None:
-    """As going back to the revision before documents, and on again, does."""
-    async with db.session() as session:
-        await session.exec(delete(DocumentPiece))
-        await session.exec(update(TextContent).values(update=None, merges=None, document=None))
-        await session.commit()
+def _says(text: str, revision: int, **more: Any) -> dict[str, Any]:
+    state = b64encode(f"a state that says {text!r}".encode()).decode()  # nobody here reads it
+    return {"state": state, "text": text, "revision": revision, "quiet": True, "absorbed": None, "user": None, **more}
 
 
-MADE_AGAIN = [_damage_a_change, _damage_the_pieces, _forget_every_document]
+async def _store(entry: UUID, name: UUID, says: dict[str, Any]) -> tuple[int, Any]:
+    answer = await STAND_IN.ask("PUT", f"{entry}/{name}", json=says)
+    return answer.status_code, answer.json()
 
 
-@pytest.mark.parametrize("made_again", MADE_AGAIN, ids=lambda how: how.__name__.strip("_"))
-async def test_a_document_made_again_is_another_and_nobody_s_copy_of_the_first_is_merged_with_it(
-    here: World, made_again: Callable[[], Awaitable[None]]
-) -> None:
-    """What the file says is right, and every character of it is a new one."""
-    ada, bob = await _save_lines(here, 3), await Browser(here).open()
-    away = await Browser(here, user=ada.user).open()
-    away.close()
-    here.tabs.remove(bob)
-    away.type("typed offline\n")
-    away.capture()
-    first = here.named
-    await made_again()
-    here.restart_backend()
-
-    ada.type("open all along\n")
-    await ada.save()
-    assert ada.text() == "start\n0\n1\n2\n" == await here.text()
-    assert ada.disk.drafts == ["start\n0\n1\n2\nopen all along\n"]
-    assert here.named != first
-    ada.type("on\n")
-    await ada.save()
-    assert await here.text() == "start\n0\n1\n2\non\n"
-
-    bob.sync()  # still in the first one's room
-    assert (await Browser(here).open()).text() == await here.text()
-    back = await Browser(here, away.disk).open()
-    await back.save()
-    assert back.text() == "start\n0\n1\n2\non\n" == await here.text()
-    assert back.disk.drafts == ["start\n0\n1\n2\ntyped offline\n"]
-
-    here.restart_backend()
-    assert (await Browser(here).open()).text() == await here.text()
-    assert here.room_text() == await here.text()
+# -- a document begins, and ends --
 
 
-async def test_a_program_writes_a_file_whose_document_is_made_again(here: World) -> None:
-    ada = await _save_lines(here, 3)
-    await _damage_the_pieces()
-    here.restart_backend()
-    _ = await here.write("# by a program\n" + await here.text())
-    assert await here.text() == "# by a program\nstart\n0\n1\n2\n" == ada.text()
-    assert ada.document == here.named
+async def test_a_file_has_a_document_once_somebody_opens_it(world: World) -> None:
+    first = await world.create_file("one\n")
+    second = await world.write("two\n")
+    assert await _row(world.entry) is None and world.host.pulls == [], "a program's file is just text"
+
+    stored = {"state": None, "seed": "two\n", "revision": 0, "updates": []}
+    assert await _load(world.entry, second) == (200, stored)
+    row = await _row(world.entry)
+    assert row is not None and (row.name, row.state, row.revision) == (second, None, 0)
+    assert await _load(world.entry, second) == (200, stored)
+    for other in (first, uuid4(), world.entry):
+        assert (await _load(world.entry, other))[0] == 409
+        assert (await _store(world.entry, other, _says("x", 1)))[0] == 409
+    assert await world.text() == "two\n"
 
 
-async def test_a_save_of_another_document_is_refused_and_no_part_of_it_kept(here: World) -> None:
-    """Whatever a browser does, one file's text is never in it twice."""
-    ada = await _save_lines(here, 1)
-    whole = b64encode(ada.doc.get_update()).decode()
-    save = Save(transaction=uuid4(), id=here.entry, document=uuid4(), update=whole)
-    answer = await here.submit(save)
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.OTHER_DOCUMENT
-    assert await here.text() == "start\n0\n"
-    assert await here.refused() == []
+async def test_what_is_no_file_of_text_has_no_document(world: World) -> None:
+
+    first = await world.create_file("one\n")
+    assert (await _load(uuid4(), first))[0] == 404
+    await _write_bytes(world)
+    version, status = first, 404
+    assert (await _load(world.entry, version))[0] == status
+    assert (await _store(world.entry, version, _says("x", 1)))[0] == status
 
 
-async def test_a_file_made_empty_has_a_document_its_maker_can_name(here: World) -> None:
-    """A browser lets its person type in a file it has just made, before anybody answers."""
-    version = await here.create_file("")
-    ada = Browser(here, Disk(document=here.entry))
-    ada.type("typed at once\n")
-    await ada.save()
-    assert await here.text() == "typed at once\n"
-    assert here.named == here.entry
-
-    # Once somebody has written it, another document of it isn't that one.
-    await _forget_every_document()
-    here.restart_backend()
-    assert (await Browser(here).open()).text() == "typed at once\n"
-    assert here.named != here.entry
-    assert version != (await here.read())[0]
-
-
-async def test_what_an_older_app_left_in_a_room_is_not_the_document_s(world: World) -> None:
-    """Its rooms went by the file's id alone, and hold other characters."""
-    _ = await world.create_file("one\n")
-    world.rooms[str(world.entry)] = open_document(build_seed("one\ntwo\n"))
-    ada = await Browser(world).open()
+async def test_the_first_save_begins_a_document_the_host_never_heard_of(world: World) -> None:
+    """Somebody opened the file with the host away, and with a copy of it."""
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    ada = Browser(world)
+    world.tabs.append(ada)
+    await ada._begin(first, first, "one\n")  # pyright: ignore[reportPrivateUsage]
     ada.type("two\n")
     await ada.save()
-    _ = await world.write("one\ntwo\nby a program\n")
-    assert await world.text() == "one\ntwo\nby a program\n" == ada.text()
+    assert await world.document() == first
+    world.host.is_away = False
+    assert await world.room_text() == "one\ntwo\n"
 
 
-async def test_a_file_whose_stored_text_is_damaged_is_saved_from_its_document(here: World) -> None:
-    student = await _save_lines(here, 3)
+async def test_two_who_begin_a_document_at_once_have_the_same(world: World) -> None:
+    """In an empty file too, which its maker types in before anybody answers."""
+    first = await world.create_file("")
+    ada, bob = await Browser(world).open(), await Browser(world).open()
+    world.host.restart()
+    ada.leave(), bob.leave()
+    ada.type("Ada's\n")
+    bob.type("Bob's\n")
+    await ada.save()
+    await bob.save()
+    await world.rest()
+    assert sorted((await world.text()).splitlines()) == ["Ada's", "Bob's"]
+    assert await world.document() == first
+
+
+async def test_a_document_ends_with_the_text_and_later_text_begins_another(world: World) -> None:
+
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("typed\n")
+    await ada.save()
+    ada.leave()
+    ada.type("late\n")
+    room = await world.room()
+    await _write_bytes(world)
+    await world.backend.errands.wait_until_done()
+    assert world.host.closed == [(room, None)]
+    assert await _row(world.entry) is None and await _updates(world.entry) == []
+
+    again = await world.write("text again\n")
+    assert await world.document() == again != first
+    late = ada.capture()
+    assert late.document == first
+    answer = await world.submit(late)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.OTHER_DOCUMENT
+    assert await world.beside() == [(Refusal.OTHER_DOCUMENT, "one\ntyped\nlate\n")]
+    assert await world.text() == "text again\n"
+    await world.check_what_was_sent()
+
+
+async def test_a_file_from_windows_begins_with_line_feeds_and_is_not_changed_by_being_opened(world: World) -> None:
+    first = await world.create_file("a\r\nb\rc")
+    ada = await Browser(world).open()
+    assert ada.text() == "a\nb\nc"
+    await world.rest()
+    assert await world.read() == (first, "a\r\nb\rc")
+    ada.type("!\n")
+    ada.sync()
+    await world.rest()
+    assert await world.text() == "a\nb\nc!\n"
+
+
+# -- the host stores --
+
+
+async def test_only_what_is_newer_is_stored(world: World) -> None:
+    first = await world.create_file("one\n")
+    _ = await _load(world.entry, first)
+    assert await _store(world.entry, first, _says("five\n", 5)) == (200, {"updates": []})
+    for late in (4, 5):
+        assert await _store(world.entry, first, _says("late\n", late)) == (200, {"updates": []})
+        row = await _row(world.entry)
+        assert row is not None and row.revision == 5 and row.state == b"a state that says 'five\\n'"
+    assert await world.text() == "five\n"
+    _ = await _store(world.entry, first, _says("six\n", 2**53))
+    assert await world.text() == "six\n"
+    assert (await _load(world.entry, first))[1]["revision"] == 2**53
+
+
+async def test_what_browsers_brought_waits_until_the_host_says_it_has_it(world: World) -> None:
+    world.host.acts = False
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    world.host.restart()
+    ada.leave()
+    for line in ("two\n", "three\n", "four\n"):
+        ada.type(line)
+        await ada.save()
+    ids = await _updates(world.entry)
+    assert len(ids) == 3 and ids == sorted(ids)
+    waiting = (await _load(world.entry, first))[1]["updates"]
+    assert [(one["id"], one["user"]) for one in waiting] == [(id, str(ada.user)) for id in ids]
+    everything = open_document(build_seed(first, "one\n"), *(b64decode(one["update"]) for one in waiting))
+    assert text_of(everything) == "one\ntwo\nthree\nfour\n"
+
+    _, answer = await _store(world.entry, first, _says("one\ntwo\n", 1, absorbed=ids[0]))
+    assert [one["id"] for one in answer["updates"]] == ids[1:]
+    assert await _updates(world.entry) == ids[1:]
+    # What comes too late lets go of nothing: what is stored may not have it.
+    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 1, absorbed=ids[2]))
+    assert answer["updates"] == [] and await _updates(world.entry) == ids[1:]
+    assert await world.text() == "one\ntwo\nthree\nfour\n", "no quiet version while something waits"
+    _ = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 2, absorbed=ids[2]))
+    assert await _updates(world.entry) == []
+
+
+async def test_a_save_with_nothing_new_leaves_nothing_waiting(world: World) -> None:
+    _ = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    world.host.acts = False
+    save = ada.capture()
+    assert isinstance(await world.submit(save), Acknowledgment)
+    assert await _updates(world.entry) == [] and await world.read_version(save.transaction) == "one\n"
+
+
+async def test_what_is_typed_is_a_version_once_it_is_quiet_by_whoever_typed_last(
+    world: World, test_session: TestSession
+) -> None:
+    bob = await User(email=encode_uuid(uuid4())).create(test_session)
+    first = await world.create_file("one\n")
+    room = await world.room()
+    ada, other = await Browser(world).open(), await Browser(world, user=bob.id).open()
+    ada.type("Ada's\n")
+    ada.sync()
+    other.sync()
+    other.type("Bob's\n")
+    other.sync()
+    _ = await world.host.store(room, quiet=False)
+    assert await world.read() == (first, "one\n"), "somebody is typing"
+    row = await _row(world.entry)
+    assert row is not None and row.state is not None
+
+    world.streams_lag = True
+    await world.rest()
+    version, text = await world.read()
+    assert text == "one\nAda's\nBob's\n"
+    [event] = ada.told
+    assert (event.type, event.transaction, event.document, event.user) == (Event.WRITE, version, first, bob.id)
+    await world.rest()
+    assert (await world.read())[0] == version, "a version once"
+
+
+async def test_a_quiet_version_nobody_is_named_for_is_by_the_author_of_the_one_before(world: World) -> None:
+    first = await world.create_file("one\n")
+    _ = await _load(world.entry, first)
+    for revision, user in enumerate((None, str(uuid4())), start=1):
+        assert (await _store(world.entry, first, _says(f"{revision}\n", revision, user=user)))[0] == 200
+        async with db.session() as session:
+            version, _ = await world.read()
+            row = await session.get(TextContent, version)
+            assert row is not None and row.user_id == world.user
+
+
+async def test_a_deleted_file_s_document_is_stored_and_makes_no_version(world: World) -> None:
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
+    ada.type("typed\n")
+    ada.sync()
+    assert await world.host.store(await world.room()) == 200
+    assert await world.read() == (first, "one\n")
+    row = await _row(world.entry)
+    assert row is not None and row.state is not None
+    assert text_of(open_document(row.state)) == "one\ntyped\n"
+
+
+async def test_the_head_is_the_newest_that_knew_the_one_before(world: World) -> None:
+    """Two people type at once, and each saves what their own screen says. The
+    file says one of them, and then both."""
+    _ = await world.create_file("one\n")
+    ada, bob = await Browser(world).open(), await Browser(world).open()
+    world.host.acts = False
+    world.streams_lag = True
+    ada.type("Ada's\n")
+    bob.type("Bob's\n", at=0)
+    ada.sync()
+    await ada.save()
+    saved = bob.capture()
+    answer = await world.submit(saved)
+    assert isinstance(answer, Acknowledgment) and answer.draft
+    assert await world.text() == "one\nAda's\n"
+    assert await world.read_version(saved.transaction) == "Bob's\none\n"
+    world.host.acts = True
+    await world.host.settle(await world.room())
+    assert await world.text() == "Bob's\none\nAda's\n"
+    await world.check_what_was_sent()
+
+
+async def test_a_screen_is_never_replaced_by_what_the_host_says(world: World) -> None:
+    """The host's version of the moment is another version, not another text of
+    the one that was saved."""
+    _ = await world.create_file("one\n")
+    ada, bob = await Browser(world).open(), await Browser(world).open()
+    bob.type("Bob's\n")
+    bob.sync()
+    ada.type("Ada's\n", at=0)
+    save = ada.capture()  # Bob's typing has not reached her screen
+    assert isinstance(await world.submit(save), Acknowledgment)
+    assert await world.read_version(save.transaction) == "Ada's\none\n"
+    assert await world.text() == "Ada's\none\nBob's\n"
+    assert [text for _, text in await world.versions()][-2:] == ["Ada's\none\n", "Ada's\none\nBob's\n"]
+
+
+# -- what the host missed --
+
+
+async def test_the_host_finds_what_it_was_not_told_of(world: World) -> None:
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    ada = Browser(world)
+    world.tabs.append(ada)
+    await ada._begin(first, first, "one\n")  # pyright: ignore[reportPrivateUsage]
+    ada.type("two\n")
+    await ada.save()
+    world.host.is_away = False
+    assert (await world.host.ask("GET", "waiting")).json() == [], "it may be on its way"
     async with db.session() as session:
-        await session.exec(delete(TextContentCache))
-        await session.exec(
-            update(TextContent).where(col(TextContent.size) == len("start\n0\n1\n")).values(delta=[{"retain": 900}])
-        )
+        await session.exec(update(DocumentUpdate).values(created=now() - timedelta(seconds=6)))
         await session.commit()
-    here.restart_backend()
-    student.type("on\n")
-    await student.save()
-    assert await here.text() == "start\n0\n1\n2\non\n"
+    waiting = [{"entry": str(world.entry), "name": str(first)}]
+    assert (await world.host.ask("GET", "waiting")).json() == waiting
+
+    seen = SeenVersions(
+        name_version=first, parent_version=first, deleted_version=first, content_version=(await world.read())[0]
+    )
+    gone = Delete(transaction=mint(), id=world.entry, seen_versions=seen)
+    assert isinstance(await world.submit(gone), Acknowledgment)
+    assert (await world.host.ask("GET", "waiting")).json() == [], "a deleted file's is asked for by an undelete"
 
 
-async def test_the_documents_kept_in_memory_are_the_last_ones_used(here: World) -> None:
-    schema = Workspaces()
-    kept = Documents(schema.text, most=300)
-    for number in range(4):
-        document = Document(NAME)
-        document.edit([Edit(at=0, insert="x" * 100)])
-        document.version = VERSION
-        kept.keep(UUID(int=number), document)
-    assert [kept.peek(UUID(int=number), VERSION) is not None for number in range(4)] == [False, False, True, True]
-    assert kept.peek(UUID(int=3), NAME) is None, "not as another version than it says"
+async def test_a_host_started_again_goes_on_from_what_is_stored(world: World) -> None:
+    _ = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("two\n")
+    ada.sync()
+    await world.rest()
+    before = await world.room()
+    world.host.restart()
+    assert await world.room_text() == "one\ntwo\n" and await world.room() == before
+    await ada.reconnect()
+    ada.type("three\n")
+    ada.sync()
+    await world.rest()
+    assert await world.text() == "one\ntwo\nthree\n"
 
 
-async def test_a_character_the_database_can_not_hold_is_replaced_for_everybody(here: World) -> None:
-    _ = await here.create_file("one\n")
-    student = await Browser(here).open()
-    student.type("a\x00b\x00\n")
-    student.sync()
-    await student.save()
-    assert await here.text() == "one\na�b�\n"
-    assert student.text() == "one\na�b�\n"
-    student.type("on\n")
-    await student.save()
-    assert await here.text() == student.text()
+# -- who may ask --
+
+
+@pytest.mark.parametrize("secret", ["", "wrong", "only-for-test", "only-for-testsx"])
+async def test_nobody_but_the_host_is_answered(world: World, secret: str) -> None:
+    first = await world.create_file("one\n")
+    asked = (("GET", "waiting"), ("GET", f"{world.entry}/{first}"), ("PUT", f"{world.entry}/{first}"))
+    for method, path in asked:
+        says = {"json": _says("theirs\n", 9)} if method == "PUT" else {}
+        assert (await world.host.ask(method, path, secret=secret, **says)).status_code == 401
+    assert await world.text() == "one\n" and await _row(world.entry) is None
+
+
+async def test_the_host_is_answered_while_the_workspace_is_held(world: World) -> None:
+    """It may be asked for something by whoever holds it. Only a document that
+    has yet to begin waits."""
+    first = await world.create_file("one\n")
+    _ = await _load(world.entry, first)
+    async with db.session() as session:
+        await limits.bound_the_hold(session)
+        _ = await Positions.lock(session, world.workspace, get_backend().schema.stream)
+        status, _ = await asyncio.wait_for(_load(world.entry, first), 2)
+        assert status == 200
+
+
+# -- a browser that can't reach the host --
+
+
+async def test_a_browser_opens_what_is_stored_without_the_host(world: World) -> None:
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    ada = await Browser(world).open()
+    assert (ada.text(), ada.since, ada.is_live) == ("one\n", first, False)
+    ada.type("two\n")
+    await ada.save()
+    bob = await Browser(world).open()
+    assert bob.text() == "one\ntwo\n"
+    bob.type("three\n")
+    await bob.save()
+    assert ada.text() == "one\ntwo\nthree\n", "by the event stream, and by asking"
+    assert await world.text() == "one\ntwo\nthree\n"
+    opened = await ada._open_stored()  # pyright: ignore[reportPrivateUsage]
+    assert (opened.document, opened.version, opened.seed, len(opened.updates)) == (first, bob.since, "one\n", 2)
+
+    world.host.is_away = False
+    await world.host.settle(await world.room())
+    opened = await ada._open_stored()  # pyright: ignore[reportPrivateUsage]
+    assert opened.seed is None and len(opened.updates) == 1
+    assert text_of(open_document(b64decode(opened.updates[0]))) == "one\ntwo\nthree\n"
+
+
+async def test_a_file_says_which_document_it_has(world: World) -> None:
+    first = await world.create_file("one\n")
+
+    async def said() -> UUID | None:
+        async with db.session() as session:
+            [node] = await Workspaces().tree.nodes(session, world.workspace)
+            return node.metadata.document
+
+    assert await said() is None
+    _ = await _load(world.entry, first)
+    assert await said() == first
+    world.streams_lag = True
+    ada = await Browser(world).open()
+    _ = await world.write("two\n")
+    assert [event.document for event in ada.told] == [first]
+    async with db.session() as session:
+        replayed = await Workspaces().stream.since(session, world.workspace, 0)
+    assert [one.event.document for one in replayed] == [None, first]

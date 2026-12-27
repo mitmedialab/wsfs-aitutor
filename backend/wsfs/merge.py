@@ -4,7 +4,8 @@ The only place here where text is compared to find out what somebody did. A
 program, the tutor or a restored version says a whole new text, and the people
 who have the file open have typed since that text's start was read
 (`service._apply_write`). Everything they type themselves travels as the
-characters it is (`documents.py`), and is never compared with anything.
+characters it is, and the documents' host puts it together (`hocuspocus/`)
+without comparing it with anything.
 """
 
 from __future__ import annotations
@@ -441,8 +442,8 @@ def join_nearest(live: str, edits: Sequence[Edit], most: int) -> list[Edit]:
     """`edits` as no more than `most`: those with the least of `live` between
     them are made one, which puts that back as it was.
 
-    A document takes each edit in the time of its length. A file rewritten from
-    end to end is tens of thousands of them, and took a minute. What is put back
+    Each edit takes the host longer the more of them there are: forty thousand,
+    for a file of a megabyte rewritten from end to end, five seconds. What is put back
     is new characters, though: whatever somebody typed in it that isn't in `live`
     ends up beside them. So no more are joined than must be."""
     if len(edits) <= most:
@@ -461,16 +462,3 @@ def join_nearest(live: str, edits: Sequence[Edit], most: int) -> list[Edit]:
         joined.append(Edit(at=at, remove=end - at, insert="".join(pieces)))
         first, pieces = number + 1, []
     return joined
-
-
-def in_bytes(live: str, edits: Sequence[Edit]) -> list[Edit]:
-    """`edits`, latest first, placed and measured as pycrdt (0.14) does: by
-    UTF-8 byte. Latest first, so that each earlier place stays true."""
-    placed: list[Edit] = []
-    at_character = at_byte = 0
-    for edit in edits:
-        at_byte += len(live[at_character : edit.at].encode())
-        at_character = edit.at
-        removed = live[edit.at : edit.at + edit.remove]
-        placed.append(Edit(at=at_byte, remove=len(removed.encode()), insert=edit.insert))
-    return placed[::-1]

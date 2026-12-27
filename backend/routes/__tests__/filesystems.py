@@ -16,7 +16,6 @@ Who may get in by a guest link, with no course at all, is in
 """
 
 import asyncio
-from base64 import b64encode
 from datetime import timedelta
 from uuid import UUID, uuid4
 
@@ -46,8 +45,7 @@ from utils.base58 import encode_uuid
 from utils.time import now
 from wsfs import models as wsfs
 from wsfs.contract import Refusal
-from wsfs.collaboration import name_room
-from wsfs.documents import build_seed
+from wsfs.host import name_room
 from wsfs.minted import mint
 
 
@@ -322,8 +320,15 @@ async def test_a_reader_is_refused_every_change(
     opened = await test_client.post(f"{at}/documents/{entry}", headers=students, json={})
     assert opened.status_code == 200, opened.text
     document = opened.json()["document"]
-    typed_update = b64encode(build_seed("mine")).decode()
-    typed = {"op": "save", "transaction": str(mint()), "id": entry, "document": document, "update": typed_update}
+    typed = {
+        "op": "save",
+        "transaction": str(mint()),
+        "id": entry,
+        "document": document,
+        "content_version": opened.json()["version"],
+        "content": "mine",
+        "update": "AAA=",
+    }
     save = await test_client.post(f"{at}/transactions", headers=students, json=typed)
     assert save.status_code == 409, save.text
     assert save.json()["reason"] == Refusal.READ_ONLY
@@ -387,13 +392,10 @@ async def test_a_room_is_entered_read_only_by_a_reader(
 
     room = name_room(entry, uuid4())
     assert await may_enter(instructor.id, room) is True
-    assert await may_enter(instructor.id, room, to_write=True) is True
     assert await may_enter(student.id, room) is False
     with pytest.raises(HTTPException) as refusal:
-        await may_enter(student.id, room, to_write=True)
-    assert refusal.value.status_code == status.HTTP_403_FORBIDDEN
-    with pytest.raises(HTTPException):
         await may_enter(stranger.id, room)
+    assert refusal.value.status_code == status.HTTP_403_FORBIDDEN
 
 
 async def test_only_a_persons_work_is_shared_joined_or_made_read_only(

@@ -1,13 +1,13 @@
 """A page opened under another collaboration service touches no file and no room.
 
-After a change of `COLLABORATION` a tab left open through it is still connected
-to the old service. What it saves is as good as ever, but nobody else's typing
-would reach it, nor its own them, until each was saved.
+Before the documents' host (`wsfs/host.py`) a page was connected to Liveblocks or
+Y-Sweet, and one left open since then still is. What it saves can't be taken, and
+nobody else's typing would reach it, nor its own them.
 
-So a page says with each request which service it was opened under
-(`openedUnder` in `frontend/src/lib/api.ts`), and one of another is answered
-412. Nothing it sent is lost: its saves are queued in the browser, and the page
-reloads (`frontend/src/lib/workspace/old-page.ts`), which sends them.
+So a page says with each request which service it was opened under, and one of
+another is answered 412. Nothing it sent is lost: its saves are queued in the
+browser, and the page reloads (`frontend/src/lib/workspace/old-page.ts`), which
+sends them.
 """
 
 from __future__ import annotations

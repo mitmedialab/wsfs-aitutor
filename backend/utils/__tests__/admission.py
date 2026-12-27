@@ -238,8 +238,6 @@ def test_paths_are_classified_the_way_the_names_say():
     gate = Admission(None, limit=1, waits_on_a_model=MODEL_ROUTES)  # pyright: ignore[reportArgumentType]
     assert gate.is_waved_through("/health")
     assert gate.is_waved_through("/wsfs/workspaces/abc/stream")
-    assert gate.is_waved_through("/collaboration/rooms/watch")
-    assert not gate.is_waved_through("/collaboration/rooms")
     assert not gate.is_waved_through("/wsfs/workspaces/abc/entries/d/content")
     assert not gate.is_waved_through("/streaming-not-a-stream")
 

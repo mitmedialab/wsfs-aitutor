@@ -72,8 +72,8 @@ from .contract import (
 )
 from .diff import diff_to_delta
 from .documents import line_feeds
-from .host import EditedDocument, IHost, PlacedEdit, StoredDocument, name_room
-from .merge import Change, Edit, merge
+from .host import EditedDocument, Errands, IHost, PlacedEdit, StoredDocument, name_room
+from .merge import Change, Edit, join_nearest, merge
 from .models import (
     CONTENT,
     LOGS,
@@ -155,7 +155,7 @@ class Workspaces:
 @dataclass
 class Told:
     """What the documents' host is to hear of a unit of work once it is
-    committed (`main.tell_the_host`)."""
+    committed (`Submission.commit`)."""
 
     pulls: set[str] = field(default_factory=set)
     """Rooms with something waiting that the host may not have."""
@@ -190,6 +190,8 @@ class Submission:
     locked (`main.open_submission`). Bytes are never deleted, so these need
     not be asked about again; anything else is asked about when judged."""
 
+    errands: Errands = field(kw_only=True)
+    """What the host is told, which `commit` does."""
     told: Told = field(default_factory=Told)
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
@@ -212,6 +214,14 @@ class Submission:
     @property
     def stream(self) -> "stream.Stream":
         return self.schema.stream
+
+    async def commit(self) -> None:
+        """Commit everything done here, and only then tell the host of it."""
+        await self.session.commit()
+        for room in self.told.closed:
+            self.errands.close(room)
+        for room in self.told.pulls:
+            self.errands.pull(room)
 
     async def node(self, entry_id: UUID) -> Node | None:
         if entry_id not in self.looked_up:
@@ -1143,6 +1153,11 @@ async def _text_of_version(submission: Submission, entry_id: UUID, version: UUID
     return await submission.text.at(submission.session, entry_id, row.position)
 
 
+MOST_EDITS = 10_000
+"""How many places one write may change in a document: half a second of the
+host's time, in a text of a megabyte. See `merge.join_nearest`."""
+
+
 async def _merge_with_document(
     submission: Submission, room: str, document: StoredDocument, change: Change
 ) -> EditedDocument:
@@ -1150,7 +1165,7 @@ async def _merge_with_document(
     in it. That has line feeds, whatever the writer's lines end with."""
     live = await submission.host.read(room, document)
     change = Change(before=line_feeds(change.before), after=line_feeds(change.after))
-    edits = await asyncio.to_thread(merge, live.text, change)
+    edits = join_nearest(live.text, await asyncio.to_thread(merge, live.text, change), MOST_EDITS)
     return await submission.host.edit(room, live.state, _place_in_utf16(live.text, edits), submission.user)
 
 

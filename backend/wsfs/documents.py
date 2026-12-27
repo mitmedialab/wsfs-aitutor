@@ -110,6 +110,9 @@ async def read(session: AsyncSession, text: Text, entry: UUID) -> StoredDocument
 
     Raises `text.DamagedText` for one that is still the text it began with, when
     that can't be read."""
+    # Before the state: loading takes no lock, and what is stored in between lets
+    # go of updates that only its own state has.
+    updates = await list_updates(session, entry, after=0)
     row = (
         await session.exec(
             select(FileDocument.name, FileDocument.state, FileDocument.revision).where(
@@ -124,7 +127,7 @@ async def read(session: AsyncSession, text: Text, entry: UUID) -> StoredDocument
         state=None if state is None else b64encode(state).decode(),
         seed=await read_seed(session, text, entry, name) if state is None else None,
         revision=revision,
-        updates=await list_updates(session, entry, after=0),
+        updates=updates,
     )
 
 

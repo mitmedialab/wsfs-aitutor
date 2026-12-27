@@ -1,5 +1,6 @@
 """One writer's change, made in a text that has moved on since (`merge`), and
-in the document that says that text (`Document.edit`).
+in the document that says that text, as the documents' host makes it
+(`service._place_in_utf16`).
 
 Pure: texts and documents built here. `outside_writes.py` checks it through the
 backend.
@@ -16,16 +17,17 @@ from uuid import UUID
 import pytest
 
 from wsfs import merge as merging
-from wsfs.documents import Document
 from wsfs.merge import Change, Edit, join_nearest, merge
+from wsfs.service import _place_in_utf16  # pyright: ignore[reportPrivateUsage]
+
+from .stand_in_host import build_seed, make_edits, open_document, text_of
 
 
 def _after(live: str, change: Change) -> str:
     """What a document that says `live` says once `change` is made in it."""
-    document = Document(UUID(int=1))
-    document.edit([Edit(at=0, insert=live)])
-    document.edit(merge(document.text, change))
-    return document.text
+    doc = open_document(build_seed(UUID(int=1), live))
+    make_edits(doc, _place_in_utf16(live, merge(live, change)))
+    return text_of(doc)
 
 
 def test_a_carried_change_keeps_another_member_s_unsaved_typing():

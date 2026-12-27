@@ -255,7 +255,7 @@ class Stream:
                 id=first_row.entry_id,
                 transaction=first_row.id,
                 value=self._value(event, rows, entry),
-                document=document,
+                document=document if event is Event.WRITE else None,
                 user=first_row.user_id,
                 at=occurrence_of(first_row),
             ),

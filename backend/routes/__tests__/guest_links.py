@@ -49,7 +49,7 @@ from routes.workspace import guest_links
 from utils.base58 import decode_uuid, encode_uuid
 from wsfs import backend as wsfs_backend
 from wsfs import main as wsfs_main
-from wsfs.collaboration import name_room
+from wsfs.host import name_room
 
 ZOOM = {"ZOOM_VIDEO_SDK_KEY": "test-sdk-key", "ZOOM_VIDEO_SDK_SECRET": "test-sdk-secret-not-a-real-one"}
 """Made up: nothing is sent to Zoom."""
@@ -803,13 +803,6 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
             ],
             key=lambda code: code != 403,
         ),
-        ("GET", "/collaboration/rooms/{room}"): await ask("GET", f"/collaboration/rooms/{name_room(entry, entry)}"),
-        ("POST", "/collaboration/rooms"): await ask(
-            "POST", "/collaboration/rooms", json={"room": name_room(entry, entry), "update": ""}
-        ),
-        ("POST", "/collaboration/rooms/watch"): await ask(
-            "POST", "/collaboration/rooms/watch", json={"rooms": {name_room(entry, entry): None}}
-        ),
     }
     # The classmate's shared workspace, by every way a page joins one.
     refused_elsewhere = {
@@ -830,6 +823,14 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
     stream = ("GET", "/wsfs/workspaces/{workspace_id}/stream")
     refused_routes[stream] = await ask("GET", f"/wsfs/workspaces/{theirs.id}/stream", params={"token": "made-up"})
     assert refused_routes[stream] == 401
+    # And these are for the documents' host alone, whoever asks.
+    of_the_host = {
+        ("GET", "/internal/documents/waiting"): await ask("GET", "/internal/documents/waiting"),
+        ("GET", "/internal/documents/{entry_id}/{name}"): await ask("GET", f"/internal/documents/{entry}/{entry}"),
+        ("PUT", "/internal/documents/{entry_id}/{name}"): await ask("PUT", f"/internal/documents/{entry}/{entry}", json={}),
+    }
+    assert of_the_host == {key: 401 for key in of_the_host}
+    refused_routes |= of_the_host
 
     # Every admin route, and every file system route on anything but theirs.
     statuses: dict[tuple[str, str], int] = {}

@@ -10,53 +10,45 @@ from __future__ import annotations
 import asyncio
 import random
 import time
-from dataclasses import replace
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
 
 import pytest
 
-from conftest import TestSession, TestStudent, TestWorkspace
-from wsfs import main, service, stream
-from wsfs.contract import Acknowledgment, BinaryBody, Refusal, Rejection, TextBody, Write
+from conftest import TestSession
+from database.root import db
+from wsfs import main, service
+from wsfs.contract import (
+    Acknowledgment,
+    Execute,
+    InitializeRequest,
+    Refusal,
+    Rejection,
+    Snapshot,
+    SubmittedRequest,
+    TextBody,
+    SeenEntry,
+    Write,
+)
+from wsfs.host import HostAway
+from wsfs.main import initialize_within
 from wsfs.merge import Change, merge
 from wsfs.minted import mint
+from wsfs.models import FileDocument
 
-from .open_files import Browser, World, make_world, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
-
-
-@pytest.fixture
-async def here(test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace) -> World:
-    """One service will do where what is checked is the file."""
-    return await make_world(test_session, test_student, test_workspace, "none")
+from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
 
 async def test_a_write_reaches_everybody_who_has_the_file_open(world: World) -> None:
     """Whether or not they can write, or be in the room."""
     _ = await world.create_file("print(1)\n")
     student, reader = await Browser(world).open(), await Browser(world, writable=False).open()
-    world.away = True
     alone = await Browser(world).open()
-    world.away = False
+    alone.leave()
     _ = await world.write("print(1)\nprint(2)\n")
     assert student.text() == reader.text() == alone.text() == "print(1)\nprint(2)\n"
-    student.sync()
-    assert world.room_text() == "print(1)\nprint(2)\n"
-
-
-async def test_a_long_write_is_asked_for_by_those_who_have_the_file_open(
-    here: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The stream goes to everybody in the workspace, so it only says that there was one."""
-    monkeypatch.setattr(stream, "MOST_UPDATE", 200)
-    _ = await here.create_file("print(1)\n")
-    student = await Browser(here).open()
-    here.streams_lag = True
-    _ = await here.write("print(1)\n" * 100)
-    assert [event.update for event in student.told] == [None]
-    student.type("# typed\n", at=0)
-    await student.follow()
-    assert student.text() == "# typed\n" + "print(1)\n" * 100
-    await student.save()
-    assert await here.text() == student.text()
+    assert await world.room_text() == "print(1)\nprint(2)\n"
 
 
 async def test_what_the_writer_wrote_and_what_others_typed_are_two_versions(world: World) -> None:
@@ -71,64 +63,92 @@ async def test_what_the_writer_wrote_and_what_others_typed_are_two_versions(worl
     assert [text for _, text in versions] == ["a = 1\nb = 2\n", "a = 1\nb = 20\n", both]
     assert [version for version, _ in versions][:2] == [first, written]
     student.sync()
-    assert student.text() == both == world.room_text()
+    assert student.text() == both == await world.room_text()
+    await world.rest()
     await student.save()
     assert await world.text() == both
 
 
-async def test_a_write_with_nobody_typing_is_one_version(here: World) -> None:
-    _ = await here.create_file("print(1)\n")
-    _ = await Browser(here).open()
-    _ = await here.write("print(2)\n")
-    assert [text for _, text in await here.versions()] == ["print(1)\n", "print(2)\n"]
+async def test_what_was_saved_and_the_host_has_not_come_for_is_in_it_too(world: World) -> None:
+    _ = await world.create_file("a = 1\nb = 2\n")
+    student = await Browser(world).open()
+    student.leave()
+    world.host.acts = False
+    student.type("typed = 3\n")
+    await student.save()
+    said = await world.text()
+    _ = await world.write(said.replace("b = 2", "b = 20"))
+    assert await world.text() == "a = 1\nb = 20\ntyped = 3\n" == await world.room_text()
+    async with db.session() as session:
+        row = await session.get(FileDocument, world.entry)
+        assert row is not None and row.state is not None and row.revision > 0, "it is stored with the write"
+    # What the host stores by itself after that says the same.
+    before = await world.versions()
+    await world.rest()
+    assert await world.versions() == before
 
 
-async def test_a_program_s_line_ends_stay_out_of_the_document(here: World) -> None:
+async def test_a_write_with_nobody_typing_is_one_version(world: World) -> None:
+    _ = await world.create_file("print(1)\n")
+    _ = await Browser(world).open()
+    _ = await world.write("print(2)\n")
+    await world.rest()
+    assert [text for _, text in await world.versions()] == ["print(1)\n", "print(2)\n"]
+
+
+async def test_a_program_s_line_ends_stay_out_of_the_document(world: World) -> None:
     """Python's `csv` ends its rows with "\\r\\n", and an editor counts one
     character there. The version it wrote is as it wrote it, and the one the
     file is at has line feeds."""
-    _ = await here.create_file("x,y\n1,2\n")
-    student = await Browser(here).open()
+    _ = await world.create_file("x,y\n1,2\n")
+    student = await Browser(world).open()
     student.type("typed\n")
     student.sync()
-    _ = await here.write("x,y\r\n1,2\r\n3,4\r\n")
+    _ = await world.write("x,y\r\n1,2\r\n3,4\r\n")
     student.sync()
-    assert await here.text() == student.text() == here.room_text()
+    assert await world.text() == student.text() == await world.room_text()
     assert sorted(student.text().split("\n")) == ["", "1,2", "3,4", "typed", "x,y"]
-    assert (await here.versions())[1][1] == "x,y\r\n1,2\r\n3,4\r\n"
+    assert (await world.versions())[1][1] == "x,y\r\n1,2\r\n3,4\r\n"
 
 
-async def test_a_file_from_windows_has_line_feeds_once_it_is_written(here: World) -> None:
-    """And its document has them from the start, so nobody's editor has fewer
-    characters than the text it is on. Only looking at it changes no file."""
-    _ = await here.create_file("a\r\nb\r\n\r\nc")
-    student = await Browser(here).open()
+async def test_a_file_from_windows_has_line_feeds_once_it_is_written(world: World) -> None:
+    _ = await world.create_file("a\r\nb\r\n\r\nc")
+    student = await Browser(world).open()
     assert student.text() == "a\nb\n\nc"
-    assert await here.text() == "a\r\nb\r\n\r\nc"
     student.type("typed\n", at=len("a\n"))
-    _ = await here.write("a\r\nb\r\n\r\nc\r\nd\r\n")
-    await student.save()
+    _ = await world.write("a\r\nb\r\n\r\nc\r\nd\r\n")
     student.sync()
-    assert await here.text() == student.text() == here.room_text() == "a\ntyped\nb\n\nc\nd\n"
+    await world.rest()
+    assert await world.text() == student.text() == await world.room_text() == "a\ntyped\nb\n\nc\nd\n"
 
 
-async def test_a_program_that_writes_twice_in_a_row_is_not_out_of_date_at_the_second(here: World) -> None:
+async def test_edits_are_placed_where_yjs_counts_them(world: World) -> None:
+    """In UTF-16 units: an emoji is two, and to Python one."""
+    _ = await world.create_file("🙂🙂 a\né𝔘 b\nc\n")
+    student = await Browser(world).open()
+    student.type("🙂 typed\n", at=0)
+    student.sync()
+    _ = await world.write("🙂🙂 A\né𝔘 B🙂\nc\n")
+    assert await world.text() == "🙂 typed\n🙂🙂 A\né𝔘 B🙂\nc\n" == await world.room_text()
+
+
+async def test_a_program_that_writes_twice_in_a_row_is_not_out_of_date_at_the_second(world: World) -> None:
     """The second was made from the first, which is not what the file says any
     more: what somebody had typed is in it too, and stays."""
-    _ = await here.create_file("# by hand\n")
-    student = await Browser(here).open()
+    _ = await world.create_file("# by hand\n")
+    student = await Browser(world).open()
     student.type("# typing\n", at=0)
     student.sync()
-    first = await here.write("# by hand\nstep 1\n")
-    second = await here.write("# by hand\nstep 1\nstep 2\n", over=first)
-    assert await here.text() == "# typing\n# by hand\nstep 1\nstep 2\n"
+    first = await world.write("# by hand\nstep 1\n")
+    second = await world.write("# by hand\nstep 1\nstep 2\n", over=first)
+    assert await world.text() == "# typing\n# by hand\nstep 1\nstep 2\n"
 
     # It is once somebody has saved since: that text it has not seen.
     student.sync()
     student.type("# more\n")
     await student.save()
-    late = Write(transaction=mint(), id=here.entry, content_version=second, content=TextBody(content="step 3\n"))
-    answer = await here.submit(late)
+    late = Write(transaction=mint(), id=world.entry, content_version=second, content=TextBody(content="step 3\n"))
+    answer = await world.submit(late)
     assert isinstance(answer, Rejection) and answer.reason == Refusal.ALREADY_WRITTEN
 
 
@@ -147,98 +167,150 @@ async def test_a_line_being_typed_that_a_program_replaces_stays_whole(world: Wor
     assert "    return 0\n" in student.text()
 
 
-async def test_a_write_waits_for_no_service(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """One that is away, or that hangs. What was typed is its author's to save."""
-    monkeypatch.setattr(main, "SOON", 0.05)
+async def test_what_is_typed_while_a_change_is_worked_out_is_in_nobody_s_way(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between what the host said the document says and the change being made."""
+    _ = await world.create_file("one\ntwo\n")
+    student = await Browser(world).open()
+    edit = world.host.edit
+
+    async def typed_first(room: str, *asked: Any) -> Any:
+        student.type("typed\n", at=0)
+        student.sync()
+        return await edit(room, *asked)
+
+    monkeypatch.setattr(world.host, "edit", typed_first)
+    _ = await world.write("one\nTWO\n")
+    assert await world.text() == "typed\none\nTWO\n" == student.text()
+
+
+# -- the host is away --
+
+
+async def test_without_the_host_a_file_people_type_in_is_not_written_and_nothing_is_lost(world: World) -> None:
     _ = await world.create_file("one\n")
     student = await Browser(world).open()
     student.type("typed\n")
     student.sync()
-    document = world.service.document
-
-    async def hangs(room: str) -> bytes:
-        await asyncio.sleep(3600)
-        return b""
-
-    world.service.document = hangs
-    started = time.monotonic()
-    _ = await world.write("one\ntwo\n")
-    assert time.monotonic() - started < 2
-    world.away = True
-    _ = await world.write("one\ntwo\nthree\n")
-    assert await world.text() == "one\ntwo\nthree\n"
-    world.away, world.service.document = False, document
-
-    world.restart_backend()
-    await student.reconnect()
-    await student.save()
-    assert sorted((await world.text()).splitlines()) == ["one", "three", "two", "typed"]
-    assert student.text() == await world.text()
-
-
-async def test_a_file_nobody_opened_is_just_text(here: World) -> None:
-    """No document, no room, and no question to the service."""
-    first = await here.create_file("one\n")
-    here.away = True
-    second = Write(transaction=mint(), id=here.entry, content_version=first, content=TextBody(content="two\n"))
-    assert isinstance(await here.submit(second), Acknowledgment)
-    assert here.rooms == {}
-    here.away = False
-    assert (await Browser(here).open()).text() == "two\n"
-
-
-async def test_a_file_that_is_no_text_any_more_has_no_document_to_open(here: World) -> None:
-    _ = await here.create_file("one\n")
-    student = await Browser(here).open()
-    student.close()
-    student.type("typed\n")
-    digest = "0" * 64
-    bytes_over_it = Write(
-        transaction=mint(),
-        id=here.entry,
-        content_version=(await here.read())[0],
-        content=BinaryBody(hash=digest, size=3, mime="image/png"),
+    before = await world.versions()
+    write = Write(
+        transaction=mint(), id=world.entry, content_version=before[-1][0], content=TextBody(content="one\ntwo\n")
     )
-    held = here.backend.blobs
-    here.backend = replace(here.backend, blobs=_HoldsAll(held))
-    assert isinstance(await here.submit(bytes_over_it), Acknowledgment)
-
-    assert await main.read_document(here.backend, here.workspace, here.entry) is None
-    student.capture()
-    answer = await here.submit(student.disk.queue[0])
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.NOT_TEXT
-    assert await here.refused() == [(Refusal.NOT_TEXT, "one\ntyped\n")]
-
-    # Text again: the same document goes on.
-    _ = await here.write("one\nback\n")
-    await student.reconnect()
-    await student.save()
-    assert await here.text() == student.text()
-    assert sorted(student.text().splitlines()) == ["back", "one", "typed"]
+    world.host.is_away = True
+    with pytest.raises(HostAway):
+        _ = await world.submit(write)
+    assert await world.versions() == before and await world.beside() == []
+    world.host.is_away = False
+    assert isinstance(await world.submit(write), Acknowledgment)
+    assert sorted((await world.text()).splitlines()) == ["one", "two", "typed"]
 
 
-class _HoldsAll:
-    def __init__(self, blobs: object) -> None:
-        self._blobs = blobs
+async def test_a_change_the_host_made_and_the_backend_did_not_is_there_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit failed, or the host's answer was lost. The document has the
+    change by then, and the same write comes again."""
+    first = await world.create_file("one\nthree\n")
+    student = await Browser(world).open()
+    write = Write(transaction=mint(), id=world.entry, content_version=first, content=TextBody(content="one\ntwo\nthree\n"))
+    edit = world.host.edit
 
-    async def holds(self, digest: str) -> bool:
-        return True
+    async def no_answer(*asked: Any) -> Any:
+        _ = await edit(*asked)
+        raise HostAway("the answer was lost")
 
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._blobs, name)
+    with monkeypatch.context() as patch:
+        patch.setattr(world.host, "edit", no_answer)
+        with pytest.raises(HostAway):
+            _ = await world.submit(write)
+    student.sync()
+    assert student.text() == "one\ntwo\nthree\n"
+    assert isinstance(await world.submit(write), Acknowledgment)
+    assert await world.text() == "one\ntwo\nthree\n" == await world.room_text()
+
+
+async def test_an_outbox_with_such_a_write_opens_the_workspace_all_the_same(world: World) -> None:
+    """The write, and all that goes on from it, stays in the browser's queue.
+    What has nothing to do with it is answered."""
+    first = await world.create_file("one\n")
+    document, opened = world.entry, await Browser(world).open()
+    elsewhere = await world.create_file("other\n")
+    world.host.is_away = True
+
+    def write(entry: UUID, over: UUID, text: str) -> Write:
+        return Write(transaction=mint(), id=entry, content_version=over, content=TextBody(content=text))
+
+    def look(entry: UUID, created: UUID, version: UUID) -> Snapshot:
+        named = SeenEntry(
+            id=entry, name_version=created, parent_version=created, deleted_version=created, content_version=version
+        )
+        return Snapshot(transaction=mint(), id=entry, entries=[named])
+
+    waits = write(document, first, "two\n")
+    then = write(document, waits.transaction, "three\n")
+    seen, sound = look(document, first, waits.transaction), write(world.entry, elsewhere, "other, changed\n")
+    ran = Execute(transaction=mint(), id=document, snapshot=seen.transaction, outputs=[], ok=True)
+    seen_too = look(world.entry, elsewhere, sound.transaction)
+    outbox: list[SubmittedRequest] = [waits, then, seen, ran, sound, seen_too]
+
+    async def initialize(outbox: Sequence[SubmittedRequest]) -> tuple[list[UUID], list[UUID]]:
+        async with world.backend.registry.visit(world.workspace) as controller:
+            answer = await controller.submit(
+                lambda: initialize_within(world.backend, controller, world.user, InitializeRequest(outbox=list(outbox)))
+            )
+        return answer.applied_transactions, [one.transaction for one in answer.rejected_transactions]
+
+    assert await initialize(outbox) == ([sound.transaction, seen_too.transaction], [])
+    world.host.is_away = False
+    assert await initialize(outbox) == ([one.transaction for one in outbox], [])
+    world.entry = document
+    await world.tell()
+    assert opened.text() == "three\n"
+
+
+async def test_the_tutor_is_told_plainly_and_a_browser_to_come_back(
+    world: World, test_session: TestSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from main import documents_away
+
+    _ = await world.create_file("one\n")
+    _ = await Browser(world).open()
+    world.host.is_away = True
+    name = None
+    async with db.session() as session:
+        [node] = await world.backend.schema.tree.nodes(session, world.workspace)
+        name = node.name
+    with pytest.raises(HostAway) as problem:
+        _ = await main.revise(workspace=world.workspace, path=name, edit=lambda _: "two\n", user=world.user)
+    assert await world.text() == "one\n"
+    from starlette.requests import Request
+
+    answer = await documents_away(Request({"type": "http", "method": "POST", "path": "/x", "headers": []}), problem.value)
+    assert answer.status_code == 503 and int(answer.headers["Retry-After"]) > 0
+
+
+async def test_a_file_nobody_opened_is_just_text(world: World) -> None:
+    """No document, no room, and no question to the host."""
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    second = Write(transaction=mint(), id=world.entry, content_version=first, content=TextBody(content="two\n"))
+    assert isinstance(await world.submit(second), Acknowledgment)
+    assert world.host.rooms == {}
+    world.host.is_away = False
+    assert (await Browser(world).open()).text() == "two\n"
 
 
 async def test_everybody_else_is_answered_while_a_change_is_worked_out(
-    here: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A long file, and a change all over it: tens of thousands of edits, which a
-    document takes as few (`merge.join_nearest`)."""
     chance = random.Random(3)
     before = " ".join(str(chance.random()) for _ in range(4_000))
-    _ = await here.create_file(before)
-    student = await Browser(here).open()
+    _ = await world.create_file(before)
+    student = await Browser(world).open()
     student.type("typed ", at=0)
     student.sync()
+    monkeypatch.setattr(service, "MOST_EDITS", 100)  # pycrdt is slower than Yjs
     slowest, last = 0.0, time.monotonic()
 
     def slowly(live: str, change: Change) -> object:
@@ -246,7 +318,7 @@ async def test_everybody_else_is_answered_while_a_change_is_worked_out(
         return merge(live, change)
 
     monkeypatch.setattr(service, "merge", slowly)
-    writing = asyncio.create_task(here.write(before[::-1]))
+    writing = asyncio.create_task(world.write(before[::-1]))
     while not writing.done():
         await asyncio.sleep(0.005)
         slowest, last = max(slowest, time.monotonic() - last), time.monotonic()

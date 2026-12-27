@@ -84,6 +84,19 @@ monkeypatch = MonkeyPatch()
 
 # Environment variables a deployment must set may be missing under test.
 set_test_override(True)
+os.environ["HOCUSPOCUS_SECRET"] = "only-for-tests"
+
+
+@fixture(scope="function", autouse=True)
+def documents_host(monkeypatch: MonkeyPatch):
+    """What every test has for the documents' host (`wsfs/host.py`): a new one,
+    with nothing open. The app's backend is built once, with this in it."""
+    from wsfs import backend
+    from wsfs.__tests__.stand_in_host import STAND_IN
+
+    STAND_IN.reset()
+    monkeypatch.setattr(backend, "from_environment", lambda: STAND_IN)
+    return STAND_IN
 
 
 DISPOSABLE_MARK = "wsfs-aitutor test database: emptied after every test"
@@ -214,8 +227,8 @@ async def empty_tables():
 @fixture(scope="function", autouse=True)
 async def nothing_left_running():
     """Each test ends once the app has acted on every file it wrote that the
-    app watches (`wsfs/watch.py`), and has written down every answer of the
-    tutor's. Work still going when the test's event loop closed would never
+    app watches (`wsfs/watch.py`), has told the documents' host what it is to
+    hear, and has written down every answer of the tutor's. Work still going when the test's event loop closed would never
     finish. A check is then reported as a task destroyed while pending, in
     whichever test happens to be running. An insert keeps its lock, and the
     next test waits for that for ever."""
@@ -223,6 +236,7 @@ async def nothing_left_running():
     from wsfs import backend
 
     if backend.is_built():
+        await backend.get_backend().errands.wait_until_done()
         await backend.get_backend().watcher.wait_until_settled()
     answers = [one for one in asyncio.all_tasks() if getattr(one.get_coro(), "__qualname__", "").startswith("Generations.")]
     if answers:

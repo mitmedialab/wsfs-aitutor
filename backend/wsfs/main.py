@@ -381,8 +381,7 @@ async def open_submission(
     bytes are looked for in the blob store HERE, before the lock -- in
     production that is a call to S3, which has no business inside it. Bytes
     are never deleted, so bytes found now are still there when judged.
-
-    The documents' host is told what it is to hear once this has ended well."""
+    """
     stored = await _stored_blobs(backend, bodies)
     with limits.told_as_busy():
         async with backend.database.session() as session:
@@ -392,23 +391,19 @@ async def open_submission(
             positions = await Positions.lock(
                 session, controller.workspace_id, backend.schema.stream
             )
-            submission = service.Submission(
+            yield service.Submission(
                 schema=backend.schema,
                 session=session,
                 workspace=controller.workspace_id,
                 user=user_id,
                 blobs=backend.blobs,
                 host=backend.host,
+                errands=backend.errands,
                 positions=positions,
                 writable=writable,
                 pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
                 stored_blobs=stored,
             )
-            yield submission
-    for room in submission.told.closed:
-        backend.errands.close(room)
-    for room in submission.told.pulls:
-        backend.errands.pull(room)
 
 
 async def _stored_blobs(
@@ -443,7 +438,7 @@ async def initialize_within(
         events = reconciliation.events
         if reconciliation.has_replays and not events:
             events = await _tell_again(backend, submission)
-        await submission.session.commit()
+        await submission.commit()
         return response, events
 
 
@@ -474,7 +469,7 @@ async def apply_within(
         events = [*outcome.events, *await service.settle(submission)]
         if outcome.is_replay and not events:
             events = await _tell_again(backend, submission)
-        await submission.session.commit()
+        await submission.commit()
         return outcome, events
 
 
@@ -504,7 +499,7 @@ async def clone_within(
     """
     async with open_submission(backend, controller, user_id) as submission:
         clone_result, events = await cloning.copy_into(submission, source)
-        await submission.session.commit()
+        await submission.commit()
         return clone_result, events
 
 
@@ -525,7 +520,7 @@ async def place_within(
         placement, events = await placing.place_into(
             submission, targets, prune=prune, overwrite=overwrite, copied_from=copied_from
         )
-        await submission.session.commit()
+        await submission.commit()
     for entry, position, text in placing.find_created_texts(placement, events, targets):
         backend.schema.text.keep_committed(entry, position, text)
     return placement, events
@@ -920,7 +915,7 @@ async def revise_within(
         )
         text = edit(now)
         placement, events = await placing.place_into(submission, {target: text})
-        await submission.session.commit()
+        await submission.commit()
         return placement, events
 
 
@@ -976,7 +971,7 @@ async def remove_within(
         if isinstance(outcome.response, Rejection):
             await submission.session.rollback()
             return outcome.response.reason, []
-        await submission.session.commit()
+        await submission.commit()
         return None, outcome.events
 
 
@@ -1499,7 +1494,7 @@ async def store_document(
                 user=user,
             )
             waiting = await documents.list_updates(submission.session, entry_id, after=absorbed or 0)
-            await submission.session.commit()
+            await submission.commit()
             return waiting, [] if outcome is None else outcome.events
 
     async with hold_controller(backend, file.workspace) as controller:

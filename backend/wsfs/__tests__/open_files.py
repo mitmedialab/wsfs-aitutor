@@ -1,38 +1,40 @@
 """A file that several browsers have open, for the tests to put through things.
 
-THE BACKEND IS THE REAL ONE: its database, its unit of work (`main.apply_within`),
-what it answers a browser that opens a file (`main.read_document`) and what it
-says of every write (`contract.StreamEvent`). What stands in are the things
-around it, which can then do whatever a test wants of them: the collaboration
-services (their own APIs, answered from documents here), and the browser, which
-is what `frontend/src/lib/workspace/room.svelte.ts` does, in a few lines.
+THE BACKEND IS THE REAL ONE: its database, its units of work, what it answers
+the documents' host, and what it says of every write (`contract.StreamEvent`).
+What stands in are the things around it, which can then do whatever a test wants
+of them: the documents' host (`stand_in_host.py`), and the browser, which is what
+`frontend/src/lib/workspace/room.svelte.ts` and `room-store.ts` do, in a few
+lines.
+
+EVERY TEXT ANYBODY SAVED IS NOTED (`World.sent`), whatever became of it, and
+`World.check_what_was_sent` reads each back by its id.
 """
 
 from __future__ import annotations
 
-import json
+import asyncio
 from base64 import b64decode, b64encode
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
-from pycrdt import Doc, TransactionEvent, merge_updates
+from pycrdt import TransactionEvent, merge_updates
+from sqlmodel import col, select
 
 from conftest import TestSession, TestStudent, TestWorkspace
 from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
-from sqlmodel import col, select, update
 from wsfs import models as wsfs
+from wsfs import refusals
 from wsfs.backend import get_backend
-from wsfs.collaboration import Liveblocks, Local, ServiceAway, YSweet, name_room
 from wsfs.contract import (
     Acknowledgment,
     Create,
     Event,
+    OpenedDocument,
     Refusal,
     Response,
     Save,
@@ -41,85 +43,17 @@ from wsfs.contract import (
     TextBody,
     Write,
 )
-from wsfs.documents import CONTENT, open_document
-from wsfs.main import apply_within, read_document
+from wsfs.controller import StreamItem
+from wsfs.host import name_room
+from wsfs.main import apply_within, open_document
 from wsfs.minted import mint
-from wsfs.models import Type
+from wsfs.models import RefusedText, TextContent, Type
+from wsfs.resolve import resolve_content
 from wsfs.service import Workspaces
+from wsfs.stream import CommittedEvent
 
-
-def text_in(*updates: bytes) -> str:
-    """The text of the document that `updates` make."""
-    return str(open_document(*updates)[CONTENT])
-
-
-class StubbedYSweet:
-    """Y-Sweet's document API (0.9.1), answered from pycrdt documents here."""
-
-    def __init__(self) -> None:
-        self.rooms: dict[str, Doc[Any]] = {}
-        self.damaged: set[str] = set()
-        """Rooms whose stored file it can't read. Every request for one but its
-        token is a 500 with nothing in it (measured against 0.9.1: a file cut
-        short, emptied, or of random bytes)."""
-        self.is_without_its_store = False
-        """Then every room is, though it still answers that it is ready."""
-        self.is_down = False
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if self.is_down:
-            raise httpx.ConnectError("All connection attempts failed", request=request)
-        asked_for = json.loads(request.content)["docId"] if path == "/doc/new" else path.split("/")[2]
-        if path.endswith("/auth"):
-            return httpx.Response(200, json={"docId": asked_for, "url": f"ws://127.0.0.1:8080/d/{asked_for}/ws"})
-        if self.is_without_its_store or asked_for in self.damaged:
-            return httpx.Response(500)
-        doc = self.rooms.setdefault(asked_for, Doc())
-        if request.method == "POST" and path == "/doc/new":
-            return httpx.Response(200, json={})
-        if request.method == "GET" and path.endswith("/as-update"):
-            return httpx.Response(200, content=doc.get_update())
-        return httpx.Response(404)
-
-
-class StubbedLiveblocks:
-    """Liveblocks' REST API as it is documented, answered from pycrdt documents
-    here. Unlike Y-Sweet it makes no room by being asked about one: reading or
-    writing one it does not have is a 404."""
-
-    def __init__(self) -> None:
-        self.rooms: dict[str, Doc[Any]] = {}
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path
-        if request.method == "POST" and path == "/v2/rooms":
-            room = json.loads(request.content)["id"]
-            self.rooms.setdefault(room, Doc())
-            return httpx.Response(200, json={"type": "room", "id": room})
-        if request.method == "POST" and path == "/v2/authorize-user":
-            return httpx.Response(200, json={"token": "a token"})
-        doc = self.rooms.get(path.split("/")[3])
-        if doc is None:
-            return httpx.Response(404, json={"error": "ROOM_NOT_FOUND", "message": "Room not found"})
-        if request.method == "GET" and path.endswith("/ydoc-binary"):
-            return httpx.Response(200, content=doc.get_update())
-        return httpx.Response(404)
-
-
-SERVICES = ("none", "y-sweet, stubbed", "liveblocks, stubbed")
-
-
-def make_service(kind: str) -> tuple[Any, dict[str, Doc[Any]]]:
-    """A service, and the rooms in it, which a test may change behind its back."""
-    if kind == "none":
-        local = Local()
-        return local, local.rooms
-    if kind == "y-sweet, stubbed":
-        stub = StubbedYSweet()
-        return YSweet("ys://127.0.0.1:8080", transport=httpx.MockTransport(stub)), stub.rooms
-    stub = StubbedLiveblocks()
-    return Liveblocks("sk_test", transport=httpx.MockTransport(stub)), stub.rooms
+from . import stand_in_host
+from .stand_in_host import CONTENT, STAND_IN, StandInHost, build_seed, text_of
 
 
 class Lost(Exception):
@@ -130,54 +64,50 @@ class World:
     """One file, and everything that has a copy of it."""
 
     entry: UUID
-    named: UUID
-    """The document that whoever asked last was told the file has."""
 
-    def __init__(self, workspace: UUID, user: UUID, service: Any, rooms: dict[str, Doc[Any]]) -> None:
-        self.workspace, self.user, self.service, self.rooms = workspace, user, service, rooms
-        self.away = False
-        """The service can't be reached by anybody."""
+    def __init__(self, workspace: UUID, user: UUID) -> None:
+        self.workspace, self.user = workspace, user
+        self.host: StandInHost = STAND_IN
         self.tabs: list[Browser] = []
+        self.sent: dict[UUID, str] = {}
+        """What was on the screen of whoever made each save, by its transaction."""
         self.streams_lag = False
         """What the event stream says waits until a tab is told to `follow`."""
+        self.queue: asyncio.Queue[StreamItem] = asyncio.Queue()
         self.restart_backend()
 
     def restart_backend(self) -> None:
         """It remembers nothing but what is in the database."""
-        self.backend = replace(get_backend(), schema=Workspaces(), collaboration=self)
-
-    # -- the service, as the backend reaches it --
-
-    async def token(self, room: str, *, user: str, writable: bool = True) -> dict[str, Any]:
-        self._reach()
-        return await self.service.token(room, user=user, writable=writable)
-
-    async def document(self, room: str) -> bytes:
-        self._reach()
-        return await self.service.document(room)
-
-    def _reach(self) -> None:
-        if self.away:
-            raise ServiceAway("ConnectError")
+        self.backend = replace(get_backend(), schema=Workspaces())
 
     # -- what is asked of the backend --
 
     async def submit(self, request: SubmittedRequest, *, user: UUID | None = None, writable: bool = True) -> Response:
+        """Answered once the host has done what it was told to."""
+        if isinstance(request, Save):
+            self.sent[request.transaction] = request.content
         async with self.backend.registry.visit(self.workspace) as controller:
             outcome = await controller.submit(
                 lambda: apply_within(self.backend, controller, user or self.user, request, writable)
             )
-        for committed in outcome.events:
-            for tab in list(self.tabs):
-                tab.told.append(committed.event)
-                if not self.streams_lag:
-                    await tab.follow()
+        await self.backend.errands.wait_until_done()
+        await self.tell()
         return outcome.response
+
+    async def tell(self) -> None:
+        """What the event stream has said since, to every tab."""
+        while not self.queue.empty():
+            item = self.queue.get_nowait()
+            assert isinstance(item, CommittedEvent)
+            for tab in self.tabs:
+                tab.told.append(item.event)
+        if not self.streams_lag:
+            for tab in list(self.tabs):
+                await tab.follow()
 
     async def create_file(self, text: str) -> UUID:
         """The file, and its first version."""
         self.entry, version = mint(), mint()
-        self.named = self.entry
         create = Create(transaction=version, id=self.entry, type=Type.FILE, name=f"{version}.py", content=TextBody(content=text))
         assert isinstance(await self.submit(create), Acknowledgment)
         return version
@@ -193,37 +123,45 @@ class World:
     async def text(self) -> str:
         return (await self.read())[1]
 
-    async def text_at(self, version: UUID) -> str:
+    async def document(self) -> UUID:
+        """Which document the file has, or will have."""
         async with db.session() as session:
-            row = (await session.exec(select(wsfs.TextContent).where(col(wsfs.TextContent.id) == version))).one()
-            return await Workspaces().text.at(session, self.entry, row.position)
+            node = await self.backend.schema.tree.node(session, self.workspace, self.entry)
+            assert node is not None and node.content_version is not None
+            return node.metadata.document or node.content_version
 
     async def versions(self) -> list[tuple[UUID, str]]:
         """Every version there has been of the text, oldest first."""
         async with db.session() as session:
             rows = await session.exec(
-                select(wsfs.TextContent)
-                .where(col(wsfs.TextContent.entry_id) == self.entry)
-                .order_by(col(wsfs.TextContent.position))
+                select(TextContent).where(col(TextContent.entry_id) == self.entry).order_by(col(TextContent.position))
             )
             texts = Workspaces().text
             return [(row.id, await texts.at(session, self.entry, row.position)) for row in rows]
 
-    async def refused(self) -> list[tuple[str, str]]:
-        """What the author's history keeps of what was not taken: why, and the text."""
-        from wsfs import refusals
-
+    async def beside(self) -> list[tuple[str, str]]:
+        """What is kept beside the file: why, and the text."""
         async with db.session() as session:
-            rows = await session.exec(select(wsfs.RefusedText).where(col(wsfs.RefusedText.entry_id) == self.entry))
+            rows = await session.exec(
+                select(RefusedText).where(col(RefusedText.entry_id) == self.entry).order_by(col(RefusedText.timestamp))
+            )
             return [(row.reason, await refusals.text_of(session, Workspaces().text, row)) for row in rows]
 
-    async def make_the_document_again(self) -> None:
-        """What is stored of it was damaged, which is found out by whoever is
-        the first to need it after a restart."""
+    async def read_version(self, version: UUID) -> str:
+        """By its id, as a snapshot names it: what the file said, or what was
+        kept beside it."""
+        schema = Workspaces()
         async with db.session() as session:
-            await session.exec(update(wsfs.DocumentPiece).values(update=b"x"))
-            await session.commit()
-        self.restart_backend()
+            row = await resolve_content(schema, session, self.workspace, self.entry, version)
+            if isinstance(row, RefusedText):
+                return await refusals.text_of(session, schema.text, row)
+            assert isinstance(row, TextContent)
+            return await schema.text.at(session, self.entry, row.position)
+
+    async def check_what_was_sent(self) -> None:
+        """RULE 1: each save reads back as what was on its author's screen."""
+        for version, text in self.sent.items():
+            assert await self.read_version(version) == text
 
     async def write(self, text: str, *, over: UUID | None = None) -> UUID:
         """A program, or the tutor, writes the whole file: what it says now
@@ -236,170 +174,171 @@ class World:
         assert isinstance(answer, Acknowledgment), answer
         return version
 
-    # -- the room, and what a service does to it --
+    # -- the room --
 
-    def room_of(self, document: UUID) -> str:
-        return name_room(self.entry, document)
+    async def room(self) -> str:
+        return name_room(self.entry, await self.document())
 
-    @property
-    def room(self) -> str:
-        """The room of the file's document."""
-        return self.room_of(self.named)
+    async def room_text(self) -> str:
+        doc = await self.host.join(await self.room())
+        assert doc is not None
+        return text_of(doc)
 
-    def room_text(self) -> str:
-        return text_in(self.on_disk())
-
-    def on_disk(self) -> bytes:
-        return self.rooms[self.room].get_update() if self.room in self.rooms else b""
-
-    def go_back(self, to: bytes) -> None:
-        self.rooms[self.room] = open_document(to)
-
-    def lose_the_room(self) -> None:
-        _ = self.rooms.pop(self.room, None)
-
-    def blank_the_room(self) -> None:
-        self.rooms[self.room] = Doc()
-
-    def ways_to_lose_it(self, on_disk: bytes) -> list[Callable[[], None]]:
-        return [self.lose_the_room, self.blank_the_room, lambda: self.go_back(on_disk)]
+    async def rest(self) -> None:
+        """Nobody has typed for a while."""
+        for room in list(self.host.rooms):
+            if not self.host.is_away:
+                _ = await self.host.store(room)
+        await self.tell()
 
 
 @dataclass
 class Disk:
-    """What one browser keeps on its machine: its copy of the file's document,
-    the saves the backend hasn't acknowledged, and what it had of a document
-    that the file no longer has."""
+    """What one browser keeps on its machine: its copy of each document, which
+    version that has all of, and the saves the backend hasn't answered."""
 
     document: UUID | None = None
-    """Which one the tab that opens next takes for the file's."""
     copies: dict[UUID, list[bytes]] = field(default_factory=dict)
+    since: dict[UUID, UUID] = field(default_factory=dict)
     queue: list[Save] = field(default_factory=list)
-    drafts: list[str] = field(default_factory=list)
-    """The author's history gets these (`Workspace.keep` in the frontend)."""
 
 
 class Browser:
     """One tab with the file open."""
 
+    document: UUID
+    since: UUID
+    """The newest version of the file that the document here has all of."""
+
     def __init__(
         self, world: World, disk: Disk | None = None, *, user: UUID | None = None, writable: bool = True
     ) -> None:
-        self.world, self.disk, self.user, self.writable = world, disk or Disk(), user, writable
+        self.world, self.disk, self.writable = world, disk or Disk(), writable
+        self.user = user or world.user
         self.told: list[StreamEvent] = []
         """What the event stream brought and this tab has yet to act on."""
-        self._is_from_the_file = False
-        self.has_asked = False
-        self._begin(self.disk.document)
+        self.is_live = False
+        """It is in the room."""
+        self.has_unsent = False
+        """Something was typed that the room hasn't got."""
+        self._is_from_elsewhere = False
 
-    def _begin(self, document: UUID | None) -> None:
-        """With this machine's copy of that document, if it has one."""
-        self.document = self.disk.document = document
-        self.unsaved: list[bytes] = []
-        self.doc = open_document(*(self.disk.copies.get(document, []) if document else []))
-        if document is not None:
-            self.disk.copies[document] = [self.doc.get_update()]
-        _ = self.doc.observe(self._note)
-
-    async def open(self, *, asks: bool = True) -> "Browser":
-        """Its own copy, then what the file's document has beyond it. The room
-        is joined if it can be, and nothing waits for that. Unless it `asks`,
-        the backend is slow to answer, and any of the copy may be unsaved."""
+    async def open(self) -> "Browser":
         self.world.tabs.append(self)
-        if asks or self.document is None:
-            await self.look()
-        else:
-            self.unsaved = [self.doc.get_update()]
-        await self.join()
+        version, text = await self.world.read()
+        await self._begin(await self.world.document(), version, text)
         return self
+
+    async def _begin(self, document: UUID, version: UUID, text: str) -> None:
+        """From this machine's copy, or as the document's seed where the file
+        has none yet; and then all that anybody else has."""
+        self.document = self.disk.document = document
+        self.since = self.disk.since.get(document, document)
+        self.unsaved: list[bytes] = []
+        copy = self.disk.copies.get(document)
+        seed = [build_seed(document, text)] if version == document else []
+        self.doc = stand_in_host.open_document(*(copy or seed))
+        self.disk.copies[document] = [self.doc.get_update()]
+        _ = self.doc.observe(self._note)
+        self.is_live = False
+        if copy:
+            # Nobody noted which of it was ever saved.
+            self.unsaved, self.has_unsent = [self.doc.get_update()], True
+        await self.join()
 
     def close(self) -> None:
         if self in self.world.tabs:
             self.world.tabs.remove(self)
 
     def _note(self, event: TransactionEvent) -> None:
-        assert self.document is not None, "typed before it was known what the document is"
         self.disk.copies[self.document].append(event.update)
-        if not self._is_from_the_file:
+        if not self._is_from_elsewhere:
             self.unsaved.append(event.update)
+            self.has_unsent = True
 
     @contextmanager
-    def _from_the_file(self) -> Iterator[None]:
-        self._is_from_the_file = True
+    def _from_elsewhere(self) -> Iterator[None]:
+        self._is_from_elsewhere = True
         try:
             yield
         finally:
-            self._is_from_the_file = False
+            self._is_from_elsewhere = False
 
-    async def look(self) -> None:
-        """Asks the backend for what the document has and this doesn't, and
-        then knows what this has and the document doesn't."""
-        self.has_asked = True
-        opened = await read_document(self.world.backend, self.world.workspace, self.world.entry, self.doc.get_state())
-        assert opened is not None
-        self.world.named = opened.document
-        if self.document != opened.document:
-            await self._go_on_in(opened.document)
-            return
-        with self._from_the_file():
-            self.doc.apply_update(b64decode(opened.update))
-        missing = self.doc.get_update(b64decode(opened.state))
-        has_text = missing[0] != 0
-        self.unsaved = [missing] if has_text or self.text() != await self.world.text_at(opened.version) else []
-
-    async def _go_on_in(self, document: UUID) -> None:
-        """The file has another document than this: none of its characters go
-        there, and what it said that the file doesn't is kept beside it."""
-        given_up, said = self.document, self.text()
-        self._begin(document)
-        await self.look()
-        if given_up is None:
-            return
-        if self.writable and said != self.text():
-            self.disk.drafts.append(said)
-        self.disk.queue = [one for one in self.disk.queue if one.document != given_up]
-
-    async def follow(self) -> None:
-        """Acts on what the stream brought, and on the answer of a slow backend."""
-        if not self.has_asked:
-            await self.look()
-        while self.told:
-            event = self.told.pop(0)
-            if event.type is not Event.WRITE:
-                continue
-            if event.update is None or event.document != self.document:
-                await self.look()
-                continue
-            with self._from_the_file():
-                self.doc.apply_update(b64decode(event.update))
-
-    async def reconnect(self) -> None:
-        """After its connection was lost: what the stream brought meanwhile
-        never came, and the workspace is read again."""
-        self.told.clear()
-        await self.look()
-        await self.join()
+    def _know(self, version: UUID) -> None:
+        self.since = self.disk.since[self.document] = version
 
     async def join(self) -> None:
-        try:
-            _ = await self.world.token(self.world.room, user="somebody", writable=self.writable)
-        except ServiceAway:
+        """The room; or, when the host is away, what the backend has stored."""
+        room = name_room(self.world.entry, self.document)
+        version, _ = await self.world.read()
+        self.is_live = await self.world.host.join(room) is not None
+        if self.is_live:
+            self.sync()
+            self._know(version)
             return
-        self.sync()
+        await self.look()
+
+    async def look(self) -> None:
+        """What the backend has stored of the document."""
+        opened = await self._open_stored()
+        if opened.document != self.document:
+            return await self._begin(opened.document, *await self.world.read())
+        with self._from_elsewhere():
+            if opened.seed is not None:
+                self.doc.apply_update(build_seed(opened.document, opened.seed))
+            for update in opened.updates:
+                self.doc.apply_update(b64decode(update))
+        self._know(opened.version)
+
+    async def _open_stored(self) -> OpenedDocument:
+        world = self.world
+        return await open_document(world.workspace, world.entry, self.user, world.backend)
+
+    def leave(self) -> None:
+        """It loses the host."""
+        self.is_live = False
 
     def sync(self) -> None:
-        """Everything goes both ways between it and the room; only to it, if
-        it may not write."""
-        if self.world.away:
+        """Everything goes both ways between it and the room; only to it, if it
+        may not write."""
+        room = name_room(self.world.entry, self.document)
+        if not self.is_live or self.world.host.is_away or room not in self.world.host.rooms:
+            self.is_live = False
             return
-        assert self.document is not None
-        room = self.world.rooms.setdefault(self.world.room_of(self.document), Doc())
-        self.doc.apply_update(room.get_update())
+        live = self.world.host.rooms[room].doc
         if self.writable:
-            room.apply_update(self.doc.get_update())
+            self.world.host.hear(room, self.doc.get_update(live.get_state()), self.user)
+            self.has_unsent = False
+        with self._from_elsewhere():
+            self.doc.apply_update(live.get_update(self.doc.get_state()))
+
+    async def follow(self) -> None:
+        """Acts on what the stream brought."""
+        while self.told:
+            event = self.told.pop(0)
+            if event.type is not Event.WRITE or event.transaction == self.since:
+                continue
+            if event.document is not None and event.document != self.document:
+                await self._begin(event.document, *await self.world.read())
+                continue
+            if self.is_live:
+                self.sync()
+            if self.is_live:
+                self._know(event.transaction)
+            elif event.document is not None:
+                await self.look()
+
+    async def reconnect(self) -> None:
+        """After its connections were lost: what the stream brought meanwhile
+        never came."""
+        self.told.clear()
+        if (document := await self.world.document()) != self.document:
+            await self._begin(document, *await self.world.read())
+        else:
+            await self.join()
 
     def text(self) -> str:
-        return str(self.doc[CONTENT])
+        return text_of(self.doc)
 
     def type(self, text: str, at: int | None = None) -> None:
         """`at`: a character's place, or the end."""
@@ -416,45 +355,53 @@ class Browser:
         self.delete(old)
         self.type(new, at)
 
-    def capture(self) -> None:
-        """What was typed since the last save, as a save that waits its turn."""
-        if self.unsaved:
-            assert self.document is not None
-            update = b64encode(merge_updates(*self.unsaved)).decode()
-            self.disk.queue.append(self._save(self.document, update))
-            self.unsaved = []
-
-    def _save(self, document: UUID, update: str) -> Save:
-        return Save(transaction=mint(), id=self.world.entry, document=document, update=update)
+    def capture(self) -> Save:
+        """What is on screen, as a save that waits its turn."""
+        update = merge_updates(*self.unsaved) if self.unsaved else b"\x00\x00"
+        save = Save(
+            transaction=mint(),
+            id=self.world.entry,
+            document=self.document,
+            content_version=self.since,
+            content=self.text(),
+            update=b64encode(update).decode(),
+            live=self.is_live and not self.has_unsent,
+        )
+        self.unsaved = []
+        self.disk.queue.append(save)
+        # The next one goes on from this.
+        self._know(save.transaction)
+        return save
 
     async def save(self, *, hears: bool = True) -> None:
         """Everything typed, in order. `hears`: the last answer arrives."""
-        self.capture()
+        if self.unsaved:
+            _ = self.capture()
         while self.disk.queue:
             first = self.disk.queue[0]
-            answer = await self.world.submit(first, user=self.user)
+            answer = await self.world.submit(first, user=self.user, writable=self.writable)
             if not hears and len(self.disk.queue) == 1:
                 raise Lost
-            if not isinstance(answer, Acknowledgment):
-                if answer.reason == Refusal.OTHER_DOCUMENT or first.document != self.document:
-                    await self.look()
-                    self.disk.queue = [one for one in self.disk.queue if one is not first]
-                    continue
-                assert answer.reason == Refusal.INCOMPLETE, answer
-                await self.look()
-                self.disk.queue = []
-                self.capture()
-                continue
             _ = self.disk.queue.pop(0)
+            if isinstance(answer, Acknowledgment):
+                if answer.draft and first.document == self.document:
+                    await self.join()  # and so has what it hadn't seen
+                continue
+            if answer.reason == Refusal.OTHER_DOCUMENT and first.document == self.document:
+                await self._begin(await self.world.document(), *await self.world.read())
 
 
-async def make_world(session: TestSession, student: TestStudent, workspace: TestWorkspace, kind: str) -> World:
+async def make_world(session: TestSession, student: TestStudent, workspace: TestWorkspace) -> AsyncIterator[World]:
     await create_tables_for_models(session, *wsfs.TABLES)
-    return World(workspace.id, student.id, *make_service(kind))
+    world = World(workspace.id, student.id)
+    _ = await world.backend.registry.acquire_stream(workspace.id, world.queue)
+    yield world
+    await world.backend.registry.release_stream(workspace.id, world.queue)
 
 
-@pytest.fixture(params=SERVICES)
+@pytest.fixture
 async def world(
-    request: pytest.FixtureRequest, test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace
-) -> World:
-    return await make_world(test_session, test_student, test_workspace, request.param)
+    test_session: TestSession, test_student: TestStudent, test_workspace: TestWorkspace
+) -> AsyncIterator[World]:
+    async for one in make_world(test_session, test_student, test_workspace):
+        yield one

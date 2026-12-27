@@ -25,7 +25,6 @@ dependencies = [
   "alembic>=1.16.4",
   "python-slugify>=8.0.4",
   "fast-diff-match-patch>=2.1.0",
-  "pycrdt>=0.14.3",
   "regex (>=2025.9)",
 ]
 
@@ -36,6 +35,9 @@ test = [
   "pytest-sugar>=1.0.0",
   "pytest-xdist>=3.6",
   "pyyaml>=6.0",
+  # Reads and makes Yjs documents where a test stands in for the documents' host
+  # (`wsfs/__tests__/stand_in_host.py`). The app itself never reads one.
+  "pycrdt>=0.14.3",
   # The type check CI runs (.github/workflows/test.yml), pinned exactly so that
   # `poetry run pyright` here finds what CI finds. The wheel carries pyright
   # itself; it needs only a `node` on the PATH.

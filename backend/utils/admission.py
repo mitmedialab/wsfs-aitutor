@@ -80,16 +80,14 @@ Caddy and a deploy wait for). `/readyz` holds one connection at a time, for two
 that.
 """
 
-LONG_LIVED_SUFFIXES = ("/stream", "/collaboration/rooms/watch")
+LONG_LIVED_SUFFIXES = ("/stream",)
 """Suffixes of routes that are held open rather than answered and closed.
 
 An SSE stream lives for minutes. Counting one against a concurrency limit would
 mean a handful of connected clients exhausting the gate while doing nothing at
 all -- so these are not admitted, they are waved through. They are cheap to
 leave out: a stream reads the database for its replay, and then only briefly at
-each heartbeat, holding no connection in between. A room watch
-(`COLLABORATION=none`) is the same shape: one short query to check who is
-asking, then up to half a minute holding nothing.
+each heartbeat, holding no connection in between.
 """
 
 UPLOADS = r"/workspaces/[^/]+/(?:blobs|assets)/[^/]+$"

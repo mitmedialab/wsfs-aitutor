@@ -2,7 +2,6 @@
 that can still be reached from either end of the chain reads as it was written,
 and one damaged file keeps nothing else from being stored."""
 
-from base64 import b64encode
 from uuid import UUID
 
 import pytest
@@ -15,7 +14,6 @@ from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs import models as wsfs
 from wsfs.contract import Refusal
-from wsfs.documents import CONTENT, open_document
 from wsfs.models import TextContent
 from wsfs.text import DamagedText, Text
 
@@ -137,11 +135,11 @@ async def test_a_write_to_a_file_nobody_can_read_is_kept_and_refused_by_itself(m
     kept, answer = await me.write(entry, newest, typed)
     assert (answer["rejected"], answer["reason"]) == (True, Refusal.UNREADABLE)
     assert await me.text_of(entry, kept) == typed
-    # Nor can it have a document, so what somebody typed has nothing to go into.
-    doc = open_document()
-    doc[CONTENT] += "typed\n"
-    _, answer = await me.submit(op="save", id=str(entry), document=str(entry), update=b64encode(doc.get_update()).decode())
+    # So is what somebody typed in it.
+    save = {"op": "save", "id": str(entry), "document": str(newest), "content_version": str(newest)}
+    kept, answer = await me.submit(**save, content="typed\n", update="AAA=")
     assert (answer["rejected"], answer["reason"]) == (True, Refusal.UNREADABLE)
+    assert await me.text_of(entry, kept) == "typed\n"
     # The rest of the workspace goes on.
     other, first = await me.create("other.py", "one\n")
     second, answer = await me.write(other, first, "two\n")

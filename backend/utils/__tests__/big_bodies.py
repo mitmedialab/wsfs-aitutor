@@ -23,6 +23,7 @@ from routes.__tests__.guest_links import every_route
 from routes.auth import create_access_token, version_in_token_key, user_id_in_token_key
 from utils.big_bodies import STRANGERS_MAY_SEND
 from utils.jwt import create_token
+from wsfs.host import read_secret
 
 SOMEBODY = uuid4()
 INITIALIZE = "/wsfs/workspaces/00000000-0000-4000-8000-000000000001/initialize"
@@ -39,7 +40,9 @@ STRANGERS = {
 }
 
 
-async def post(client: TestClient, headers: dict[str, str], size: int, *, path: str, sized: bool = True):
+async def post(
+    client: TestClient, headers: dict[str, str], size: int, *, path: str, sized: bool = True, method: str = "POST"
+):
     """The status, and how many of the body's 1 KB pieces were read."""
     taken = 0
 
@@ -50,7 +53,7 @@ async def post(client: TestClient, headers: dict[str, str], size: int, *, path: 
             yield b" " * 1024
 
     sent = {"Content-Type": "application/json", **headers, **({"Content-Length": str(size)} if sized else {})}
-    response = await client.post(path, content=pieces(), headers=sent)
+    response = await client.request(method, path, content=pieces(), headers=sent)
     return response.status_code, taken
 
 
@@ -58,6 +61,14 @@ async def post(client: TestClient, headers: dict[str, str], size: int, *, path: 
 @pytest.mark.parametrize("path", [REDEEM, INITIALIZE])
 async def test_a_strangers_big_body_is_not_read(test_client: TestClient, who: str, path: str):
     assert await post(test_client, STRANGERS[who], 2 * STRANGERS_MAY_SEND, path=path) == (401, 0)
+
+
+async def test_the_documents_host_may_send_a_big_document(test_client: TestClient):
+    path = f"/internal/documents/{uuid4()}/{uuid4()}"
+    host = {"Authorization": f"Bearer {read_secret()}"}
+    assert (await post(test_client, host, 2 * STRANGERS_MAY_SEND, path=path, method="PUT"))[0] == 422
+    guessed = {"Authorization": f"Bearer {read_secret()}x"}
+    assert await post(test_client, guessed, 2 * STRANGERS_MAY_SEND, path=path, method="PUT") == (401, 0)
 
 
 async def test_nor_is_one_that_does_not_say_its_size(test_client: TestClient):
@@ -88,10 +99,6 @@ FORMS = {
     "/admin/user/create",
     "/admin/user/enroll",
     "/admin/workspace/config",
-    # What a file's room says, but only without a collaboration service, which
-    # production is never without (cli/prod.sh).
-    "/collaboration/rooms",
-    "/collaboration/rooms/watch",
     "/login/agent",
     "/login/logout",
     "/lti/launch",
@@ -112,6 +119,11 @@ def test_every_route_with_a_body_is_a_form_or_has_room_for_files():
     )
     assert work and everything_else and work[1] == everything_else[1]
 
-    with_a_body = {path for method, path, _ in every_route() if method in ("POST", "PUT", "PATCH")}
+    # The documents' host asks this backend itself, and not by way of Caddy.
+    with_a_body = {
+        path
+        for method, path, _ in every_route()
+        if method in ("POST", "PUT", "PATCH") and not path.startswith("/internal/")
+    }
     has_room = {path for path in with_a_body if any(fnmatch(path, pattern) for pattern in work[1].split())}
     assert with_a_body - has_room == FORMS
