@@ -47,7 +47,7 @@ from datetime import datetime
 from typing import Any, ClassVar, cast
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
+from sqlalchemy import BigInteger, CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
 from sqlalchemy.sql.schema import SchemaItem
 from sqlalchemy.types import TypeEngine
 from sqlalchemy import column, text
@@ -345,18 +345,10 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
     in its own delta, as every refusal does.
     """
 
-    update: bytes | None = Field(default=None, sa_type=LargeBinary, nullable=True)
-    """What this version did to the file's Yjs document, as a Yjs update; null
-    while the file had none (`documents.py`), and beside a version that the
-    next one `merges`."""
-
     merges: ID | None = Field(default=None, nullable=True)
     """The version just before this one, when that is what a program, the tutor
     or a restored version wrote, and this is the same with what people who had
     the file open had typed meanwhile. Both are stored in one transaction."""
-
-    document: ID | None = Field(default=None, nullable=True)
-    """The document that `update` is of (`DocumentPiece.document`)."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         *build_log_constraints("text_content"),
@@ -624,26 +616,40 @@ class WorkspaceHead(name_table("workspace_heads"), table=True):
     position: int = Field(nullable=False)
 
 
-class DocumentPiece(name_table("document_pieces"), table=True):
-    """A run of the changes that made a file's Yjs document, as one update
-    (`documents.Documents`).
-
-    A file has a document once anybody has opened it, and then its first piece
-    is here. The document is every piece in order, and the changes of the
-    versions after the last one (`TextContent.update`).
-    """
-
-    document: ID = Field(nullable=False)
-    """The document's name: another each time a document is made for the file,
-    so that the characters of two of them never meet
-    (`documents.Documents.begin`)."""
+class FileDocument(name_table("documents"), table=True):
+    """The Yjs document of a file that somebody has typed in, as its bytes
+    (`documents.py`). Nobody here reads them: the documents' host does
+    (`hocuspocus/`), and says what they say."""
 
     entry_id: ID = Field(primary_key=True, foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
-    position: int = Field(primary_key=True, nullable=False)
-    """The text version up to which it says what the file did."""
+    name: ID = Field(nullable=False)
+    """The id of the version the document began at, and with it another each
+    time one is made for the file, so that the characters of two of them never
+    meet (`contract.Save.document`)."""
+    state: bytes | None = Field(default=None, sa_type=LargeBinary, nullable=True)
+    """All of it as one update, as the host last stored it. Null until it has:
+    the document is the text it began with."""
+    revision: int = Field(default=0, sa_type=BigInteger, nullable=False)
+    """Which state that is. The host's, and rising: what it says of an older one
+    comes too late."""
+
+
+class DocumentUpdate(name_table("document_updates"), table=True):
+    """What somebody typed in a file's document, as their browser brought it with
+    a save, until the host says that its state has it (`documents.store`)."""
+
+    id: int | None = Field(default=None, sa_type=BigInteger, primary_key=True)
+    """Rising, so that the host can say how far it has come."""
+    entry_id: ID = Field(foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
+    name: ID = Field(nullable=False)
+    """The document it is of (`FileDocument.name`)."""
     update: bytes = Field(sa_type=LargeBinary, nullable=False)
-    """The first one is the document's seed: the text of the version at
-    `position` (`documents.build_seed`)."""
+    user_id: ID = ForeignKeyField(USERS, index=False)
+    created: datetime = TimestampField(index=False)
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_wsfs_document_updates_whose", "entry_id", "id"),
+    )
 
 
 class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
@@ -963,7 +969,8 @@ TABLES: tuple[type[SQLModel], ...] = (
     WorkspaceHead,
     RefusedTextCache,
     StreamToken,
-    DocumentPiece,
+    FileDocument,
+    DocumentUpdate,
     WorkspaceSnapshot,
     SnapshotDifference,
     Execution,

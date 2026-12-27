@@ -30,6 +30,7 @@ from .models import (
     BlobContent,
     Deletion,
     Entry,
+    FileDocument,
     Head,
     Name,
     Parent,
@@ -89,6 +90,9 @@ class Node:
     content: HoldingWrite | None
     modified_at: Occurrence
     """Whichever of the four rows above landed last -- the entry's mtime."""
+    document: UUID | None = None
+    """The file's Yjs document (`models.FileDocument.name`), as things stand
+    now. None of the past (`Tree.nodes_at`)."""
 
     @property
     def id(self) -> UUID:
@@ -118,11 +122,12 @@ class Node:
             parent_version=self.parent_version,
             deleted_version=self.deleted_version,
             content_version=self.content_version,
+            document=self.document,
             modified_at=self.modified_at,
         )
 
 
-def node_of(entry: Entry, head: Head) -> Node:
+def node_of(entry: Entry, head: Head, document: UUID | None) -> Node:
     content = (
         None
         if head.content_version is None
@@ -150,6 +155,7 @@ def node_of(entry: Entry, head: Head) -> Node:
         modified_at=build_occurrence(
             head.modified_version, head.modified_offset, head.modified_accepted_at
         ),
+        document=document,
     )
 
 
@@ -198,8 +204,9 @@ class Tree:
 
     def _current(self, workspace_id: UUID, entry_id: UUID | None = None):
         statement = (
-            select(Entry, Head)
+            select(Entry, Head, FileDocument.name)
             .join(Head, col(Head.entry_id) == col(Entry.id))
+            .join(FileDocument, col(FileDocument.entry_id) == col(Entry.id), isouter=True)
             .where(col(Head.workspace_id) == workspace_id)
         )
         if entry_id is not None:

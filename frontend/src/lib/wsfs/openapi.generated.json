@@ -746,7 +746,7 @@
     "/wsfs/workspaces/{workspace_id}/documents/{entry_id}": {
       "post": {
         "summary": "Open Document",
-        "description": "A file's document, for a browser to open it with, or to be brought up to\ndate. It is asked nothing about the collaboration service, and waits for\nnone: that only carries typing between browsers.",
+        "description": "A file's document as it is stored, with what waits for the documents'\nhost: for a browser that can't reach the host.",
         "operationId": "open_document_wsfs_workspaces__workspace_id__documents__entry_id__post",
         "parameters": [
           {
@@ -770,16 +770,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DocumentRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1549,23 +1539,6 @@
         "title": "Delete",
         "description": "Delete an entry, if it is still the one `seen_versions` describes."
       },
-      "DocumentRequest": {
-        "properties": {
-          "state": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "State"
-          }
-        },
-        "type": "object",
-        "title": "DocumentRequest"
-      },
       "EditorView": {
         "properties": {
           "kind": {
@@ -1997,6 +1970,18 @@
             ],
             "title": "Content Version"
           },
+          "document": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document"
+          },
           "modified_at": {
             "$ref": "#/components/schemas/Occurrence"
           }
@@ -2142,24 +2127,33 @@
             "format": "uuid",
             "title": "Version"
           },
-          "state": {
-            "type": "string",
-            "title": "State"
+          "seed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
           },
-          "update": {
-            "type": "string",
-            "title": "Update"
+          "updates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Updates"
           }
         },
         "type": "object",
         "required": [
           "document",
           "version",
-          "state",
-          "update"
+          "updates"
         ],
         "title": "OpenedDocument",
-        "description": "A file's Yjs document (`documents.py`), for a browser to open or to be\nbrought up to date."
+        "description": "A file's Yjs document (`documents.py`), as far as it is stored: for a\nbrowser that can't reach the documents' host."
       },
       "PlacedEntry": {
         "properties": {
@@ -2597,9 +2591,23 @@
             "format": "uuid",
             "title": "Document"
           },
+          "content_version": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Content Version"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
           "update": {
             "type": "string",
             "title": "Update"
+          },
+          "live": {
+            "type": "boolean",
+            "title": "Live",
+            "default": false
           }
         },
         "type": "object",
@@ -2607,10 +2615,12 @@
           "transaction",
           "id",
           "document",
+          "content_version",
+          "content",
           "update"
         ],
         "title": "Save",
-        "description": "What was typed into a file that is open, as the characters it is.\n\nA `Write` says the whole text a file is to have, and has to have read the\ntext it replaces. This says only what its author's document has that the\nserver's may not, so it presents no version, can't be out of date, and\ntakes out nothing but what somebody deleted. The file's text is read from\nthe document once the update is in it, so the version this makes may say\nmore than its author's screen did (`Acknowledgment.digest`)."
+        "description": "What one person's screen said of a file they have open, at one moment.\n\nKEPT AS IT IS, whatever becomes of it: never merged with what others typed,\nnever altered, and never dropped because somebody else typed too. A\nsnapshot names it by its transaction (`Snapshot`).\n\nIt becomes what the file says if its author knew what the file said before\n(`content_version`). Otherwise it is kept beside the file, and answered\n`Acknowledgment.draft`. What everybody typed together is worked out by the\ndocuments' host (`hocuspocus/`), from `update`."
       },
       "SavedVersion": {
         "properties": {
@@ -3005,17 +3015,6 @@
               }
             ],
             "title": "Value"
-          },
-          "update": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Update"
           },
           "document": {
             "anyOf": [
@@ -3795,17 +3794,6 @@
                 "text": "#/components/schemas/TextBody"
               }
             }
-          },
-          "made_from": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Made From"
           },
           "draft": {
             "type": "boolean",

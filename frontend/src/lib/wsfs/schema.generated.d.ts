@@ -328,9 +328,8 @@ export interface paths {
         put?: never;
         /**
          * Open Document
-         * @description A file's document, for a browser to open it with, or to be brought up to
-         *     date. It is asked nothing about the collaboration service, and waits for
-         *     none: that only carries typing between browsers.
+         * @description A file's document as it is stored, with what waits for the documents'
+         *     host: for a browser that can't reach the host.
          */
         post: operations["open_document_wsfs_workspaces__workspace_id__documents__entry_id__post"];
         delete?: never;
@@ -697,11 +696,6 @@ export interface components {
             op: "delete";
             seen_versions: components["schemas"]["SeenVersions"];
         };
-        /** DocumentRequest */
-        DocumentRequest: {
-            /** State */
-            state?: string | null;
-        };
         /**
          * EditorView
          * @description What one file's editor showed when the person asked, as the tutor is
@@ -889,6 +883,8 @@ export interface components {
             deleted_version: string;
             /** Content Version */
             content_version?: string | null;
+            /** Document */
+            document?: string | null;
             modified_at: components["schemas"]["Occurrence"];
         };
         /**
@@ -954,8 +950,8 @@ export interface components {
         };
         /**
          * OpenedDocument
-         * @description A file's Yjs document (`documents.py`), for a browser to open or to be
-         *     brought up to date.
+         * @description A file's Yjs document (`documents.py`), as far as it is stored: for a
+         *     browser that can't reach the documents' host.
          */
         OpenedDocument: {
             /**
@@ -968,10 +964,10 @@ export interface components {
              * Format: uuid
              */
             version: string;
-            /** State */
-            state: string;
-            /** Update */
-            update: string;
+            /** Seed */
+            seed?: string | null;
+            /** Updates */
+            updates: string[];
         };
         /** PlacedEntry */
         PlacedEntry: {
@@ -1167,14 +1163,16 @@ export interface components {
         };
         /**
          * Save
-         * @description What was typed into a file that is open, as the characters it is.
+         * @description What one person's screen said of a file they have open, at one moment.
          *
-         *     A `Write` says the whole text a file is to have, and has to have read the
-         *     text it replaces. This says only what its author's document has that the
-         *     server's may not, so it presents no version, can't be out of date, and
-         *     takes out nothing but what somebody deleted. The file's text is read from
-         *     the document once the update is in it, so the version this makes may say
-         *     more than its author's screen did (`Acknowledgment.digest`).
+         *     KEPT AS IT IS, whatever becomes of it: never merged with what others typed,
+         *     never altered, and never dropped because somebody else typed too. A
+         *     snapshot names it by its transaction (`Snapshot`).
+         *
+         *     It becomes what the file says if its author knew what the file said before
+         *     (`content_version`). Otherwise it is kept beside the file, and answered
+         *     `Acknowledgment.draft`. What everybody typed together is worked out by the
+         *     documents' host (`hocuspocus/`), from `update`.
          */
         Save: {
             /**
@@ -1199,8 +1197,20 @@ export interface components {
              * Format: uuid
              */
             document: string;
+            /**
+             * Content Version
+             * Format: uuid
+             */
+            content_version: string;
+            /** Content */
+            content: string;
             /** Update */
             update: string;
+            /**
+             * Live
+             * @default false
+             */
+            live: boolean;
         };
         /**
          * SavedVersion
@@ -1441,8 +1451,6 @@ export interface components {
             transaction: string;
             /** Value */
             value?: components["schemas"]["Metadata"] | components["schemas"]["Location"] | string | boolean | null;
-            /** Update */
-            update?: string | null;
             /** Document */
             document?: string | null;
             /** User */
@@ -1715,8 +1723,6 @@ export interface components {
             content_version: string;
             /** Content */
             content: components["schemas"]["TextBody"] | components["schemas"]["BinaryBody"];
-            /** Made From */
-            made_from?: string | null;
             /**
              * Draft
              * @default false
@@ -2182,11 +2188,7 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentRequest"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

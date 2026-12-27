@@ -8,7 +8,6 @@ comparing a row against its predecessor.
 
 from __future__ import annotations
 
-from base64 import b64encode
 from itertools import chain, groupby
 from operator import attrgetter
 from typing import TypeVar, final
@@ -19,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from . import documents
 from .contract import Event, Kind, Metadata, Location, StreamEvent
 from .models import (
     LOGS,
@@ -32,14 +32,6 @@ from .models import (
     WorkspaceHead,
 )
 from .tree import HoldingWrite, Node, occurrence_of
-
-
-MOST_UPDATE = 64 * 1024
-"""The longest update, in bytes, that everybody in a workspace is sent with a
-write. Few of them have the file open; those ask for a longer one."""
-
-NOTHING = b"\x00\x00"
-"""The Yjs update with nothing in it."""
 
 
 @final
@@ -195,8 +187,7 @@ class Stream:
         if event is Event.DELETE:
             return _one(rows, Deletion).deleted
         # A write says nothing here: cached content and its kind are stale, and
-        # the next Content fetch reveals the rest. Those who have the file open
-        # get what changed in its document (`_change_in`).
+        # the next Content fetch reveals the rest.
         return None
 
     def _born(self, rows: list[TransactionRow], entry: Entry) -> Metadata:
@@ -243,12 +234,20 @@ class Stream:
         """
         entry = await session.get(Entry, rows[0].entry_id)
         assert entry is not None
-        return self._announce(rows, entry)
+        names = await self._find_documents(session, [rows])
+        return self._announce(rows, entry, names.get(entry.id))
 
-    def _announce(self, rows: list[TransactionRow], entry: Entry) -> CommittedEvent:
+    async def _find_documents(
+        self, session: AsyncSession, transactions: list[list[TransactionRow]]
+    ) -> dict[UUID, UUID]:
+        """The document of each file that these wrote, as it is now."""
+        return await documents.find_names(
+            session, {rows[0].entry_id for rows in transactions if find_event(rows) is Event.WRITE}
+        )
+
+    def _announce(self, rows: list[TransactionRow], entry: Entry, document: UUID | None) -> CommittedEvent:
         first_row = rows[0]
         event = find_event(rows)
-        update, document = _change_in(rows) if event is Event.WRITE else (None, None)
         return CommittedEvent(
             position=first_row.position,
             event=StreamEvent(
@@ -256,7 +255,6 @@ class Stream:
                 id=first_row.entry_id,
                 transaction=first_row.id,
                 value=self._value(event, rows, entry),
-                update=update,
                 document=document,
                 user=first_row.user_id,
                 at=occurrence_of(first_row),
@@ -289,9 +287,11 @@ class Stream:
         # makes rows one event. Position only orders the result -- so two
         # writers that somehow collided on one would produce an ugly stream,
         # never a wrong one.
+        transactions = [list(group) for _, group in groupby(all_rows, key=attrgetter("id"))]
+        names = await self._find_documents(session, transactions)
         return [
-            self._announce(rows, entries[rows[0].entry_id])
-            for rows in (list(group) for _, group in groupby(all_rows, key=attrgetter("id")))
+            self._announce(rows, entries[rows[0].entry_id], names.get(rows[0].entry_id))
+            for rows in transactions
         ]
 
     async def since(
@@ -339,15 +339,6 @@ class Stream:
             )
         ).subquery()
         return (await session.exec(select(func.max(newest.c.position)))).one() or 0
-
-
-def _change_in(rows: list[TransactionRow]) -> tuple[str | None, UUID | None]:
-    """`StreamEvent.update` and `StreamEvent.document`. A write that changed
-    nothing brings an update with nothing in it."""
-    [row] = rows
-    if not isinstance(row, TextContent) or len(row.update or b"") > MOST_UPDATE:
-        return None, None
-    return b64encode(row.update or NOTHING).decode(), row.document
 
 
 SHAPES = (Name, Parent, Deletion, ContentRow)

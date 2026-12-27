@@ -298,13 +298,6 @@ class Write(TransactionRequest):
     two. Nesting it also keeps this union flat, which is what lets the schema
     express `op` as a discriminator and a client generate itself from it."""
 
-    made_from: str | None = None
-    """The sha256 of the text this was made from, in hex, when that was the
-    client's own work and not read from the server. `content_version` then
-    names a `Save`, and what the file said after it may be more than its
-    author saw. If it was, this is refused as stale: made the file, it would
-    take out what its author never saw."""
-
     draft: bool = False
     """Keep this, and do not make it the file's content.
 
@@ -328,26 +321,36 @@ class Write(TransactionRequest):
 
 
 class Save(TransactionRequest):
-    """What was typed into a file that is open, as the characters it is.
+    """What one person's screen said of a file they have open, at one moment.
 
-    A `Write` says the whole text a file is to have, and has to have read the
-    text it replaces. This says only what its author's document has that the
-    server's may not, so it presents no version, can't be out of date, and
-    takes out nothing but what somebody deleted. The file's text is read from
-    the document once the update is in it, so the version this makes may say
-    more than its author's screen did (`Acknowledgment.digest`).
+    KEPT AS IT IS, whatever becomes of it: never merged with what others typed,
+    never altered, and never dropped because somebody else typed too. A
+    snapshot names it by its transaction (`Snapshot`).
+
+    It becomes what the file says if its author knew what the file said before
+    (`content_version`). Otherwise it is kept beside the file, and answered
+    `Acknowledgment.draft`. What everybody typed together is worked out by the
+    documents' host (`hocuspocus/`), from `update`.
     """
 
     op: Literal[Operation.SAVE] = Operation.SAVE
     document: UUID
-    """Which document it was typed in (`OpenedDocument.document`). The file may
-    have another by now, with other characters though its text is the same. Then
-    this is refused (`Refusal.OTHER_DOCUMENT`), or all of the text would be in
-    the file twice."""
+    """Which document it was typed in: the id of the version that it began at
+    (`Metadata.document`). The file may have another by now, with other
+    characters though its text is the same. Then this is refused
+    (`Refusal.OTHER_DOCUMENT`), or all of the text would be in the file twice."""
+    content_version: UUID
+    """The newest version of the file that the author's document has all of. Not
+    being the file's newest is no reason for a refusal."""
+    content: Annotated[str, BeforeValidator(storable)]
+    """All of the text on the author's screen."""
     update: str
-    """A Yjs update, in base64: all that the document has beyond what the server
-    is known to have, whoever typed it. More than that does no harm. Less is
-    answered `Refusal.INCOMPLETE`, and nothing is stored."""
+    """A Yjs update, in base64: all that the author's document has beyond their
+    last save that was answered, whoever typed it. More than that does no harm.
+    Nobody here reads it: it waits for the host."""
+    live: bool = False
+    """The host has all of `update` already: the author's browser is connected
+    to it, and has nothing unsent. Otherwise the host is told to come for it."""
 
 
 class SeenEntry(BaseModel):
@@ -411,17 +414,13 @@ class Acknowledgment(BaseModel):
     draft: bool = False
     """Recorded, and deliberately not made the file's content.
 
-    Set only in answer to a request that asked for it. It is not a refusal --
+    Set in answer to a request that asked for it (`Write.draft`), and to a
+    `Save` whose author had not seen the file's newest version. It is not a refusal --
     nothing was declined and nothing was lost -- and it is not an ordinary
     acknowledgment either, because NO STREAM EVENT WILL EVER FOLLOW IT. A
     client holding this in its outbox must let it go on this answer, the way
     it does for a rejection.
     """
-
-    digest: str | None = None
-    """In answer to a `Save`: the SHA-256, in hex, of the text the file says at
-    the version it made. Where the author's own text has another, others had
-    typed too, and the text of that version is to be fetched."""
 
 
 class Rejection(BaseModel):
@@ -487,21 +486,19 @@ class Refusal:
     FOLDER_FULL = "that folder already holds too many entries"
     CREATE_REFUSED = "the create this depends on was refused"
 
-    INCOMPLETE = "this save builds on characters the server doesn't have"
-    """The one refusal that isn't an end: nothing of the save was taken or
-    kept. The client asks what the document has (`OpenedDocument`), and sends
-    all it has beyond that."""
-
     OTHER_DOCUMENT = "the file has another document now"
-    """What was typed is of a document that the file no longer has
-    (`Save.document`). Nothing of it is kept here, since it can't be read
-    without that document. The client has it: it keeps the text as a draft, and
-    opens the document that the file has."""
+    """What was typed is of a document that the file doesn't have, or no longer
+    has (`Save.document`). The text is kept, like any that is refused. The
+    client opens the document that the file has."""
+
+    NOT_SEEN = "somebody else had changed the file"
+    """Why a `Save` is kept beside the file: like `NOT_SHARED`, no refusal."""
 
     NOT_TEXT = "the file no longer holds text"
     """A save from a file that bytes were written over meanwhile."""
 
     NOT_AN_UPDATE = "this save can't be read"
+    """`Save.update` isn't base64. The text is kept all the same."""
 
     READ_ONLY = "this workspace is read-only for you"
     """The host lets this person read the workspace but not change it.
@@ -600,6 +597,10 @@ class Metadata(BaseModel):
     parent_version: UUID
     deleted_version: UUID
     content_version: UUID | None = None
+    document: UUID | None = None
+    """The file's Yjs document (`documents.py`): the id of the version it began
+    at. Null while nobody has typed in the file. Its document will then be named
+    for `content_version`, if that is text."""
     modified_at: Occurrence
     """When the newest of the four rows above landed -- the entry's mtime.
 
@@ -626,31 +627,22 @@ class Versions(BaseModel):
     content_version: UUID | None = None
 
 
-class DocumentRequest(BaseModel):
-    state: str | None = None
-    """What the browser holds of the document already, as a Yjs state vector in
-    base64."""
-
-
 class OpenedDocument(BaseModel):
-    """A file's Yjs document (`documents.py`), for a browser to open or to be
-    brought up to date."""
+    """A file's Yjs document (`documents.py`), as far as it is stored: for a
+    browser that can't reach the documents' host."""
 
     document: UUID
     """The document's name. A browser that has a copy of a document of another
-    name merges nothing of the two (`Save.document`). The document's room is
-    named by it too (`collaboration.name_room`).
-
-    A document that began with its file, empty, has the file's own id for a
-    name, so whoever sees such a file needn't wait to be told."""
+    name merges nothing of the two (`Save.document`)."""
     version: UUID
-    """The version the document says."""
-    state: str
-    """What the server's document holds, as a Yjs state vector in base64. What a
-    browser holds beyond it has not been saved."""
-    update: str
-    """What the document holds beyond `DocumentRequest.state`, as a Yjs update
-    in base64."""
+    """The version the file is at. The document has all of it."""
+    seed: str | None = None
+    """The text the document began with, while the host has not stored it yet:
+    whoever makes a document of it makes the same characters. Null once
+    `updates` begins with everything there was."""
+    updates: list[str]
+    """Yjs updates, in base64, that make up the document, on top of `seed` if
+    there is one."""
 
 
 class ReconstructionRequest(BaseModel):
@@ -797,13 +789,9 @@ class StreamEvent(BaseModel):
     id: UUID
     transaction: UUID
     value: Metadata | Location | str | UUID | bool | None = None
-    update: str | None = None
-    """What a write changed in the file's document, as a Yjs update in base64:
-    whoever has the file open has the write with it. Absent for bytes, and for
-    a change too long to send everybody: the document is asked for instead."""
     document: UUID | None = None
-    """With `update`: the document it is of. Whoever has another one learns from
-    this only that the file was written."""
+    """On a write, the file's Yjs document (`Metadata.document`). Absent where
+    it has none: nobody has typed in it, or it holds bytes now."""
     user: UUID | None = None
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries

@@ -18,8 +18,8 @@ from typing import final
 from database.root import Database, db
 
 from .blobs import Blobs, FilesystemBlobs, S3Blobs
-from .collaboration import ICollaboration, from_environment
 from .controller import ControllerRegistry
+from .host import Errands, IHost, from_environment
 from .service import Workspaces
 from .watch import Watcher
 
@@ -40,7 +40,9 @@ class Backend:
     registry: ControllerRegistry
     heartbeat_seconds: float
     max_blob_bytes: int
-    collaboration: ICollaboration
+    host: IHost
+    errands: Errands
+    """What the host is told once something is committed."""
     watcher: Watcher
 
 
@@ -64,11 +66,10 @@ def blob_store() -> Blobs:
 @functools.cache
 def get_backend() -> Backend:
     """The backend, built once per process from the app's database, the blob
-    store the environment names, and the collaboration service it chooses
-    (`COLLABORATION`, see `collaboration/__init__.py`), watching the files
-    the host names (`routes/watched.py`). The watcher hears of every commit
+    store and the documents' host that the environment names (`host.py`),
+    watching the files the app names (`routes/watched.py`). The watcher hears of every commit
     from the controllers, and tells their streams what it makes of them."""
-    # The host's, and imported here rather than at the top: the host's
+    # The app's, and imported here rather than at the top: the app's
     # modules import this package.
     from routes.watched import KINDS, PEOPLE, WATCHES
 
@@ -78,6 +79,7 @@ def get_backend() -> Backend:
         db, schema.stream, grace_seconds=GRACE_SECONDS, commit_listener=watcher.note_commit
     )
     watcher.tell = registry.tell
+    host = from_environment()
     return Backend(
         schema=schema,
         database=db,
@@ -85,7 +87,8 @@ def get_backend() -> Backend:
         registry=registry,
         heartbeat_seconds=HEARTBEAT_SECONDS,
         max_blob_bytes=MAX_BLOB_BYTES,
-        collaboration=from_environment(),
+        host=host,
+        errands=Errands(host),
         watcher=watcher,
     )
 

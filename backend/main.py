@@ -16,6 +16,7 @@ from routes import (
     collaboration,
     desmos,
     health,
+    internal_documents,
     lti,
     user,
 )
@@ -36,7 +37,7 @@ from utils.big_bodies import BigBodies
 from utils.frontend import Frontend
 from utils.jwt import JWT_Config
 from utils.logs import RequestLog, configure_logging
-from wsfs.collaboration import ServiceAway, read_collaboration_kind as collaboration_chosen
+from wsfs.host import HostAway, is_the_host, read_secret
 
 from wsfs.main import router as wsfs_router
 from wsfs.backend import get_backend
@@ -71,9 +72,8 @@ async def lifespan(app: FastAPI):
     """Refuse to start without what a deployment needs, connect, in
     development seed a made-up class, and check the files the app acts on."""
     JWT_Config.secret_key()  # refuses to start a deployment without JWT_SECRET_KEY
-    collaboration_chosen()  # and one that names no collaboration service
+    read_secret()  # and one without HOCUSPOCUS_SECRET
     db.connect()
-    old_pages.serving = collaboration_chosen()
     if dev_mode:
         from dev import populate_for_development
 
@@ -167,15 +167,15 @@ async def hung_up(request: Request, error: ClientDisconnect) -> Response:
     return Response(status_code=499)
 
 
-@app.exception_handler(ServiceAway)
-async def collaboration_away(request: Request, error: ServiceAway) -> JSONResponse:
-    """The collaboration service is down or starting
-    (`wsfs/collaboration/asking.py`): 503 and a time to come back. The browser
-    asks again for as long as the file is open."""
+@app.exception_handler(HostAway)
+async def documents_away(request: Request, error: HostAway) -> JSONResponse:
+    """The documents' host is down or starting (`wsfs/host.py`), and a file
+    people may be typing in can't be written without it: 503 and a time to come
+    back. Nothing was written."""
     _log.warning("503 %s %s: %s", request.method, request.url.path, error)
     return JSONResponse(
         status_code=503,
-        content={"detail": "Working together isn't possible just now. Try again shortly."},
+        content={"detail": "Files that are open can't be changed just now. Try again shortly."},
         headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
     )
 
@@ -243,7 +243,7 @@ seconds is how long a request may sit before the client is told to come back,
 not the point past which something breaks.
 """
 
-app.add_middleware(BigBodies, is_signed_in=holds_access_token)
+app.add_middleware(BigBodies, is_signed_in=lambda header: is_the_host(header) or holds_access_token(header))
 """Before CORS too, so that a page can read the 401 and renew its token."""
 
 app.add_middleware(old_pages.OldPages)
@@ -287,6 +287,7 @@ app.include_router(admin_lti.router)
 app.include_router(call.router)
 app.include_router(activity.router)
 app.include_router(collaboration.router)
+app.include_router(internal_documents.router)
 app.include_router(desmos.router)
 app.include_router(lti.router)
 app.include_router(user.router)

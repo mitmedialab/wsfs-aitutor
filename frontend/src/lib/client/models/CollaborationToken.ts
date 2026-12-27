@@ -3,11 +3,11 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Which service carries rooms here, and what its browser client needs.
+ * What a browser needs to join a room.
  */
 export type CollaborationToken = {
-    provider: 'none' | 'y-sweet' | 'liveblocks';
+    url?: (string | null);
     token?: (string | null);
-    client_token?: (Record<string, any> | null);
+    writable?: boolean;
 };
 

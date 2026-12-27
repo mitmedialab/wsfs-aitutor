@@ -3,14 +3,16 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * What was typed into a file that is open, as the characters it is.
+ * What one person's screen said of a file they have open, at one moment.
  *
- * A `Write` says the whole text a file is to have, and has to have read the
- * text it replaces. This says only what its author's document has that the
- * server's may not, so it presents no version, can't be out of date, and
- * takes out nothing but what somebody deleted. The file's text is read from
- * the document once the update is in it, so the version this makes may say
- * more than its author's screen did (`Acknowledgment.digest`).
+ * KEPT AS IT IS, whatever becomes of it: never merged with what others typed,
+ * never altered, and never dropped because somebody else typed too. A
+ * snapshot names it by its transaction (`Snapshot`).
+ *
+ * It becomes what the file says if its author knew what the file said before
+ * (`content_version`). Otherwise it is kept beside the file, and answered
+ * `Acknowledgment.draft`. What everybody typed together is worked out by the
+ * documents' host (`hocuspocus/`), from `update`.
  */
 export type Save = {
     transaction: string;
@@ -18,6 +20,9 @@ export type Save = {
     offset?: (number | null);
     op?: string;
     document: string;
+    content_version: string;
+    content: string;
     update: string;
+    live?: boolean;
 };
 

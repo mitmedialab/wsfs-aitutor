@@ -34,6 +34,10 @@ from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, Te
 from .watch import People
 
 
+KEPT_BESIDE = {Refusal.NOT_SHARED, Refusal.NOT_SEEN}
+"""Why a version is kept beside the file without having been refused."""
+
+
 def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: datetime | None):
     return Occurrence(
         minted_at=minted_at(transaction), offset=offset, accepted_at=accepted_at
@@ -44,10 +48,11 @@ def _standing(reason: str) -> Standing:
     """A draft and a refusal share a table and mean opposite things.
 
     One is the system declining; the other is a client asking to keep work it
-    could not share. Telling a user the second was "refused" would report
+    could not share, or a save by somebody who had not seen what others had
+    just typed. Telling a user the second was "refused" would report
     their own caution as a failure.
     """
-    return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
+    return Standing.DRAFT if reason in KEPT_BESIDE else Standing.REFUSED
 
 
 async def _list_applied_versions(
@@ -130,7 +135,7 @@ async def _mine(
                 standing=_standing(row.reason),
                 kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
                 size=_measure(row),
-                why=None if row.reason == Refusal.NOT_SHARED else row.reason,
+                why=None if row.reason in KEPT_BESIDE else row.reason,
             )
             for row in rows
         )

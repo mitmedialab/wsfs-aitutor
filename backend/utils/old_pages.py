@@ -20,8 +20,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 HEADER = "x-collaboration-service"
 
-serving: str | None = None
-"""The service this process started under (`COLLABORATION`)."""
+SERVING = "hocuspocus"
+"""What a page of today says: its files are carried by the documents' host."""
 
 
 @final
@@ -32,10 +32,10 @@ class OldPages:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and serving is not None and _about_files_or_rooms(scope):
+        if scope["type"] == "http" and _about_files_or_rooms(scope):
             headers = dict(scope["headers"])
             opened_under = headers.get(HEADER.encode())
-            if opened_under is not None and opened_under.decode("latin-1") != serving:
+            if opened_under is not None and opened_under.decode("latin-1") != SERVING:
                 refusal = JSONResponse(
                     {"detail": "This page was opened before the app was updated. Reload it."},
                     status_code=status.HTTP_412_PRECONDITION_FAILED,

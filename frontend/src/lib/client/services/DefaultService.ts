@@ -15,7 +15,6 @@ import type { ConnectContext } from '../models/ConnectContext';
 import type { Create } from '../models/Create';
 import type { Delete } from '../models/Delete';
 import type { DesmosAvailable } from '../models/DesmosAvailable';
-import type { DocumentRequest } from '../models/DocumentRequest';
 import type { Execute } from '../models/Execute';
 import type { Executions } from '../models/Executions';
 import type { GuestLinkLanding } from '../models/GuestLinkLanding';
@@ -41,10 +40,6 @@ import type { Release } from '../models/Release';
 import type { Rename } from '../models/Rename';
 import type { Reparent } from '../models/Reparent';
 import type { RevokeAgentToken } from '../models/RevokeAgentToken';
-import type { RoomDifference } from '../models/RoomDifference';
-import type { RoomsChange } from '../models/RoomsChange';
-import type { RoomUpdateRequest } from '../models/RoomUpdateRequest';
-import type { RoomWatchRequest } from '../models/RoomWatchRequest';
 import type { routes__activity__GetAllActivities__Response } from '../models/routes__activity__GetAllActivities__Response';
 import type { routes__admin__activity__ActivityBlock__Request } from '../models/routes__admin__activity__ActivityBlock__Request';
 import type { routes__admin__activity__AssociateActivity__Request } from '../models/routes__admin__activity__AssociateActivity__Request';
@@ -1238,10 +1233,10 @@ export class DefaultService {
     }
     /**
      * Get Collaboration Token
-     * Which service this deployment uses and, with `room`
-     * (`wsfs.collaboration.name_room`), what the browser needs to join that room.
-     * 403 unless the room is of an entry in a workspace the caller may read; somebody who may only read it
-     * gets a token that can't change the room.
+     * Where the documents' host is and, with `room` (`wsfs.host.name_room`),
+     * a token to join that room with. 403 unless the room is of a file in a
+     * workspace the caller may read. Somebody who may only read it gets a token
+     * that can't change the room.
      * @returns CollaborationToken Successful Response
      * @throws ApiError
      */
@@ -1256,86 +1251,6 @@ export class DefaultService {
             query: {
                 'room': room,
             },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Read Room
-     * What the room holds that a client at state vector `since` lacks, and
-     * where the room itself stands.
-     * @returns RoomDifference Successful Response
-     * @throws ApiError
-     */
-    public static collaborationRoomRead({
-        room,
-        since = '',
-    }: {
-        room: string,
-        since?: string,
-    }): CancelablePromise<RoomDifference> {
-        return __request(OpenAPI, {
-            method: 'GET',
-            url: '/collaboration/rooms/{room}',
-            path: {
-                'room': room,
-            },
-            query: {
-                'since': since,
-            },
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Send To Room
-     * Merge a client's update into its room.
-     *
-     * The room is in the body, not the path, so the generated client sends this
-     * like every other body (`request(..., "body", ...)`).
-     * @returns any Successful Response
-     * @throws ApiError
-     */
-    public static collaborationRoomSend({
-        requestBody,
-    }: {
-        requestBody: RoomUpdateRequest,
-    }): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/collaboration/rooms',
-            body: requestBody,
-            mediaType: 'application/json',
-            errors: {
-                422: `Validation Error`,
-            },
-        });
-    }
-    /**
-     * Watch Rooms
-     * Answer as soon as any of these rooms has changed since the version
-     * given, rather than every time a tab asks.
-     *
-     * ONE PER TAB, for all its rooms: a browser keeps about six connections to
-     * a host, the workspace's event stream holds one, and a watch per open file
-     * would take the rest. Held open like a stream, so the admission gate waves
-     * it through (`utils.admission.LONG_LIVED_SUFFIXES`): it holds no connection to the
-     * database while it waits.
-     * @returns RoomsChange Successful Response
-     * @throws ApiError
-     */
-    public static collaborationRoomsWatch({
-        requestBody,
-    }: {
-        requestBody: RoomWatchRequest,
-    }): CancelablePromise<RoomsChange> {
-        return __request(OpenAPI, {
-            method: 'POST',
-            url: '/collaboration/rooms/watch',
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },
@@ -2243,20 +2158,17 @@ export class DefaultService {
     }
     /**
      * Open Document
-     * A file's document, for a browser to open it with, or to be brought up to
-     * date. It is asked nothing about the collaboration service, and waits for
-     * none: that only carries typing between browsers.
+     * A file's document as it is stored, with what waits for the documents'
+     * host: for a browser that can't reach the host.
      * @returns OpenedDocument Successful Response
      * @throws ApiError
      */
     public static openDocumentWsfsWorkspacesWorkspaceIdDocumentsEntryIdPost({
         workspaceId,
         entryId,
-        requestBody,
     }: {
         workspaceId: string,
         entryId: string,
-        requestBody: DocumentRequest,
     }): CancelablePromise<OpenedDocument> {
         return __request(OpenAPI, {
             method: 'POST',
@@ -2265,8 +2177,6 @@ export class DefaultService {
                 'workspace_id': workspaceId,
                 'entry_id': entryId,
             },
-            body: requestBody,
-            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

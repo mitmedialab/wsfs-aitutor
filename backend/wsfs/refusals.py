@@ -43,6 +43,7 @@ from .contract import (
     Refusal,
     Rename,
     Reparent,
+    Save,
     SubmittedRequest,
     TextBody,
     Undelete,
@@ -127,6 +128,8 @@ def _read_wanted_body(request: SubmittedRequest) -> tuple[Body | None, UUID | No
         return request.content, None
     if isinstance(request, Write):
         return request.content, request.content_version
+    if isinstance(request, Save):
+        return TextBody(content=request.content), request.content_version
     return None, None
 
 
@@ -326,16 +329,16 @@ async def _base_for(
          refusals diverges further from the accepted head with each one, so
          diffing against that head stores the whole divergence again every
          time; diffing against the previous refusal stores what was typed
-         since. This is the only reason `predecessor` is on the wire.
+         since. This is the only reason `predecessor` is on the wire. A save names it
+         as the version it goes on from.
       2. the accepted content the request presented -- the ordinary case, and
          the one that makes a lone refusal readable with no chain at all.
       3. nothing, which is a create, or a token the server never issued. The
          delta is then the whole text, which is exactly right: there is no
          earlier state of this file that anybody agreed to.
     """
-    previous_refusal = await _find_named_refusal(
-        submission, getattr(request, "predecessor", None), request.id
-    )
+    predecessor = presented_version if isinstance(request, Save) else getattr(request, "predecessor", None)
+    previous_refusal = await _find_named_refusal(submission, predecessor, request.id)
     if previous_refusal is not None:
         try:
             return (

@@ -32,17 +32,18 @@ import asyncio
 import logging
 import re
 from base64 import b64decode
+from binascii import Error as NotBase64
 from dataclasses import dataclass, field, replace
 from itertools import count, islice
-from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, cast, final
 from uuid import UUID
 
-from sqlalchemy import bindparam, literal, union_all
+from sqlalchemy import bindparam, column, literal, table, union_all
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from . import heads, minted, records, refusals, stream
+from . import documents, heads, minted, records, refusals, stream
 from .blobs import Blobs
 from .contract import (
     Acknowledgment,
@@ -70,22 +71,26 @@ from .contract import (
     Write,
 )
 from .diff import diff_to_delta
-from .documents import Document, Documents, Incomplete, line_feeds
-from .merge import Change, merge
+from .documents import line_feeds
+from .host import EditedDocument, IHost, PlacedEdit, StoredDocument, name_room
+from .merge import Change, Edit, merge
 from .models import (
     CONTENT,
     LOGS,
+    REFUSED_CONTENT,
+    USERS,
     BlobContent,
     ContentRow,
     Deletion,
     Entry,
     Name,
     Parent,
+    RefusedText,
     TextContent,
     TransactionRow,
     Type,
 )
-from .text import DamagedText, Text, digest_of, size_of, store_shared_text, store_shared_texts
+from .text import DamagedText, Text, size_of, store_shared_text, store_shared_texts
 from .tree import Lineage, Node, Tree
 
 _log = logging.getLogger(__name__)
@@ -137,19 +142,25 @@ class Deferrals:
 class Workspaces:
     """The queries that read the file system's tables.
 
-    Built once per backend and carried from there. Only `text` and `documents`
-    hold anything -- the texts already reconstructed, the documents last used
-    -- which is why this is an object to share rather than a set of functions
-    to call.
+    Built once per backend and carried from there. Only `text` holds anything
+    -- the texts already reconstructed -- which is why this is an object to
+    share rather than a set of functions to call.
     """
 
     tree: Tree = field(default_factory=Tree)
     stream: stream.Stream = field(default_factory=stream.Stream)
     text: Text = field(default_factory=Text)
-    documents: Documents = field(init=False)
 
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "documents", Documents(self.text))
+
+@dataclass
+class Told:
+    """What the documents' host is to hear of a unit of work once it is
+    committed (`main.tell_the_host`)."""
+
+    pulls: set[str] = field(default_factory=set)
+    """Rooms with something waiting that the host may not have."""
+    closed: set[str] = field(default_factory=set)
+    """Rooms whose document is over."""
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,7 @@ class Submission:
     workspace: UUID
     user: UUID
     blobs: Blobs
+    host: IHost
     positions: stream.Positions
     deferrals: Deferrals = field(default_factory=Deferrals)
     writable: bool = True
@@ -178,14 +190,7 @@ class Submission:
     locked (`main.open_submission`). Bytes are never deleted, so these need
     not be asked about again; anything else is asked about when judged."""
 
-    rooms: Mapping[UUID, bytes] = field(default_factory=dict)
-    """What the collaboration service held of the open files that are about to
-    be written from outside, by the name of their document, read before the lock
-    (`main.read_rooms`). A line somebody is typing may be there and nowhere else
-    yet."""
-
-    documents: dict[UUID, Document] = field(default_factory=dict)
-    """The documents this unit of work has out (`Documents.take`)."""
+    told: Told = field(default_factory=Told)
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
     """Entries this submission has already read, and the ones it found absent.
@@ -207,30 +212,6 @@ class Submission:
     @property
     def stream(self) -> "stream.Stream":
         return self.schema.stream
-
-    async def commit(self) -> None:
-        """Commit everything done here, and only then let the next unit of
-        work have the documents as they are now."""
-        await self.session.commit()
-        for entry_id, document in self.documents.items():
-            self.schema.documents.keep(entry_id, document)
-
-    async def document(self, entry_id: UUID, *, begin: bool = False) -> Document | None:
-        """The file's document. One nobody has opened has none, until `begin`."""
-        if entry_id not in self.documents:
-            documents = self.schema.documents
-            document = await documents.take(self.session, entry_id)
-            if document is None and begin:
-                document = await documents.begin(self.session, entry_id)
-            if document is None:
-                return None
-            self.documents[entry_id] = document
-        return self.documents[entry_id]
-
-    def put_down(self, entry_id: UUID) -> None:
-        """Forget a document that holds what isn't being stored: the next to
-        want it reads it again."""
-        _ = self.documents.pop(entry_id, None)
 
     async def node(self, entry_id: UUID) -> Node | None:
         if entry_id not in self.looked_up:
@@ -294,6 +275,16 @@ async def _was_issued(
     for table in among:
         row = await submission.session.get(table, token)
         if row is not None and row.entry_id == node.id:
+            return True
+    return among == CONTENT and await _was_kept_beside(submission, node, token)
+
+
+async def _was_kept_beside(submission: Submission, node: Node, version: UUID) -> bool:
+    """Whether this is a save or a draft of this file that didn't become what
+    it says. Its author goes on from there, and is behind, not mistaken."""
+    for table in REFUSED_CONTENT:
+        kept = select(table.id).where(col(table.transaction) == version, col(table.entry_id) == node.id)
+        if (await submission.session.exec(kept.limit(1))).first() is not None:
             return True
     return False
 
@@ -1025,6 +1016,8 @@ async def _apply_undelete(submission: Submission, request: Undelete) -> Outcome:
     back_rows = await approve(
         submission, Deletion(entry_id=node.id, deleted=False, **stamp)
     )
+    if (name := await documents.find_name(submission.session, node.id)) is not None:
+        submission.told.pulls.add(name_room(node.id, name))  # whatever came in while nobody could have it
     return Outcome(
         Acknowledgment(), await _announce(submission, placed_rows, back_rows)
     )
@@ -1092,54 +1085,55 @@ async def _apply_move(submission: Submission, request: Move) -> Outcome:
 async def _apply_write(submission: Submission, request: Write) -> Outcome:
     """The writer's text becomes a version, as they sent it.
 
-    Of a file with a document, the change they made is made in that too, with
-    what the room held beside it. If that says anything else than they wrote,
-    because somebody was typing or their lines end otherwise, it is a second
-    version straight after (`TextContent.merges`)."""
+    Of a file with a document, the change they made is made in that too, by the
+    documents' host. If that says anything else than they wrote, because
+    somebody was typing or their lines end otherwise, it is a second version
+    straight after (`TextContent.merges`). Bytes end the document.
+
+    Raises `HostAway` where the host is needed and can't be asked."""
     node, body = await _live(submission, request), request.content
-    document = await submission.document(node.id) if isinstance(body, TextBody) else None
+    session = submission.session
+    name = await documents.find_name(session, node.id)
     try:
-        standing = (
-            document.file_text
-            if document is not None
-            else await submission.text.at(submission.session, node.id, node.content_position)
-        )
+        standing = await submission.text.at(session, node.id, node.content_position)
         started_from = (
             standing
             if request.content_version == node.content_version
             else await _text_of_version(submission, node.id, request.content_version)
         )
+        document = None if name is None else await documents.read(session, submission.text, node.id)
     except DamagedText:
         return await decline(submission, request, Refusal.UNREADABLE)
-    if request.made_from is not None and request.made_from != digest_of(started_from):
-        return await decline(submission, request, Refusal.ALREADY_WRITTEN)
     row = await _content_row(submission, node.id, request, body, base=standing)
     assert row is not None
-    if document is None:
+    if name is None or document is None or not isinstance(body, TextBody):
+        if name is not None:
+            _ = await documents.end(session, node.id)
+            submission.told.closed.add(name_room(node.id, name))
         rows = await approve(submission, row)
         await _anchor_text(submission, row, body)
         return await _acknowledge(submission, rows)
-    assert isinstance(row, TextContent) and isinstance(body, TextBody)
-    merged = await _merge_into(submission, document, Change(before=started_from, after=body.content))
-    update = document.collect()
-    if merged == body.content:
-        row.update = update
-        rows = await _append_text(submission, document, row, merged)
-        return await _acknowledge(submission, rows)
+    merged = await _merge_with_document(
+        submission, name_room(node.id, name), document, Change(before=started_from, after=body.content)
+    )
+    _ = await documents.store(
+        session, node.id, state=b64decode(merged.state), revision=merged.revision, absorbed=merged.absorbed
+    )
+    if merged.text == body.content:
+        return await _acknowledge(submission, await _append_text(submission, row, merged.text))
     rows = await approve(submission, row)
     both = TextContent(
         id=minted.mint(),
         user_id=submission.user,
         entry_id=node.id,
-        size=size_of(merged),
+        size=size_of(merged.text),
         mime="text/plain",
-        delta=diff_to_delta(body.content, after=merged),
-        update=update,
+        delta=diff_to_delta(body.content, after=merged.text),
         merges=row.id,
     )
     return Outcome(
         Acknowledgment(),
-        await _announce(submission, rows, await _append_text(submission, document, both, merged)),
+        await _announce(submission, rows, await _append_text(submission, both, merged.text)),
     )
 
 
@@ -1149,72 +1143,133 @@ async def _text_of_version(submission: Submission, entry_id: UUID, version: UUID
     return await submission.text.at(submission.session, entry_id, row.position)
 
 
-async def _merge_into(submission: Submission, document: Document, change: Change) -> str:
-    """Make `change` in the document, with what the file's room held beside it
-    that nobody had saved yet; answers what it says then, which has line feeds
-    whatever the writer's lines end with."""
-    if document.name in submission.rooms:
-        try:
-            document.absorb(submission.rooms[document.name])
-        except ValueError as problem:
-            _log.error("document %s: what its room holds can't be read: %r", document.name, problem)
+async def _merge_with_document(
+    submission: Submission, room: str, document: StoredDocument, change: Change
+) -> EditedDocument:
+    """Have the host make `change` in the document, among what people are typing
+    in it. That has line feeds, whatever the writer's lines end with."""
+    live = await submission.host.read(room, document)
     change = Change(before=line_feeds(change.before), after=line_feeds(change.after))
-    document.edit(await asyncio.to_thread(merge, document.text, change))
-    document.make_storable()
-    return document.text
+    edits = await asyncio.to_thread(merge, live.text, change)
+    return await submission.host.edit(room, live.state, _place_in_utf16(live.text, edits), submission.user)
 
 
-async def _append_text(
-    submission: Submission, document: Document, row: TextContent, text: str
-) -> AppliedRows:
-    """Append `row`, the version at which the file and its document say `text`."""
-    row.document = document.name
+def _place_in_utf16(text: str, edits: Sequence[Edit]) -> list[PlacedEdit]:
+    """`edits`, which are in order, counted as Yjs counts."""
+    placed: list[PlacedEdit] = []
+    at = units = 0
+    for edit in edits:
+        units += _count_utf16(text[at : edit.at])
+        placed.append(
+            PlacedEdit(at=units, remove=_count_utf16(text[edit.at : edit.at + edit.remove]), insert=edit.insert)
+        )
+        at = edit.at
+    return placed
+
+
+def _count_utf16(text: str) -> int:
+    return len(text) if text.isascii() else len(text.encode("utf-16-le")) // 2
+
+
+async def _append_text(submission: Submission, row: ContentRow, text: str) -> AppliedRows:
+    """Append `row`, a version at which the file says `text`."""
+    assert isinstance(row, TextContent)
     rows = await approve(submission, row)
     await submission.text.remember(submission.session, row, text)
-    await submission.schema.documents.note_version(submission.session, document, row)
     return rows
 
 
 async def _apply_save(submission: Submission, request: Save) -> Outcome:
-    """What was typed goes into the document, and what that says then is the
-    file's text.
+    """The author's text is stored as it is, whatever anybody else typed. It is
+    what the file says from now on if they had seen all of what it says so far.
+    Otherwise it is kept beside the file (`_keep_beside`).
 
     A version even when nothing in it was new, as when a second tab saved the
     same: snapshots and later writes may name it."""
+    node, session = await _live(submission, request), submission.session
+    assert node.content_version is not None, "judgment found that it holds text"
+    name = await documents.find_name(session, node.id)
+    if name is None and request.document == node.content_version:
+        await documents.begin(session, node.id, request.document)
+        name = request.document
+    if name != request.document:
+        return await decline(submission, request, Refusal.OTHER_DOCUMENT)
     try:
-        document = await submission.document(request.id, begin=True)
-    except DamagedText:
-        return await decline(submission, request, Refusal.UNREADABLE)
-    assert document is not None
-    before = document.file_text
-    if (problem := _take_in(submission, document, request)) is not None:
-        return problem
-    document.make_storable()
+        update = b64decode(request.update, validate=True)
+    except NotBase64:
+        return await decline(submission, request, Refusal.NOT_AN_UPDATE)
+    is_newest = request.content_version == node.content_version
+    if is_newest:
+        try:
+            standing = await submission.text.at(session, node.id, node.content_position)
+        except DamagedText:
+            return await decline(submission, request, Refusal.UNREADABLE)
+        row = TextContent(
+            entry_id=node.id,
+            size=size_of(request.content),
+            mime="text/plain",
+            delta=diff_to_delta(standing, after=request.content),
+            **_by(submission.user, request),
+        )
+        outcome = await _acknowledge(submission, await _append_text(submission, row, request.content))
+    else:
+        outcome = await _keep_beside(submission, request, Refusal.NOT_SEEN)
+    await documents.hand_in(session, node.id, request.document, update, submission.user)
+    if not (request.live and is_newest):
+        submission.told.pulls.add(name_room(node.id, request.document))
+    return outcome
+
+
+async def hold_document(
+    submission: Submission,
+    entry_id: UUID,
+    *,
+    state: bytes,
+    text: str,
+    revision: int,
+    quiet: bool,
+    absorbed: int | None,
+    user: UUID | None,
+) -> Outcome | None:
+    """Store what the host says the file's document is, which the file has.
+
+    Once nobody is typing (`quiet`), what it says is what the file says: a
+    version by whoever typed last, if the file says something else. Not while
+    somebody's save waits that the host hasn't got: the file says more than the
+    document then."""
+    session = submission.session
+    if not await documents.store(session, entry_id, state=state, revision=revision, absorbed=absorbed):
+        return None
+    node = await submission.node(entry_id)
+    assert node is not None and node.content_version is not None, "only a file that holds text has a document"
+    if not quiet or node.deleted or await documents.list_updates(session, entry_id, after=0):
+        return None
+    try:
+        standing = await submission.text.at(session, entry_id, node.content_position)
+    except DamagedText as damage:
+        _log.error("entry %s: what its document says can't be made a version: %s", entry_id, damage)
+        return None
+    if text == line_feeds(standing):
+        return None
+    if user is None or not await _is_somebody(session, user):
+        newest = await session.get(TextContent, node.content_version)
+        assert newest is not None
+        user = newest.user_id
     row = TextContent(
-        entry_id=request.id,
-        size=size_of(document.text),
+        id=minted.mint(),
+        user_id=user,
+        entry_id=entry_id,
+        size=size_of(text),
         mime="text/plain",
-        delta=diff_to_delta(before, after=document.text),
-        update=document.collect(),
-        **_by(submission.user, request),
+        delta=diff_to_delta(standing, after=text),
     )
-    rows = await _append_text(submission, document, row, document.text)
-    return Outcome(Acknowledgment(digest=digest_of(document.text)), await _announce(submission, rows))
+    return await _acknowledge(submission, await _append_text(submission, row, text))
 
 
-def _take_in(submission: Submission, document: Document, request: Save) -> Outcome | None:
-    """Add what a save says to the document, or answer why it can't be."""
-    if request.document != document.name:
-        return Outcome(Rejection(reason=Refusal.OTHER_DOCUMENT))
-    try:
-        document.take_in(b64decode(request.update, validate=True))
-    except Incomplete:
-        submission.put_down(request.id)
-        return Outcome(Rejection(reason=Refusal.INCOMPLETE))
-    except ValueError:
-        submission.put_down(request.id)
-        return Outcome(Rejection(reason=Refusal.NOT_AN_UPDATE))
-    return None
+async def _is_somebody(session: AsyncSession, user: UUID) -> bool:
+    """Whether the app has this person. The host only passes on whom it heard of."""
+    found = await session.execute(select(literal(1)).select_from(table(USERS)).where(column("id") == user))
+    return found.first() is not None
 
 
 async def _content_row(
@@ -1372,6 +1427,19 @@ async def _find_earlier_outcome(
     return Outcome(Acknowledgment(), is_replay=True)
 
 
+async def _is_kept_already(submission: Submission, request: Save) -> bool:
+    """A save that was kept beside the file is spent too, as one that became
+    what the file says is: sent again, it must not become that now. It has been
+    named by a snapshot, and may be long out of date."""
+    kept = select(RefusedText.id).where(
+        col(RefusedText.transaction) == request.transaction,
+        col(RefusedText.entry_id) == request.id,
+        col(RefusedText.user_id) == submission.user,
+        col(RefusedText.reason) == Refusal.NOT_SEEN,
+    )
+    return (await submission.session.exec(kept.limit(1))).first() is not None
+
+
 async def _is_minted_elsewhere(submission: Submission, request: Create) -> bool:
     """An entry id already in use.
 
@@ -1390,35 +1458,9 @@ async def decline(
     """Every refusal leaves this way, so none of them can leave without being
     recorded. What was asked is kept whether or not it was granted -- see
     `refusals`."""
-    asked = request
-    if isinstance(request, Save):
-        asked = await _say_as_text(submission, request)
-        if isinstance(asked, Outcome):
-            return asked
-    if asked is not None:
-        await refusals.record(submission, asked, reason, *_writes(asked))
+    await refusals.record(submission, request, reason, *_writes(request))
     return Outcome(
         Rejection(reason=reason, version=await _conflicting_version(submission, request))
-    )
-
-
-async def _say_as_text(submission: Submission, request: Save) -> Write | Outcome | None:
-    """A save that is refused, as the text its author's screen may have said:
-    what is kept of it has to be readable without the document. None for a file
-    that has no document, or isn't there."""
-    node = await submission.node(request.id)
-    document = None if node is None else await submission.document(request.id)
-    if document is None or document.version is None:
-        return None
-    if (problem := _take_in(submission, document, request)) is not None:
-        return problem
-    submission.put_down(request.id)
-    return Write(
-        transaction=request.transaction,
-        id=request.id,
-        offset=request.offset,
-        content_version=document.version,
-        content=TextBody(content=document.text),
     )
 
 
@@ -1432,9 +1474,11 @@ async def keep_draft(submission: Submission, request: Write) -> Outcome:
     No judgment runs: a draft is not competing for the file, so there is no
     race for it to lose and no token for it to consume.
     """
-    await refusals.record(
-        submission, request, Refusal.NOT_SHARED, *_writes(request)
-    )
+    return await _keep_beside(submission, request, Refusal.NOT_SHARED)
+
+
+async def _keep_beside(submission: Submission, request: Write | Save, why: str) -> Outcome:
+    await refusals.record(submission, request, why, *_writes(request))
     return Outcome(Acknowledgment(draft=True))
 
 
@@ -1444,6 +1488,8 @@ async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outco
     if _asks_to_be_kept(request):
         return await keep_draft(submission, cast(Write, request))
     replay = await _find_earlier_outcome(submission, request)
+    if replay is None and isinstance(request, Save) and await _is_kept_already(submission, request):
+        return Outcome(Acknowledgment(draft=True), is_replay=True)
     if replay is not None:
         if isinstance(replay.response, Rejection):
             return await decline(submission, request, replay.response.reason)

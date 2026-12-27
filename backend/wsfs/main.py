@@ -3,8 +3,11 @@
 Every WRITE -- transactional requests and Initialize alike -- flows through the
 workspace's controller: serialized per workspace, fanned out after commit.
 READS (content, blobs, documents) bypass it; MVCC handles them. The first time
-anybody opens a file its document is made, which changes nothing anybody can
+anybody opens a file its document begins, which changes nothing anybody can
 see: under the workspace's lock, and in no controller.
+
+WHAT THE DOCUMENTS' HOST IS TOLD of a write (`service.Told`) is told once that is
+committed, and nobody waits for it (`host.Errands`).
 
 Nothing here decides who anybody is. Which user may reach a workspace is the
 app's own `authorize_workspace_access`: given the request, the user, and
@@ -29,12 +32,10 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
-    Collection,
     Iterable,
     Mapping,
     Sequence,
 )
-from base64 import b64decode, b64encode
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -73,7 +74,8 @@ from .minted import mint, minted_at
 from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
-from .collaboration import ICollaboration, name_room
+from . import documents
+from .host import HandedIn, HostAway, StoredDocument
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
@@ -84,12 +86,12 @@ from .contract import (
     TextBody,
     Create,
     Delete,
-    DocumentRequest,
     ExecutionRecord,
     Executions,
     History,
     InitializeRequest,
     InitializeResponse,
+    Execute,
     Kind,
     Occurrence,
     OpenedDocument,
@@ -100,18 +102,16 @@ from .contract import (
     Rejection,
     RejectedTransaction,
     SeenVersions,
+    Snapshot,
     SnapshotEntry,
     SnapshotRecord,
     StreamEvent,
     SubmittedRequest,
     TextContentResponse,
-    Write,
 )
 from .controller import Notice, StreamItem, WorkspaceController
-from .documents import Document
 from .models import (
     BlobContent,
-    DocumentPiece,
     Entry,
     Head,
     LooseBlob,
@@ -121,15 +121,13 @@ from .models import (
     TextContent,
 )
 from .stream import CommittedEvent, Positions
+from .text import DamagedText
 from . import limits
 from .resolve import resolve_content
 
 _log = logging.getLogger(__name__)
 
 TOKEN_TTL = timedelta(seconds=60)
-
-SOON = 1.0
-"""How long, in seconds, a write from outside waits to hear what a room holds."""
 
 SHARDING_ACKNOWLEDGMENT = "WSFS_WORKSPACES_ARE_ROUTED_STICKILY"
 
@@ -246,6 +244,33 @@ async def judge(submission: service.Submission, request: SubmittedRequest) -> se
     return await service.adjudicate(submission, request)
 
 
+@final
+class Unanswered:
+    """What an outbox asked that can't be done while the documents' host is
+    away, and what goes on from that.
+
+    It stays in the browser's queue, which sends it again. Refused, a program's
+    write would be lost for good; and an Initialize that failed for it would
+    keep somebody out of all their files."""
+
+    def __init__(self) -> None:
+        self._entries: set[UUID] = set()
+        self._transactions: list[str] = []
+
+    def __contains__(self, request: SubmittedRequest) -> bool:
+        if not self._transactions:
+            return False
+        if not isinstance(request, (Snapshot, Execute)) and request.id in self._entries:
+            return True
+        says = request.model_dump_json()  # a snapshot names versions, a run names a snapshot
+        return any(transaction in says for transaction in self._transactions)
+
+    def note(self, request: SubmittedRequest) -> None:
+        self._transactions.append(str(request.transaction))
+        if not isinstance(request, (Snapshot, Execute)):
+            self._entries.add(request.id)
+
+
 async def reconcile(
     submission: service.Submission, outbox: list[SubmittedRequest]
 ) -> Reconciliation:
@@ -256,12 +281,21 @@ async def reconcile(
     """
     reconciliation = Reconciliation()
     stillborn = Stillborn()
+    unanswered = Unanswered()
     for request in outbox:
-        outcome = (
-            await _refuse_unattempted(submission, request)
-            if request in stillborn
-            else await judge(submission, request)
-        )
+        if request in unanswered:
+            unanswered.note(request)
+            continue
+        try:
+            outcome = (
+                await _refuse_unattempted(submission, request)
+                if request in stillborn
+                else await judge(submission, request)
+            )
+        except HostAway as problem:
+            _log.warning("workspace %s: a write is left for later: %s", submission.workspace, problem)
+            unanswered.note(request)
+            continue
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
     return reconciliation
@@ -333,7 +367,6 @@ async def open_submission(
     user_id: UUID,
     writable: bool = True,
     bodies: Iterable[TextBody | BinaryBody | None] = (),
-    rooms: Mapping[UUID, bytes] | None = None,
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
@@ -349,8 +382,7 @@ async def open_submission(
     production that is a call to S3, which has no business inside it. Bytes
     are never deleted, so bytes found now are still there when judged.
 
-    `rooms`: what `read_rooms` read of the files about to be written, before
-    the lock for the same reason."""
+    The documents' host is told what it is to hear once this has ended well."""
     stored = await _stored_blobs(backend, bodies)
     with limits.told_as_busy():
         async with backend.database.session() as session:
@@ -360,18 +392,23 @@ async def open_submission(
             positions = await Positions.lock(
                 session, controller.workspace_id, backend.schema.stream
             )
-            yield service.Submission(
+            submission = service.Submission(
                 schema=backend.schema,
                 session=session,
                 workspace=controller.workspace_id,
                 user=user_id,
                 blobs=backend.blobs,
+                host=backend.host,
                 positions=positions,
                 writable=writable,
                 pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
                 stored_blobs=stored,
-                rooms=rooms or {},
             )
+            yield submission
+    for room in submission.told.closed:
+        backend.errands.close(room)
+    for room in submission.told.pulls:
+        backend.errands.pull(room)
 
 
 async def _stored_blobs(
@@ -396,9 +433,8 @@ async def initialize_within(
     """ONE database transaction: adjudicate the outbox in order, settle names,
     snapshot, and mint the position-bound token together. Splitting it apart
     kills the no-flicker and no-gap guarantees silently."""
-    rooms = await read_rooms(backend, _text_writes(body.outbox))
     async with open_submission(
-        backend, controller, user_id, writable, bodies=_bodies(body.outbox), rooms=rooms
+        backend, controller, user_id, writable, bodies=_bodies(body.outbox)
     ) as submission:
         reconciliation = await reconcile(submission, body.outbox)
         # Before the snapshot, so it shows the names that settled.
@@ -407,7 +443,7 @@ async def initialize_within(
         events = reconciliation.events
         if reconciliation.has_replays and not events:
             events = await _tell_again(backend, submission)
-        await submission.commit()
+        await submission.session.commit()
         return response, events
 
 
@@ -431,15 +467,14 @@ async def apply_within(
     request: SubmittedRequest,
     writable: bool = True,
 ) -> tuple[service.Outcome, list[CommittedEvent]]:
-    rooms = await read_rooms(backend, _text_writes([request]))
     async with open_submission(
-        backend, controller, user_id, writable, bodies=_bodies([request]), rooms=rooms
+        backend, controller, user_id, writable, bodies=_bodies([request])
     ) as submission:
         outcome = await judge(submission, request)
         events = [*outcome.events, *await service.settle(submission)]
         if outcome.is_replay and not events:
             events = await _tell_again(backend, submission)
-        await submission.commit()
+        await submission.session.commit()
         return outcome, events
 
 
@@ -456,43 +491,6 @@ async def _tell_again(backend: Backend, submission: service.Submission) -> list[
     return await backend.schema.stream.at(submission.session, submission.workspace, submission.positions.at)
 
 
-def _text_writes(requests: Iterable[SubmittedRequest]) -> list[UUID]:
-    """The files that these say a new text for."""
-    return [one.id for one in requests if isinstance(one, Write) and isinstance(one.content, TextBody)]
-
-
-async def read_rooms(backend: Backend, entries: Collection[UUID]) -> dict[UUID, bytes]:
-    """What the collaboration service holds of these files, by the name of
-    their document, for a program, the tutor or a restored version about to
-    write them.
-
-    ONLY SO THAT A LINE BEING TYPED STAYS WHOLE. The typing itself is safe
-    without this: its author's browser saves it, and characters merge. But a
-    line of which half is known here would be replaced around the other half.
-    So it is asked once, for a moment, and a service that is away or slow
-    holds nobody up."""
-    if not entries:
-        return {}
-    async with backend.database.reading() as session:
-        opened = await session.exec(
-            select(DocumentPiece.entry_id, DocumentPiece.document)
-            .where(col(DocumentPiece.entry_id).in_(entries))
-            .distinct()
-        )
-        found = {document: _read_soon(backend.collaboration, name_room(entry, document)) for entry, document in opened}
-    held = await asyncio.gather(*found.values())
-    return {document: update for document, update in zip(found, held) if update}
-
-
-async def _read_soon(collaboration: ICollaboration, room: str) -> bytes | None:
-    """What the room holds, if the service says so at once."""
-    try:
-        return await asyncio.wait_for(collaboration.document(room), SOON)
-    except Exception as problem:
-        _log.warning("room %s: not read before a write from outside: %r", room, problem)
-        return None
-
-
 async def clone_within(
     backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID
 ) -> tuple[CloneResult, list[CommittedEvent]]:
@@ -506,7 +504,7 @@ async def clone_within(
     """
     async with open_submission(backend, controller, user_id) as submission:
         clone_result, events = await cloning.copy_into(submission, source)
-        await submission.commit()
+        await submission.session.commit()
         return clone_result, events
 
 
@@ -523,27 +521,14 @@ async def place_within(
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
     bodies = [content for content in targets.values() if isinstance(content, BinaryBody)]
-    rooms = await _read_rooms_at(backend, controller.workspace_id, targets)
-    async with open_submission(backend, controller, user_id, bodies=bodies, rooms=rooms) as submission:
+    async with open_submission(backend, controller, user_id, bodies=bodies) as submission:
         placement, events = await placing.place_into(
             submission, targets, prune=prune, overwrite=overwrite, copied_from=copied_from
         )
-        await submission.commit()
+        await submission.session.commit()
     for entry, position, text in placing.find_created_texts(placement, events, targets):
         backend.schema.text.keep_committed(entry, position, text)
     return placement, events
-
-
-async def _read_rooms_at(
-    backend: Backend, workspace: UUID, paths: Collection[placing.Segments]
-) -> dict[UUID, bytes]:
-    """`read_rooms`, of the files at these paths."""
-    async with backend.database.reading() as session:
-        opened = select(DocumentPiece.entry_id).join(Entry).where(col(Entry.workspace_id) == workspace)
-        if (await session.exec(opened.limit(1))).first() is None:
-            return {}  # nobody has opened anything here
-        held = placing.held_paths(await backend.schema.tree.nodes(session, workspace))
-    return await read_rooms(backend, [held[path].id for path in paths if path in held])
 
 
 async def content_response(
@@ -768,6 +753,7 @@ async def lifespan(_app: FastAPI):
     if is_built():
         await get_backend().registry.shutdown()
         await get_backend().watcher.wait_until_settled()
+        await get_backend().errands.wait_until_done()
 
 
 router = APIRouter(prefix="/wsfs", lifespan=lifespan)
@@ -867,6 +853,9 @@ async def place(
     Over the route it is `authorize` that says who; called directly it is
     this argument, which is the one difference between the two doors.
 
+    Raises `HostAway`, with nothing written, when a file people may be
+    typing in is to change and the documents' host can't be asked.
+
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given
     twice, or one path asked to be both a file and the folder above
@@ -900,7 +889,8 @@ async def revise(
 
     In-process only, like `place`'s overwrite: it presents no token a client
     saw. `user` is who this is done on behalf of, and nothing checks them.
-    Raises `place.Unusable` for a path that is not one.
+    Raises `place.Unusable` for a path that is not one, and `HostAway` as
+    `place` does.
     """
     backend = get_backend()
     target = placing.segments(path)
@@ -918,8 +908,7 @@ async def revise_within(
     target: placing.Segments,
     edit: Callable[[str | None], str],
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
-    rooms = await _read_rooms_at(backend, controller.workspace_id, [target])
-    async with open_submission(backend, controller, user_id, rooms=rooms) as submission:
+    async with open_submission(backend, controller, user_id) as submission:
         paths = placing.held_paths(
             await backend.schema.tree.nodes(submission.session, controller.workspace_id)
         )
@@ -931,7 +920,7 @@ async def revise_within(
         )
         text = edit(now)
         placement, events = await placing.place_into(submission, {target: text})
-        await submission.commit()
+        await submission.session.commit()
         return placement, events
 
 
@@ -987,7 +976,7 @@ async def remove_within(
         if isinstance(outcome.response, Rejection):
             await submission.session.rollback()
             return outcome.response.reason, []
-        await submission.commit()
+        await submission.session.commit()
         return None, outcome.events
 
 
@@ -1399,72 +1388,150 @@ async def stream_events(
 
 # -- documents ---------------------------------------------------------------------
 #
-# What an editor binds to: the file's Yjs document (`documents.py`). Each version
-# of it brings what it changed on the workspace's stream (`StreamEvent.update`),
-# so a browser asks here once, as it opens the file, and again only when it
-# missed something.
+# A file's Yjs document as it is stored (`documents.py`). The documents' host
+# loads it from here and stores it here (`routes/internal_documents.py`), and a
+# browser that can't reach the host opens it from here.
 
 
-async def read_document(
-    backend: Backend, workspace_id: UUID, entry_id: UUID, state: bytes | None = None
-) -> OpenedDocument | None:
-    """The file's document, or what somebody at `state` (a Yjs state vector)
-    lacks of it. None if this workspace has no such file, or it is deleted or
-    holds no text. Made now if nobody ever opened the file."""
-    async with backend.database.reading() as session:
-        found = await session.exec(
-            select(Head.content_version)
-            .join(Entry, col(Head.entry_id) == col(Entry.id))
-            .where(
-                col(Entry.id) == entry_id,
-                col(Entry.workspace_id) == workspace_id,
-                col(Head.deleted).is_(False),
-                col(Head.content_kind) == Kind.TEXT,
+class NotText(Exception):
+    """There is no such file, or it holds no text that can be read."""
+
+
+class OtherDocument(Exception):
+    """The file's document is not the one that was named."""
+
+
+@dataclass(frozen=True)
+class _TextFile:
+    workspace: UUID
+    version: UUID
+    deleted: bool
+
+
+async def _find_text_file(session: AsyncSession, entry_id: UUID) -> _TextFile:
+    """Raises `NotText`."""
+    row = (
+        await session.exec(
+            select(Head.workspace_id, Head.content_version, Head.deleted).where(
+                col(Head.entry_id) == entry_id, col(Head.content_kind) == Kind.TEXT
             )
         )
-        version = found.first()
-    if version is None:
+    ).first()
+    if row is None or row[1] is None:
+        raise NotText
+    return _TextFile(workspace=row[0], version=row[1], deleted=row[2])
+
+
+async def _read_stored(backend: Backend, session: AsyncSession, entry_id: UUID, name: UUID) -> StoredDocument | None:
+    """The file's document, if it is called that; None if it has none."""
+    held = await documents.find_name(session, entry_id)
+    if held is None:
         return None
-    documents = backend.schema.documents
-    if (document := documents.peek(entry_id, version)) is not None:
-        return _as_opened(document, state)
+    if held != name:
+        raise OtherDocument
+    try:
+        return await documents.read(session, backend.schema.text, entry_id)
+    except DamagedText as damage:
+        _log.error("entry %s: its document can't begin: %s", entry_id, damage)
+        raise NotText from damage
+
+
+async def load_document(backend: Backend, entry_id: UUID, name: UUID) -> StoredDocument:
+    """The file's document `name`, which begins now if the file has none and
+    says what it did at `name`. Raises `NotText` and `OtherDocument`.
+
+    The workspace is locked only for that: the host may be asked for something
+    by whoever holds it (`service._merge_with_document`)."""
+    async with backend.database.reading() as session:
+        file = await _find_text_file(session, entry_id)
+        document = await _read_stored(backend, session, entry_id, name)
+    if document is not None:
+        return document
+    if name != file.version:
+        raise OtherDocument
     with limits.told_as_busy():
         async with backend.database.session() as session:
             await limits.bound_the_hold(session)
-            _ = await Positions.lock(session, workspace_id, backend.schema.stream)
-            document = await documents.take(session, entry_id) or await documents.begin(session, entry_id)
-            await session.commit()
-            documents.keep(entry_id, document)
-            # Before anything is awaited: the next unit of work may take it.
-            return _as_opened(document, state)
+            _ = await Positions.lock(session, file.workspace, backend.schema.stream)
+            file = await _find_text_file(session, entry_id)
+            document = await _read_stored(backend, session, entry_id, name)
+            if document is None:
+                if name != file.version:
+                    raise OtherDocument
+                await documents.begin(session, entry_id, name)
+                document = await _read_stored(backend, session, entry_id, name)
+                await session.commit()
+            assert document is not None
+            return document
 
 
-def _as_opened(document: Document, state: bytes | None) -> OpenedDocument:
-    assert document.version is not None
-    return OpenedDocument(
-        document=document.name,
-        version=document.version,
-        state=b64encode(document.state).decode(),
-        update=b64encode(document.encode(state)).decode(),
-    )
+async def store_document(
+    backend: Backend,
+    entry_id: UUID,
+    name: UUID,
+    *,
+    state: bytes,
+    text: str,
+    revision: int,
+    quiet: bool,
+    absorbed: int | None,
+    user: UUID | None,
+) -> list[HandedIn]:
+    """Store what the host says of the file's document (`service.hold_document`).
+    Answers what browsers brought since that it hasn't got. Raises `NotText` and
+    `OtherDocument`."""
+    async with backend.database.reading() as session:
+        file = await _find_text_file(session, entry_id)
+
+    async def store_within() -> tuple[list[HandedIn], list[CommittedEvent]]:
+        async with open_submission(backend, controller, user or NOBODY) as submission:
+            held = await documents.find_name(submission.session, entry_id)
+            if held != name:
+                raise OtherDocument
+            outcome = await service.hold_document(
+                submission,
+                entry_id,
+                state=state,
+                text=text,
+                revision=revision,
+                quiet=quiet,
+                absorbed=absorbed,
+                user=user,
+            )
+            waiting = await documents.list_updates(submission.session, entry_id, after=absorbed or 0)
+            await submission.session.commit()
+            return waiting, [] if outcome is None else outcome.events
+
+    async with hold_controller(backend, file.workspace) as controller:
+        return await controller.submit(store_within)
+
+
+NOBODY = UUID(int=0)
+"""Whose unit of work it is when the host doesn't say who typed. Nothing is
+stored under it."""
 
 
 @router.post("/workspaces/{workspace_id}/documents/{entry_id}")
 async def open_document(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
-    body: DocumentRequest,
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> OpenedDocument:
-    """A file's document, for a browser to open it with, or to be brought up to
-    date. It is asked nothing about the collaboration service, and waits for
-    none: that only carries typing between browsers."""
+    """A file's document as it is stored, with what waits for the documents'
+    host: for a browser that can't reach the host."""
     try:
-        state = b64decode(body.state, validate=True) if body.state else None
-        opened = await read_document(backend, workspace_id, entry_id, state)
-    except ValueError:
-        raise HTTPException(422, "not a state vector")
-    if opened is None:
+        async with backend.database.reading() as session:
+            file = await _find_text_file(session, entry_id)
+            name = await documents.find_name(session, entry_id) or file.version
+        if file.workspace != workspace_id or file.deleted:
+            raise NotText
+        document = await load_document(backend, entry_id, name)
+    except (NotText, OtherDocument):  # the other: it got another just now
         raise HTTPException(404, "no such file of text in this workspace")
-    return opened
+    return OpenedDocument(
+        document=name,
+        version=file.version,
+        seed=document.seed,
+        updates=[*filter(None, [document.state]), *(one.update for one in document.updates)],
+    )
