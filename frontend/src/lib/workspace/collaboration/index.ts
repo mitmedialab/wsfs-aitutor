@@ -1,69 +1,19 @@
-/**
- * Which service carries the shared documents, as this deployment chose it
- * (`COLLABORATION` on the backend), turned into the `Enter` a room asks for.
- *
- * The backend answers `GET /collaboration/token` with its choice; each
- * service's module is loaded only when chosen, so a deployment on Y-Sweet
- * ships no Liveblocks code to the browser, and the other way round.
- */
-import { openedUnder, request, signedInAs } from "$lib/api";
+/** Where this deployment's Hocuspocus server is, turned into the `Enter` a room asks for. */
+import { request, signedInAs } from "$lib/api";
 
 import { keepCopiesFor } from "../collaborator";
 import type { Enter } from "../room.svelte";
 
-export type Collaboration = "none" | "y-sweet" | "liveblocks";
+/** Beside the app itself, unless the backend says that it is elsewhere. */
+const besideThisPage = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/collaboration`;
 
-const token = (room: string) => request("collaborationToken", "query", { room });
-
-export const collaboration = async (): Promise<{ kind: Collaboration; enter: Enter }> => {
-  const { provider: kind } = await request("collaborationToken", "query", {});
+export const collaboration = async (): Promise<Enter> => {
+  const { url } = await request("collaborationToken", "query", {});
   // Before any file opens: another person's copy would be saved as this one's typing.
   keepCopiesFor(signedInAs());
-  openedUnder(kind);
-  switch (kind) {
-    case "y-sweet": {
-      const { ysweet } = await import("./ysweet");
-      return {
-        kind,
-        enter: ysweet({
-          token: async (room) => {
-            const { client_token } = await token(room);
-            if (!client_token) throw new Error("No Y-Sweet token for this room");
-            return client_token as never;
-          },
-        }),
-      };
-    }
-    case "liveblocks": {
-      const { liveblocks } = await import("./liveblocks");
-      return {
-        kind,
-        enter: liveblocks({
-          token: async (room) => {
-            const answer = await token(room);
-            if (!answer.token) throw new Error("No Liveblocks token for this room");
-            return { token: answer.token };
-          },
-        }),
-      };
-    }
-    case "none":
-    default: {
-      const { local } = await import("./local");
-      return {
-        kind: "none",
-        enter: local({
-          read: (room, since) => request("collaborationRoomRead", "query", { room, since }),
-          send: (room, update) => request("collaborationRoomSend", "body", { room, update }),
-          watch: (rooms) => {
-            const call = request("collaborationRoomsWatch", "body", { rooms });
-            return Object.assign(
-              call.then((answer) => answer.rooms),
-              { cancel: call.cancel },
-            );
-          },
-        }),
-      };
-    }
-  }
+  const { hocuspocus } = await import("./hocuspocus");
+  return hocuspocus({
+    url: url ?? besideThisPage(),
+    token: async (room) => (await request("collaborationToken", "query", { room })).token ?? "",
+  });
 };

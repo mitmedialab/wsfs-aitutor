@@ -1,9 +1,10 @@
 /**
  * What the tests of rooms live in: pages of the app's own client and rooms, on
  * one machine or several; a backend that judges as the real one does
- * (`../wsfs/judging-server.harness.ts`) and keeps each file's document; and a
- * service that carries typing between them. Either can be away, and a page can
- * be killed. Nothing is sent anywhere, and time is the test's own (`pass`).
+ * (`../wsfs/judging-server.harness.ts`) and keeps each file's document; and
+ * Hocuspocus between them (`hocuspocus-service.harness.ts`). Either can be away,
+ * and Hocuspocus and any page can be killed. Nothing is sent anywhere, and time
+ * is the test's own (`pass`).
  *
  * A step at a time and by hand in `room.harness.ts`; at random in
  * `bad-afternoons.harness.ts`.
@@ -12,10 +13,10 @@ import { onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import { inMemory } from "../wsfs/bytes";
 import { judgingServer } from "../wsfs/judging-server.harness";
-import { createInMemoryStorage } from "../wsfs/kept";
+import { collectDigests, createInMemoryStorage } from "../wsfs/kept";
 import { connect } from "../wsfs/workspace";
-import { CONTENT } from "./room-text";
-import type { Room, Enter, Persist } from "./room.svelte";
+import { createHocuspocus } from "./hocuspocus-service.harness";
+import type { Room, Persist } from "./room.svelte";
 import { Rooms } from "./rooms";
 
 const TIMING = { watchdogMs: 60_000, minBackoffMs: 500, maxBackoffMs: 5_000 };
@@ -33,84 +34,7 @@ export const pass = async (ms: number) => {
   }
 };
 
-const copyInto = (to: Y.Doc, from: Y.Doc, origin?: unknown) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from), origin);
-
-type Connection = { room: string; doc: Y.Doc; readonly: boolean; synced: boolean };
-
-/** The service that carries typing: a document for each room, given to whoever is in it. `roomOfFile`: the room of a file while it has the document it has now. */
-const createService = (roomOfFile: (entry: string) => string) => {
-  const rooms = new Map<string, Y.Doc>();
-  const connections = new Set<Connection>();
-  const service = { isAway: false, joins: 0 };
-
-  const roomOf = (room: string): Y.Doc => {
-    const known = rooms.get(room);
-    if (known) return known;
-    const made = new Y.Doc();
-    rooms.set(room, made);
-    made.on("update", (update: Uint8Array, origin: unknown) => {
-      for (const one of connections)
-        if (one !== origin && one.room === room && one.synced) Y.applyUpdate(one.doc, update, one);
-    });
-    return made;
-  };
-  const connectAll = () => {
-    for (const one of connections) {
-      if (one.synced || service.isAway) continue;
-      copyInto(one.doc, roomOf(one.room), one);
-      if (!one.readonly) copyInto(roomOf(one.room), one.doc, one);
-      one.synced = true;
-    }
-  };
-
-  const enter: Enter = (room, doc, readonly) => {
-    service.joins += 1;
-    const one: Connection = { room, doc, readonly, synced: false };
-    const send = (update: Uint8Array, origin: unknown) => {
-      if (one.synced && origin !== one && !readonly) Y.applyUpdate(roomOf(room), update, one);
-    };
-    doc.on("update", send);
-    connections.add(one);
-    connectAll();
-    const provider = {
-      get synced() {
-        return one.synced;
-      },
-      destroy: () => {
-        doc.off("update", send);
-        connections.delete(one);
-      },
-    };
-    return { provider, leave: () => {} };
-  };
-
-  return Object.assign(service, {
-    enter,
-    room: (entry: string) => roomOf(roomOfFile(entry)),
-    /** What the room says. */
-    says: (entry: string) => roomOf(roomOfFile(entry)).getText(CONTENT).toString(),
-    /** ...while the file had this document. */
-    saysOf: (entry: string, document = "") => roomOf(`${entry}-${document}`).getText(CONTENT).toString(),
-    /** How many are in a room, or trying to be. */
-    members: () => connections.size,
-    away: (isAway: boolean) => {
-      service.isAway = isAway;
-      if (isAway) for (const one of connections) one.synced = false;
-      connectAll();
-    },
-    /** The room is as it was at `state`, or gone: its members' own documents bring back what they have. */
-    goBack: (entry: string, state?: Uint8Array) => {
-      rooms.delete(roomOfFile(entry));
-      if (state) Y.applyUpdate(roomOf(roomOfFile(entry)), state);
-      for (const one of connections) one.synced = false;
-      connectAll();
-    },
-    /** A page that is killed says no goodbye. */
-    drop: (doc: Y.Doc) => {
-      for (const one of connections) if (one.doc === doc) connections.delete(one);
-    },
-  });
-};
+const copyInto = (to: Y.Doc, from: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
 
 /** What one computer keeps: the outbox, the bytes, a copy of each document, and which of them each file had last. */
 export const createMachine = () => ({
@@ -124,21 +48,36 @@ export const createWorld = (starters: Record<string, string>) => {
   onTestFinished(() => (vi.restoreAllMocks(), localStorage.clear()));
 
   const server = judgingServer(starters);
-  const service = createService((entry) => `${entry}-${server.documentName(entry.slice("E-".length))}`);
   const backend = { isAway: false };
+  const service = createHocuspocus(server.documents, () => backend.isAway);
+  server.useHost(service.host);
+  onTestFinished(service.stop);
+  /** Every save any page made: what it said, and what was on that page's screen as it did. */
+  const saves = new Map<string, { said: string; screen: string; at: number; page: { killedAt?: number } }>();
 
   /** A page of the app, with the workspace open on `machine`. */
   const openPage = async (machine = createMachine(), { by = "me", readonly = false } = {}) => {
     const me = server.client(by);
-    const page = { isAlive: true };
+    const page: { isAlive: boolean; killedAt?: number } = { isAlive: true };
     const { transport } = me;
     if (backend.isAway) me.online(false);
     const { outboxStore } = machine.disk;
+    /** As `indexed.ts` does: a page has in memory what it put, and leaves on the disk what another tab's row names. */
+    const held = inMemory();
     const workspace = connect({
       workspace: "WS-1",
       transport,
       timing: TIMING,
-      bytes: { ...machine.bytes, forget: async (digests) => (page.isAlive ? machine.bytes.forget(digests) : undefined) },
+      bytes: {
+        put: async (content, digest) => (await held.put(content, digest), machine.bytes.put(content, digest)),
+        read: async (digest) => (await held.read(digest)) ?? machine.bytes.read(digest),
+        text: async (digest) => (await held.text(digest)) ?? machine.bytes.text(digest),
+        forget: async (digests) => {
+          await held.forget(digests);
+          const named = collectDigests(machine.disk.restoreOutbox().entries);
+          if (page.isAlive) await machine.bytes.forget([...digests].filter((digest) => !named.has(digest)));
+        },
+      },
       outboxStore: {
         recordChange: (change) => void (page.isAlive && outboxStore.recordChange(change)),
         recordAnswers: (answers) => void (page.isAlive && outboxStore.recordAnswers(answers)),
@@ -159,10 +98,11 @@ export const createWorld = (starters: Record<string, string>) => {
       },
     };
     const inHistory: string[] = [];
-    const rooms = new Rooms(workspace, service.enter, persist, readonly, (entry) => inHistory.push(entry));
+    const rooms = new Rooms(workspace, service.enterAs({ by, readonly }), persist, readonly, (entry) => inHistory.push(entry));
 
     const kill = () => {
       page.isAlive = false;
+      page.killedAt ??= Date.now();
       workspace.stop();
       // It asks for nothing more. What it asked for already is done all the same.
       for (const name of Object.keys(transport)) Object.assign(transport, { [name]: () => new Promise(() => {}) });
@@ -182,8 +122,9 @@ export const createWorld = (starters: Record<string, string>) => {
       return page.isAlive ? rooms.open(entry) : undefined;
     };
 
-    return Object.assign(page, {
+    const opened = Object.assign(page, {
       client: me,
+      by,
       workspace,
       rooms,
       /** The files the person was told have something in their history that is not in them. */
@@ -210,12 +151,24 @@ export const createWorld = (starters: Record<string, string>) => {
       },
       kill,
     });
+    const { save } = workspace;
+    workspace.save = (entry, typed) => {
+      const submission = save(entry, typed);
+      saves.set(submission.transaction, { said: typed.text, screen: rooms.get(entry)!.text.toString(), at: Date.now(), page });
+      return submission;
+    };
+    return opened;
   };
 
   return {
     server,
     service,
+    saves,
     openPage,
+    /** What a file's document says, wherever it is. */
+    shared: (name = "f") => service.says(`E-${name}`, server.documentName(name)),
+    /** Hocuspocus has the file open: its document there. */
+    room: (name = "f") => service.room(`E-${name}`, server.documentName(name)),
     file: (name = "f") => server.text(name),
     isBackendAway: () => backend.isAway,
     /** The backend goes, and with it the pages' connections; or comes back. */

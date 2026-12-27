@@ -15,7 +15,6 @@ import type { ConfirmedView } from "./confirmed";
 import type { Content, Payload } from "./content";
 import {
   ID_TAKEN,
-  isSave,
   isSettledHere,
   UNSOUND,
   type Body,
@@ -25,6 +24,7 @@ import {
   type Save,
   type SubmittedRequest,
   type Transaction,
+  type Version,
   type Write,
 } from "./contract";
 import type * as effective from "./effective";
@@ -35,7 +35,7 @@ import * as outbox from "./outbox";
 import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
 import { NotStored, type Transport } from "./transport";
-import type { Creation, Options, Submission, Workspace } from "./types";
+import type { Creation, Options, Submission, Typed, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
 import { RETRY, toPayload } from "./writes";
@@ -55,6 +55,11 @@ const isText = (content: string | Uint8Array): content is string =>
 const isTooLong = (text: string) =>
   text.length > MOST_TEXT ||
   (text.length > MOST_TEXT / 6 && sizeInJson(text) > MOST_TEXT);
+
+/** A save, as the server is asked for it. */
+export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, isLive }: Typed): Save => ({
+  op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), live: isLive,
+});
 
 /** What the operations read and send through, lent by `connect`. */
 export type Wiring = {
@@ -101,8 +106,6 @@ export type Mutations = Pick<
    * then nothing else knows of it.
    */
   unheard: (entry: Id) => Transaction | undefined;
-  /** Keep as a draft the text of a queued save that the server can't read (`isUnread`). */
-  keepTextOf: (item: outbox.Entry) => Promise<void>;
   /**
    * Make a file again that the server has lost: under its name, in the folder it
    * was in or else at the top level. Resolves to what queues and sends that.
@@ -263,11 +266,6 @@ export const mutations = (wiring: Wiring): Mutations => {
     answered: recordAnswer,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
     unsound: () => nudge(),
-    saysMore: (entry, transaction) => {
-      content.forget(entry, transaction);
-      warm(entry);
-    },
-    unread: (item) => keepTextOf(item),
     /**
      * The same door Initialize reports through. Which path FINDS the loss is
      * an accident of whether the stream happened to drop, so a consumer that
@@ -277,13 +275,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     findBarrier,
   });
 
-  const unheardWrites = new Map<Transaction, { entry: Id; isSave: boolean }>();
-
-  /** The text `made` stands for, if it is in hand. */
-  const textOfMade = (entry: Metadata, { version, after }: outbox.Made): string | undefined => {
-    const payload = content.peek({ ...entry, content_version: after ?? version });
-    return payload?.kind === "text" ? payload.text : undefined;
-  };
+  const unheardWrites = new Map<Transaction, Id>();
 
   /**
    * One text of an entry's, queued and sent through the pump.
@@ -299,12 +291,13 @@ export const mutations = (wiring: Wiring): Mutations => {
     mime: string,
     draft: boolean,
     request: (transaction: Transaction, made: outbox.Made) => Promise<Write | Save>,
+    typedOn?: Version,
   ): Submission => {
     const version = entry.content_version;
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
-    const made = queue.makingOn(entry.id, version);
-    queue.begin({ transaction, id: entry.id, draft }, made);
+    const made = typedOn === undefined ? queue.makingOn(entry.id, version) : { version: typedOn };
+    queue.begin({ op: typedOn === undefined ? "write" : "save", transaction, id: entry.id, draft }, made);
     // Asked for before the text is remembered, which lets go of the one it was made from.
     const making = request(transaction, made);
     if (!draft) {
@@ -318,8 +311,8 @@ export const mutations = (wiring: Wiring): Mutations => {
   };
 
   /** Until its answer, a page asked whether an entry's text is all sent says no. */
-  const awaitHearing = (entry: Id, { transaction, settled }: Submission, isSave: boolean) => {
-    unheardWrites.set(transaction, { entry, isSave });
+  const awaitHearing = (entry: Id, { transaction, settled }: Submission) => {
+    unheardWrites.set(transaction, entry);
     const forget = () => void unheardWrites.delete(transaction);
     void settled.then(forget, forget);
   };
@@ -331,15 +324,6 @@ export const mutations = (wiring: Wiring): Mutations => {
     draft = false,
   ): Submission => {
     const submission = send(entry, payload, mime, draft, async (transaction, made) => {
-      /**
-       * A save still to be answered may turn out to say more than its author's
-       * document did. A write made on top of what it said here would take the
-       * rest out, so it says which text it was made from.
-       */
-      const from = made.after ?? made.version;
-      const isMadeOnASave =
-        from !== null && (unheardWrites.get(from)?.isSave || isSave(queue.find(from)?.request ?? { op: "write" }));
-      const madeFrom = isMadeOnASave ? textOfMade(entry, made) : undefined;
       return {
         op: "write",
         transaction,
@@ -347,40 +331,25 @@ export const mutations = (wiring: Wiring): Mutations => {
         content_version: made.version,
         content: await stage(payload, mime),
         draft,
-        ...(madeFrom === undefined ? {} : { made_from: await digestOf(madeFrom.replaceAll("\0", "\ufffd")) }),
       } as Write;
     });
-    if (isText(payload) && !draft) awaitHearing(entry.id, submission, false);
+    if (isText(payload) && !draft) awaitHearing(entry.id, submission);
     return submission;
   };
 
-  /**
-   * EVERY SAVE THAT IS REFUSED IS IN ITS AUTHOR'S HISTORY, as text. The server
-   * sees to it, but for the one it can't read: that is kept from here.
-   */
-  const keepTextOf: Mutations["keepTextOf"] = async (item) => {
-    const entry = item.request.id;
-    try {
-      writeEntry(heldEntry(entry), await outbox.textOf(item, queue, bytes), TEXT, true);
-    } catch (reason) {
-      console.warn(`the text of a save of ${entry} could not be kept`, reason);
-    }
-  };
-
-  const save: Workspace["save"] = (entry, document, update, text) => {
-    const submission = send(heldEntry(entry), text, TEXT, false, async (transaction) => {
-      const encoded = toBase64(update);
-      if (isTooLong(text) || encoded.length > MOST_TEXT) throw new NotStored("A text file can be 64 MB at most.");
-      return { op: "save", transaction, id: entry, document, update: encoded } as Save;
-    });
-    awaitHearing(entry, submission, true);
+  const save: Workspace["save"] = (entry, typed) => {
+    const submission = send(heldEntry(entry), typed.text, TEXT, false, async (transaction) => {
+      const request = toSave(entry, transaction, typed);
+      if (isTooLong(typed.text) || request.update.length > MOST_TEXT) throw new NotStored("A text file can be 64 MB at most.");
+      return request;
+    }, typed.since);
+    awaitHearing(entry, submission);
     return submission;
   };
 
   return {
     submit,
     save,
-    keepTextOf,
     createAgain: async ({ id, name }, parent, text) => {
       const transaction = mint();
       const request = { op: "create", transaction, id, type: "file", name, parent, content: await stage(text, TEXT), offset: offset() } as SubmittedRequest;
@@ -394,7 +363,7 @@ export const mutations = (wiring: Wiring): Mutations => {
         }));
       };
     },
-    unheard: (entry) => [...unheardWrites].findLast(([, one]) => one.entry === entry)?.[0],
+    unheard: (entry) => [...unheardWrites].findLast(([, one]) => one === entry)?.[0],
     flight,
     stop: () => {
       isStopped = true;

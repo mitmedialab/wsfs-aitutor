@@ -5,18 +5,23 @@
  * backend and a small model of this side.
  *
  * EVERY WORD TYPED IS MARKED, so what became of it can be counted: in the end
- * the file, the room and every page say the same, each word nobody deleted is
- * there once, and each that somebody deleted is there no more.
+ * the file, its document and every page say the same, each word nobody deleted
+ * is there once, and each that somebody deleted is there no more.
+ *
+ * AND EVERY SAVE IS WHAT ITS AUTHOR SAW: the server has each one in the end, to
+ * the letter, whatever became of it, since that is what a snapshot names. Only a
+ * page that is killed takes one with it, if it was made in that last moment.
  *
  * `isMadeAgain`: and the file gets another document now and then, or is gone
  * from the backend, and is made again by whoever has it open. Nothing is
  * there twice then either. What was in no save by then is in its author's
  * history, or at least on their machine; and a deletion that was in none is undone.
  */
-import * as Y from "yjs";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
 
 const STEPS = 60;
+/** How long a save takes to be in the outbox, in ms, on this test's clock. */
+const TO_THE_OUTBOX_MS = 250;
 const wordsIn = (text: string): string[] => text.match(/<\d+>/g) ?? [];
 
 /** The same numbers for the same seed. */
@@ -48,7 +53,6 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     { machine: theirs, by: "somebody else" },
     { machine: createMachine(), by: "a reader", readonly: true },
   ].map((place) => ({ readonly: false, ...place, page: undefined as unknown as Page }));
-  if (next() < 0.5) server.limits.mostUpdate = 60;
   const comeBack = async (place: (typeof places)[number]) => {
     place.page = await world.openPage(place.machine, place);
     const { submit } = place.page.client.transport;
@@ -60,7 +64,6 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     void place.page.opening();
     await pass(500);
   };
-  let states: (Uint8Array | undefined)[] = [undefined];
   const pages = () => places.map(({ page }) => page);
   const ready = () => places.filter(({ page, readonly }) => !readonly && page.room()?.ready && !page.room()!.isClosing).map(({ page }) => page);
 
@@ -83,11 +86,13 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (next() < 0.7) page.room()!.send();
     }],
     // At the end: before a word, it would share that one's bracket, and go with it.
-    [2, "a program writes", () => server.store("f", `${world.file()}\n# ${word()}`)],
+    [2, "a program writes", () => {
+      const made = word();
+      if (!server.store("f", `${world.file()}\n# ${made}`)) alive.delete(made);
+    }],
     [2, "the service goes, or comes back", () => service.away(!service.isAway)],
     [2, "the backend goes, or comes back", () => world.backendAway(next() < 0.4, pages())],
-    [1, "note the room", () => void states.push(Y.encodeStateAsUpdate(service.room("E-f")))],
-    [2, "the room goes back", () => service.goBack("E-f", pick(states))],
+    [2, "the service is killed, and starts again", () => service.kill()],
     [2, "kill a page", async () => {
       const place = pick(places);
       place.page.kill();
@@ -110,7 +115,6 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   if (isMadeAgain)
     steps.push([2, "the file gets another document", () => {
       server.makeAgain("f");
-      states = [undefined];
       // The backend was started again to find that out, which cut every stream.
       if (world.isBackendAway()) return;
       world.backendAway(true, pages());
@@ -119,7 +123,6 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (ready().length === 0) return;
       world.backendAway(true, pages());
       server.lose("f");
-      states = [undefined];
       // What was saved, and is on no page any more, went with it.
       const said = ready().map((page) => page.says()).join("\n");
       for (const one of alive) if (!said.includes(one)) alive.delete(one);
@@ -130,28 +133,36 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
 
   for (const place of places) await comeBack(place);
   const did: string[] = [];
+  const log: unknown[] = [];
+  const began = Date.now();
   for (let n = 0; n < STEPS; n += 1) {
     let at = next() * total;
     const [, name, step] = steps.find(([weight]) => (at -= weight) < 0)!;
     did.push(name);
     await step();
+    if (process.env.TRACE) log.push([n, Date.now() - began, name, pages().map((page) => page.says()?.replaceAll("\n", "|")), world.file().replaceAll("\n", "|"), service.isAway, world.isBackendAway()]);
     await pass(next() * 500);
   }
 
   service.away(false);
   world.backendAway(false, pages());
   await pass(180_000);
+  if (process.env.TRACE) (await import("node:fs")).writeFileSync(process.env.TRACE, JSON.stringify({ log, versions: server.versionIds("f").map((id, n) => [id, server.versions("f")[n]]), saves: [...world.saves].map(([id, one]) => [id, one.at - began, one.page.killedAt && one.page.killedAt - began, one.said, one.screen, server.everHad.get(id)]) }, null, 1));
   const file = world.file();
   const found = wordsIn(file);
   const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));
   const kept = isMadeAgain ? wordsIn([...server.refused, ...copies].join("\n")) : [];
+  /** The page may have been killed before a save of its was in the outbox. */
+  const wentWithItsPage = (at: number, killedAt = Infinity) => killedAt - at <= TO_THE_OUTBOX_MS;
   const wrong = [
+    ...[...world.saves.values()].filter(({ said, screen }) => said !== screen).map(() => "a save isn't what its author saw"),
+    ...[...world.saves].filter(([transaction, { said, at, page }]) => server.everHad.get(transaction) !== said && !wentWithItsPage(at, page.killedAt)).map(([transaction]) => `no such save ${transaction}`),
     ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
     ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
     ...(new Set(found).size === found.length ? [] : ["said twice"]),
     // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
     // And not of somebody who may only read, who may be alone in one and can't bring it up.
-    ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.saysOf("E-f", page.room()?.document) !== file).map(() => "a room says something else"),
+    ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.says("E-f", page.room()?.document ?? "") !== file).map(() => "a document says something else"),
     ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
     ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
   ];

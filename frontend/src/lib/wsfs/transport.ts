@@ -135,11 +135,8 @@ export type Transport = {
   ) => Promise<void>;
   /** Bytes stored with {@link storeAsset}, by their sha256. */
   fetchAsset: (workspace: Id, digest: string) => Promise<Blob>;
-  /**
-   * A file's Yjs document, or what somebody at `state` (a state vector, in
-   * base64) lacks of it. Rejects for a file that is no text, or is deleted.
-   */
-  openDocument: (workspace: Id, entry: Id, state: string) => Promise<OpenedDocument>;
+  /** All that the server has of a file's Yjs document. Rejects for a file that is no text, or is deleted. */
+  openDocument: (workspace: Id, entry: Id) => Promise<OpenedDocument>;
   /** What this file has said, newest first, as far back as `before`. */
   history: (
     workspace: Id,
@@ -699,10 +696,10 @@ export const http = (
     },
 
     /** Given up when the line goes quiet, as a save is: a file nobody answers for would never open, nor say why. */
-    openDocument: (workspace, entry, state) =>
+    openDocument: (workspace, entry) =>
       jsonWhileAlive<OpenedDocument>(
-        (signal) => post(`${workspaces(workspace)}/documents/${entry}`, { state }, { ...REPLAYABLE, signal }),
-        submitDeadline(sizeOf({ state }), retryPolicy),
+        (signal) => post(`${workspaces(workspace)}/documents/${entry}`, {}, { ...REPLAYABLE, signal }),
+        submitDeadline(sizeOf({}), retryPolicy),
       ),
 
     /**

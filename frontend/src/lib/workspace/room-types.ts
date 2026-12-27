@@ -1,24 +1,25 @@
 /**
  * What a room (`room.svelte.ts`) is written against and what it answers:
- * the provider it joins the collaboration service through (`Enter`,
+ * the provider it joins Hocuspocus through (`Enter`,
  * `Provider`), this machine's copy (`Persist`) -- and what ended it
  * (`Replacement`). Types only; `room.svelte.ts` re-exports all of them.
  */
 import type * as Y from "yjs";
 
 /**
- * What a room needs of the service that carries typing between browsers: that
- * it connects by itself, whenever it can, and then sees to it that the document
- * and the service's have what the other has.
+ * A room's connection to Hocuspocus, which has the file's document and merges
+ * what people type in it. It connects by itself, whenever it can, and then sees
+ * to it that both have what the other has.
  */
 export type Provider = {
-  /** Whether this document has all the room's, and is connected to it now. */
+  /** Whether this document has all that Hocuspocus has, and is connected now. */
   readonly synced: boolean;
+  /** Whether Hocuspocus has all that this document has, too. */
+  readonly hasAll: boolean;
   destroy: () => void;
   /**
-   * Who else is here and where they are pointing, when the provider carries
-   * it -- the carets in a code editor (`editors/code/presence.ts`) and the
-   * whiteboard's cursors ride on this. Never stored.
+   * Who else is here and where they are pointing: the carets in a code editor
+   * (`editors/code/presence.ts`) and the whiteboard's cursors. Never stored.
    */
   awareness?: unknown;
 };
@@ -27,18 +28,12 @@ export type Provider = {
  * Joining the room of that name.
  *
  * The DOCUMENT IS THE ROOM'S, and is handed in rather than taken from the
- * provider: a file is open, and typed in, whether or not it can be joined, and
- * what was typed is still being kept on this machine as the provider goes. A room
- * joins once, and the provider makes a connection that was lost again by itself.
+ * provider: a file is open, and typed in, whether or not it can be joined.
  *
- * `readonly`: this person may not change the file, and the service takes
- * nothing from them.
+ * `isOver`: called when it is told that the file has another document than the
+ * one this room is named for, or is no text any more.
  */
-export type Enter = (
-  room: string,
-  doc: Y.Doc,
-  readonly: boolean,
-) => { provider: Provider; leave: () => void };
+export type Enter = (room: string, doc: Y.Doc, isOver: () => void) => Provider;
 
 /**
  * Keeping documents on THIS MACHINE, so a tab closing does not lose them.

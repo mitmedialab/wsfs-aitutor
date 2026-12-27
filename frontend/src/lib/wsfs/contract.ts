@@ -94,7 +94,7 @@ export type WatchedState = Schemas["WatchedState"];
  * {@link isRefused}, {@link isKept} and {@link UNSOUND}.
  */
 export type Response =
-  | { rejected: false; draft?: boolean; digest?: string | null }
+  | { rejected: false; draft?: boolean }
   | { rejected: true; reason: string; version?: Version | null };
 
 /**
@@ -104,27 +104,14 @@ export type Response =
  */
 export const UNSOUND = "the version presented was never issued";
 
-/**
- * What a save is answered that builds on characters the server never got. It
- * keeps nothing of it. It is asked what it has (`Workspace.openDocument`), and
- * sent all that the document here holds beyond that.
- */
-export const INCOMPLETE = "this save builds on characters the server doesn't have";
-
 /** What a save is answered that was typed in a document the file no longer has (`Save.document`): another was made of its text. */
 export const OTHER_DOCUMENT = "the file has another document now";
-
-/** What a save is answered that says what no editor's document would. */
-export const NOT_AN_UPDATE = "this save can't be read";
 
 /** What anything is answered that names an entry the server doesn't have, and so has no history of. */
 export const ENTRY_UNKNOWN = "no such entry";
 
 /** What a create is answered whose entry is there already: somebody else made it again first (`Mutations.createAgain`). */
 export const ID_TAKEN = "that id is already in use";
-
-/** Whether a save so refused is kept nowhere: the server can't read it by itself, so its text is kept from here. */
-export const isUnread = (reason: string) => reason === INCOMPLETE || reason === OTHER_DOCUMENT || reason === NOT_AN_UPDATE || reason === ENTRY_UNKNOWN;
 
 /** Whether the server refused the transaction. */
 export const isRefused = (response: Response): response is Extract<Response, { rejected: true }> =>
@@ -150,7 +137,7 @@ export const isLive = (entry: Metadata) => !entry.deleted;
 export const isWrite = (request: SubmittedRequest): request is Write =>
   request.op === "write";
 
-/** What was typed into a file that is open, as an update to its document. */
+/** What somebody typing in an open file had on screen. */
 export const isSave = (request: Pick<SubmittedRequest, "op">): request is Save => request.op === "save";
 
 /**

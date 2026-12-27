@@ -6,11 +6,11 @@
  *
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
-import { toBase64 } from "./bytes";
-import { isUnread, type Id, type SubmittedRequest } from "./contract";
+import { ENTRY_UNKNOWN, type Id } from "./contract";
 import { mint, session } from "./identity";
 import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
+import { toSave } from "./mutations";
 import { sizeInJson } from "./outbox";
 import { forget, listStashed, STALE_MS, stash, type StashedSave } from "./stash";
 import type { Transport } from "./transport";
@@ -21,7 +21,7 @@ import type { Workspace } from "./types";
  * together, is 64KB, and it refuses one that is larger outright. A larger one
  * is sent the ordinary way, which may still get out before the page is gone.
  */
-const fitsKeepalive = (text: string) => sizeInJson(text) < 60_000;
+const fitsKeepalive = (note: StashedSave) => sizeInJson(note.save) < 60_000;
 
 /** The last attempt as a page goes, and the notes it leaves acted on. */
 export const rescueAndRecovery = ({
@@ -37,8 +37,7 @@ export const rescueAndRecovery = ({
   /** How long to wait before a note with no answer is sent again: as the sync loop does. */
   timing?: Timing;
 }): Pick<Workspace, "rescue" | "recover" | "stop"> => {
-  const send = ({ entry, transaction, document, update }: StashedSave, options: { keepalive?: boolean } = {}) =>
-    transport.submit(workspace, { op: "save", transaction, id: entry, document, update, offset: offset() } as SubmittedRequest, options);
+  const send = ({ save }: StashedSave, options: { keepalive?: boolean } = {}) => transport.submit(workspace, save, options);
 
   let isStopped = false;
   let wake = () => {};
@@ -50,10 +49,10 @@ export const rescueAndRecovery = ({
 
   return {
     /** THE NOTE FIRST, THE REQUEST SECOND: the note can't fail, and the request may never be made. */
-    rescue: (entry, document, update, transaction = mint()) => {
-      const note: StashedSave = { entry, transaction, document, update: toBase64(update), at: Date.now(), session };
+    rescue: (entry, typed, transaction = mint()) => {
+      const note: StashedSave = { entry, save: { ...toSave(entry, transaction, typed), offset: offset() }, at: Date.now(), session };
       stash(keptUnder, note);
-      void send(note, { keepalive: fitsKeepalive(note.update) }).catch(() => undefined);
+      void send(note, { keepalive: fitsKeepalive(note) }).catch(() => undefined);
     },
 
     recover: async () => {
@@ -67,10 +66,9 @@ export const rescueAndRecovery = ({
             unanswered.push(note);
             continue;
           }
-          // Kept until the file is opened: this machine's copy of the document has what it builds on, and says the rest.
-          const isKept = answer.rejected && !isUnread(answer.reason);
-          if (answer.rejected && !isKept && Date.now() - note.at < STALE_MS) continue;
-          if (isKept) inHistory.push(note.entry);
+          // Of a file the server lost there is no history to have it in. It is kept until somebody who has the file open makes it again.
+          if (answer.rejected && answer.reason === ENTRY_UNKNOWN && Date.now() - note.at < STALE_MS) continue;
+          if (answer.rejected) inHistory.push(note.entry);
           forget(keptUnder, note);
         }
         waiting = unanswered;

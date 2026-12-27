@@ -1,43 +1,35 @@
 /**
  * One file's shared document, for the widget and for the suite.
  *
- * THE DOCUMENT IS THE BACKEND'S (`backend/wsfs/documents.py`), and what is here
- * is a copy that may be ahead of it by what was just typed, or behind it for a
- * moment. The two have three ways to one another:
- *
- *   - it is asked for as the file is opened, and whenever a write may have
- *     been missed (`catchUp`);
- *   - every write anybody makes comes with what it changed in it, on the
- *     workspace's event stream (`hear`);
- *   - what is typed here is saved (`room-store.ts`).
+ * HOCUSPOCUS HAS THE DOCUMENT and merges what people type in it (`hocuspocus/`).
+ * What is here is this page's copy, which goes on by itself while Hocuspocus is
+ * away. A page that can't reach it has the server instead, which keeps what
+ * Hocuspocus last had and what others typed since (`catchUp`), and which is
+ * told all that is typed here in any case (`room-store.ts`).
  *
  * IT IS OF ONE DOCUMENT, by name (`Room.document`): nothing of another is ever
  * merged into it, or everything would be there twice. When the file turns out to
  * have another one, this room is over, and gives way to a new one
  * (`Rooms.goOnIn`).
  *
- * That is all a file needs. The collaboration service is joined besides
- * (`#letIn`), whenever it can be, and brings what others type as they type it.
- * Nothing waits for it. It may lose what it holds, too: every browser that joins
- * brings it what it lacks, under the same ids, so nothing is said twice.
- *
  * The `Room` class is here. Beside it: `rooms.ts` (`Rooms`, every room a
  * workspace holds), `room-types.ts` (what a room is given and what it
- * answers), `room-text.ts` (a shared text made to say something),
- * `room-store.ts` (saving) and `room-record.ts` (every update logged, for
- * browser checks).
+ * answers), `seed.ts` (how a document begins), `room-text.ts` (a shared text
+ * made to say something), `room-store.ts` (saving) and `room-record.ts` (every
+ * update logged, for browser checks).
  */
 import * as Y from "yjs";
 
 import { lineFeeds } from "../line-ends";
 import type { contract, Submission } from "../wsfs";
-import { fromBase64, toBase64 } from "../wsfs/bytes";
+import { fromBase64 } from "../wsfs/bytes";
 import { jitter } from "../wsfs/loop";
 import { record } from "./room-record";
 import { LONGEST_ASK_MS, RoomStore } from "./room-store";
 import { CONTENT } from "./room-text";
 import type { Copy, Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
+import { seedOf } from "./seed";
 
 export type { Enter, Persist, Provider, Replacement } from "./room-types";
 
@@ -52,12 +44,10 @@ const ASK_AGAIN = { minMs: 1_000, maxMs: LONGEST_ASK_MS };
 /** How long the backend may take to answer before a file is opened on this machine's own copy of it, though it says something else. */
 const COPY_AFTER_MS = 1_500;
 
-/** The origin of what the backend sent: it has that, so it needs no saving. */
+/** The origin of what the server has already: it needs no saving. */
 const THE_FILE = Symbol("the file");
-/** The length of a state vector that has nobody in it. */
-const NOTHING_KNOWN = 1;
 
-/** A file's room while it has this document. The service carries both to the backend as one name (`name_room` in `backend/wsfs/collaboration/protocol.py`). */
+/** What Hocuspocus knows a file's document by. */
 const nameRoom = (entry: string, document: string) => `${entry}-${document}`;
 
 /** One file's room, and what it knows about the file underneath it. */
@@ -67,9 +57,8 @@ export class Room {
   /**
    * Whether an editor may bind to this room's text.
    *
-   * FALSE UNTIL THERE IS A DOCUMENT, the backend's or this machine's own copy
-   * (or an empty one, of a file just made), and that is the whole reason it
-   * exists. `EditorBinding` makes the editor say whatever the `Y.Text` says the
+   * FALSE UNTIL THERE IS A DOCUMENT: the server's, this machine's own copy, or
+   * one that begins here (`seed.ts`). That is the whole reason it exists. `EditorBinding` makes the editor say whatever the `Y.Text` says the
    * moment it is constructed, so bound too early it shows an empty file, and
    * what is typed there is typed in the wrong place.
    */
@@ -95,14 +84,11 @@ export class Room {
   #missed = 0;
   #asked = 0;
   #asking: Promise<void> | undefined;
-  /** The last version of the file that this document is known to have. */
-  #at: contract.Version | undefined;
 
   #opening: Promise<void> | undefined;
   #endOpening: (() => void) | undefined;
 
   #provider: Provider | undefined;
-  #leave: (() => void) | undefined;
   /** This machine's copy, once the document has a name to keep it under. */
   #copy: Copy | undefined;
 
@@ -121,7 +107,6 @@ export class Room {
     });
     if (opened === undefined) return;
     this.#takeIn(opened);
-    this.#roomStore.begin();
     this.#letIn();
   }
 
@@ -141,10 +126,10 @@ export class Room {
    * no text any more, or it has another document than the one opened here.
    *
    * This machine's own copy comes first, so that what was typed and never saved
-   * is there again, then all the backend has beyond it. Nobody waits for that where
-   * the copy says what the file does already, or where the file was just made and
-   * is empty (`Rooms.documentOf`). Nor for long where the backend can't be reached: whatever the
-   * copy lacks comes later, as anybody's typing would.
+   * is there again, then all the server has beyond it. Nobody waits for that where
+   * the copy says what the file does already, or where nobody has opened the file
+   * yet, so that its document begins here. Nor for long where the server can't be
+   * reached: whatever the copy lacks comes later, as anybody's typing would.
    */
   open(): Promise<void> {
     if (this.ready) return Promise.resolve();
@@ -158,6 +143,8 @@ export class Room {
     const known = this.rooms.documentOf(this.entry);
     if (known !== undefined) {
       await this.#keepAs(known);
+      const seed = this.doc.store.clients.size === 0 ? this.rooms.seedText(this.entry, known) : undefined;
+      if (seed !== undefined) Y.applyUpdate(this.doc, seedOf(known, seed), THE_FILE);
       this.#roomStore.noteCopy();
       if (this.#saysWhatTheFileDoes()) this.#letIn();
       else if (this.doc.store.clients.size > 0) setTimeout(() => this.#letIn(), COPY_AFTER_MS);
@@ -181,8 +168,8 @@ export class Room {
   }
 
   /**
-   * An editor may be bound, and the collaboration service is joined, for as
-   * long as the room lasts: the provider connects whenever it can. Never for a
+   * An editor may be bound, and Hocuspocus is joined, for as long as the room
+   * lasts: the provider connects whenever it can. Never for a
    * room put down meanwhile, as when its file is closed while it opens: nothing
    * would put it down again, and its person would be seen in the file for as
    * long as the page is open.
@@ -190,32 +177,18 @@ export class Room {
   #letIn(): void {
     if (this.ready || this.isClosing || this.replacement !== undefined || this.document === undefined) return;
     this.ready = true;
-    const { provider, leave } = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, this.rooms.readonly);
-    this.#provider = provider;
-    this.#leave = leave;
-    this.#roomStore.look();
+    this.#provider = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, () => void this.catchUp());
     this.#endOpening?.();
   }
 
-  /**
-   * The server says the file is at `version`. `update` is what that write
-   * changed in its `document`. It has to be asked for if that isn't this one, if
-   * the write was long, or bytes, or if this browser was not there to hear of it.
-   */
-  hear(version: contract.Version, document?: string, update?: string): void {
-    if (update !== undefined && document === this.document) {
-      const isNext = this.#at !== undefined && this.isCaughtUp;
-      this.#hear(update);
-      this.#at = version;
-      if (isNext) this.rooms.workspace.know(this.entry, version, this.#roomStore.storedText);
-    } else if (version !== this.#at) void this.catchUp();
+  /** The server says that the file is at `version`, and has this `document`: until somebody opens it, the one it will begin with. */
+  hear(version: contract.Version, document = version): void {
+    if (this.#roomStore.hear(version) || document !== this.document) void this.catchUp();
   }
 
   /**
-   * Take in all that the file's document has beyond this one, and know from
-   * then on what this one has beyond it (`RoomStore`). Asks until the
-   * backend answers, and once more if there was something new to hear of
-   * meanwhile.
+   * Take in all that the server has of the file's document. Asks until it
+   * answers, and once more if there was something new to hear of meanwhile.
    */
   catchUp(): Promise<void> {
     this.#missed += 1;
@@ -240,14 +213,11 @@ export class Room {
   async #ask(): Promise<void> {
     const { workspace } = this.rooms;
     try {
-      const { state } = this.#roomStore;
-      const opened = await workspace.openDocument(this.entry, toBase64(state));
+      const opened = await workspace.openDocument(this.entry);
       if (this.isClosing) return;
       // All of it, since nobody has any of it here.
       if (this.document !== undefined && this.document !== opened.document) return this.rooms.goOnIn(this, opened);
       this.#takeIn(opened);
-      if (state.length > NOTHING_KNOWN && this.#roomStore.forgetsAfter(opened)) return await this.#ask();
-      this.#roomStore.begin();
     } catch (reason) {
       /**
        * A file that holds bytes has no document, and reading it is how a room
@@ -260,17 +230,11 @@ export class Room {
     }
   }
 
-  /** What the backend has of this document beyond what is here. */
-  #takeIn(opened: contract.OpenedDocument): void {
-    if (this.document === undefined) void this.#keepAs(opened.document);
-    this.#hear(opened.update);
-    this.#at = opened.version;
-  }
-
-  #hear(update: string): void {
-    const bytes = fromBase64(update);
-    Y.applyUpdate(this.doc, bytes, THE_FILE);
-    this.#roomStore.hear(bytes);
+  #takeIn({ document, version, seed, updates }: contract.OpenedDocument): void {
+    if (this.document === undefined) void this.#keepAs(document);
+    const all = Y.mergeUpdates([...(seed == null ? [] : [seedOf(document, seed)]), ...updates.map(fromBase64)]);
+    Y.applyUpdate(this.doc, all, THE_FILE);
+    this.#roomStore.hasStored(all, version);
   }
 
   /** Whether everything heard of the file is in this document. */
@@ -295,20 +259,22 @@ export class Room {
     return this.#roomStore.notInFileSince();
   }
 
-  /**
-   * Whether what others type can arrive right now. Asked rather than
-   * watched: not every service says when its connection drops.
-   */
+  /** Whether what others type can arrive right now. */
   get isLive(): boolean {
     return this.#provider?.synced ?? false;
   }
 
-  /** Who else is here, for whatever draws carets and cursors: there from the moment the room is `ready`, if the service carries it. */
+  /** Whether Hocuspocus has all that is typed here. */
+  get hasAll(): boolean {
+    return this.#provider?.hasAll ?? false;
+  }
+
+  /** Who else is here, for whatever draws carets and cursors: there from the moment the room is `ready`. */
   get awareness(): unknown {
     return this.#provider?.awareness;
   }
 
-  /** Save what the document took in since it was last saved, as a version. */
+  /** Save what is on screen, as a version. */
   send(): Submission {
     return this.#roomStore.send();
   }
@@ -364,8 +330,7 @@ export class Room {
     }
     this.#endOpening?.();
     this.#provider?.destroy();
-    this.#leave?.();
-    this.#provider = this.#leave = undefined;
+    this.#provider = undefined;
     await this.#copy?.stop();
     this.#copy = undefined;
     this.doc.destroy();

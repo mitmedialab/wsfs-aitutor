@@ -15,17 +15,13 @@
  * NOTHING HERE THROWS. Storage can be full, disabled by a policy, or absent in
  * a private window, and none of those are worth failing a page over.
  */
-import type { Id, Transaction } from "./contract";
+import type { Id, Save } from "./contract";
 
-/** What a file's document held that no answered save had, as the page went. */
+/** What was on screen in a file and in no answered save, as the page went. */
 export type StashedSave = {
   entry: Id;
   /** The save sent as the page went. Sent again, it is taken once. */
-  transaction: Transaction;
-  /** Which of the file's documents it is of. */
-  document: Id;
-  /** The Yjs update, in base64. */
-  update: string;
+  save: Save;
   /** When it was taken, so that one that never can be sent doesn't stay for ever. */
   at: number;
   /** Which page load took it (`identity.ts`). */
@@ -79,7 +75,7 @@ export const listStashed = (keptUnder: Id): StashedSave[] => {
       if (!key.startsWith(`${PREFIX}${keptUnder}:`)) continue;
       try {
         const note = JSON.parse(storage.getItem(key)!) as StashedSave;
-        if (typeof note.entry !== "string" || typeof note.update !== "string") throw new TypeError("not a note");
+        if (typeof note.entry !== "string" || typeof note.save?.update !== "string") throw new TypeError("not a note");
         notes.push(note);
       } catch {
         storage.removeItem(key);

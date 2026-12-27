@@ -1,125 +1,189 @@
 /**
  * A server for the tests that JUDGES as the real one does (`backend/wsfs/service.py`):
  * a transaction it has is answered again and applied once, a write is refused
- * unless it follows the version the file is at, a save goes into the file's
- * document, and each one applied comes back on the stream with what it changed
- * there. `workspace.harness.ts` has the simpler one, which accepts
- * everything, and so can't tell a write made from the wrong version.
+ * unless it follows the version the file is at, and each one applied comes back on
+ * the stream. A save is kept to the letter, as a version if it follows the one the
+ * file is at and beside the file otherwise. A file's document is bytes to it: only
+ * Hocuspocus reads one (`Host`), and says what it says.
+ *
+ * `workspace.harness.ts` has the simpler one, which accepts everything, and so
+ * can't tell a write made from the wrong version.
  */
 import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
-import { digestOf, fromBase64, toBase64 } from "./bytes";
-import { ID_TAKEN, INCOMPLETE, OTHER_DOCUMENT, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { seedOf } from "../workspace/seed";
+import { fromBase64, toBase64 } from "./bytes";
+import { ID_TAKEN, OTHER_DOCUMENT, type Metadata, type OpenedDocument, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
 type Version = { id: string; text: string; by: string; mime?: string };
-type File = { id: string; name: string; versions: Version[]; doc: Y.Doc; document: string };
+/** `state`: none while it is still as it began. `waiting`: what browsers handed in and Hocuspocus has not said it has. */
+type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: { id: number; update: Uint8Array; by: string }[] };
+type File = { id: string; name: string; versions: Version[]; row?: Row };
 type Listening = { listener: StreamListener; isHeld: boolean };
+
+/** What Hocuspocus is given of a document that it doesn't have open. */
+export type Loaded = { state: Uint8Array; revision: number; updates: Row["waiting"] };
+/** What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is to say so. */
+export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean; by?: string };
+/** Hocuspocus, as the server asks things of it. */
+export type Host = {
+  /** Make this change in the document: what the text is to say, given what it says. Nothing, if it can't be reached. */
+  edit: (entry: string, document: string, loaded: Loaded, change: (says: string) => string) => Omit<Said, "quiet"> | undefined;
+  /** There is something in the server for it to take in. */
+  pull: (entry: string, document: string) => void;
+};
 
 export const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
 const AT = { minted_at: null, offset: null, accepted_at: "2026-01-01T00:00:00Z" };
+const NOTHING = toBase64(new Uint8Array([0, 0]));
 
-const textOf = (doc: Y.Doc) => doc.getText("content");
-const documentOf = (text: string) => {
+/** Make the document say `text`, by the lines in which it says something else. */
+export const say = (doc: Y.Doc, text: string) =>
+  doc.transact(() => {
+    const shared = doc.getText("content");
+    for (const edit of editsFor(deltaBetween(shared.toString(), lineFeeds(text))))
+      if ("insert" in edit) shared.insert(edit.at, edit.insert);
+      else shared.delete(edit.at, edit.remove);
+  });
+export const documentFrom = ({ state, updates }: Loaded): Y.Doc => {
   const doc = new Y.Doc();
-  textOf(doc).insert(0, lineFeeds(text));
+  Y.applyUpdate(doc, Y.mergeUpdates([state, ...updates.map(({ update }) => update)]));
   return doc;
 };
-/** Make the document say `text`, by the lines in which it says something else. */
-const say = (doc: Y.Doc, text: string) =>
-  doc.transact(() => {
-    for (const edit of editsFor(deltaBetween(textOf(doc).toString(), lineFeeds(text))))
-      if ("insert" in edit) textOf(doc).insert(edit.at, edit.insert);
-      else textOf(doc).delete(edit.at, edit.remove);
-  });
 
-/** What is no letter is deleted from it, as `read_update` (`backend/wsfs/updates.py`) takes it. */
-const keepOnlyText = (doc: Y.Doc) =>
-  doc.transact((transaction) => {
-    for (const structs of [...doc.store.clients.values()])
-      for (const one of [...structs]) if (one instanceof Y.Item && !(one.content instanceof Y.ContentString)) one.delete(transaction);
-  });
+/** `next`, which was made from `base`, where it says `says` by now: what differs is put where it was, and nothing else is touched. */
+const merged = (says: string, base: string, next: string): string => {
+  let first = 0;
+  while (first < Math.min(base.length, next.length) && base[first] === next[first]) first += 1;
+  let last = 0;
+  while (last < Math.min(base.length, next.length) - first && base.at(-1 - last) === next.at(-1 - last)) last += 1;
+  /** Where each character of `base` that is still there is in `says`. */
+  const kept = new Map<number, number>();
+  let [from, to] = [0, 0];
+  const keep = (count: number) => {
+    for (let n = 0; n < count; n += 1) kept.set(from++, to++);
+  };
+  for (const one of deltaBetween(base, says)) {
+    if ("retain" in one) keep(one.retain);
+    else if ("insert" in one) to += one.insert.length;
+    else from += one.delete.length;
+  }
+  keep(base.length - from);
+  let before = first - 1;
+  while (before >= 0 && !kept.has(before)) before -= 1;
+  const at = first === base.length ? says.length : before < 0 ? 0 : kept.get(before)! + 1;
+  const gone = new Set(Array.from({ length: base.length - last - first }, (_, n) => kept.get(first + n)));
+  const without = (piece: string, start: number) => piece.split("").filter((_, n) => !gone.has(start + n)).join("");
+  return without(says.slice(0, at), 0) + next.slice(first, next.length - last) + without(says.slice(at), at);
+};
+
+/** Hocuspocus for a test that isn't about it: it has nothing open, and does as it is asked. */
+const plainHost: Host = {
+  edit: (_entry, _document, loaded, change) => {
+    const doc = documentFrom(loaded);
+    say(doc, change(doc.getText("content").toString()));
+    return { state: Y.encodeStateAsUpdate(doc), text: doc.getText("content").toString(), revision: loaded.revision + 1, absorbed: loaded.updates.at(-1)?.id ?? 0 };
+  },
+  pull: () => {},
+};
 
 /** A workspace with these files. Each one's id is its name after `E-`. */
 export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
   for (const [name, text] of Object.entries(starters))
-    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter" }], doc: documentOf(text), document: text ? `D-1-${name}` : `E-${name}` });
-  /** The text of every write it was given and did not make a file's content. */
-  const refused: (string | undefined)[] = [];
+    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter" }] });
+  /** The text of every write and save it was given and did not make a file's content, by its transaction. */
+  const beside = new Map<string, string>();
+  /** The text of every one it ever had, whatever became of the file. */
+  const everHad = new Map<string, string>();
+  /** What an author finds in the file's history and not in the file: drafts, and what was refused. Not a save that is only beside the file. */
+  const refused: string[] = [];
   const streams = new Set<Listening>();
   /** All that was announced. A token is how much of it the snapshot shows, and its stream begins there. */
   const announced: StreamEvent[] = [];
-  let again = 0;
+  let host = plainHost;
+  let count = 0;
 
   const named = (name: string) => [...files.values()].find((one) => one.name === name)!;
   const head = (file: File) => file.versions.at(-1)!;
   const metadata = (file: File) =>
     ({
-      id: file.id, type: "file", name: file.name, parent: null, deleted: false,
-      name_version: "N", parent_version: "P", deleted_version: file.versions[0].id, content_version: head(file).id, modified_at: AT,
+      id: file.id, type: "file", name: file.name, parent: null, deleted: false, document: file.row?.name ?? null,
+      name_version: "N", parent_version: "P", deleted_version: file.versions[0]!.id, content_version: head(file).id, modified_at: AT,
     }) as Metadata;
-  /** How long an update may be, in base64, and still be sent to everybody. */
-  const limits = { mostUpdate: Infinity };
-  const announce = (file: File, type: "write" | "create", change?: Uint8Array) => {
+  const announce = (file: File, type: "write" | "create") => {
     const { id } = head(file);
-    const update = change && toBase64(change);
-    const event = {
-      type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT,
-      ...(update !== undefined && update.length <= limits.mostUpdate ? { update, document: file.document } : {}),
-    };
-    announced.push(event as StreamEvent);
-    for (const one of streams) if (!one.isHeld) one.listener.event(event as StreamEvent);
+    const event = { type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT, document: file.row?.name ?? null } as StreamEvent;
+    announced.push(event);
+    for (const one of streams) if (!one.isHeld) one.listener.event(event);
+  };
+  const append = (file: File, version: Version) => {
+    file.versions.push(version);
+    everHad.set(version.id, version.text);
+    announce(file, "write");
+  };
+  const nextId = (file: File) => `V-${file.versions.length + 1}-${file.name}-${(count += 1)}`;
+
+  /** The file's document, begun if it has none. Nothing, for a file of bytes. */
+  const rowOf = (file: File): Row | undefined => {
+    if (head(file).mime) return undefined;
+    return (file.row ??= { name: head(file).id, seed: head(file).text, revision: 0, waiting: [] });
+  };
+  const loadedFrom = (row: Row): Loaded => ({ state: row.state ?? seedOf(row.name, row.seed), revision: row.revision, updates: [...row.waiting] });
+  const take = (row: Row, { state, revision, absorbed }: Omit<Said, "quiet">) => {
+    if (revision > row.revision) Object.assign(row, { state, revision });
+    row.waiting = row.waiting.filter(({ id }) => id > absorbed);
   };
 
-  /** The file's next version is what its document says once `change` has been made in it. */
-  const append = (file: File, transaction: string, by: string, change: () => void) => {
-    const before = Y.encodeStateVector(file.doc);
-    change();
-    file.versions.push({ id: transaction, text: textOf(file.doc).toString(), by });
-    announce(file, "write", Y.encodeStateAsUpdate(file.doc, before));
+  /** Text written from outside the document: made in it too, if the file has one. False: Hocuspocus is away. */
+  const writeText = (file: File, id: string, text: string, by: string): boolean => {
+    if (file.row === undefined) return append(file, { id, text, by }), true;
+    const base = lineFeeds(head(file).text);
+    const said = host.edit(file.id, file.row.name, loadedFrom(file.row), (says) => merged(says, base, lineFeeds(text)));
+    if (said === undefined) return false;
+    take(file.row, said);
+    append(file, { id, text, by });
+    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by });
+    return true;
   };
 
-  /** The answer, but for a save's digest. */
   const judge = (request: SubmittedRequest, by: string): Response => {
-    const { op, transaction, id, content, content_version, draft } = request as Write & { name?: string };
-    const text = content?.type === "text" ? content.content : undefined;
+    const { op, transaction, id } = request;
     const file = files.get(id);
-    const refuse = (reason: string, version?: string) => (refused.push(text), { rejected: true, reason, version }) as Response;
+    const keepBeside = (text: string, isInHistory = true) => (beside.set(transaction, text), everHad.set(transaction, text), isInHistory && refused.push(text));
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
-    if ((op as string) === "create") {
+    if (beside.has(transaction)) return { rejected: false, draft: true };
+    if (op === "create") {
+      const { name, content } = request as unknown as { name: string; content: { content: string } };
       if (file !== undefined) return { rejected: true, reason: ID_TAKEN };
-      const made = { id, name: (request as { name?: string }).name!, versions: [{ id: transaction, text: text ?? "", by }], doc: documentOf(text ?? ""), document: text ? `D-${(again += 1)}-${id}` : id };
+      const made: File = { id, name, versions: [{ id: transaction, text: content.content, by }] };
       files.set(id, made);
       announce(made, "create");
       return { rejected: false };
     }
-    if ((op as string) === "save") {
-      if (file === undefined) return refuse("no such entry");
-      if ((request as unknown as Save).document !== file.document) return { rejected: true, reason: OTHER_DOCUMENT };
-      const next = new Y.Doc();
-      Y.applyUpdate(next, Y.encodeStateAsUpdate(file.doc));
-      Y.applyUpdate(next, fromBase64((request as unknown as Save).update));
-      if (next.store.pendingStructs !== null || next.store.pendingDs !== null)
-        return { rejected: true, reason: INCOMPLETE };
-      keepOnlyText(next);
-      append(file, transaction, by, () => (file.doc = next));
-      return { rejected: false };
+    if (op === "save") {
+      const { content: text, document, update, content_version, live } = request as Save;
+      if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
+      const row = file.row === undefined && head(file).id !== document ? undefined : rowOf(file);
+      if (row?.name !== document) return keepBeside(text), { rejected: true, reason: OTHER_DOCUMENT };
+      if (update !== NOTHING) row.waiting.push({ id: (count += 1), update: fromBase64(update), by });
+      const isNext = content_version === head(file).id;
+      if (isNext) append(file, { id: transaction, text, by });
+      else keepBeside(text, false);
+      if (!live || !isNext) setTimeout(() => host.pull(id, document), 20);
+      return isNext ? { rejected: false } : { rejected: false, draft: true };
     }
     if (op !== "write") throw new Error(`not judged here: ${op}`);
-    if (draft) return (refused.push(text), { rejected: false, draft: true });
-    if (file === undefined) return refuse("no such entry");
-    if (content_version !== head(file).id) return refuse("content was already updated", head(file).id);
-    append(file, transaction, by, () => say(file.doc, text ?? ""));
+    const { content, content_version, draft } = request as Write;
+    const text = content.type === "text" ? content.content : "";
+    if (draft) return keepBeside(text), { rejected: false, draft: true };
+    if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
+    if (content_version !== head(file).id) return keepBeside(text), { rejected: true, reason: "content was already updated", version: head(file).id };
+    if (!writeText(file, transaction, text, by)) throw new Error("503");
     return { rejected: false };
-  };
-  const answerTo = async (request: SubmittedRequest, by: string): Promise<Response> => {
-    const answer = judge(request, by);
-    if (answer.rejected || request.op !== "save") return answer;
-    const made = files.get(request.id)!.versions.find((one) => one.id === request.transaction)!;
-    return { ...answer, digest: await digestOf(made.text) };
   };
 
   /** One browser's way there. */
@@ -144,26 +208,23 @@ export const judgingServer = (starters: Record<string, string>) => {
       submit: async (_: string, request: SubmittedRequest) => {
         await tick(1);
         if (!way.takesSaves) throw new Error("turned away");
-        return answerTo(request, by);
+        return judge(request, by);
       },
       content: async (_: string, id: string, version: string) => {
         await tick(1);
-        const found = files.get(id)?.versions.find((one) => one.id === version);
+        const found = files.get(id)?.versions.find((one) => one.id === version) ?? (beside.has(version) ? { text: beside.get(version)! } as Version : undefined);
         if (!found) throw new Error("404");
         if (found.mime) return { kind: "binary", mime: found.mime, bytes: new Uint8Array() };
         return { kind: "text", text: found.text };
       },
-      openDocument: async (_: string, id: string, state: string) => {
+      openDocument: async (_: string, id: string): Promise<OpenedDocument> => {
         await tick(1);
         if (!way.answersInitialize) throw new Error("offline");
         const file = files.get(id);
-        if (!file || head(file).mime) throw new Error("404");
-        return {
-          version: head(file).id,
-          document: file.document,
-          state: toBase64(Y.encodeStateVector(file.doc)),
-          update: toBase64(Y.encodeStateAsUpdate(file.doc, fromBase64(state))),
-        };
+        const row = file && rowOf(file);
+        if (row === undefined) throw new Error("404");
+        const updates = [...(row.state ? [row.state] : []), ...row.waiting.map(({ update }) => update)].map(toBase64);
+        return { document: row.name, version: head(file!).id, seed: row.state ? null : row.seed, updates };
       },
       follow: (_: string, token: string, listener: StreamListener) => {
         const one = { listener, isHeld };
@@ -193,44 +254,61 @@ export const judgingServer = (starters: Record<string, string>) => {
 
   return {
     client,
-    limits,
     refused,
+    everHad,
+    /** Hocuspocus, as it asks things of the server (`/internal/documents` in the real one). */
+    documents: {
+      load: (entry: string, document: string): Loaded | "over" => {
+        const file = files.get(entry);
+        const row = file && (file.row !== undefined || head(file).id === document) ? rowOf(file) : undefined;
+        return row?.name === document ? loadedFrom(row) : "over";
+      },
+      /** Answers what it has not taken in yet. */
+      put: (entry: string, document: string, said: Said): Row["waiting"] | "over" => {
+        const file = files.get(entry);
+        if (file?.row?.name !== document) return "over";
+        take(file.row, said);
+        const isWhole = file.row.waiting.length === 0 && file.row.revision === said.revision;
+        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: said.by ?? head(file).by });
+        return [...file.row.waiting];
+      },
+      waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.length ? [{ entry: id, document: row.name }] : [])),
+    },
+    useHost: (one: Host) => void (host = one),
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),
     /** Who made the version it is at. */
     savedBy: (name: string) => head(named(name)).by,
-    /** The file's document. */
-    document: (name: string) => named(name).doc,
-    /** ...and its name. */
-    documentName: (name: string) => named(name).document,
-    /** Another is made of the file's text, or of `text` where a backup is put back that knew of none, and nobody is told. */
+    /** The name of the file's document, or of the one it would begin. */
+    documentName: (name: string) => named(name).row?.name ?? head(named(name)).id,
+    /** All it has of that document. */
+    document: (name: string) => documentFrom(loadedFrom(rowOf(named(name))!)),
+    /**
+     * The file has another document: bytes were written over it, and then text
+     * again, or a backup that knew of none is put back. Nobody is told.
+     */
     makeAgain: (name: string, text = head(named(name)).text) => {
       const file = named(name);
-      if (text !== head(file).text) file.versions.push({ id: `V-${file.versions.length + 1}-${name}`, text, by: "backup" });
-      file.doc = documentOf(text);
-      file.document = `D-again-${(again += 1)}-${name}`;
+      file.versions.push({ id: nextId(file), text: "", by: "backup", mime: "image/png" }, { id: nextId(file), text, by: "backup" });
+      file.row = undefined;
     },
-    /** A backup is put back: the file and its document are as they were at `state`, and nobody is told. */
-    putBack: (name: string, state: Uint8Array) => {
-      const file = named(name);
-      file.doc = new Y.Doc();
-      Y.applyUpdate(file.doc, state);
-      file.versions.push({ id: `V-${file.versions.length + 1}-${name}`, text: textOf(file.doc).toString(), by: "backup" });
+    /** A copy of what it has of the file, to be put back later. Nobody is told then. */
+    backUp: (name: string) => {
+      const { versions, row } = named(name);
+      const kept = { versions: [...versions], row: row && { ...row, waiting: [...row.waiting] } };
+      return () => void Object.assign(named(name), kept);
     },
     /** A backup is put back from before the file was made, and nobody is told. */
     lose: (name: string) => void files.delete(named(name).id),
     /** A program writes bytes over it. */
     storeBytes: (name: string, mime: string) => {
       const file = named(name);
-      file.versions.push({ id: `V-${file.versions.length + 1}-${name}`, text: "", by: "classmate", mime });
-      announce(file, "write");
+      file.row = undefined;
+      append(file, { id: nextId(file), text: "", by: "classmate", mime });
     },
     names: () => [...files.values()].map((one) => one.name),
-    /** Somebody else saves. */
-    store: (name: string, text: string) => {
-      const file = named(name);
-      append(file, `V-${file.versions.length + 1}-${name}`, "classmate", () => say(file.doc, text));
-    },
+    /** A program writes the file. False: it couldn't, and was told so. */
+    store: (name: string, text: string): boolean => writeText(named(name), nextId(named(name)), text, "classmate"),
   };
 };

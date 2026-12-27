@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, isSave, isUnread, type Id, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, type Id, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -150,18 +150,9 @@ export const connect = (options: Options): Workspace => {
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
     const own = queue.find(event.transaction)?.request;
-    /**
-     * One of this client's own, whose answer was lost on the way: this is it.
-     * But a save's answer also says whether the file says more after it than
-     * its author's document did, so the file is asked.
-     */
-    if (own !== undefined) {
-      if (isSave(own) && !answeredTransactions.has(own.transaction) && !flight.awaits(own.transaction))
-        content.forget(event.id, event.transaction);
-      recordAnswer(event.transaction);
-    }
-    // Of one that was made again, whoever has it open hasn't got the document.
-    if (event.type === "write" || event.type === "create") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined, update: event.update ?? undefined });
+    // One of this client's own, whose answer was lost on the way: this is it.
+    if (own !== undefined) recordAnswer(event.transaction);
+    if (event.type === "write" || event.type === "create") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined });
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
     bytes.forget(queue.evict([event.transaction], { landed: true }));
@@ -225,8 +216,7 @@ export const connect = (options: Options): Workspace => {
    * The outbox first, because it holds versions the server has never heard
    * of. Asking the wire for one of those gets a 404, which is the right
    * answer to the wrong question: this client is the only place that write
-   * exists, and it is right here. But for a save the server has taken: what
-   * the file says after it is the server's to say.
+   * exists, and it is right here.
    *
    * Safe for every caller. A room reconciling asks about versions it read off
    * the STREAM, and those are applied by definition -- they cannot be sitting
@@ -234,8 +224,7 @@ export const connect = (options: Options): Workspace => {
    */
   const readAt: Workspace["at"] = async (entry, version) => {
     const queuedItem = queue.find(version);
-    const isTaken = queuedItem !== undefined && isSave(queuedItem.request) && answeredTransactions.has(version);
-    if (queuedItem?.content !== undefined && !isTaken) {
+    if (queuedItem?.content !== undefined) {
       const text = await outbox.textOf(queuedItem, queue, bytes);
       return { kind: "text", text };
     }
@@ -323,9 +312,6 @@ export const connect = (options: Options): Workspace => {
     for (const transaction of applied) {
       const request = queue.find(transaction)?.request;
       const { draft = false } = (request ?? {}) as { draft?: boolean };
-      // Said to be applied, and not what the file says after it: see `applyEvent`.
-      if (request !== undefined && isSave(request) && !answeredTransactions.has(transaction))
-        content.forget(request.id, transaction);
       flight.settle(transaction, { rejected: false, draft });
     }
     ruled.forEach(recordAnswer);
@@ -334,14 +320,12 @@ export const connect = (options: Options): Workspace => {
     map = entries;
     createAll.forEach((create) => create());
     for (const { transaction, reason, version } of snapshot.rejected_transactions) {
-      const item = queue.find(transaction);
-      if (item !== undefined && isSave(item.request) && isUnread(reason)) await mutator.keepTextOf(item);
       flight.settle(transaction, { rejected: true, reason, version });
     }
     bytes.forget(queue.evict(applied, { landed: true }));
     bytes.forget(queue.evict(ruled));
     map.forEach(letGoOfOthers);
-    for (const { id, content_version: version } of snapshot.entries) if (version) tellOfDocument({ entry: id, version });
+    for (const { id, content_version: version, document } of snapshot.entries) if (version) tellOfDocument({ entry: id, version, document: document ?? undefined });
     recompute();
     // The other door `map` changes by, so anybody waiting to hear that
     // their entry exists has to be let go here as well as in `applyEvent` --
@@ -476,12 +460,11 @@ export const connect = (options: Options): Workspace => {
      * opened the moment it is made, and may still be ahead of the server --
      * see `awaitArrival` in `waiting.ts`.
      */
-    openDocument: async (entry, state) => {
+    openDocument: async (entry) => {
       await knownToTheServer(entry);
-      return transport.openDocument(workspace, entry, state);
+      return transport.openDocument(workspace, entry);
     },
     readOpenFiles: (textOf) => (openFiles.add(textOf), () => void openFiles.delete(textOf)),
-    know: (entry, version, text) => content.remember(entry, version, { kind: "text", text }),
     followDocuments: (listener) => (documentListeners.add(listener), () => void documentListeners.delete(listener)),
 
     snapshot: recorder.snapshot,

@@ -99,16 +99,22 @@ export type SnapshotBasis = {
  * something did can keep ignoring the argument.
  */
 export type ChangeListener = changes.Watcher;
-/**
- * Told of each version a file's text is given: the `update` it was to that
- * `document`, or neither when it was too large to be told, or was missed.
- */
-export type DocumentListener = (write: {
-  entry: Id;
-  version: Version;
-  document?: Id;
-  update?: string;
-}) => void;
+/** Told of each version a file is given, and of which of its documents it is, if it has one. */
+export type DocumentListener = (write: { entry: Id; version: Version; document?: Id }) => void;
+
+/** What somebody typing in an open file has on screen, as it is saved. */
+export type Typed = {
+  /** The text on screen, to the letter. It is stored as it is, whatever the file says by then. */
+  text: string;
+  /** Which of the file's documents it was typed in. */
+  document: Id;
+  /** The newest version of the file that the document is known to have in it. */
+  since: Version;
+  /** What the document has that no answered save had, as a Yjs update. */
+  update: Uint8Array;
+  /** Hocuspocus has all of that already. */
+  isLive: boolean;
+};
 
 /**
  * A submitted transaction: its id, available before anything is announced,
@@ -235,17 +241,14 @@ export type Workspace = {
     get: (digest: string) => Promise<Blob>;
   };
   /**
-   * A file's Yjs document, or what somebody at `state` (a state vector, in
-   * base64) lacks of it. Waits first, up to 30s, for the server to have heard
+   * All that the server has of a file's Yjs document, for a page that Hocuspocus
+   * can't be reached from. Waits first, up to 30s, for the server to have heard
    * of an entry created here. Rejects for a file that is no text.
    */
-  openDocument: (entry: Id, state: string) => Promise<OpenedDocument>;
+  openDocument: (entry: Id) => Promise<OpenedDocument>;
   /**
-   * What the server says of the text of any file, from here on: that it is at
-   * `version`, with `update`, what that write changed in the file's `document`
-   * (base64), or without it where the document has to be asked for: at a long
-   * write, at one of bytes, and at every file once after a reconnect. Hears of
-   * a write before `watch` does.
+   * What version each file is at, from here on: at each write, and for every file
+   * once after a reconnect. Hears of a write before `watch` does.
    */
   followDocuments: (listener: DocumentListener) => () => void;
   /**
@@ -255,8 +258,6 @@ export type Workspace = {
    * made again, from that.
    */
   readOpenFiles: (textOf: (entry: Id) => string | undefined) => () => void;
-  /** What the file says at `version`, from somebody who has its document as it is there: nobody has to ask the server for it. */
-  know: (entry: Id, version: Version, text: string) => void;
   /**
    * The tutor: ask it something, hear the answer, read back what was said.
    *
@@ -378,8 +379,7 @@ export type Workspace = {
    * Record this without making it the file's content.
    *
    * For what an editor showed when its file was deleted, became bytes or got
-   * another document, or when its save couldn't be read. The token it presents
-   * is not consumed.
+   * another document. The token it presents is not consumed.
    *
    * BY ENTRY, NOT BY PATH, and that is the case it exists for: a file being
    * deleted underneath somebody is exactly when their unstored work needs
@@ -391,23 +391,22 @@ export type Workspace = {
     mime?: string,
   ) => Submission;
   /**
-   * What a file's shared document has that the server may not: a Yjs update,
-   * and the text the document says with it, which is what the file shows here
-   * from now on.
+   * Save what somebody typing in an open file has on screen. The file shows it
+   * here from now on.
    *
-   * Never out of date, whoever saved meanwhile: the server puts the update in
-   * its own copy of the document, and the file says what that does. An update
-   * may say more than it needs to. One that builds on characters no save
-   * brought is answered {@link INCOMPLETE}: ask for the document
-   * (`openDocument`), and save all that is beyond it. One of another `document`
-   * than the file has is answered {@link OTHER_DOCUMENT}, and its text is kept
-   * as a draft. BY ENTRY, because the document holds an id and the file may
-   * have been renamed under it since.
+   * THE SERVER KEEPS THE TEXT TO THE LETTER, under the transaction's id, and that
+   * is what a snapshot names: what this person saw, whoever typed meanwhile and
+   * whatever becomes of it. It is what the file says, too, if it was typed on
+   * the version the file is at. If not, it is answered as a draft is, and what
+   * the file says is worked out from its document. A save of another `document`
+   * than the file has is refused ({@link OTHER_DOCUMENT}), and its text kept all
+   * the same. BY ENTRY, because the document holds an id and the file may have
+   * been renamed under it since.
    */
-  save: (entry: Id, document: Id, update: Uint8Array, text: string) => Submission;
+  save: (entry: Id, typed: Typed) => Submission;
   /**
-   * THE LAST ATTEMPT, made as the page goes: what no answered save of a file's
-   * document has. Every step of an ordinary save is an `await`, and a document
+   * THE LAST ATTEMPT, made as the page goes: what is on screen and in no answered
+   * save. Every step of an ordinary save is an `await`, and a document
    * being torn down does not run what comes after one. So this makes a note of
    * it (`stash.ts`) and one request that outlives the page, before anything can
    * yield. Nobody here learns whether that landed: `recover` asks, in the next
@@ -416,7 +415,7 @@ export type Workspace = {
    * `transaction` names the save that holds just this, if one is still on its
    * way: the server takes it once however often it arrives.
    */
-  rescue: (entry: Id, document: Id, update: Uint8Array, transaction?: Transaction) => void;
+  rescue: (entry: Id, typed: Typed, transaction?: Transaction) => void;
 
   /**
    * Send what pages that are gone had still to save, again until each has an

@@ -29,7 +29,7 @@ export class Rooms {
     readonly wentToHistory: (entry: string) => void = () => {},
   ) {
     this.#stopHearing = [
-      workspace.followDocuments(({ entry, version, document, update }) => this.byEntry.get(entry)?.hear(version, document, update)),
+      workspace.followDocuments(({ entry, version, document }) => this.byEntry.get(entry)?.hear(version, document)),
       workspace.readOpenFiles((entry) => (readonly ? undefined : this.byEntry.get(entry)?.typedText)),
       workspace.watch((changes) => {
         for (const change of changes) this.#tell(change);
@@ -54,19 +54,22 @@ export class Rooms {
   }
 
   /**
-   * Which document this file has, where this browser can tell: the one it keeps
-   * a copy of, or for a file that was made empty and is as it was made, the one
-   * named after it (`Documents.begin` in `backend/wsfs/documents.py`). It may
-   * turn out to have another by now, which the backend says.
+   * Which document this file has, as far as this browser knows: the one it keeps
+   * a copy of, or the one the server told it of. A file that nobody has opened
+   * begins one, which is named after the version it is at (`seed.ts`). It may
+   * turn out to have another by now, which the server says.
    */
   documentOf(entry: string): string | undefined {
-    const kept = this.persist.documentOf(entry);
-    if (kept !== undefined) return kept;
     const file = this.workspace.entries().get(entry);
+    return this.persist.documentOf(entry) ?? file?.document ?? file?.content_version ?? undefined;
+  }
+
+  /** What the file said at the version its `document` is named after, if that is what it says now. */
+  seedText(entry: string, document: string): string | undefined {
     const path = this.path(entry);
-    const said = path === undefined ? undefined : this.workspace.readCached(path);
-    const isAsMade = file?.content_version === file?.deleted_version && said?.kind === "text" && said.text === "";
-    return isAsMade ? entry : undefined;
+    if (path === undefined || this.token(entry) !== document) return undefined;
+    const file = this.workspace.readCached(path);
+    return file?.kind === "text" ? file.text : undefined;
   }
 
   /** The room open for this entry, if one is -- including one being put down. */
