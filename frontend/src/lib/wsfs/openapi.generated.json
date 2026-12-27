@@ -1853,6 +1853,14 @@
             "type": "array",
             "title": "Applied Transactions"
           },
+          "beside_transactions": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Beside Transactions"
+          },
           "rejected_transactions": {
             "items": {
               "$ref": "#/components/schemas/RejectedTransaction"
@@ -1866,6 +1874,7 @@
           "token",
           "entries",
           "applied_transactions",
+          "beside_transactions",
           "rejected_transactions"
         ],
         "title": "InitializeResponse",

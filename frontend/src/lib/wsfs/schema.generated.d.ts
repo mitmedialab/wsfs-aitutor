@@ -827,6 +827,8 @@ export interface components {
             entries: components["schemas"]["Metadata"][];
             /** Applied Transactions */
             applied_transactions: string[];
+            /** Beside Transactions */
+            beside_transactions: string[];
             /** Rejected Transactions */
             rejected_transactions: components["schemas"]["RejectedTransaction"][];
         };

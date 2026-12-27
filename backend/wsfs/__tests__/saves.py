@@ -213,6 +213,7 @@ async def test_a_save_sent_again_is_done_once(me: _Client, test_client: TestClie
             assert again == answer
         reply = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
         assert reply["applied_transactions"] == [save["transaction"]]
+        assert reply["beside_transactions"] == ([save["transaction"]] if answer.get("draft") else [])
         assert await me.text_of(entry, UUID(save["transaction"])) == "one\ntwo\n"
     assert len((await test_session.exec(select(wsfs.TextContent))).all()) == 2
     assert len((await test_session.exec(select(wsfs.RefusedText))).all()) == 1
@@ -237,6 +238,7 @@ async def test_saves_that_waited_offline_are_each_kept_in_their_order(me: _Clien
     assert answer["rejected"] is False
     answer = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": outbox})).json()
     assert answer["applied_transactions"] == [one["transaction"] for one in outbox]
+    assert answer["beside_transactions"] == answer["applied_transactions"]
     for one in outbox:
         assert await me.text_of(entry, UUID(one["transaction"])) == one["content"]
     await get_backend().errands.wait_until_done()

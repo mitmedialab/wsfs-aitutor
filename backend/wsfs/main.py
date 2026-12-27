@@ -161,6 +161,8 @@ class Reconciliation:
     """Initialize's verdict on a presented outbox, in the order it was given."""
 
     applied_transactions: list[UUID] = field(default_factory=list)
+    beside_transactions: list[UUID] = field(default_factory=list)
+    """Those of them that were kept beside their file."""
     rejected_transactions: list[RejectedTransaction] = field(default_factory=list)
     events: list[CommittedEvent] = field(default_factory=list)
     has_replays: bool = False
@@ -180,6 +182,8 @@ class Reconciliation:
             )
         else:
             self.applied_transactions.append(transaction)
+            if answer.draft:
+                self.beside_transactions.append(transaction)
 
 
 @final
@@ -451,6 +455,7 @@ async def _snapshot_and_token(
         token=await mint_token(session, submission),
         entries=await service.snapshot(backend.schema, session, submission.workspace),
         applied_transactions=reconciliation.applied_transactions,
+        beside_transactions=reconciliation.beside_transactions,
         rejected_transactions=reconciliation.rejected_transactions,
     )
 

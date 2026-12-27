@@ -833,6 +833,9 @@ class InitializeResponse(BaseModel):
     token: str
     entries: list[Metadata]
     applied_transactions: list[UUID]
+    beside_transactions: list[UUID]
+    """Which of `applied_transactions` were kept beside their file, and are not
+    what it says: `Acknowledgment.draft`, of each."""
     rejected_transactions: list[RejectedTransaction]
 
 
