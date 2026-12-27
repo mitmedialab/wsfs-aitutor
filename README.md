@@ -85,17 +85,11 @@ and restart `./dev.sh`. Without one, the tutor panel answers that it isn't set
 up. With several, the first in `.env.example`'s order answers unless
 `TUTOR_MODEL` names another.
 
-**Collaboration** is `none` by default: the backend itself passes what somebody
-types to the other tabs on the same file. That is enough for development, and a
-deployment refuses it. For other people's carets and cursors, and for any deployment,
-run Y-Sweet beside the app:
-
-```bash
-COLLABORATION=y-sweet ./dev.sh
-```
-
-[COLLABORATION.md](COLLABORATION.md) covers the choices, including Liveblocks,
-and how to run Y-Sweet in a deployment.
+**Typing together** goes through the documents' host, a small Node service in
+[`hocuspocus/`](hocuspocus/README.md) that `./dev.sh` starts beside the backend.
+There is nothing to set up: open the same file in two tabs, and each shows what
+the other types, and their caret. [COLLABORATION.md](COLLABORATION.md) says how
+it works, and what people see when it is away.
 
 **Stopping.** Ctrl-C stops both sides. `./dev.sh down` also stops the
 containers. The database is kept for next time.
@@ -107,12 +101,11 @@ containers. The database is kept for next time.
   some VM and container mounts. Keep it in a Docker volume instead:
   `AI_TUTOR_DB_DATA=ai_tutor_db ./dev.sh`. The devcontainer sets this for
   you.
-- **A port is already in use** (5173, 8001, 5556, or 8002 with Y-Sweet). Stop
-  whatever holds it. For 8001 and 5556 you can instead start a separate stack,
-  whose backend and database get ports of their own: `./dev.sh --id demo`. A
-  clone inside `.worktrees/` gets its own stack automatically. The frontend's
-  port, 5173, is fixed, and Y-Sweet's is 8002 unless `Y_SWEET_PORT` says
-  otherwise.
+- **A port is already in use** (5173, 8001, 5556 or 1234). Stop
+  whatever holds it. For all but 5173 you can instead start a separate stack,
+  whose backend, database and documents' host get ports of their own:
+  `./dev.sh --id demo`. A clone inside `.worktrees/` gets its own stack
+  automatically. The frontend's port, 5173, is fixed.
 - **The dev form does nothing.** Check `ENVIRONMENT=development` in
   `backend/.env`.
 
@@ -120,7 +113,8 @@ containers. The database is kept for next time.
 
 | Path                        | What                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `backend/wsfs/`             | the workspace filesystem: files, history, collaboration ([SYNCING.md](SYNCING.md) for how typed text is kept) |
+| `backend/wsfs/`             | the workspace filesystem: files, history, and each open file's document as bytes ([SYNCING.md](SYNCING.md) for how typed text is kept) |
+| `hocuspocus/`               | the documents' host: merges what people type in one file and sends it to each other ([hocuspocus/README.md](hocuspocus/README.md), [COLLABORATION.md](COLLABORATION.md)) |
 | `backend/routes/filesystems.py` | every file system and who may read or write it: work, course, activity, the tutor's ([FILESYSTEMS.md](FILESYSTEMS.md)) |
 | `backend/routes/workspace/guest_links.py` | sharing one workspace with somebody who has no account, where an activity allows it ([FILESYSTEMS.md](FILESYSTEMS.md#sharing-a-persons-work)) |
 | `backend/llms/tutor/`       | the tutor: providers, prompts, tools ([TUTOR.md](TUTOR.md))                                             |
@@ -136,8 +130,7 @@ containers. The database is kept for next time.
 | `frontend/src/lib/addons/`  | the add-on seam, with two examples ([ADDONS.md](ADDONS.md))                                             |
 | `frontend/suede.*`          | small libraries vendored from their own repositories                                                    |
 | `e2e/`                      | real-browser and many-client checks against a running stack ([e2e/README.md](e2e/README.md))           |
-| `backend/cli/prod.sh`, `backend/docker/prod.compose.yml`, `backend/Caddyfile` | production: the backend, Postgres and Caddy on one host ([DEPLOY.md](DEPLOY.md)) |
-| `backend/docker/y-sweet-server/` | Y-Sweet and Caddy on a server of their own ([COLLABORATION.md](COLLABORATION.md#y-sweet-self-hosted-open-source)) |
+| `backend/cli/prod.sh`, `backend/docker/prod.compose.yml`, `backend/Caddyfile` | production: the backend, the documents' host, Postgres and Caddy on one host ([DEPLOY.md](DEPLOY.md)) |
 | `tour/`                     | a contributor's tour: recordings of the app in use beside the code behind them, a stand-in model, and one-command demo states ([tour/README.md](tour/README.md)) |
 | `scripts/`                  | the secret and personal-data scan every commit and push runs                                            |
 
@@ -151,6 +144,7 @@ read before deploying.
 ./backend/cli/test.sh             # the backend's tests, in containers of their own
 (cd frontend && npm test)         # the frontend's
 (cd frontend && npm run check)    # type-checking
+(cd hocuspocus && npm ci && npm test)   # the documents' host's
 ```
 
 While you work, run backend tests on a warm server instead: about half a

@@ -253,28 +253,30 @@ is that somebody else changed the same thing first.
 
 **Draft.** A write the client asks to have recorded, not applied (`draft:
 true`, `Refusal.NOT_SHARED`): what an editor was showing when its file was
-deleted, or became bytes. It is kept beside the refusals.
+deleted, became bytes or got another document. It is kept beside the refusals.
+
+**Save.** What somebody's screen said of a file they have open, at one moment:
+the exact text, kept to the letter whatever others typed meanwhile. It becomes
+what the file says if they had seen the file's newest version. Otherwise it is
+kept beside the file, and still reads back by its id.
 
 **Snapshot.** The versions of the files a person had on screen when they did
 something: asking the tutor a question, or running code. It lets the tutor
-read exactly what they saw, even after the files have changed.
+read exactly what they saw, whoever had typed it, even after the files have
+changed.
 
 **Document** (`wsfs/documents.py`, [SYNCING.md](SYNCING.md)). The Yjs document of
-one text file, kept in the database beside the file's versions, and what an editor
-is bound to. A save is what was typed, as an update to it.
+one text file, which an editor is bound to. Each browser with the file open has it,
+and the database keeps it as bytes beside the file's versions. Where people typed
+at once, what it says once they pause is the file's next version.
 
-**Room** ([COLLABORATION.md](COLLABORATION.md)). What the browsers that have one
-text file open share, in the **collaboration service**, so that each other's
-typing and carets reach them at once. The file's document is the truth; the room
-only carries it.
+**Documents' host** ([`hocuspocus/`](hocuspocus/README.md)). The service that every
+browser with a file open is connected to. It merges what they type, and hands the
+document to the backend.
 
-**Collaboration service.** What carries rooms:
-
-- `liveblocks` (hosted);
-- `y-sweet` (self-hosted);
-- `none`, where the backend keeps the rooms in its memory (development only).
-
-It is one setting, `COLLABORATION`.
+**Room** ([COLLABORATION.md](COLLABORATION.md)). Where the documents' host serves one
+file's document, so that what each person types, and their carets, reach the others
+at once.
 
 ## Working in a workspace
 

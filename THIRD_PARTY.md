@@ -25,9 +25,6 @@ list everything.
   Zoom's CDN, and calls go through Zoom's service, using a Video SDK app the
   deployment brings (`ZOOM_VIDEO_SDK_KEY`, `ZOOM_VIDEO_SDK_SECRET`). Without
   one, the workspace offers no call and the SDK is never fetched.
-- **Liveblocks** (`COLLABORATION=liveblocks`) is a hosted service with its own
-  terms. Its client libraries (`@liveblocks/client`, `@liveblocks/yjs`) are
-  Apache-2.0.
 - **The tutor's model providers** (Anthropic, Google, OpenAI, OpenRouter) are
   services with their own terms, reached with the deployment's own keys. Their
   Python SDKs are MIT (`anthropic`) or Apache-2.0 (`openai`, `google-genai`).
@@ -69,7 +66,7 @@ list everything.
 | Python language server | `browser-basedpyright` | MIT; its worker is patched as it is copied (`frontend/config/editor/pyright-patch.js`), and the editor fetches the Python of a package a file imports from the same jsDelivr address the kernel installs it from |
 | App framework | `svelte`, `@sveltejs/kit` | MIT |
 | Panels | `dockview` | MIT |
-| Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `@y-sweet/client` | MIT |
+| Shared documents | `yjs`, `y-protocols`, `y-indexeddb`, `@hocuspocus/provider` | MIT |
 | Notebooks | `@jupyterlab/nbformat`, `@lumino/*` | BSD-3-Clause |
 | Math | `katex` | MIT |
 | Markdown in the tutor's answers | `streamdown-svelte`, `@streamdown-svelte/math` | Apache-2.0 |
@@ -89,19 +86,26 @@ list everything.
 | Web framework | `fastapi`, `pydantic`, `httpx` | MIT, MIT, BSD-3-Clause |
 | Database | `sqlmodel`, `sqlalchemy`, `alembic`, `pgvector` | MIT |
 | Postgres driver | `asyncpg` | Apache-2.0 |
-| Shared documents | `pycrdt` | MIT |
 | Sign-in tokens | `python-jose` | MIT |
 | Files in S3 | `boto3` | Apache-2.0 |
 | Images | `pillow` | HPND |
 | Slugs | `python-slugify` (and its `text-unidecode`) | MIT (Artistic License) |
 | Text diffs | `fast-diff-match-patch` | Apache-2.0 |
 
+## The documents' host
+
+What `hocuspocus/`, which people type together through, is built on:
+
+| What | Package | License |
+|---|---|---|
+| Merging and serving documents | `@hocuspocus/server`, `yjs`, `y-protocols` | MIT |
+| Websockets | `crossws` | MIT |
+
 ## Services run beside it
 
 | What | Image | License |
 |---|---|---|
 | Database | `pgvector/pgvector:pg16` | PostgreSQL License, with pgvector under the PostgreSQL License |
-| Collaboration (`COLLABORATION=y-sweet`) | `ghcr.io/jamsocket/y-sweet` | MIT |
 
 ## Vendored here
 

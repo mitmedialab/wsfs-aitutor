@@ -82,9 +82,9 @@ refused every change, at every door:
 - a transaction is answered `409` with `this workspace is read-only for you`
   (`Refusal.READ_ONLY`), and recorded like any refusal;
 - an outbox replayed on `initialize` is refused the same way;
-- the files upload and an update sent to a room answer `403`;
-- a room token is read-only: Liveblocks `room:read` with presence, Y-Sweet
-  `read-only`.
+- the files upload answers `403`;
+- a room token is read-only, and the documents' host takes in nothing that its
+  holder types.
 
 This also closes the old gap: a joined workspace its owner made read-only
 for others used to be read-only only in the browser.
@@ -155,8 +155,9 @@ there from the next request. Somebody who loses the workspace also loses:
   allowed to a new session. A guest's call signature lasts 30 minutes, the
   least Zoom allows. Somebody already in the call stays in that session
   until they leave;
-- its live rooms, when the room token already handed out expires
-  ([COLLABORATION.md](COLLABORATION.md)).
+- its live rooms, at the same heartbeat, and at the latest when the room token
+  already handed out runs out
+  ([COLLABORATION.md](COLLABORATION.md#rooms-and-who-may-join-one)).
 
 **Limits, and what is kept.** At most 30 people may be in one workspace by
 guest link; a guest who signs out gives their place back (nothing can sign

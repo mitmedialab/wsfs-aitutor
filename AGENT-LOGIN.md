@@ -86,19 +86,12 @@ session on this server at once, not when its access token would have run
 out. A person's own requests don't pay for that check: it is made only for
 an access token that names an agent token.
 
-What this server can't take back is a collaboration room token the session
-already got from `GET /collaboration/token`. The collaboration service checks
-those, not this server, and they last as long as the service says:
-
-- **Y-Sweet:** an hour. That is Y-Sweet's default for a client token, and
-  this server doesn't ask for less.
-- **Liveblocks:** Liveblocks sets its access tokens' lifetime, and its
-  documentation doesn't say what it is. Its client asks this server for a new
-  one when one runs out, and an ended session can't get one.
-
-A connection to a room that is already open may last as long as the service
-keeps it open. Under `COLLABORATION=none` there are no room tokens: the rooms
-are this server's own routes, and they end with the session.
+What this server can't take back is a room token the session already got from
+`GET /collaboration/token`. The documents' host
+([COLLABORATION.md](COLLABORATION.md)) checks those by itself, and each lasts
+an hour. The host closes a connection as its token runs out, so a file that is
+already open in the agent's browser stays connected for that long at most. The
+ended session can't get another token.
 
 ## Keeping the secrets away from the agent
 

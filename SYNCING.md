@@ -217,7 +217,9 @@ In `_apply_write`:
   the document says now (`read`), and works out with `merge` what the writer
   changed and where that goes in it. The host makes those edits (`edit`), in the
   document as `read` gave it, and merges the outcome into the live one. So what is
-  typed in between is in nobody's way.
+  typed in between is in nobody's way. Each edit names its write's transaction,
+  and the host makes one it has made already no second time, so that asking again
+  after a lost answer doubles nothing.
 - **The writer's text is a version as they wrote it.** Where the document says
   something else then, because somebody was typing, that is a second version
   straight after, which `merges` the first.
@@ -228,11 +230,12 @@ In `_apply_write`:
 backend nothing as it answers them, and waits for nothing that may be waiting for
 that lock (`LiveDocuments.read`). The backend sends along what it has stored.
 
-**If the host is away,** such a write can't be made. It is refused whole, with
-nothing of it stored: `HostAway`, answered 503. A browser's outbox sends it
-again. In an `initialize`, it is left unanswered, with whatever goes on from it,
+**If the host doesn't answer,** such a write can't be made, and the backend stores
+nothing of it: `HostAway`, answered 503. A browser's outbox sends it again. In an `initialize`, it is left unanswered, with whatever goes on from it,
 and the workspace opens all the same (`Unanswered` in `main.py`). The tutor is
-told that the file was not written.
+told that the file may or may not have been written, and to read it before it
+writes it again: if only the answer was lost, the change is in the document, and
+soon in the file.
 
 ## Opening a file
 
@@ -426,7 +429,8 @@ also breaks the backend in seven ways and checks that it notices
    `test_a_line_spelled_across_two_of_the_document_s_is_still_carried` (`merge.py`),
    `test_what_the_writer_wrote_and_what_others_typed_are_two_versions` and
    `test_what_is_typed_while_a_change_is_worked_out_is_in_nobody_s_way`
-   (`outside_writes.py`).
+   (`outside_writes.py`), "a write from outside that is asked for again is made
+   once" (`service.test.ts`).
 9. **Places in a text are counted in UTF-16 units between the backend and the
    host,** as Yjs and browsers count, and Python doesn't (`_place_in_utf16`). The
    host takes whatever isn't text out of a document before it counts
@@ -638,6 +642,12 @@ also breaks the backend in seven ways and checks that it notices
 
 ## Known limits
 
+- **The host remembers a write from outside for as long as its document is open,**
+  the last fifty of them, and for ten seconds after it was asked about one that
+  nobody has open. A write whose answer was lost and that is sent again after that,
+  or after the host was started again, is worked out anew. `merge` leaves alone
+  what the document says already, but a line that somebody typed in between may be
+  there twice.
 - **Two characters can't be stored** (rule 1): U+0000 and half of a surrogate
   pair are `�` in a stored save.
 - **A host killed in the middle of a store.** If its `PUT` is still on its way as
@@ -797,7 +807,7 @@ transaction: `GET /wsfs/workspaces/<id>/entries/<file>/content?content=<transact
 | The line says | It means |
 |---|---|
 | `the documents' host will come for this later: …` | A `pull` didn't reach the host. The host asks by itself within half a minute of being back. |
-| `503 POST …: /documents/…` | A write from outside was turned away because the host is away. Nothing of it was stored. |
+| `503 POST …: /documents/…` | A write from outside was turned away because the host didn't answer. The backend stored nothing of it. |
 | `workspace …: a write is left for later: …` | The same, as a browser sent its outbox. It is in that browser still. |
 | `entry …: what its document says can't be made a version: …` | The file's newest version can't be read back. Something in the database is damaged: look for what else is. |
 
