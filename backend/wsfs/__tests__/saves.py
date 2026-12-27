@@ -22,7 +22,17 @@ from database.sqlmodel_utils.management import create_tables_for_models
 from wsfs import limits, main, service
 from wsfs import models as wsfs
 from wsfs.backend import get_backend
-from wsfs.contract import Acknowledgment, BinaryBody, Refusal, Rejection, Write
+from wsfs.contract import (
+    Acknowledgment,
+    BinaryBody,
+    Delete,
+    Refusal,
+    Rejection,
+    Save,
+    SeenVersions,
+    Undelete,
+    Write,
+)
 from wsfs.controller import StreamItem
 from wsfs.host import name_room
 from wsfs.minted import mint
@@ -249,8 +259,6 @@ async def test_a_file_deleted_meanwhile_comes_back_with_what_was_saved_since(wor
     first = await world.create_file("one\n")
     student = await Browser(world).open()
     student.type("two\n")
-    from wsfs.contract import Delete, SeenVersions, Undelete
-
     seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
     assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
     save = student.capture()
@@ -265,6 +273,54 @@ async def test_a_file_deleted_meanwhile_comes_back_with_what_was_saved_since(wor
     student.sync()
     await world.rest()
     assert await world.text() == "one\ntwo\n"
+
+
+@pytest.mark.parametrize("comes_back", [True, False], ids=["its page stays", "its page is gone"])
+async def test_what_is_typed_in_a_deleted_file_is_in_it_once_it_is_back(world: World, comes_back: bool):
+    """Its save is refused, and the host may have been away for all of it."""
+    first = await world.create_file("one\n")
+    student = await Browser(world).open()
+    world.host.is_away = True
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
+    student.type("two\n")
+    save = student.capture()
+    for _ in range(2):
+        answer = await world.submit(save)
+        assert isinstance(answer, Rejection) and answer.reason == Refusal.ENTRY_DELETED
+    if not comes_back:
+        student.close()
+    world.host.restart()
+    world.host.is_away = False
+    assert isinstance(await world.submit(Undelete(transaction=mint(), id=world.entry)), Acknowledgment)
+    assert await world.text() == "one\ntwo\n" == await world.room_text()
+
+
+async def test_a_deleted_file_s_first_save_begins_its_document(world: World):
+    """Nobody but its author had opened it, and the host never heard of it."""
+    first = await world.create_file("one\n")
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
+    doc = open_document(build_seed(first, "one\n"))
+    before = doc.get_state()
+    doc[CONTENT] += "two\n"
+    update = b64encode(doc.get_update(before)).decode()
+    save = Save(transaction=mint(), id=world.entry, document=first, content_version=first, content="one\ntwo\n", update=update)
+    answer = await world.submit(save)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.ENTRY_DELETED
+    assert isinstance(await world.submit(Undelete(transaction=mint(), id=world.entry)), Acknowledgment)
+    assert await world.text() == "one\ntwo\n"
+
+
+@pytest.mark.parametrize("update", ["é", "AB", "A" * (service.LONGEST_UPDATE + 4)], ids=["not ASCII", "cut off", "far too long"])
+async def test_an_update_that_can_t_be_kept_is_refused_and_the_text_is_not_lost(world: World, update: str):
+    first = await world.create_file("one\n")
+    _ = await Browser(world).open()
+    save = Save(transaction=mint(), id=world.entry, document=first, content_version=first, content="two\n", update=update)
+    answer = await world.submit(save)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.NOT_AN_UPDATE
+    assert await world.read_version(save.transaction) == "two\n"
+    assert await world.text() == "one\n"
 
 
 async def test_the_host_comes_for_what_it_may_not_have(world: World):

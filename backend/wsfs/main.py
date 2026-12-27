@@ -1442,7 +1442,7 @@ async def _read_stored(backend: Backend, session: AsyncSession, entry_id: UUID, 
     if held != name:
         raise OtherDocument
     try:
-        return await documents.read(session, backend.schema.text, entry_id)
+        return await documents.read(session, backend.schema.text, entry_id, name)
     except DamagedText as damage:
         _log.error("entry %s: its document can't begin: %s", entry_id, damage)
         raise NotText from damage
@@ -1510,7 +1510,7 @@ async def store_document(
                 absorbed=absorbed,
                 user=user,
             )
-            waiting = await documents.list_updates(submission.session, entry_id, after=absorbed or 0)
+            waiting = await documents.list_updates(submission.session, entry_id, name, after=absorbed or 0)
             await submission.commit()
             return waiting, [] if outcome is None else outcome.events
 

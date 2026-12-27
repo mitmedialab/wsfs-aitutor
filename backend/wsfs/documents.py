@@ -105,24 +105,25 @@ async def hand_in(session: AsyncSession, entry: UUID, name: UUID, update: bytes,
     await session.flush()
 
 
-async def read(session: AsyncSession, text: Text, entry: UUID) -> StoredDocument | None:
-    """The file's document as it is stored. None when it has none.
+async def read(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> StoredDocument | None:
+    """The file's document `name` as it is stored. None when it has no such one:
+    it may have got another since the name was read.
 
     Raises `text.DamagedText` for one that is still the text it began with, when
     that can't be read."""
     # Before the state: loading takes no lock, and what is stored in between lets
     # go of updates that only its own state has.
-    updates = await list_updates(session, entry, after=0)
+    updates = await list_updates(session, entry, name, after=0)
     row = (
         await session.exec(
-            select(FileDocument.name, FileDocument.state, FileDocument.revision).where(
-                col(FileDocument.entry_id) == entry
+            select(FileDocument.state, FileDocument.revision).where(
+                col(FileDocument.entry_id) == entry, col(FileDocument.name) == name
             )
         )
     ).first()
     if row is None:
         return None
-    name, state, revision = row
+    state, revision = row
     return StoredDocument(
         state=None if state is None else b64encode(state).decode(),
         seed=await read_seed(session, text, entry, name) if state is None else None,
@@ -141,11 +142,17 @@ async def read_seed(session: AsyncSession, text: Text, entry: UUID, name: UUID) 
     return await text.at(session, entry, position)
 
 
-async def list_updates(session: AsyncSession, entry: UUID, *, after: int) -> list[HandedIn]:
+async def is_any_waiting(session: AsyncSession, entry: UUID) -> bool:
+    """Whether a browser brought something that the host has not said it has."""
+    rows = await session.exec(select(DocumentUpdate.id).where(col(DocumentUpdate.entry_id) == entry).limit(1))
+    return rows.first() is not None
+
+
+async def list_updates(session: AsyncSession, entry: UUID, name: UUID, *, after: int) -> list[HandedIn]:
     """What browsers brought that the host has not said it has, oldest first."""
     rows = await session.exec(
         select(DocumentUpdate.id, DocumentUpdate.update, DocumentUpdate.user_id)
-        .where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.id) > after)
+        .where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.name) == name, col(DocumentUpdate.id) > after)
         .order_by(col(DocumentUpdate.id))
     )
     return [

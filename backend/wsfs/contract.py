@@ -498,7 +498,8 @@ class Refusal:
     """A save from a file that bytes were written over meanwhile."""
 
     NOT_AN_UPDATE = "this save can't be read"
-    """`Save.update` isn't base64. The text is kept all the same."""
+    """`Save.update` isn't base64, or is longer than `service.LONGEST_UPDATE`.
+    The text is kept all the same."""
 
     READ_ONLY = "this workspace is read-only for you"
     """The host lets this person read the workspace but not change it.

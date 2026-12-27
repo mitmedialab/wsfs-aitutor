@@ -32,7 +32,6 @@ import asyncio
 import logging
 import re
 from base64 import b64decode
-from binascii import Error as NotBase64
 from dataclasses import dataclass, field, replace
 from itertools import count, islice
 from collections.abc import Awaitable, Callable, Iterator, Sequence
@@ -1027,7 +1026,9 @@ async def _apply_undelete(submission: Submission, request: Undelete) -> Outcome:
         submission, Deletion(entry_id=node.id, deleted=False, **stamp)
     )
     if (name := await documents.find_name(submission.session, node.id)) is not None:
-        submission.told.pulls.add(name_room(node.id, name))  # whatever came in while nobody could have it
+        # What was typed while it was deleted: nothing of that is a version yet,
+        # and the host makes one of it once it has stored it again.
+        submission.told.pulls.add(name_room(node.id, name))
     return Outcome(
         Acknowledgment(), await _announce(submission, placed_rows, back_rows)
     )
@@ -1111,7 +1112,7 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
             if request.content_version == node.content_version
             else await _text_of_version(submission, node.id, request.content_version)
         )
-        document = None if name is None else await documents.read(session, submission.text, node.id)
+        document = None if name is None else await documents.read(session, submission.text, node.id, name)
     except DamagedText:
         return await decline(submission, request, Refusal.UNREADABLE)
     row = await _content_row(submission, node.id, request, body, base=standing)
@@ -1203,15 +1204,10 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     same: snapshots and later writes may name it."""
     node, session = await _live(submission, request), submission.session
     assert node.content_version is not None, "judgment found that it holds text"
-    name = await documents.find_name(session, node.id)
-    if name is None and request.document == node.content_version:
-        await documents.begin(session, node.id, request.document)
-        name = request.document
-    if name != request.document:
+    if not await _is_of_its_document(submission, node, request):
         return await decline(submission, request, Refusal.OTHER_DOCUMENT)
-    try:
-        update = b64decode(request.update, validate=True)
-    except NotBase64:
+    update = _read_update(request)
+    if update is None:
         return await decline(submission, request, Refusal.NOT_AN_UPDATE)
     is_newest = request.content_version == node.content_version
     if is_newest:
@@ -1233,6 +1229,43 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     if not (request.live and is_newest):
         submission.told.pulls.add(name_room(node.id, request.document))
     return outcome
+
+
+LONGEST_UPDATE = 16 * 2**20
+"""The most characters `Save.update` may have. Whoever typed all of a course's
+text in one go is far below that."""
+
+
+def _read_update(request: Save) -> bytes | None:
+    """None for one that can't be kept."""
+    if len(request.update) > LONGEST_UPDATE:
+        return None
+    try:
+        return b64decode(request.update, validate=True)
+    except ValueError:  # not only `binascii.Error`: letters that aren't ASCII
+        return None
+
+
+async def _is_of_its_document(submission: Submission, node: Node, request: Save) -> bool:
+    """Whether a save was typed in the document that the file has, which begins
+    now if the file had none and is at the version it is named for."""
+    session = submission.session
+    name = await documents.find_name(session, node.id)
+    if name is None and request.document == node.content_version:
+        await documents.begin(session, node.id, request.document)
+        return True
+    return name == request.document
+
+
+async def _hand_in_for_later(submission: Submission, request: Save) -> None:
+    """What was typed in a file that somebody deleted: it is in the file once
+    that is back (`_apply_undelete`), though its author's page may be gone by
+    then, or thinks that the host has given it to the file."""
+    node, update = await submission.node(request.id), _read_update(request)
+    if node is None or node.content is None or node.content.kind is not Kind.TEXT or update is None:
+        return
+    if await _is_of_its_document(submission, node, request):
+        await documents.hand_in(submission.session, node.id, request.document, update, submission.user)
 
 
 async def hold_document(
@@ -1257,7 +1290,7 @@ async def hold_document(
         return None
     node = await submission.node(entry_id)
     assert node is not None and node.content_version is not None, "only a file that holds text has a document"
-    if not quiet or node.deleted or await documents.list_updates(session, entry_id, after=0):
+    if not quiet or node.deleted or await documents.is_any_waiting(session, entry_id):
         return None
     try:
         standing = await submission.text.at(session, entry_id, node.content_position)
@@ -1515,6 +1548,8 @@ async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outco
         return await decline(submission, request, Refusal.ID_TAKEN)
     reason = await refusal(submission, request)
     if reason is not None:
+        if reason == Refusal.ENTRY_DELETED and isinstance(request, Save):
+            await _hand_in_for_later(submission, request)
         return await decline(submission, request, reason)
     return await _APPLICATION[request.op](submission, request)
 
