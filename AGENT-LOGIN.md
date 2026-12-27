@@ -89,7 +89,7 @@ an access token that names an agent token.
 What this server can't take back is a room token the session already got from
 `GET /collaboration/token`. The documents' host
 ([COLLABORATION.md](COLLABORATION.md)) checks those by itself, and each lasts
-an hour. The host closes a connection as its token runs out, so a file that is
+ten minutes. The host closes a connection as its token runs out, so a file that is
 already open in the agent's browser stays connected for that long at most. The
 ended session can't get another token.
 

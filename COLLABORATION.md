@@ -55,8 +55,8 @@ All of a page's files share one websocket
 
 **Access is asked about again and again.**
 
-- A token runs out (`TOKEN_SECONDS` in `backend/wsfs/host.py`: an hour), and the host
-  closes its connection to that file then. The browser asks for the next one at
+- A token runs out (`TOKEN_SECONDS` in `backend/wsfs/host.py`: ten minutes), and
+  the host closes its connection to that file then. The browser asks for the next one at
   once, and is back in the room if its person may still be there.
 - Somebody whose access changes while they have the workspace open (taken out of
   the course, a guest link turned off, an activity made read-only) is put out of
@@ -157,14 +157,14 @@ least every quarter of a minute or so. The host then takes in what was saved
 meanwhile, and each browser brings what it has. Nothing is there twice.
 
 **One thing waits for it:** a write from outside to a file that has been open in
-an editor. The tutor is told that its file may not have been written. A program's write and
-a restored version stay in the browser's queue, and are sent again until the host
-is back.
+an editor. The tutor is told that its file may or may not have been written. A
+program's write and a restored version stay in the browser's queue, and are sent
+again until the host is back.
 
 **When the backend is away and the host isn't,** people in one file go on seeing
-each other type. The host keeps what it couldn't store, and tries again. Saves wait
-in each browser. Somebody whose token runs out meanwhile is let in again once the
-backend answers.
+each other type, until their tokens run out: ten minutes at the most. They are let
+in again once the backend answers. The host keeps what it couldn't store, and
+tries again. Saves wait in each browser.
 
 **When both are away,** a file that was open goes on taking edits. Each
 is on this computer's disk at once (`y-indexeddb`, behind `persist` in

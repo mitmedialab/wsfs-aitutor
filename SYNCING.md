@@ -231,8 +231,11 @@ backend nothing as it answers them, and waits for nothing that may be waiting fo
 that lock (`LiveDocuments.read`). The backend sends along what it has stored.
 
 **If the host doesn't answer,** such a write can't be made, and the backend stores
-nothing of it: `HostAway`, answered 503. A browser's outbox sends it again. In an `initialize`, it is left unanswered, with whatever goes on from it,
-and the workspace opens all the same (`Unanswered` in `main.py`). The tutor is
+nothing of it: `HostAway`, answered 503. A browser's outbox sends it again.
+In an `initialize`, it is left unanswered, with whatever goes on from it, and the
+workspace opens all the same (`Unanswered` in `main.py`). The host isn't asked
+again for the rest of that outbox (`Unreachable` in `host.py`), so one that hangs
+is waited for once (`test_a_host_that_hangs_is_waited_for_once`). The tutor is
 told that the file may or may not have been written, and to read it before it
 writes it again: if only the answer was lost, the change is in the document, and
 soon in the file.
