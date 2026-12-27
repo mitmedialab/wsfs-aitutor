@@ -13,7 +13,7 @@ import { onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import { inMemory } from "../wsfs/bytes";
 import { judgingServer } from "../wsfs/judging-server.harness";
-import { collectDigests, createInMemoryStorage } from "../wsfs/kept";
+import { createInMemoryStorage } from "../wsfs/kept";
 import { connect } from "../wsfs/workspace";
 import { createHocuspocus } from "./hocuspocus-service.harness";
 import type { Room, Persist } from "./room.svelte";
@@ -62,7 +62,7 @@ export const createWorld = (starters: Record<string, string>) => {
     const { transport } = me;
     if (backend.isAway) me.online(false);
     const { outboxStore } = machine.disk;
-    /** As `indexed.ts` does: a page has in memory what it put, and leaves on the disk what another tab's row names. */
+    /** As `indexed.ts` does: a page has in memory what it put, and the disk has it for the next page. */
     const held = inMemory();
     const workspace = connect({
       workspace: "WS-1",
@@ -72,11 +72,8 @@ export const createWorld = (starters: Record<string, string>) => {
         put: async (content, digest) => (await held.put(content, digest), machine.bytes.put(content, digest)),
         read: async (digest) => (await held.read(digest)) ?? machine.bytes.read(digest),
         text: async (digest) => (await held.text(digest)) ?? machine.bytes.text(digest),
-        forget: async (digests) => {
-          await held.forget(digests);
-          const named = collectDigests(machine.disk.restoreOutbox().entries);
-          if (page.isAlive) await machine.bytes.forget([...digests].filter((digest) => !named.has(digest)));
-        },
+        // The disk keeps them. Which of them a tab may let go of while another tab's rows name them is `indexed.ts`'s to say, and is tested there.
+        forget: (digests) => held.forget(digests),
       },
       outboxStore: {
         recordChange: (change) => void (page.isAlive && outboxStore.recordChange(change)),

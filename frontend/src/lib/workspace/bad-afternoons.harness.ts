@@ -17,6 +17,7 @@
  * there twice then either. What was in no save by then is in its author's
  * history, or at least on their machine; and a deletion that was in none is undone.
  */
+import { vi } from "vitest";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
 
 const STEPS = 60;
@@ -35,6 +36,8 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   const next = random(seed);
   const pick = <T>(from: T[]): T => from[Math.floor(next() * from.length)]!;
   const world = createWorld({ f: "one\ntwo\nthree\n" });
+  // Every wait that is drawn at random is the same one again, too.
+  vi.spyOn(Math, "random").mockImplementation(random(seed + 0.5));
   const { server, service } = world;
   const alive = new Set<string>();
   const gone = new Set<string>();
@@ -147,7 +150,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   service.away(false);
   world.backendAway(false, pages());
   await pass(180_000);
-  if (process.env.TRACE) (await import("node:fs")).writeFileSync(process.env.TRACE, JSON.stringify({ log, versions: server.versionIds("f").map((id, n) => [id, server.versions("f")[n]]), saves: [...world.saves].map(([id, one]) => [id, one.at - began, one.page.killedAt && one.page.killedAt - began, one.said, one.screen, server.everHad.get(id)]) }, null, 1));
+  if (process.env.TRACE) (await import("node:fs")).writeFileSync(process.env.TRACE, JSON.stringify({ log, versions: server.versionIds("f").map((id, n) => [id, server.versions("f")[n]]), end: { file: world.file(), shared: world.shared(), head: server.versionIds("f").at(-1), documentName: server.documentName("f"), pages: places.map(({ page, by, readonly }) => ({ by, readonly, says: page.says(), document: page.room()?.document, ready: page.room()?.ready, live: page.room()?.isLive, hasAll: page.room()?.hasAll, caughtUp: page.room()?.isCaughtUp, unsaved: page.room()?.unsavedSince(), closing: page.room()?.isClosing, replacement: page.room()?.replacement })) }, saves: [...world.saves].map(([id, one]) => [id, one.at - began, one.page.killedAt && one.page.killedAt - began, one.said, one.screen, server.everHad.get(id)]) }, null, 1));
   const file = world.file();
   const found = wordsIn(file);
   const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));

@@ -71,6 +71,8 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       take(live, left);
       return store(room, true);
     }
+    // The file says what the document does only once that is stored as quiet.
+    if (!quiet) return void (live.timer = setTimeout(() => store(room, true), QUIET_MS));
     if (live.changedAt === undefined && membersOf(room).every(({ isIn }) => !isIn)) open.delete(room);
   };
 

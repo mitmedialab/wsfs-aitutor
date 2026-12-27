@@ -131,7 +131,11 @@ export class RoomStore {
     }
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
-    if (!isOnItsWay) this.#sent = undefined;
+    // Answered, then, though its first try failed and nobody here was told: the server has its text.
+    if (!isOnItsWay && this.#sent !== undefined) {
+      this.#said = this.#sent.typed.text;
+      this.#sent = undefined;
+    }
     const isWaiting = isOnItsWay || !room.isCaughtUp;
     const isUnsaved = this.#isBeside || this.#beyond() !== undefined;
     if (!isWaiting && !isUnsaved) return;
@@ -191,12 +195,22 @@ export class RoomStore {
           return;
         }
         this.#refused = undefined;
-        this.#stored = together(this.#stored, sent.had);
         this.#isBeside = answer.draft === true;
+        if (!this.#isBeside || room.isLive) this.#stored = together(this.#stored, sent.had);
         if (!this.#isBeside) return;
         // Typed on something older than the file: Hocuspocus says what both make, or the next save does, on what the file says now.
         if (room.isLive) this.#since = this.#head;
-        else void room.catchUp();
+        else {
+          /**
+           * The file isn't at what this page took it to be at, and nobody is here
+           * to say why. If the server went back to a backup, it lacks what this
+           * page counts as stored. So nothing counts as stored until it has said
+           * what it has: the page says that it is unsaved, and one that goes
+           * meanwhile leaves all of its document behind.
+           */
+          this.#stored = Y.emptySnapshot;
+          void room.catchUp();
+        }
         this.#lookSoon();
       },
       (reason) => {
