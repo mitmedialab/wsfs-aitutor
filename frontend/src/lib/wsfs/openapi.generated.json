@@ -2629,7 +2629,7 @@
           "update"
         ],
         "title": "Save",
-        "description": "What one person's screen said of a file they have open, at one moment.\n\nKEPT AS IT IS, whatever becomes of it: never merged with what others typed,\nnever altered, and never dropped because somebody else typed too. A\nsnapshot names it by its transaction (`Snapshot`).\n\nIt becomes what the file says if its author knew what the file said before\n(`content_version`). Otherwise it is kept beside the file, and answered\n`Acknowledgment.draft`. What everybody typed together is worked out by the\ndocuments' host (`hocuspocus/`), from `update`."
+        "description": "What one person's screen said of a file they have open, at one moment.\n\nKEPT AS IT IS, whatever becomes of it: never merged with what others typed,\nnever altered, and never dropped because somebody else typed too. A\nsnapshot names it by its transaction (`Snapshot`). The one exception is what\nthe database can't hold (`storable`): U+FFFD stands for each U+0000, and for\nhalf of a surrogate pair.\n\nIt becomes what the file says if its author knew what the file said before\n(`content_version`). Otherwise it is kept beside the file, and answered\n`Acknowledgment.draft`. What everybody typed together is worked out by the\ndocuments' host (`hocuspocus/`), from `update`."
       },
       "SavedVersion": {
         "properties": {

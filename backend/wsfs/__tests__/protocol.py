@@ -16,8 +16,9 @@ checked as it is answered, and again at the end.
 EVERY WORD TYPED IS MARKED, so what became of it can be counted. When all is
 quiet, the file, its document as it is stored, the room and every browser say
 the same, those that were open all along too, which hear of the last saves by
-the event stream alone; each word nobody deleted is in it once, and each that
-somebody deleted is in it no more.
+their connection to the host, or by the event stream alone where they have none;
+each word nobody deleted is in it once, and each that somebody deleted is in it
+no more.
 
 A history that fails names its seed. `BREAKS` are the faults the test has to
 catch: each takes one guarantee out of the backend (`python -m pytest ... -k
@@ -313,6 +314,10 @@ class _History:
             await self.world.rest()
         text = await self.world.text()
         for tab in [*self.tabs, *self.others]:
+            was_live = tab.is_live
+            tab.sync()
+            if was_live and not tab.is_live:
+                await tab.join()  # the host was started again since, which its connection notices
             await tab.follow()
         assert await self.world.stored() == text, "what is stored of the document isn't what the file says"
         assert await self.world.room_text() == text, "the room isn't what the file says"
