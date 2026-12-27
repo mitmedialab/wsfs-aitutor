@@ -162,18 +162,18 @@ export class LiveDocuments {
    * ONE `id` IS MADE ONCE. The backend asks again when it didn't hear the answer, or
    * could not commit what it did with it, and the change is in the document by then.
    */
-  edit(room: string, id: string, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
+  edit(room: string, id: string | undefined, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
     const document = this.hocuspocus.documents.get(room);
     // This process is another than the one that was read from.
     if (document === undefined) throw new Refusal("away");
     const { writes } = this.#keptOf(document);
-    if (writes.includes(id)) return this.#describe(document);
+    if (id !== undefined && writes.includes(id)) return this.#describe(document);
     const copy = new Y.Doc();
     Y.applyUpdate(copy, decode(state));
     const before = Y.encodeStateVector(copy);
     copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
     Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), madeFor(user));
-    writes.push(id);
+    if (id !== undefined) writes.push(id);
     writes.splice(0, writes.length - WRITES_REMEMBERED);
     return this.#describe(document);
   }

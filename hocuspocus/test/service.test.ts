@@ -230,7 +230,7 @@ test("a write from outside goes in beside what somebody types meanwhile, in the 
 
 test("a write from outside that is asked for again is made once", async () => {
   const ada = await open("ada");
-  const write = async (id: string, insert: string) => {
+  const write = async (id: string | undefined, insert: string) => {
     const { said } = await world.ask("read", { document: backend.document });
     return world.ask("edit", { id, state: said.state, edits: [{ at: 0, remove: 0, insert }], user: null });
   };
@@ -242,7 +242,9 @@ test("a write from outside that is asked for again is made once", async () => {
   assert.deepEqual([status, said.text], [200, "typed b\none\n"]);
   assert.equal((await write("second", "a\n")).said.text, "a\ntyped b\none\n");
   assert.ok((await write("first", "b\n")).said.revision > said.revision);
-  await until("stored", () => backend.text === "a\ntyped b\none\n");
+  await write(undefined, "0\n");
+  await write(undefined, "0\n"); // Two that nobody named are two.
+  await until("stored", () => backend.text === "0\n0\na\ntyped b\none\n");
 });
 
 test("a write from outside asks the backend nothing, and waits for nothing that waits for the backend", async () => {
