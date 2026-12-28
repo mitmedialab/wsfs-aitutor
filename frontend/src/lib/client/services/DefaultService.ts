@@ -2158,8 +2158,14 @@ export class DefaultService {
     }
     /**
      * Open Document
-     * A file's document as it is stored, with what waits for the documents'
-     * host: for a browser that can't reach the host.
+     * A file's document as it is stored, with what browsers brought that waits
+     * for the documents' host: for a browser that can't reach the host.
+     *
+     * Not what was written whole over the file and waits for the host to merge
+     * it: only the host makes that of a document. `version` is then the one
+     * before the oldest such write, which is the newest that this document
+     * includes, and a save made on it is kept beside the file until the host has
+     * merged (`service._apply_save`).
      * @returns OpenedDocument Successful Response
      * @throws ApiError
      */

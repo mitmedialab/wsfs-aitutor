@@ -251,6 +251,7 @@ def every_guarded_route(scene: Scene) -> dict[Route, Asked]:
         ("PUT", "/internal/documents/{entry_id}/{name}"): Asked(
             f"/internal/documents/{scene.entry}/{scene.entry}", None, {"json": {}}
         ),
+        ("POST", "/internal/merge"): Asked("/internal/merge", None, {"json": {}}),
         ("GET", "/workspace/"): get("/workspace/", owner, workspace_id=work),
         ("POST", "/workspace/share"): post("/workspace/share", owner, workspace_id=work),
         ("POST", "/workspace/subscribe"): post("/workspace/subscribe", staff, workspace_id=work),

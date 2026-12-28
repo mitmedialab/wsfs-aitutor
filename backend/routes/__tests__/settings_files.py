@@ -27,7 +27,9 @@ from utils.base58 import decode_uuid, encode_uuid
 from wsfs import main as wsfs
 from wsfs import models as wsfs_models
 from wsfs import place as placing
+from wsfs.__tests__.open_files import Browser, World
 from wsfs.backend import get_backend
+from wsfs.contract import Refusal
 from wsfs.watch import WatchedState
 
 PAST = -1
@@ -153,6 +155,54 @@ async def test_what_the_file_says_takes_effect(test_client: TestClient, test_ses
     ]
     settings = await tutor_settings(test_session, Workspace(kind="work", name="", activity_id=activity_id))
     assert (settings.layout, settings.layout_file) == ("file_and_chat", "main.py")
+
+
+async def test_a_setting_changed_while_staff_have_the_file_open_is_not_put_back_by_their_page(
+    test_client: TestClient, test_session: TestSession
+):
+    """The page has heard of the new version, and its document has not got it
+    yet: the documents' host has still to merge it. What the page saves then is
+    the old settings, with whatever its person typed."""
+    course, _, staff, header = await _course(test_session)
+    activity_id = decode_uuid((await _made(test_client, header, course, "Loops"))["id"])
+    workspace = await _files_of(test_session, activity_id)
+    world = World(workspace, staff)
+    async with world.backend.database.session() as session:
+        nodes = placing.held_paths(await world.backend.schema.tree.nodes(session, workspace))
+        world.entry = nodes[placing.segments(settings_files.SETTINGS)].id
+    _ = await world.backend.registry.acquire_stream(workspace, world.queue)
+    try:
+        admin = await Browser(world).open()
+        assert (await _row(test_session, activity_id)).peer_to_peer is False
+        world.host.merges = False
+
+        def turn_on(data: dict[str, Any]) -> None:
+            data["peer_to_peer"] = True
+
+        _ = await settings_files.edit("activity", activity_id, staff, turn_on)
+        await world.backend.errands.wait_until_done()
+        await world.tell()
+        assert admin.since == await world.content_version() and '"peer_to_peer": false' in admin.text()
+        admin.type("\n")
+        admin.sync()
+        await admin.save()
+        await get_backend().watcher.wait_until_settled()
+
+        assert (await _settings(workspace))["peer_to_peer"] is True
+        assert (await _row(test_session, activity_id)).peer_to_peer is True
+        [(why, kept)] = await world.beside()
+        assert why == Refusal.NOT_SEEN and kept == admin.text(), "the page's text is kept, to the letter"
+
+        # Once the host has merged, the file has the setting and what they typed.
+        world.host.merges = True
+        await world.rest()
+        await get_backend().watcher.wait_until_settled()
+        admin.sync()
+        assert admin.text() == await world.text() and admin.text().endswith("}\n\n")
+        assert (await _settings(workspace))["peer_to_peer"] is True
+        assert (await _row(test_session, activity_id)).peer_to_peer is True
+    finally:
+        await world.backend.registry.release_stream(workspace, world.queue)
 
 
 async def test_a_version_with_a_problem_changes_nothing_and_says_where(

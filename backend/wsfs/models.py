@@ -384,11 +384,6 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
     in its own delta, as every refusal does.
     """
 
-    merges: ID | None = Field(default=None, nullable=True)
-    """The version just before this one, when that is what a program, the tutor
-    or a restored version wrote, and this is the same with what people who had
-    the file open had typed meanwhile. Both are stored in one transaction."""
-
     user_id: ID | None = ForeignKeyField(  # pyright: ignore[reportIncompatibleVariableOverride]
         USERS, index=False, ondelete="RESTRICT", nullable=True
     )
@@ -684,21 +679,45 @@ class FileDocument(name_table("documents"), table=True):
     comes too late."""
 
 
+class Waiting(str, enum.Enum):
+    """What a row of `DocumentUpdate` is."""
+
+    UPDATE = "update"
+    """What somebody typed, as their browser brought it with a save."""
+    WRITE = "write"
+    """A whole text that somebody or something wrote over the file, which the
+    host has yet to make of the document."""
+
+
 class DocumentUpdate(name_table("document_updates"), table=True):
-    """What somebody typed in a file's document, as their browser brought it with
-    a save, until the host says that its state has it (`documents.store`)."""
+    """What a file's document has yet to be given, until the host says that its
+    state has it (`documents.store`).
+
+    An UPDATE is what somebody typed, as their browser brought it with a save.
+    A WRITE is a version that was written whole over a file with a document (a
+    program, the tutor, a restored version): `after` is that version and `base`
+    the one it replaced, and the host makes of the document what the writer
+    made of the file. Their texts are in the versions, and not here."""
 
     id: int | None = Field(default=None, sa_type=BigInteger, primary_key=True)
     """Rising, so that the host can say how far it has come."""
     entry_id: ID = Field(foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
     name: ID = Field(nullable=False)
     """The document it is of (`FileDocument.name`)."""
-    update: bytes = Field(sa_type=LargeBinary, nullable=False)
+    kind: Waiting = EnumField(Waiting, default=Waiting.UPDATE, native_enum=False)
+    update: bytes | None = Field(default=None, sa_type=LargeBinary, nullable=True)
+    base: ID | None = Field(default=None, nullable=True)
+    after: ID | None = Field(default=None, nullable=True)
     user_id: ID = ForeignKeyField(USERS, index=False)
     created: datetime = TimestampField(index=False)
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         Index("ix_wsfs_document_updates_whose", "entry_id", "id"),
+        CheckConstraint(
+            "(kind = 'update' AND update IS NOT NULL AND base IS NULL AND after IS NULL)"
+            " OR (kind = 'write' AND update IS NULL AND base IS NOT NULL AND after IS NOT NULL)",
+            name="an_update_or_a_write",
+        ),
     )
 
 

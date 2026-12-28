@@ -100,7 +100,8 @@ class World:
         """What the event stream has said since, to every tab."""
         while not self.queue.empty():
             item = self.queue.get_nowait()
-            assert isinstance(item, CommittedEvent)
+            if not isinstance(item, CommittedEvent):
+                continue  # what a watched file has come to, which is no change to a file
             for tab in self.tabs:
                 tab.told.append(item.event)
         if not self.streams_lag:

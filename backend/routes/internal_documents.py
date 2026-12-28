@@ -17,8 +17,8 @@ from pydantic import BaseModel
 
 from wsfs import documents
 from wsfs.backend import Backend, backend_dependency
-from wsfs.host import HandedIn, StoredDocument, is_the_host
-from wsfs.main import NotText, OtherDocument, load_document, store_document
+from wsfs.host import HandedIn, PlacedEdit, StoredDocument, is_the_host
+from wsfs.main import NotText, OtherDocument, Unreadable, load_document, merge_for_host, store_document
 
 MISSED = timedelta(seconds=5)
 """How old something waiting is when the host must have missed being told of it."""
@@ -31,6 +31,8 @@ def _only_the_host(authorization: Annotated[str | None, Header()] = None) -> Non
 
 router = APIRouter(prefix="/internal/documents", dependencies=[Depends(_only_the_host)], include_in_schema=False)
 
+merge_router = APIRouter(prefix="/internal", dependencies=[Depends(_only_the_host)], include_in_schema=False)
+
 
 class StoreRequest(BaseModel):
     state: str
@@ -42,12 +44,33 @@ class StoreRequest(BaseModel):
     quiet: bool
     """Nobody is typing: what it says is to be what the file says."""
     absorbed: int | None = None
-    """The newest of what browsers brought (`HandedIn.id`) that `state` has."""
+    """The newest of what browsers brought (`HandedIn.id`) that `state` has.
+    It lets go of updates only, never of a write, whatever its id."""
+    wrote: int | None = None
+    """The one write (`HandedIn.id`, kind `write`) that `state` has, as the
+    answer of `POST /internal/merge` made it. It is let go in the transaction
+    that stores this state."""
 
 
 class StoreAnswer(BaseModel):
     updates: list[HandedIn]
-    """What browsers brought since `absorbed`."""
+    """What waits: every write, and what browsers brought since `absorbed`."""
+
+
+class MergeRequest(BaseModel):
+    entry: UUID
+    text: str
+    """What the document says now."""
+    base: UUID
+    after: UUID
+    """A waiting write (`HandedIn.base`, `HandedIn.after`)."""
+
+
+class MergeAnswer(BaseModel):
+    edits: list[PlacedEdit]
+    """What to change in `text` for the document to have the write, with what
+    people typed in it since: in order, none overlapping, counted in UTF-16
+    units of `text` as it was sent."""
 
 
 class Waiting(BaseModel):
@@ -89,7 +112,13 @@ async def store(
     seen the file's newest version, as a browser's save must: it answers for
     the updates it was handed, not for a screen. The version that makes has
     `origin: merge` and no author. Who typed is not asked: a `user` in the
-    body is ignored."""
+    body is ignored.
+
+    A WRITE IS LET GO BY NAME (`wrote`), with the state that has it, and by
+    nothing else. No version is made while any write waits. A `wrote` that
+    names nothing waiting lets nothing go and is answered like any other: its
+    first answer was lost. When the document has ended meanwhile (bytes were
+    written over the file), this is the 404 or 409 above."""
     try:
         updates = await store_document(
             backend,
@@ -100,9 +129,31 @@ async def store(
             revision=body.revision,
             quiet=body.quiet,
             absorbed=body.absorbed,
+            wrote=body.wrote,
         )
     except NotText:
         raise HTTPException(404, "no such file of text")
     except OtherDocument:
         raise HTTPException(409, "the file has another document")
     return StoreAnswer(updates=updates)
+
+
+@merge_router.post("/merge")
+async def merge(body: MergeRequest, backend: Backend = Depends(backend_dependency)) -> MergeAnswer:
+    """What a waiting write changes in the document as it is now. Nothing is
+    written here and no workspace is held: the host makes the edits in a copy,
+    stores that with `wrote`, and only then lets people see them.
+
+    All three texts are taken with line feeds, as a document has them. 404
+    unless `base` and `after` are versions of this file's text. 410 when one of
+    them can't be read: the host lets the write go without making anything of
+    it. The file has it as a version all the same, but once the document is
+    next stored quietly the file says what the document does, which lacks the
+    write. Nothing else can be done with a text nobody can read."""
+    try:
+        edits = await merge_for_host(backend, body.entry, text=body.text, base=body.base, after=body.after)
+    except NotText:
+        raise HTTPException(404, "no such versions of this file's text")
+    except Unreadable:
+        raise HTTPException(410, "a version of the write can't be read")
+    return MergeAnswer(edits=edits)

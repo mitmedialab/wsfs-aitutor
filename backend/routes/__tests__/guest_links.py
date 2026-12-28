@@ -828,6 +828,7 @@ async def test_a_guest_reaches_nothing_but_the_workspace_they_were_invited_to(
         ("GET", "/internal/documents/waiting"): await ask("GET", "/internal/documents/waiting"),
         ("GET", "/internal/documents/{entry_id}/{name}"): await ask("GET", f"/internal/documents/{entry}/{entry}"),
         ("PUT", "/internal/documents/{entry_id}/{name}"): await ask("PUT", f"/internal/documents/{entry}/{entry}", json={}),
+        ("POST", "/internal/merge"): await ask("POST", "/internal/merge", json={}),
     }
     assert of_the_host == {key: 401 for key in of_the_host}
     refused_routes |= of_the_host

@@ -20,6 +20,7 @@ is made up for the test.
 from __future__ import annotations
 
 import asyncio
+from base64 import b64decode
 import json
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -45,7 +46,7 @@ from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.dependencies import authorize_workspace_access
 from utils.time import now
 from wsfs import main as wsfs
-from wsfs.__tests__.stand_in_host import StandInHost, put_together
+from wsfs.__tests__.stand_in_host import StandInHost, open_document, put_together, text_of
 from wsfs.models import Origin, TextContent
 from wsfs.backend import get_backend
 
@@ -279,7 +280,7 @@ async def test_the_tutor_is_refused_what_it_may_not_write(test_session: TestSess
     assert "nothing to write here" in (await staffs.write_file({"path": "/tutor/x.md", "content": "x"}))["text"]
 
 
-async def test_a_note_somebody_has_open_is_refused_plainly_while_the_documents_host_is_away(
+async def test_a_note_somebody_has_open_is_written_all_the_same_while_the_documents_host_is_away(
     test_session: TestSession, documents_host: StandInHost
 ):
     here = await _Here.create(test_session)
@@ -287,21 +288,20 @@ async def test_a_note_somebody_has_open_is_refused_plainly_while_the_documents_h
     written = await writer.write_file({"path": "/tutor/progress.md", "content": "- one\n"})
     note, tutors = UUID(written["data"]["entry"]), writer.mounts[2].workspace
     assert tutors is not None
-    _ = await wsfs.open_document(tutors, note, here.student.id, get_backend())
+    begun = await wsfs.open_document(tutors, note, here.student.id, get_backend())
 
     documents_host.is_away = True
-    for answer in (
-        await writer.write_file({"path": "/tutor/progress.md", "content": "- two\n"}),
-        await writer.edit_file({"path": "/tutor/progress.md", "old_text": "one", "new_text": "two"}),
-    ):
-        assert answer["ok"] is False and "/tutor/progress.md may or may not have been written: somebody has had it open" in answer["text"]
-    assert await _text(view, "/tutor/progress.md") == "- one\n"
-    # One that nobody opened needs no host.
-    assert (await writer.write_file({"path": "/tutor/check.py", "content": "print(1)\n"}))["ok"]
-
-    documents_host.is_away = False
-    assert (await writer.edit_file({"path": "/tutor/progress.md", "old_text": "one", "new_text": "two"}))["ok"]
+    assert (await writer.write_file({"path": "/tutor/progress.md", "content": "- two\n"}))["ok"]
     assert await _text(view, "/tutor/progress.md") == "- two\n"
+    # And it edits what it wrote, which nobody else has got yet.
+    assert (await writer.edit_file({"path": "/tutor/progress.md", "old_text": "two", "new_text": "three"}))["ok"]
+    assert await _text(view, "/tutor/progress.md") == "- three\n"
+
+    # Whoever has it open gets it once the host is back.
+    documents_host.is_away = False
+    await documents_host.settle(f"{note}-{begun.document}")
+    opened = await wsfs.open_document(tutors, note, here.student.id, get_backend())
+    assert text_of(open_document(*map(b64decode, opened.updates))) == "- three\n"
 
 
 async def test_a_change_offered_in_a_folder_is_answered_before_the_student_sees_it(test_session: TestSession):

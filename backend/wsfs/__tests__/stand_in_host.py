@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import time
 from base64 import b64decode, b64encode
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from secrets import randbits
 from typing import Any
@@ -25,7 +25,8 @@ import httpx
 from pycrdt import Doc
 from pycrdt import Text as SharedText
 
-from wsfs.host import EditedDocument, HandedIn, HostAway, LiveDocument, PlacedEdit, StoredDocument, read_room, read_secret
+from wsfs.host import HandedIn, HostAway, PlacedEdit, StoredDocument, read_room, read_secret
+from wsfs.models import Waiting
 
 CONTENT = "content"
 
@@ -117,53 +118,41 @@ class _Room:
     doc: Doc[Any]
     revision: int
     absorbed: int | None = None
-    user: UUID | None = None
-    """Who typed last."""
-    made: list[UUID] = field(default_factory=list)
-    """Each write from outside that is in it."""
+    """The newest of what browsers brought that the document has."""
+    wrote: set[int] = field(default_factory=set[int])
+    """The writes it has made of the document and stored."""
 
 
 @dataclass
 class StandInHost:
-    rooms: dict[str, _Room] = field(default_factory=dict)
+    rooms: dict[str, _Room] = field(default_factory=dict[str, _Room])
     is_away: bool = False
-    pulls: list[str] = field(default_factory=list)
+    pulls: list[str] = field(default_factory=list[str])
     """Every room it was told to come for something in."""
-    closed: list[tuple[str, UUID | None]] = field(default_factory=list)
+    closed: list[tuple[str, UUID | None]] = field(default_factory=list[tuple[str, UUID | None]])
     acts: bool = True
     """It does what a pull asks. Otherwise that waits for a test to say so
     (`settle`, `sweep`)."""
+    dies_before_showing: bool = False
+    """It is killed once, after it stored a write and before anybody in the room
+    got it: what it had in memory is gone."""
+    meanwhile: Callable[[], None] | None = None
+    """What happens, once, while the backend works out what a write changes."""
+    merges: bool = True
+    """Whether it can ask what a write changes. Otherwise the write waits."""
+    took: dict[UUID, list[bytes]] = field(default_factory=dict[UUID, list[bytes]])
+    """What it had of each document whenever it was killed."""
 
     def restart(self) -> None:
         """What it hadn't stored is gone."""
+        for room, live in self.rooms.items():
+            self.took.setdefault(read_room(room)[1], []).append(live.doc.get_update())
         self.rooms.clear()
 
     def reset(self) -> None:
         self.__init__()
 
-    # -- what the backend asks (`IHost`) --
-
-    async def read(self, room: str, document: StoredDocument) -> LiveDocument:
-        self._answer()
-        live = self.rooms.get(room) or self._open(room, document)
-        self._take_in(live, document.updates)
-        return LiveDocument(text=text_of(live.doc), state=encode(live.doc.get_update()))
-
-    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
-        self._answer()
-        live = self.rooms.get(room)
-        if live is None:
-            raise HostAway("it was started again since")
-        if id not in live.made:
-            copy = open_document(b64decode(state))
-            make_edits(copy, edits)
-            live.doc.apply_update(copy.get_update(live.doc.get_state()))
-            live.user = user
-            live.made.append(id)
-        self._make_storable(live)
-        return EditedDocument(
-            state=encode(live.doc.get_update()), text=text_of(live.doc), revision=self._next(live), absorbed=live.absorbed
-        )
+    # -- what the backend tells it (`IHost`) --
 
     async def pull(self, room: str) -> None:
         self._answer()
@@ -184,41 +173,44 @@ class StandInHost:
     # -- what it asks the backend --
 
     async def ask(self, method: str, path: str, *, secret: str | None = None, **carrying: Any) -> httpx.Response:
+        """`path` is under `/internal/documents/`, or from the root with a "/"."""
         from main import app
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://backend") as client:  # pyright: ignore[reportArgumentType]
             said = f"Bearer {read_secret() if secret is None else secret}"
-            return await client.request(method, f"/internal/documents/{path}", headers={"Authorization": said}, **carrying)
+            where = path if path.startswith("/") else f"/internal/documents/{path}"
+            return await client.request(method, where, headers={"Authorization": said}, **carrying)
 
     async def load(self, room: str) -> _Room | None:
-        """None for a room that is over, or of no file of text."""
+        """None for a room that is over, or of no file of text, or when it was
+        killed on the way (`dies_before_showing`)."""
         if room not in self.rooms:
             entry, name = read_room(room)
             answer = await self.ask("GET", f"{entry}/{name}")
             if answer.status_code in (404, 409):
                 return None
             assert answer.status_code == 200, answer.text
-            _ = self._open(room, StoredDocument.model_validate_json(answer.content))
-        return self.rooms[room]
+            document = StoredDocument.model_validate_json(answer.content)
+            _ = self._open(room, document)
+            _ = await self._take_in(room, document.updates)
+        return self.rooms.get(room)
 
     async def store(self, room: str, *, quiet: bool = True) -> int:
         """Answers with the status."""
-        live = self.rooms[room]
         path, body = self.say(room, quiet=quiet)
         answer = await self.ask("PUT", path, json=body)
         if answer.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
         elif answer.status_code == 200:
             updates = [HandedIn.model_validate(one) for one in answer.json()["updates"]]
-            if updates:
-                self._take_in(live, updates)
+            if await self._take_in(room, updates) and room in self.rooms:
                 return await self.store(room, quiet=quiet)
         return answer.status_code
 
     def say(self, room: str, *, quiet: bool) -> tuple[str, dict[str, Any]]:
         """What it stores of the document as it is now, and where."""
         live, (entry, name) = self.rooms[room], read_room(room)
-        self._make_storable(live)
+        self._make_storable(live.doc)
         return f"{entry}/{name}", {
             "state": encode(live.doc.get_update()),
             "text": text_of(live.doc),
@@ -251,22 +243,81 @@ class StandInHost:
         live = self.rooms[room]
         if live.doc.get_update(live.doc.get_state()) != update:
             live.doc.apply_update(update)
-            live.user = user
 
     def _open(self, room: str, document: StoredDocument) -> _Room:
         assert (document.state is None) == (document.seed is not None)
         _, name = read_room(room)
         began = build_seed(name, document.seed or "") if document.state is None else b64decode(document.state)
         self.rooms[room] = live = _Room(open_document(began), document.revision)
-        self._take_in(live, document.updates)
         return live
 
-    @staticmethod
-    def _take_in(live: _Room, updates: Sequence[HandedIn]) -> None:
-        for one in updates:
-            if live.absorbed is None or one.id > live.absorbed:
+    async def _take_in(self, room: str, waiting: Sequence[HandedIn]) -> bool:
+        """What browsers brought is in the document at once. Then each write, in
+        order (`_write`). Answers whether the document was given anything."""
+        live, given = self.rooms[room], False
+        for one in waiting:
+            if one.kind is Waiting.UPDATE and (live.absorbed is None or one.id > live.absorbed):
+                assert one.update is not None
                 live.doc.apply_update(b64decode(one.update))
-                live.absorbed, live.user = one.id, one.user
+                live.absorbed, given = one.id, True
+        for one in waiting:
+            if one.kind is Waiting.WRITE and one.id not in live.wrote and self.rooms.get(room) is live:
+                given = await self._write(room, live, one) or given
+        return given
+
+    async def _write(self, room: str, live: _Room, write: HandedIn) -> bool:
+        """Make of the document what a writer made of the file, exactly once
+        whatever happens to this host on the way (CONTRACT.md, D4).
+
+        The edits are made in a copy, which is stored with the write's name
+        (`wrote`). Only when that is answered are they in the document that
+        people see. Killed before the answer, nobody has them, and whoever
+        loads next finds either the row or a state that has the write."""
+        if not self.merges:
+            return False
+        entry, name = read_room(room)
+        self._make_storable(live.doc)
+        text, copy = text_of(live.doc), open_document(live.doc.get_update())  # a client id of its own
+        answer = await self.ask(
+            "POST",
+            "/internal/merge",
+            json={"entry": str(entry), "text": text, "base": str(write.base), "after": str(write.after)},
+        )
+        if self.meanwhile is not None:
+            meanwhile, self.meanwhile = self.meanwhile, None
+            meanwhile()
+        if answer.status_code == 200:
+            make_edits(copy, [PlacedEdit.model_validate(one) for one in answer.json()["edits"]])
+        elif answer.status_code != 410:  # 410: it can't be read, and is let go as it is
+            return False
+        # All the document says by now goes with it, so that what is stored
+        # lacks nothing `absorbed` says it has.
+        copy.apply_update(live.doc.get_update(copy.get_state()))
+        self._make_storable(copy)
+        stored = await self.ask(
+            "PUT",
+            f"{entry}/{name}",
+            json={
+                "state": encode(copy.get_update()),
+                "text": text_of(copy),
+                "revision": self._next(live),
+                "quiet": False,
+                "absorbed": live.absorbed,
+                "wrote": write.id,
+            },
+        )
+        if stored.status_code in (404, 409):
+            _ = self.rooms.pop(room, None)
+            return False
+        if stored.status_code != 200 or any(one["id"] == write.id for one in stored.json()["updates"]):
+            return False
+        if self.dies_before_showing:
+            self.dies_before_showing = False
+            self.restart()
+            return False
+        live.doc.apply_update(copy.get_update(live.doc.get_state()))
+        live.wrote.add(write.id)
+        return True
 
     @staticmethod
     def _next(live: _Room) -> int:
@@ -274,8 +325,8 @@ class StandInHost:
         return live.revision
 
     @staticmethod
-    def _make_storable(live: _Room) -> None:
-        text = text_of(live.doc)
+    def _make_storable(doc: Doc[Any]) -> None:
+        text = text_of(doc)
         units = [
             PlacedEdit(
                 at=len(text[: one.start()].encode("utf-16-le")) // 2,
@@ -284,7 +335,7 @@ class StandInHost:
             )
             for one in UNSTORABLE.finditer(text)
         ]
-        make_edits(live.doc, units)
+        make_edits(doc, units)
 
 
 STAND_IN = StandInHost()

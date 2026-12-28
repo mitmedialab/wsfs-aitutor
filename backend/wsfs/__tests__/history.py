@@ -72,6 +72,18 @@ async def test_each_saved_version_says_who_saved_it(
     assert (newest["transaction"], newest["standing"], newest["origin"]) == (str(merged), "applied", "merge")
     assert newest["saved_by"] is None
 
+    # Files a person asked for themselves are their writes, as an upload is,
+    # not a program's.
+    added = await test_client.post(f"{me.at}/files", json={"files": {"added.py": "five"}}, headers=[test_student_header])
+    assert added.status_code == 200, added.text
+    async with db.session() as session:
+        asked_for = await session.exec(
+            select(wsfs.TextContent.origin, wsfs.TextContent.user_id)
+            .join(wsfs.Entry, col(wsfs.Entry.id) == col(wsfs.TextContent.entry_id))
+            .where(col(wsfs.Entry.workspace_id) == test_workspace.id, col(wsfs.TextContent.entry_id) != entry)
+        )
+        assert list(asked_for) == [(wsfs.Origin.WRITE, test_student.id)]
+
 
 async def test_somebody_in_by_a_guest_link_is_told_nobodys_name(
     test_session: TestSession,
@@ -263,6 +275,10 @@ async def test_nothing_is_listed_twice_and_a_save_kept_beside_not_at_all(
     assert answer["rejected"] is True
     _, answer = await me.submit(op="undelete", id=str(entry))
     assert answer["rejected"] is False
+    # Until the host has made the write of the document, a save is kept beside.
+    documents_host.acts = True
+    await documents_host.settle(f"{entry}-{first}")
+    documents_host.acts = False
     _, answer = await me.submit(**late)
     assert answer["rejected"] is False and not answer.get("draft")
 

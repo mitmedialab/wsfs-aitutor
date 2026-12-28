@@ -2,8 +2,10 @@
 
 The only place here where text is compared to find out what somebody did. A
 program, the tutor or a restored version says a whole new text, and the people
-who have the file open have typed since that text's start was read
-(`service._apply_write`). Everything they type themselves travels as the
+who have the file open have typed since that text's start was read. The write
+is a version at once; the documents' host asks here what it changes in the
+document as it is by then (`service.place_change`, `POST /internal/merge`).
+Everything they type themselves travels as the
 characters it is, and the documents' host puts it together (`hocuspocus/`)
 without comparing it with anything.
 """

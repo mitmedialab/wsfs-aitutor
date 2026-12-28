@@ -66,7 +66,6 @@ from utils.base58 import encode_uuid
 from utils.time import now
 from wsfs import main as wsfs
 from wsfs import place
-from wsfs.host import HostAway
 
 from . import workspace as workspace_kit
 from .kit import Kit
@@ -573,20 +572,13 @@ class FolderWriter:
 
     async def _revise(self, mount: Mount, inside: str, revision: Any) -> UUID:
         """Write the file with what `revision` makes of it: its entry."""
-        try:
-            outcome = await wsfs.revise(
-                workspace=await self._workspace(mount),
-                path=inside,
-                edit=revision,
-                user=self.asker,
-                origin=wsfs.Origin.TUTOR,
-            )
-        except HostAway:
-            raise _Refusal(
-                f"{mount.at}/{inside} may or may not have been written: somebody has had it open, and it can't be "
-                "said at the moment whether such a file was changed. What it said before is not lost. Read the file "
-                "before you write it again, or go on without."
-            )
+        outcome = await wsfs.revise(
+            workspace=await self._workspace(mount),
+            path=inside,
+            edit=revision,
+            user=self.asker,
+            origin=wsfs.Origin.TUTOR,
+        )
         self.view.reload(mount.at)
         if outcome.refused_paths:
             raise _Refusal(f"{mount.at}/{inside} was not written: {outcome.refused_paths[0].reason}.")

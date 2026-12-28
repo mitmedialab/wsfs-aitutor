@@ -661,7 +661,9 @@ class OpenedDocument(BaseModel):
     """The document's name. A browser that has a copy of a document of another
     name merges nothing of the two (`Save.document`)."""
     version: UUID
-    """The version the file is at. The document has all of it."""
+    """The newest version that the document includes: the one the file is at,
+    unless something was written whole over the file that the documents' host
+    has yet to merge into the document, and then the one before that."""
     seed: str | None = None
     """The text the document began with, while the host has not stored it yet:
     whoever makes a document of it makes the same characters. Null once

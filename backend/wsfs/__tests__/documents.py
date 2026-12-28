@@ -345,6 +345,41 @@ async def test_the_host_finds_what_it_was_not_told_of(world: World) -> None:
     assert (await world.host.ask("GET", "waiting")).json() == [], "a deleted file's is asked for by an undelete"
 
 
+async def test_the_host_finds_a_write_it_could_not_merge(world: World) -> None:
+    """A write alone waits, in a document nobody has open, and is asked for
+    like what browsers bring. Storing the same copy again, when the answer to
+    the first was lost, lets nothing more go."""
+    world.host.merges = False
+    first = await world.create_file("one\n")
+    _ = await _load(world.entry, first)
+    world.host.restart()
+    written = await world.write("one\ntwo\n")
+    assert await _updates(world.entry) != [] and (await world.host.ask("GET", "waiting")).json() == []
+    async with db.session() as session:
+        await session.exec(update(DocumentUpdate).values(created=now() - timedelta(seconds=6)))
+        await session.commit()
+    assert (await world.host.ask("GET", "waiting")).json() == [{"entry": str(world.entry), "name": str(first)}]
+
+    world.host.merges = True
+    await world.host.settle(name_room(world.entry, first))
+    assert await _updates(world.entry) == [] and (await world.host.ask("GET", "waiting")).json() == []
+    assert await world.room_text() == await world.text() == "one\ntwo\n"
+    assert (await world.read())[0] == written
+
+    row = await _row(world.entry)
+    assert row is not None
+    ada = await Browser(world).open()
+    world.host.acts = False
+    ada.type("three\n")
+    await ada.save()
+    [brought] = await _updates(world.entry)
+    again = _says("one\ntwo\n", row.revision, quiet=False, absorbed=brought, wrote=brought)
+    assert await _store(world.entry, first, again) == (200, {"updates": []})
+    assert await _updates(world.entry) == [brought], "nothing newer was stored, and no update is let go as a write"
+    _, answer = await _store(world.entry, first, {**again, "revision": row.revision + 1, "absorbed": None})
+    assert [one["id"] for one in answer["updates"]] == [brought]
+
+
 async def test_a_host_started_again_goes_on_from_what_is_stored(world: World) -> None:
     _ = await world.create_file("one\n")
     ada = await Browser(world).open()
@@ -372,6 +407,72 @@ async def test_nobody_but_the_host_is_answered(world: World, secret: str) -> Non
         says = {"json": _says("theirs\n", 9)} if method == "PUT" else {}
         assert (await world.host.ask(method, path, secret=secret, **says)).status_code == 401
     assert await world.text() == "one\n" and await _row(world.entry) is None
+
+
+async def _merge(world: World, text: str, base: UUID, after: UUID, **more: Any) -> tuple[int, Any]:
+    says = {"entry": str(world.entry), "text": text, "base": str(base), "after": str(after)}
+    answer = await world.host.ask("POST", "/internal/merge", json=says, **more)
+    return answer.status_code, answer.json()
+
+
+async def test_the_host_is_told_what_a_write_changes_in_what_the_document_says_now(world: World) -> None:
+    """Counted in UTF-16 units, with line feeds in all three texts, and nothing
+    is written by asking."""
+    world.host.acts = False
+    first = await world.create_file("\U0001f389 one\r\ntwo\r\n")
+    _ = await _load(world.entry, first)
+    written = await world.write("\U0001f389 one\r\ntwo\r\nthree\r\n")
+    waiting = (await _load(world.entry, first))[1]["updates"]
+    assert [(one["kind"], one["update"], one["base"], one["after"]) for one in waiting] == [
+        ("write", None, str(first), str(written))
+    ]
+
+    assert await _merge(world, "zero\n\U0001f389 one\ntwo\n", first, written) == (
+        200,
+        {"edits": [{"at": 16, "remove": 0, "insert": "three\n"}]},
+    )
+    assert await _merge(world, "\U0001f389 one\r\ntwo\r\n", first, written) == (
+        200,
+        {"edits": [{"at": 11, "remove": 0, "insert": "three\n"}]},
+    )
+    assert (await _merge(world, "\U0001f389 one\ntwo\nthree\n", first, written))[1] == {"edits": []}, "it is there"
+    assert (await _merge(world, "x", first, written, secret="not the host's"))[0] == 401
+    assert [one["id"] for one in (await _load(world.entry, first))[1]["updates"]] == [waiting[0]["id"]]
+    assert await world.text() == "\U0001f389 one\r\ntwo\r\nthree\r\n"
+
+
+async def test_only_versions_of_the_file_s_own_text_are_merged(world: World) -> None:
+    first = await world.create_file("one\n")
+    second = await world.write("one\ntwo\n")
+    theirs = await World(world.workspace, world.user).create_file("one\n")
+    for base, after in ((first, theirs), (theirs, second), (first, uuid4()), (uuid4(), second)):
+        assert (await _merge(world, "one\n", base, after))[0] == 404
+    says = {"entry": str(uuid4()), "text": "one\n", "base": str(first), "after": str(second)}
+    assert (await world.host.ask("POST", "/internal/merge", json=says)).status_code == 404
+
+
+async def test_a_write_that_can_not_be_read_is_let_go_and_stays_a_version(world: World) -> None:
+    """Nothing can be made of it in the document, so the document goes on
+    without it, and the file says what the document does once that is stored.
+    The write is a version in the file's history all the same."""
+    world.host.acts = False
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    written = await world.write("one\ntwo\n")
+    async with db.engine.begin() as connection:
+        # What it was written over no longer measures what it says it did.
+        damaged = await connection.execute(update(TextContent).where(col(TextContent.id) == first).values(size=99))
+        assert damaged.rowcount == 1
+    assert (await _merge(world, "one\n", first, written))[0] == 410
+
+    world.host.acts = True
+    await world.host.settle(name_room(world.entry, first))
+    assert await _updates(world.entry) == []
+    assert ada.text() == "one\n", "nothing could be made of it in what people have open"
+    assert await world.text() == "one\n"
+    async with db.session() as session:
+        kept = await session.get(TextContent, written)
+        assert kept is not None and kept.origin is Origin.WRITE
 
 
 async def test_the_host_is_answered_while_the_workspace_is_held(world: World) -> None:

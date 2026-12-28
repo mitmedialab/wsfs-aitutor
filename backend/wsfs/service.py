@@ -71,7 +71,7 @@ from .contract import (
 )
 from .diff import diff_to_delta
 from .documents import line_feeds
-from .host import EditedDocument, Errands, IHost, PlacedEdit, StoredDocument, name_room
+from .host import Errands, PlacedEdit, name_room
 from .merge import Change, Edit, join_nearest, merge
 from .models import (
     CONTENT,
@@ -171,7 +171,6 @@ class Submission:
     workspace: UUID
     user: UUID
     blobs: Blobs
-    host: IHost
     positions: stream.Positions
     deferrals: Deferrals = field(default_factory=Deferrals)
     writable: bool = True
@@ -657,15 +656,6 @@ async def _refuses_destination(
     return None
 
 
-async def _is_the_same_write(submission: Submission, node: Node, presented_version: UUID) -> bool:
-    """Whether what the file says is the write presented, with what others had
-    typed (`TextContent.merges`). Nobody has written since: a program that
-    writes a file twice in a row is not out of date at the second."""
-    assert node.content_version is not None
-    newest = await submission.session.get(TextContent, node.content_version)
-    return newest is not None and newest.merges == presented_version
-
-
 async def _refuses_write(submission: Submission, request: Write) -> str | None:
     node = await submission.node(request.id)
     if node is None:
@@ -684,7 +674,7 @@ async def _refuses_write(submission: Submission, request: Write) -> str | None:
             among=CONTENT,
             stale=Refusal.ALREADY_WRITTEN,
         )
-    ) is not None and not await _is_the_same_write(submission, node, request.content_version):
+    ) is not None:
         return conflict
     if await _bytes_are_missing(submission, request.content):
         return Refusal.BYTES_NEVER_STORED
@@ -1109,82 +1099,51 @@ async def _apply_move(submission: Submission, request: Move) -> Outcome:
 
 
 async def _apply_write(submission: Submission, request: Write) -> Outcome:
-    """The writer's text becomes a version, as they sent it.
+    """The writer's text becomes a version, as they sent it, and nobody else is
+    asked: the documents' host may be away.
 
-    Of a file with a document, the change they made is made in that too, by the
-    documents' host. If that says anything else than they wrote, because
-    somebody was typing or their lines end otherwise, it is a second version
-    straight after (`TextContent.merges`), which is nobody's: a merge, with no
-    author. Bytes end the document.
-
-    Raises `HostAway` where the host is needed and can't be asked."""
+    Of a file with a document, the change they made is to be made in that too.
+    It waits for the host as the two versions it lies between
+    (`documents.wait_for_merge`), and the host is told to come. Until it has,
+    nobody's save becomes what the file says (`_apply_save`). Bytes end the
+    document, and what waited for it."""
     node, body = await _live(submission, request), request.content
     session = submission.session
     name = await documents.find_name(session, node.id)
     try:
         standing = await submission.text.at(session, node.id, node.content_position)
-        started_from = (
-            standing
-            if request.content_version == node.content_version
-            else await _text_of_version(submission, node.id, request.content_version)
-        )
-        document = None if name is None else await documents.read(session, submission.text, node.id, name)
     except DamagedText:
         return await decline(submission, request, Refusal.UNREADABLE)
     row = await _content_row(submission, node.id, request, body, base=standing)
     assert row is not None
-    if name is None or document is None or not isinstance(body, TextBody):
-        if name is not None:
+    if name is not None:
+        room = name_room(node.id, name)
+        if isinstance(body, TextBody):
+            assert node.content_version is not None, "a file with a document holds text"
+            await documents.wait_for_merge(
+                session, node.id, name, base=node.content_version, after=row.id, user=submission.user
+            )
+            submission.told.pulls.add(room)
+        else:
             _ = await documents.end(session, node.id)
-            submission.told.closed.add(name_room(node.id, name))
-        rows = await approve(submission, row)
-        await _anchor_text(submission, row, body)
-        return await _acknowledge(submission, rows)
-    merged = await _merge_with_document(
-        submission, name_room(node.id, name), request.transaction, document, Change(before=started_from, after=body.content)
-    )
-    _ = await documents.store(
-        session, node.id, state=b64decode(merged.state), revision=merged.revision, absorbed=merged.absorbed
-    )
-    if merged.text == body.content:
-        return await _acknowledge(submission, await _append_text(submission, row, merged.text))
+            submission.told.closed.add(room)
     rows = await approve(submission, row)
-    both = TextContent(
-        id=minted.mint(),
-        user_id=None,
-        origin=Origin.MERGE,
-        entry_id=node.id,
-        size=size_of(merged.text),
-        mime="text/plain",
-        delta=diff_to_delta(body.content, after=merged.text),
-        merges=row.id,
-    )
-    return Outcome(
-        Acknowledgment(),
-        await _announce(submission, rows, await _append_text(submission, both, merged.text)),
-    )
-
-
-async def _text_of_version(submission: Submission, entry_id: UUID, version: UUID) -> str:
-    row = await submission.session.get(TextContent, version)
-    assert row is not None, "judgment found it"
-    return await submission.text.at(submission.session, entry_id, row.position)
+    await _anchor_text(submission, row, body)
+    return await _acknowledge(submission, rows)
 
 
 MOST_EDITS = 10_000
-"""How many places one write may change in a document: half a second of the
-host's time, in a text of a megabyte. See `merge.join_nearest`."""
+"""How many edits the documents' host is asked to make for one write. See
+`merge.join_nearest`."""
 
 
-async def _merge_with_document(
-    submission: Submission, room: str, id: UUID, document: StoredDocument, change: Change
-) -> EditedDocument:
-    """Have the host make `change` in the document, among what people are typing
-    in it. That has line feeds, whatever the writer's lines end with."""
-    live = await submission.host.read(room, document)
-    change = Change(before=line_feeds(change.before), after=line_feeds(change.after))
-    edits = join_nearest(live.text, await asyncio.to_thread(merge, live.text, change), MOST_EDITS)
-    return await submission.host.edit(room, id, live.state, _place_in_utf16(live.text, edits), submission.user)
+async def place_change(live: str, before: str, after: str) -> list[PlacedEdit]:
+    """What a writer who made `after` of `before` changes in a document that
+    says `live` now, with what people typed in it since. The document has line
+    feeds, whatever the writer's lines end with."""
+    live, change = line_feeds(live), Change(before=line_feeds(before), after=line_feeds(after))
+    edits = join_nearest(live, await asyncio.to_thread(merge, live, change), MOST_EDITS)
+    return _place_in_utf16(live, edits)
 
 
 def _place_in_utf16(text: str, edits: Sequence[Edit]) -> list[PlacedEdit]:
@@ -1217,6 +1176,13 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     what the file says from now on if they had seen all of what it says so far.
     Otherwise it is kept beside the file (`_keep_beside`).
 
+    KEPT BESIDE TOO WHILE A WRITE WAITS for the host to make it of the document
+    (`documents.wait_for_merge`), whatever version the save names: its author's
+    page may have heard of the write and not have its words, and would put the
+    old text back. A program writes `settings.json` while an admin has it open;
+    the admin's page saves a moment later. What they typed is handed in as
+    always, and is in the file once the host has merged.
+
     A version even when nothing in it was new, as when a second tab saved the
     same: snapshots and later writes may name it."""
     node, session = await _live(submission, request), submission.session
@@ -1226,7 +1192,9 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     update = _read_update(request)
     if update is None:
         return await decline(submission, request, Refusal.NOT_AN_UPDATE)
-    is_newest = request.content_version == node.content_version
+    is_newest = request.content_version == node.content_version and (
+        await documents.find_oldest_write(session, node.id) is None
+    )
     if is_newest:
         try:
             standing = await submission.text.at(session, node.id, node.content_position)
@@ -1297,6 +1265,7 @@ async def hold_document(
     revision: int,
     quiet: bool,
     absorbed: int | None,
+    wrote: int | None = None,
 ) -> Outcome | None:
     """Store what the host says the file's document is, which the file has.
 
@@ -1304,14 +1273,17 @@ async def hold_document(
     file's (the caller found it by name) and its revision is newer. Once nobody
     is typing (`quiet`), what it says becomes what the file says, if the file
     says something else and nothing waits that the host has not absorbed: a
-    save still waiting says more than the document does. The host does not
+    save still waiting says more than the document does, and so does a write
+    that the host has not made of it (`wrote` says which one this state has). The host does not
     have to have seen the head, as a person's save does: its document holds
     every update it was handed, which is what it answers for.
 
     That version is a merge (`Origin.MERGE`) and has no author: it was on
     nobody's screen when it was made."""
     session = submission.session
-    if not await documents.store(session, entry_id, state=state, revision=revision, absorbed=absorbed):
+    if not await documents.store(
+        session, entry_id, state=state, revision=revision, absorbed=absorbed, wrote=wrote
+    ):
         return None
     node = await submission.node(entry_id)
     assert node is not None and node.content_version is not None, "only a file that holds text has a document"

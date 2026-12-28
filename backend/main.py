@@ -37,7 +37,7 @@ from utils.big_bodies import BigBodies
 from utils.frontend import Frontend
 from utils.jwt import JWT_Config
 from utils.logs import RequestLog, configure_logging
-from wsfs.host import HostAway, is_the_host, read_secret
+from wsfs.host import is_the_host, read_secret
 
 from wsfs.main import router as wsfs_router
 from wsfs.backend import get_backend
@@ -167,19 +167,6 @@ async def hung_up(request: Request, error: ClientDisconnect) -> Response:
     return Response(status_code=499)
 
 
-@app.exception_handler(HostAway)
-async def documents_away(request: Request, error: HostAway) -> JSONResponse:
-    """The documents' host is down or starting (`wsfs/host.py`), and a file
-    people may be typing in can't be written without it: 503 and a time to come
-    back. Nothing was written."""
-    _log.warning("503 %s %s: %s", request.method, request.url.path, error)
-    return JSONResponse(
-        status_code=503,
-        content={"detail": "Files that are open can't be changed just now. Try again shortly."},
-        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
-    )
-
-
 _ISOLATION_HEADERS = [
     (b"cross-origin-embedder-policy", b"require-corp"),
     (b"cross-origin-opener-policy", b"same-origin"),
@@ -288,6 +275,7 @@ app.include_router(call.router)
 app.include_router(activity.router)
 app.include_router(collaboration.router)
 app.include_router(internal_documents.router)
+app.include_router(internal_documents.merge_router)
 app.include_router(desmos.router)
 app.include_router(lti.router)
 app.include_router(user.router)

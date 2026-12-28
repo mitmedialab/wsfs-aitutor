@@ -4,20 +4,20 @@ a file open is connected to.
 It merges what people type and passes it on, and it alone reads Yjs. Here is how
 this backend asks it for something, and how a browser is let in:
 
-  read, edit  a program, the tutor or a restored version writes a file that
-              people may be typing in (`service._merge_with_document`)
-  pull        a save brought something the host may not have
+  pull        a save brought something the host may not have, or something
+              was written whole over a file that has a document
   close       somebody lost access, or a document is over
 
 `HOCUSPOCUS_URL` is where it is, and `HOCUSPOCUS_SECRET` is what the two know
 each other by, and what a browser's token is signed with. What the host asks of
 this backend is in `routes/internal_documents.py`.
 
-THE HOST MAY BE AWAY. No save needs it: what was typed is stored here first, and
-the host comes for it (`documents.list_waiting`). Only a write from outside to a
-file with a document can't be made without it: that raises `HostAway`, and
-nothing of the write is stored here. If it was the answer that didn't come, the
-document may have it all the same, and then so has the file a moment later.
+THE HOST MAY BE AWAY, and nothing here waits for it. What was typed is stored
+here first, and so is what a program, the tutor or a restored version wrote over
+a file that people have open: the host comes for both (`documents.list_waiting`)
+and asks what such a write changes in the document as it is by then (`POST
+/internal/merge`). Nothing is asked of it inside a unit of work. `HostAway` is
+only what an errand that didn't reach it is logged as.
 """
 
 from __future__ import annotations
@@ -35,13 +35,14 @@ from typing import Any, Protocol, final
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
+
+from .models import Waiting
 
 _log = logging.getLogger(__name__)
 
 WAIT_SECONDS = 5.0
-"""How long it is waited for. The workspace is held meanwhile, and for less than
-`limits.IDLE_TIMEOUT`."""
+"""How long it is waited for. Nobody holds a workspace meanwhile."""
 
 TOKEN_SECONDS = 10 * 60
 """How long a browser may be in a room with one token. The host disconnects it
@@ -64,16 +65,21 @@ def read_room(room: str) -> tuple[UUID, UUID]:
 
 
 class HostAway(Exception):
-    """The host could not be asked, or could not do it just now. Asking again
-    later is right."""
+    """The host could not be told. It finds what waits for it by itself."""
 
 
 class HandedIn(BaseModel):
-    """What a browser brought with a save, which the host has not said it has."""
+    """What waits for the host to make it of a document (`models.DocumentUpdate`)."""
 
     id: int
-    update: str
-    """A Yjs update, in base64."""
+    kind: Waiting = Waiting.UPDATE
+    update: str | None = None
+    """Of an `update`: a Yjs update, in base64, that a browser brought with a save."""
+    base: UUID | None = None
+    after: UUID | None = None
+    """Of a `write`: the version that was written whole over the file, and the
+    one it replaced. The host asks what that changes in the document as it is
+    now (`POST /internal/merge`)."""
     user: UUID
 
 
@@ -88,50 +94,18 @@ class StoredDocument(BaseModel):
     updates: list[HandedIn]
 
 
-class LiveDocument(BaseModel):
-    """A document as people see it at this moment."""
-
-    text: str
-    state: str
-    """What `edit` is to be told, for the edits to be placed in this text."""
-
-
 class PlacedEdit(BaseModel):
     """At `at`, `remove` goes and `insert` comes. Counted in UTF-16 units, as
-    Yjs and every browser do."""
+    Yjs and every browser do. What `POST /internal/merge` answers."""
 
     at: int
     remove: int
     insert: str
 
 
-class EditedDocument(BaseModel):
-    """A document once edits were made in it. It has not been stored yet."""
-
-    state: str
-    text: str
-    revision: int
-    absorbed: int | None = None
-    """The newest `HandedIn` that it has."""
-
-
 class IHost(Protocol):
-    """What is asked of the documents' host. Every one of them may raise
-    `HostAway`."""
-
-    async def read(self, room: str, document: StoredDocument) -> LiveDocument:
-        """What the document says now. The host takes `document` as what is
-        stored, and doesn't ask: only the caller's own transaction may see it."""
-        ...
-
-    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
-        """Make these edits, none of which overlap, in the document as `read`
-        gave it. What was typed since is kept.
-
-        `id` is the write's transaction. One that the host has made already
-        changes nothing: its answer was lost, or the write it was part of
-        wasn't stored, and what people typed in it since would be there twice."""
-        ...
+    """What the documents' host is told, after a commit (`Errands`). Either
+    may raise `HostAway`."""
 
     async def pull(self, room: str) -> None:
         """Have the host come for what is waiting for it."""
@@ -154,15 +128,6 @@ class Host:
             transport=transport,
         )
 
-    async def read(self, room: str, document: StoredDocument) -> LiveDocument:
-        answer = await self._ask(room, "read", {"document": document.model_dump(mode="json")})
-        return _read(LiveDocument, answer)
-
-    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
-        asked = {"id": str(id), "state": state, "edits": [edit.model_dump() for edit in edits], "user": str(user)}
-        answer = await self._ask(room, "edit", asked)
-        return _read(EditedDocument, answer)
-
     async def pull(self, room: str) -> None:
         _ = await self._ask(room, "pull", {})
 
@@ -170,8 +135,7 @@ class Host:
         _ = await self._ask(room, "close", {"user": None if user is None else str(user)})
 
     async def _ask(self, room: str, what: str, asked: dict[str, Any]) -> httpx.Response:
-        """Anything but a yes is `HostAway`: whoever asked keeps what they had
-        to say, and says it again."""
+        """Anything but a yes is `HostAway`."""
         path = f"/documents/{room}/{what}"
         try:
             answer = await self._client.post(path, json=asked)
@@ -180,34 +144,6 @@ class Host:
         if not answer.is_success:
             raise HostAway(f"{path}: {answer.status_code}")
         return answer
-
-
-def _read[Said: BaseModel](kind: type[Said], answer: httpx.Response) -> Said:
-    try:
-        return kind.model_validate_json(answer.content)
-    except ValidationError as problem:
-        raise HostAway(f"{answer.url.path} answered what isn't a {kind.__name__}") from problem
-
-
-@final
-class Unreachable:
-    """The host, for the rest of a unit of work that found it away. Asking again
-    for each file would hold the workspace `WAIT_SECONDS` longer every time."""
-
-    def __init__(self, problem: HostAway) -> None:
-        self._problem = problem
-
-    async def read(self, room: str, document: StoredDocument) -> LiveDocument:
-        raise HostAway(f"{room}: not asked, after {self._problem}")
-
-    async def edit(self, room: str, id: UUID, state: str, edits: Sequence[PlacedEdit], user: UUID) -> EditedDocument:
-        raise HostAway(f"{room}: not asked, after {self._problem}")
-
-    async def pull(self, room: str) -> None:
-        raise HostAway(f"{room}: not asked, after {self._problem}")
-
-    async def close(self, room: str, user: UUID | None) -> None:
-        raise HostAway(f"{room}: not asked, after {self._problem}")
 
 
 @final
@@ -253,7 +189,7 @@ class Errands:
             _ = await asyncio.wait(self._running, timeout=WAIT_SECONDS)
 
 
-implementations: list[type[IHost]] = [Host, Unreachable]
+implementations: list[type[IHost]] = [Host]
 """Listed so that the type checker holds them to `IHost`."""
 
 

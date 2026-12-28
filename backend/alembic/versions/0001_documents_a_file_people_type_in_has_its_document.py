@@ -6,8 +6,9 @@ not said it has. They replace the copy of each room, the version each room stood
 at, the rooms that this backend kept itself (`COLLABORATION=none`), and the
 generation of the rooms: a document is named for the version it began at, and its
 room goes by that. No page keeps typing as a draft until its room opens, so none
-says that a draft got out (`cleared`). A version that a program wrote may be
-followed by the same with what people had typed meanwhile (`merges`).
+says that a draft got out (`cleared`). What is written whole over a file that
+has a document waits beside the updates, as the two versions it lies between,
+until the host has made it of the document (`kind`, `base`, `after`).
 
 Every version, and every text or bytes kept beside a file or refused, says where
 it came from (`origin`). The ones made before this say nothing, and the check
@@ -54,7 +55,6 @@ _REFUSED = (
 
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    op.add_column('wsfs_text_content', sa.Column('merges', sa.Uuid(), nullable=True))
     for table in _CONTENT:
         op.add_column(table, sa.Column('origin', sa.Enum(*_ORIGINS, name='origin', native_enum=False), nullable=True))
         op.create_check_constraint(
@@ -79,8 +79,16 @@ def upgrade() -> None:
     sa.Column('id', sa.BigInteger(), nullable=False),
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('name', sa.Uuid(), nullable=False),
-    sa.Column('update', sa.LargeBinary(), nullable=False),
+    sa.Column('kind', sa.Enum('update', 'write', name='waiting', native_enum=False), nullable=False),
+    sa.Column('update', sa.LargeBinary(), nullable=True),
+    sa.Column('base', sa.Uuid(), nullable=True),
+    sa.Column('after', sa.Uuid(), nullable=True),
     sa.Column('user_id', sa.Uuid(), nullable=False),
+    sa.CheckConstraint(
+        "(kind = 'update' AND update IS NOT NULL AND base IS NULL AND after IS NULL)"
+        " OR (kind = 'write' AND update IS NULL AND base IS NOT NULL AND after IS NOT NULL)",
+        name=op.f('wsfs_document_updates_an_update_or_a_write_check'),
+    ),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_document_updates_entry_id_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_document_updates_user_id_fkey'), ondelete='RESTRICT'),
     sa.PrimaryKeyConstraint('id', name=op.f('wsfs_document_updates_pkey'))
@@ -134,7 +142,6 @@ def downgrade() -> None:
         op.alter_column(table, 'cleared', server_default=None)
     op.drop_table('wsfs_document_updates')
     op.drop_table('wsfs_documents')
-    op.drop_column('wsfs_text_content', 'merges')
     # A merge has no author, and the column held one for every row: it goes
     # back to whoever wrote the version before it, as it was said before.
     op.drop_constraint(op.f('wsfs_text_content_nobody_wrote_only_a_merge_check'), 'wsfs_text_content', type_='check')

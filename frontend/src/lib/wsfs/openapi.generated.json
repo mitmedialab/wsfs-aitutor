@@ -746,7 +746,7 @@
     "/wsfs/workspaces/{workspace_id}/documents/{entry_id}": {
       "post": {
         "summary": "Open Document",
-        "description": "A file's document as it is stored, with what waits for the documents'\nhost: for a browser that can't reach the host.",
+        "description": "A file's document as it is stored, with what browsers brought that waits\nfor the documents' host: for a browser that can't reach the host.\n\nNot what was written whole over the file and waits for the host to merge\nit: only the host makes that of a document. `version` is then the one\nbefore the oldest such write, which is the newest that this document\nincludes, and a save made on it is kept beside the file until the host has\nmerged (`service._apply_save`).",
         "operationId": "open_document_wsfs_workspaces__workspace_id__documents__entry_id__post",
         "parameters": [
           {

@@ -37,7 +37,7 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Annotated, Any, final
 from uuid import UUID
@@ -75,7 +75,7 @@ from . import clone as cloning
 from . import place as placing
 from . import reconstruct, refusals, service
 from . import documents
-from .host import HandedIn, HostAway, StoredDocument, Unreachable, name_room
+from .host import HandedIn, PlacedEdit, StoredDocument, name_room
 from .backend import Backend, backend_dependency, is_built, get_backend
 from .blobs import receive
 from .clone import CloneResult
@@ -251,33 +251,6 @@ async def judge(submission: service.Submission, request: SubmittedRequest) -> se
     return await service.adjudicate(submission, request)
 
 
-@final
-class Unanswered:
-    """What an outbox asked that can't be done while the documents' host is
-    away, and what goes on from that.
-
-    It stays in the browser's queue, which sends it again. Refused, a program's
-    write would be lost for good; and an Initialize that failed for it would
-    keep somebody out of all their files."""
-
-    def __init__(self) -> None:
-        self._entries: set[UUID] = set()
-        self._transactions: list[str] = []
-
-    def __contains__(self, request: SubmittedRequest) -> bool:
-        if not self._transactions:
-            return False
-        if not isinstance(request, (Snapshot, Execute)) and request.id in self._entries:
-            return True
-        says = request.model_dump_json()  # a snapshot names versions, a run names a snapshot
-        return any(transaction in says for transaction in self._transactions)
-
-    def note(self, request: SubmittedRequest) -> None:
-        self._transactions.append(str(request.transaction))
-        if not isinstance(request, (Snapshot, Execute)):
-            self._entries.add(request.id)
-
-
 async def reconcile(
     submission: service.Submission, outbox: list[SubmittedRequest]
 ) -> Reconciliation:
@@ -288,22 +261,12 @@ async def reconcile(
     """
     reconciliation = Reconciliation()
     stillborn = Stillborn()
-    unanswered = Unanswered()
     for request in outbox:
-        if request in unanswered:
-            unanswered.note(request)
-            continue
-        try:
-            outcome = (
-                await _refuse_unattempted(submission, request)
-                if request in stillborn
-                else await judge(submission, request)
-            )
-        except HostAway as problem:
-            _log.warning("workspace %s: a write is left for later: %s", submission.workspace, problem)
-            unanswered.note(request)
-            submission = replace(submission, host=Unreachable(problem))
-            continue
+        outcome = (
+            await _refuse_unattempted(submission, request)
+            if request in stillborn
+            else await judge(submission, request)
+        )
         stillborn.note(request, outcome)
         reconciliation.record(request.transaction, outcome)
     return reconciliation
@@ -409,7 +372,6 @@ async def open_submission(
                 workspace=controller.workspace_id,
                 user=user_id,
                 blobs=backend.blobs,
-                host=backend.host,
                 errands=backend.errands,
                 positions=positions,
                 writable=writable,
@@ -864,13 +826,14 @@ async def place(
     Over the route it is `authorize` that says who; called directly it is
     this argument, which is the one difference between the two doors.
 
-    `origin` is where every version this makes says it came from: a program,
-    unless the caller is the tutor. Never one of a person's: no screen said
-    these texts.
+    `origin` is where every version this makes says it came from: a program
+    for what the system writes by itself or on an admin's settings, the tutor
+    for what it writes, and `write` where a person asked for these very files
+    (`add_files`).
 
-    Raises `HostAway` when a file people may be typing in is to change and
-    the documents' host can't be asked. Nothing is written here then, though
-    the host may have made a change whose answer was lost (`host.py`).
+    A file people may be typing in is written like any other, whether the
+    documents' host is there or not: the host makes the change in what they
+    have open when it can (`documents.wait_for_merge`).
 
     Raises `place.Unusable`, before writing anything, for a call that
     cannot be satisfied at all: a path that is not a path, one path given
@@ -907,7 +870,7 @@ async def revise(
     In-process only, like `place`'s overwrite: it presents no token a client
     saw. `user` is who this is done on behalf of, and nothing checks them.
     `origin` is as `place`'s. Raises `place.Unusable` for a path that is not
-    one, and `HostAway` as `place` does.
+    one.
     """
     backend = get_backend()
     target = placing.segments(path)
@@ -1079,6 +1042,8 @@ async def add_files(
             user=user,
             prune=False,
             overwrite=False,
+            # A person asked for these files themselves, as with an upload.
+            origin=Origin.WRITE,
         )
     except placing.Unusable as unusable:
         raise HTTPException(400, str(unusable)) from unusable
@@ -1471,7 +1436,7 @@ async def load_document(backend: Backend, entry_id: UUID, name: UUID) -> StoredD
     says what it did at `name`. Raises `NotText` and `OtherDocument`.
 
     The workspace is locked only for that: the host may be asked for something
-    by whoever holds it (`service._merge_with_document`)."""
+    by whoever holds it."""
     async with backend.database.reading() as session:
         file = await _find_text_file(session, entry_id)
         document = await _read_stored(backend, session, entry_id, name)
@@ -1505,11 +1470,14 @@ async def store_document(
     revision: int,
     quiet: bool,
     absorbed: int | None,
+    wrote: int | None = None,
 ) -> list[HandedIn]:
     """Store what the host says of the file's document (`service.hold_document`,
     which says the rule: still the file's document, a newer revision, nothing
     waiting that it has not absorbed). A version this makes is a merge and has
-    no author. Answers what browsers brought since that it hasn't got. Raises
+    no author. `wrote` is the one write (`HandedIn.id`) that this state has,
+    which is let go with it. Answers what waits that it hasn't got: every
+    write, and what browsers brought since. Raises
     `NotText` and `OtherDocument`."""
     async with backend.database.reading() as session:
         file = await _find_text_file(session, entry_id)
@@ -1527,6 +1495,7 @@ async def store_document(
                 revision=revision,
                 quiet=quiet,
                 absorbed=absorbed,
+                wrote=wrote,
             )
             waiting = await documents.list_updates(submission.session, entry_id, name, after=absorbed or 0)
             await submission.commit()
@@ -1534,6 +1503,34 @@ async def store_document(
 
     async with hold_controller(backend, file.workspace) as controller:
         return await controller.submit(store_within)
+
+
+class Unreadable(Exception):
+    """A version's text can't be read: it is damaged."""
+
+
+async def merge_for_host(backend: Backend, entry_id: UUID, *, text: str, base: UUID, after: UUID) -> list[PlacedEdit]:
+    """What the write that made the version `after` of `base` changes in the
+    file's document, which says `text` now (`service.place_change`). Nothing is
+    written, and no lock is held: versions never change.
+
+    Raises `NotText` unless both are versions of this file's text, and
+    `Unreadable` when either can't be read."""
+    async with backend.database.reading() as session:
+        rows = await session.exec(
+            select(TextContent.id, TextContent.position).where(
+                col(TextContent.entry_id) == entry_id, col(TextContent.id).in_([base, after])
+            )
+        )
+        positions = {version: position for version, position in rows}
+        if base not in positions or after not in positions:
+            raise NotText
+        try:
+            before = await backend.schema.text.at(session, entry_id, positions[base])
+            written = await backend.schema.text.at(session, entry_id, positions[after])
+        except DamagedText as damage:
+            raise Unreadable(str(damage)) from damage
+    return await service.place_change(text, before, written)
 
 
 NOBODY = UUID(int=0)
@@ -1548,12 +1545,21 @@ async def open_document(
     _: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> OpenedDocument:
-    """A file's document as it is stored, with what waits for the documents'
-    host: for a browser that can't reach the host."""
+    """A file's document as it is stored, with what browsers brought that waits
+    for the documents' host: for a browser that can't reach the host.
+
+    Not what was written whole over the file and waits for the host to merge
+    it: only the host makes that of a document. `version` is then the one
+    before the oldest such write, which is the newest that this document
+    includes, and a save made on it is kept beside the file until the host has
+    merged (`service._apply_save`)."""
     try:
         async with backend.database.reading() as session:
             file = await _find_text_file(session, entry_id)
             name = await documents.find_name(session, entry_id) or file.version
+            # Read before the document: if the host merges a write in between,
+            # the document has more than is said of it, never less.
+            behind = await documents.find_oldest_write(session, entry_id)
         if file.workspace != workspace_id or file.deleted:
             raise NotText
         document = await load_document(backend, entry_id, name)
@@ -1561,7 +1567,7 @@ async def open_document(
         raise HTTPException(404, "no such file of text in this workspace")
     return OpenedDocument(
         document=name,
-        version=file.version,
+        version=behind or file.version,
         seed=document.seed,
-        updates=[*filter(None, [document.state]), *(one.update for one in document.updates)],
+        updates=[*filter(None, [document.state]), *filter(None, (one.update for one in document.updates))],
     )

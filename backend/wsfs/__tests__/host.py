@@ -14,13 +14,11 @@ import httpx
 import pytest
 
 from wsfs.host import (
-    EditedDocument,
     Errands,
     HandedIn,
     Host,
     HostAway,
     IHost,
-    LiveDocument,
     PlacedEdit,
     StoredDocument,
     is_the_host,
@@ -31,9 +29,6 @@ from wsfs.host import (
 )
 
 ROOM = name_room(UUID(int=1), UUID(int=2))
-STORED = StoredDocument(
-    state=None, seed="one\n", revision=0, updates=[HandedIn(id=7, update="AAA=", user=UUID(int=3))]
-)
 
 Answer = Callable[[httpx.Request], httpx.Response]
 
@@ -42,54 +37,33 @@ def _host(answer: Answer) -> Host:
     return Host("http://host:1234", "made-up", transport=httpx.MockTransport(answer))
 
 
-async def test_what_is_asked_and_answered() -> None:
-    """As `hocuspocus/src/server.ts` has it."""
+async def test_what_is_asked() -> None:
+    """As `hocuspocus/src/server.ts` has it. Nothing else is asked of the host:
+    it comes for what waits, and asks this backend what a write changes."""
     asked: list[tuple[str, dict[str, object]]] = []
-    answers = {
-        "read": {"text": "one\n", "state": "AAA="},
-        "edit": {"state": "AAA=", "text": "two\n", "revision": 5, "absorbed": 7},
-        "pull": {},
-        "close": {},
-    }
 
     def answer(request: httpx.Request) -> httpx.Response:
         assert request.method == "POST" and request.headers["Authorization"] == "Bearer made-up"
         asked.append((request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json=answers[request.url.path.rsplit("/", 1)[1]])
+        return httpx.Response(200, json={})
 
     host, somebody = _host(answer), uuid4()
-    assert await host.read(ROOM, STORED) == LiveDocument(text="one\n", state="AAA=")
-    edited = await host.edit(ROOM, UUID(int=4), "AAA=", [PlacedEdit(at=0, remove=3, insert="two")], somebody)
-    assert edited == EditedDocument(state="AAA=", text="two\n", revision=5, absorbed=7)
     await host.pull(ROOM)
     await host.close(ROOM, somebody)
     await host.close(ROOM, None)
     assert asked == [
-        (f"/documents/{ROOM}/read", {"document": STORED.model_dump(mode="json")}),
-        (
-            f"/documents/{ROOM}/edit",
-            {"id": str(UUID(int=4)), "state": "AAA=", "edits": [{"at": 0, "remove": 3, "insert": "two"}], "user": str(somebody)},
-        ),
         (f"/documents/{ROOM}/pull", {}),
         (f"/documents/{ROOM}/close", {"user": str(somebody)}),
         (f"/documents/{ROOM}/close", {"user": None}),
     ]
+    assert not hasattr(host, "read") and not hasattr(host, "edit")
 
 
 @pytest.mark.parametrize("status", [401, 404, 409, 500, 503])
 async def test_anything_but_a_yes_is_that_it_is_away(status: int) -> None:
     host = _host(lambda _: httpx.Response(status, text="no"))
     with pytest.raises(HostAway):
-        _ = await host.read(ROOM, STORED)
-
-
-@pytest.mark.parametrize("said", [b"<html>a proxy's page</html>", b"{}"])
-async def test_an_answer_that_is_none_is_that_it_is_away(said: bytes) -> None:
-    host = _host(lambda _: httpx.Response(200, content=said))
-    with pytest.raises(HostAway):
-        _ = await host.read(ROOM, STORED)
-    with pytest.raises(HostAway):
-        _ = await host.edit(ROOM, uuid4(), "AAA=", [], uuid4())
+        await host.pull(ROOM)
 
 
 @pytest.mark.parametrize("problem", [httpx.ConnectError("refused"), httpx.ReadTimeout("slow"), httpx.ReadError("cut")])

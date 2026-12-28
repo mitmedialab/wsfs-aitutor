@@ -37,13 +37,14 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlmodel import col, delete
 
 from conftest import TestSession, TestStudent, TestWorkspace
 from wsfs import documents, service, stream
 from wsfs.contract import Acknowledgment, Operation, Refusal, TextBody, Write
-from wsfs.host import HostAway, read_room
 from wsfs.merge import Change
 from wsfs.minted import mint
+from wsfs.models import DocumentUpdate
 
 from .open_files import Browser, Disk, Lost, World, make_world
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
@@ -77,8 +78,6 @@ class _History:
         """Second tabs, and somebody who may only read."""
         self.late: tuple[str, dict[str, Any]] | None = None
         """What the host stored, on its way."""
-        self.taken: dict[UUID, list[bytes]] = {}
-        """What the host had of each document whenever it was killed."""
         self.over: set[UUID] = set()
         """The documents that ended."""
         self.did: list[str] = []
@@ -96,7 +95,7 @@ class _History:
         steps: dict[Callable[[], Awaitable[None]], int] = {
             self.type: 10, self.delete: 3, self.save: 7, self.hear: 6, self.follow: 6, self.write: 3,
             self.host_stores: 4, self.host_goes_or_comes: 2, self.host_starts_again: 1, self.host_does_as_told_or_not: 1,
-            self.host_asks_what_waits: 1, self.host_stores_late: 1,
+            self.host_asks_what_waits: 1, self.host_stores_late: 1, self.host_can_merge_or_not: 1,
             self.crash: 2, self.leave_the_machine: 1, self.lose_the_stream: 2, self.open_a_second_tab: 1,
             self.restart: 1, self.lose_the_queue: 1, self.begin_again: 2 if self.begins_again else 0,
         }  # fmt: skip
@@ -241,19 +240,20 @@ class _History:
             # who change one line at once are given both of theirs.
             places = len(lines) + (text == "" or text.endswith("\n"))
             lines.insert(self.random.randrange(places), f"# {word}\n")
-        self.aborts.next = self.random.choice([None, None, None, None, "answer", "commit"])
+        self.aborts.next = self.random.choice([None, None, None, None, "shown", "commit"])
+        if self.aborts.next == "shown":
+            # The host is killed once it has stored the write, before anybody got it.
+            self.aborts.next, self.host.dies_before_showing = None, True
         try:
             said = "".join(lines)
             self.world.sent[await self.world.write(said, over=version)] = said
-        except (Aborted, HostAway):
+        except Aborted:
             self.alive.discard(word)
         finally:
             self.aborts.next = None
 
     async def begin_again(self) -> None:
         """The file is a picture for a moment, and then text once more."""
-        if self.host.is_away:
-            return
         document, text = await self.world.document(), await self.world.text()
         await _write_bytes(self.world)
         version = await self.world.content_version()
@@ -289,9 +289,11 @@ class _History:
         self.host.is_away = not self.host.is_away
 
     async def host_starts_again(self) -> None:
-        for room, live in self.host.rooms.items():
-            self.taken.setdefault(read_room(room)[1], []).append(live.doc.get_update())
         self.host.restart()
+
+    async def host_can_merge_or_not(self) -> None:
+        """What a program wrote waits meanwhile, and all else goes on."""
+        self.host.merges = not self.host.merges
 
     async def host_does_as_told_or_not(self) -> None:
         self.host.acts = not self.host.acts
@@ -307,7 +309,7 @@ class _History:
     # -- the end --
 
     async def settle_down(self) -> None:
-        self.host.is_away, self.host.acts = False, True
+        self.host.is_away, self.host.acts, self.host.merges, self.host.dies_before_showing = False, True, True, False
         self.others += self.tabs
         self.tabs = [await Browser(self.world, disk).open() for disk in self.disks]
         for _ in range(2):
@@ -338,8 +340,7 @@ class _History:
 
     async def has_what_the_host_took_with_it(self, reader: Browser, text: str) -> bool:
         """THE ONE EXCEPTION. A host that is killed may have passed something on
-        that it had not stored, as a program's change that the backend then took
-        back. Everybody who may write brings such a thing back, and somebody who
+        that it had not stored. Everybody who may write brings such a thing back, and somebody who
         may only read can't: it stays on their screen alone.
 
         Theirs may differ from the file by that and by nothing else. The proper
@@ -347,7 +348,7 @@ class _History:
         this goes."""
         name = await self.world.document()
         now = self.host.rooms[await self.world.room()].doc.get_update()
-        with_it = open_document(now, *self.taken.get(name, []))
+        with_it = open_document(now, *self.host.took.get(name, []))
         if text_of(with_it) == text:
             return False
         said = text_of(with_it)
@@ -357,8 +358,7 @@ class _History:
 
 class _Aborts:
     next: str | None = None
-    """Where the next request fails: at the "commit", or once the host did what
-    it was asked, whose "answer" is lost."""
+    """Where the next request fails: at the "commit"."""
 
 
 @pytest.fixture
@@ -369,7 +369,7 @@ async def run_history(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Callable[..., Awaitable[None]]:
     aborts = _Aborts()
-    commit, edit = service.Submission.commit, StandInHost.edit
+    commit = service.Submission.commit
 
     def takes(where: str) -> bool:
         if aborts.next != where:
@@ -382,14 +382,7 @@ async def run_history(
             raise Aborted
         await commit(self)
 
-    async def edit_and_answer_or_not(self: StandInHost, *asked: Any) -> Any:
-        answer = await edit(self, *asked)
-        if takes("answer"):
-            raise HostAway("the answer was lost")
-        return answer
-
     monkeypatch.setattr(service.Submission, "commit", commit_or_abort)
-    monkeypatch.setattr(StandInHost, "edit", edit_and_answer_or_not)
 
     async def run(seed: int, *, begins_again: bool = False) -> None:
         STAND_IN.reset()
@@ -445,6 +438,24 @@ def _let_go_of_what_the_host_has_not_got(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(documents, "store", store_and_forget)
 
 
+def _let_a_write_go_with_what_browsers_brought(patch: pytest.MonkeyPatch) -> None:
+    """How far the host has come with what browsers brought says nothing of a
+    write, which has an older id and may not be in the document yet."""
+    store = documents.store
+
+    async def store_and_let_go(session: Any, entry: Any, **named: Any) -> bool:
+        stored = await store(session, entry, **named)
+        if stored and named.get("absorbed") is not None:
+            await session.exec(
+                delete(DocumentUpdate).where(
+                    col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.id) <= named["absorbed"]
+                )
+            )
+        return stored
+
+    patch.setattr(documents, "store", store_and_let_go)
+
+
 def _keep_nothing_that_is_out_of_date(patch: pytest.MonkeyPatch) -> None:
     async def only_say_so(submission: Any, request: Any, _: str) -> Any:
         return service.Outcome(Acknowledgment(draft=True))
@@ -495,6 +506,7 @@ BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
     _forget_what_was_typed_when_a_program_writes,
     _keep_nothing_browsers_bring,
     _let_go_of_what_the_host_has_not_got,
+    _let_a_write_go_with_what_browsers_brought,
     _keep_nothing_that_is_out_of_date,
     _store_what_the_document_says_of_a_save,
     _tell_nobody_what_was_written,
