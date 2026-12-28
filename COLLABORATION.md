@@ -1,5 +1,13 @@
 # Collaboration: how people type in one file together
 
+**wsfs has the files, and the documents' host has the typing.** wsfs, the part of
+the backend in `backend/wsfs/`, controls the file system and its versions:
+creating, renaming, moving and deleting files, what each version says, and
+snapshots. The host controls live collaboration and nothing else. A version is what
+one client could see at that moment, and the host is one more client of wsfs: it
+submits the text it merged, and wsfs decides whether the file says that. wsfs works
+without it.
+
 Every text file open in a workspace is a [Yjs](https://yjs.dev) document. While
 people have the file open, each browser is connected to the **documents' host**, a
 small Node service in [`hocuspocus/`](hocuspocus) built on
@@ -15,7 +23,7 @@ and what must stay true of that, is in [SYNCING.md](SYNCING.md).
 | | |
 |---|---|
 | [`hocuspocus/`](hocuspocus/README.md) | the host: what is in it, its settings, its tests |
-| `backend/wsfs/host.py` | what the backend asks of it, and the tokens that let a browser in |
+| `backend/wsfs/host.py` | what the backend tells it, and the tokens that let a browser in |
 | `backend/routes/internal_documents.py` | what it asks of the backend |
 | `backend/routes/collaboration.py` | `GET /collaboration/token` |
 | `frontend/src/lib/workspace/collaboration/` | the browser's connection to it |
@@ -35,9 +43,20 @@ app's, `HOCUSPOCUS_PUBLIC_URL` says which. [DEPLOY.md](DEPLOY.md) has the rest.
 **Run one of it.** With two, people in one file might each be in another copy of
 the document, and not see each other type.
 
-**It needs no backup.** It keeps nothing on a disk: what it has open is in the
-database a second after people stop typing, and every five seconds while they
-don't.
+**It needs no backup.** It isn't used for versioning, and has no disk of its own.
+Its working state is each document's bytes, which it hands to the backend a second
+after people stop typing, and every five seconds while they don't. They are in
+Postgres with the rest (`wsfs_documents`).
+
+**How it is doing** is at `GET /health`: the documents open, the connections to
+them, how many documents say something that the backend wasn't given yet
+(`unstored`), and for how many seconds the oldest of those has
+(`oldestUnstoredSeconds`). `health.sh` shows it, and `alert.sh` tells somebody when
+that goes on for two minutes ([DEPLOY.md](DEPLOY.md)).
+
+**There is no size limit on a file that people edit together.** A very large one
+costs memory in the host while it is open, and all of it is sent at each store. What
+was ever typed and deleted in it is never trimmed from its document.
 
 ## Rooms, and who may join one
 
@@ -56,8 +75,10 @@ All of a page's files share one websocket
 **Access is asked about again and again.**
 
 - A token runs out (`TOKEN_SECONDS` in `backend/wsfs/host.py`: ten minutes), and
-  the host closes its connection to that file then. The browser asks for the next one at
-  once, and is back in the room if its person may still be there.
+  the host closes its connection to that file then. The browser asks for the next
+  one at once, and is back in the room if its person may still be there. So nobody
+  who may no longer be there stays longer than that, even if the host was never
+  told to put them out.
 - Somebody whose access changes while they have the workspace open (taken out of
   the course, a guest link turned off, an activity made read-only) is put out of
   all its rooms at the next heartbeat of their file stream, within 15 seconds
@@ -66,12 +87,18 @@ All of a page's files share one websocket
 
 ## What the host carries
 
-Two things: what people type, and where they are.
+Three things: what people type, what was written into the file from outside, and
+where people are.
 
 - **What people type** is merged in the document and handed to the backend. Only
   the text is kept. Anything else that a browser puts in a document (a picture, a
   format, a list of another name) is taken out for everybody (`#tidy` in
-  `hocuspocus/src/documents.ts`).
+  `hocuspocus/src/documents.ts`). Once people pause, the text becomes a version if
+  the file says something else. It has no author, and History shows it as "merged
+  typing": it was on nobody's screen.
+- **What the tutor, a program or a restore wrote** is a version of the file already.
+  The host merges it into the document, once, and then everybody's editor shows it
+  ([SYNCING.md](SYNCING.md#a-write-from-outside)).
 - **Where they are** is passed on and never stored: [below](#who-else-is-in-a-file-carets-and-cursors).
 
 ## Typing, in the browser
@@ -107,8 +134,8 @@ Five things about typing are easy to break from outside the room code:
   there, its tail after what you type. Two keys pressed at one spot, neither
   seen by the other yet, have no right order. No letter is lost.
 - **An open file comes to say what its editors do, though nobody types.** While
-  the host is there it sees to that: what everybody typed is a version of the file
-  a second after they pause. While it is away, each browser with the file open
+  the host is there it sees to that: what everybody typed is in the file a second
+  after they pause. While it is away, each browser with the file open
   looks two to four seconds after the last change, and saves what the backend
   isn't known to have (`RoomStore.look` in `room-store.ts`). That covers a page that died with
   its typing in no save.
@@ -156,10 +183,12 @@ between the browser and the backend. Joining is tried again until it works, at
 least every quarter of a minute or so. The host then takes in what was saved
 meanwhile, and each browser brings what it has. Nothing is there twice.
 
-**One thing waits for it:** a write from outside to a file that has been open in
-an editor. The tutor is told that its file may or may not have been written. A
-program's write and a restored version stay in the browser's queue, and are sent
-again until the host is back.
+**One thing waits for it: the sight of a write from outside,** in a file that has
+been open in an editor. The write itself doesn't wait. The file says it at once, and the
+tutor is told that it was written. But an editor that has the file
+open shows it only once the host is back and has merged it. What people save in that
+file meanwhile is kept, beside the file, and what they typed is in the file with the
+write once the host has merged both.
 
 **When the backend is away and the host isn't,** people in one file go on seeing
 each other type, until their tokens run out: ten minutes at the most. They are let

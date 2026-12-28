@@ -56,7 +56,7 @@ It needs Docker and the backend's venv, `backend/.venv`. Make the venv once:
   sets `BLOB_S3_BUCKET` on purpose.
 - **No documents' host** (`hocuspocus/`). Every test has a stand-in for it in
   its own process (`wsfs/__tests__/stand_in_host.py`), which asks the backend's
-  real routes and merges with `pycrdt`. Only tests read Yjs in Python.
+  real routes (`/internal/documents`, `/internal/merge`) and merges with `pycrdt`. Only tests read Yjs in Python.
 
 Beyond that, the server keeps the environment of the command that started it.
 Run `--restart` after changing it. It restarts by itself when `.env`,
@@ -162,6 +162,10 @@ wsfs-aitutor_ai_tutor_db`, or `wsfs-aitutor-<id>_ai_tutor_db` for a stack with
 an id (`cli/instance.sh`). The next `./dev.sh` makes the tables and seeds the
 people again.
 
+**So has one whose `0001_documents` ran before 2026-12-28:** that migration was
+written again since (`origin`, and what a row of `wsfs_document_updates` is). It
+starts too, and answers 500 with `column ... does not exist`.
+
 ## How big the database gets
 
 Measured on a made-up semester: 300 students, 12 activities, 1.95 million
@@ -169,12 +173,13 @@ saves (a page saves about 27 times for each minute somebody works in it), run
 through the routes for their shape and multiplied in SQL. It came to about
 1.0 GB, or **3.3 MB for each student**, with their files' whole history.
 
-That was before the database held each file's document (`wsfs/documents.py`):
+That was before each version said what it was made for (`origin`, some 7 bytes a
+save) and before the database held each file's document (`wsfs/documents.py`):
 one row for each file somebody typed in, with the whole of it as the documents'
 host last stored it. Measured apart, on made-up typing, a document takes about
 3.5 times its file's text, or 7 bytes for each save there was, so some 15 MB for
 the semester above. What browsers bring with their saves is let go of within
-seconds. The shares are of the 1.0 GB:
+seconds, and what waits of a write from outside is two ids. The shares are of the 1.0 GB:
 
 | What | Share |
 |---|---|

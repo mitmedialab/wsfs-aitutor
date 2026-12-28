@@ -170,7 +170,8 @@ simply never signed in to again.
 **Who saved what.** A file's history (the History dialog, `GET
 /wsfs/workspaces/{id}/entries/{entry}/history`) names who saved each version
 the workspace took, as the app shows a person: by email, a guest as "a
-guest" (`PEOPLE` in `routes/watched.py`). An unsent write, a draft and a
+guest" (`PEOPLE` in `routes/watched.py`). A version merged from what several
+people typed names nobody. An unsent write, a draft and a
 refusal are always the reader's own and name nobody. Somebody who came by a
 guest link is told nobody's name, as they are not told the owner's email
 (`PEOPLE.tells`).
@@ -178,11 +179,12 @@ guest link is told nobody's name, as they are not told the owner's email
 **Where a version came from.** Each version says what it was made for
 (`Origin` in `backend/wsfs/models.py`), and the dialog shows it beside the
 name in a word or two (`originLabels` in
-`frontend/src/lib/workspace/versions.ts`): a pause in the typing, a run, a
+`frontend/src/lib/workspace/versions.ts`;
+[SYNCING.md](SYNCING.md#where-a-version-came-from) says who sets it): a pause in the typing, a run, a
 question to the tutor, leaving the file, a whole file written, an earlier
 version put back, the tutor, or a program. *Merged typing* is what several
 people typed at once, put together. It was on nobody's screen when it was
-made, so it names nobody. What the tutor wrote is "for" a person, not "by"
+made. What the tutor wrote is "for" a person, not "by"
 them. Saves in a row count as one only if they were made for the same
 reason, so a version somebody ran is always in the list. One from before
 versions said this shows only its name.

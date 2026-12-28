@@ -87,8 +87,9 @@ up. With several, the first in `.env.example`'s order answers unless
 
 **Typing together** goes through the documents' host, a small Node service in
 [`hocuspocus/`](hocuspocus/README.md) that `./dev.sh` starts beside the backend.
-There is nothing to set up: open the same file in two tabs, and each shows what
-the other types, and their caret. [COLLABORATION.md](COLLABORATION.md) says how
+It does nothing else: files, their versions and who may open them are the
+backend's, which works without it. There is nothing to set up: open the same file
+in two tabs, and each shows what the other types, and their caret. [COLLABORATION.md](COLLABORATION.md) says how
 it works, and what people see when it is away.
 
 **Stopping.** Ctrl-C stops both sides. `./dev.sh down` also stops the

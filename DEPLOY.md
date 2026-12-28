@@ -32,10 +32,12 @@ host's loopback only. Postgres and the documents' host are published nowhere.
 One backend process serves every workspace, and it must stay one: see
 `WEB_CONCURRENCY` in `backend/.env.example`. There is one documents' host
 beside it, and that must stay one too: with two, people in the same file might
-not see each other type. It keeps nothing on a disk. It hands each file's
+not see each other type. It is there for typing together only: files and their
+versions are the backend's. It has no disk of its own. It hands each file's
 document to the backend a second after somebody typed, and all of them as it
 stops. While it is away people type on, and their saves reach the backend; they
-don't see each other type until it is back. [`hocuspocus/README.md`](hocuspocus/README.md)
+don't see each other type until it is back, nor, in a file they have open, what
+the tutor or a program writes. [`hocuspocus/README.md`](hocuspocus/README.md)
 says what it is made of, and [SYNCING.md](SYNCING.md) how it all fits together.
 
 ## What the host needs
@@ -526,7 +528,10 @@ above what anybody's work needs:
   stopped, and it is back in a few seconds. The documents' host ran in about
   100 MB with nothing open (not measured with a class in it), and holds every
   open file's document: `HOCUSPOCUS_MEMORY_LIMIT=512m` does the same for it,
-  and people's pages bring back what it had not stored.
+  and people's pages bring back what it had not stored. A text file that people
+  edit together has no size limit of its own. A very large one is in the host's
+  memory while it is open, several times over for a moment at each store, and is
+  sent whole to the backend at least every five seconds while people type.
 
 ## Day to day
 

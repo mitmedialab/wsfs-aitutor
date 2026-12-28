@@ -4,8 +4,13 @@ A small Node service around [Hocuspocus](https://tiptap.dev/docs/hocuspocus),
 which merges what people type in one file and sends it to each other. It
 listens on one port, for browsers (a websocket) and for the backend (HTTP).
 
-It keeps nothing on a disk. The backend keeps each file's document, as bytes
-that it can't read, and hands them out again. If this service stops, people type
+It is one more client of wsfs, the backend's file system: it submits the text it
+merged, and wsfs decides whether that is what the file says. It decides nothing
+about files, versions or who may open them, and wsfs works without it.
+
+It isn't used for versioning, and has no disk of its own. Its working state is each
+file's document. The backend keeps that, as bytes that it never reads, and hands
+them out again. If this service stops, people type
 on, and their browsers bring back whatever it had not handed over.
 [SYNCING.md](../SYNCING.md) has the whole of it.
 
@@ -65,6 +70,19 @@ document too) and one store of the whole document, a second after the last
 thing typed, however many saves came in that second. A store that was under way
 when the save came finds the save waiting, and is followed by one more. A write
 from outside costs one question more (where it goes) and one store more.
+
+A text file has no size limit here. A very large one is in memory for as long as
+somebody has it open, with a copy for each write from outside while that is merged.
+The whole of it is encoded and sent at each store, at least every five seconds while
+people type. What was typed and deleted in it is never trimmed.
+
+## When its text is what the file says
+
+What it stores becomes a version when the file still has this document, the store
+is newer than the last (`revision`), nobody is typing (`quiet`), nothing waits that
+it hasn't got, and the text isn't what the file says already. It need not have seen
+the file's newest version, as a person's save must. That version has no author, and
+the origin `merge` (`hold_document` in `backend/wsfs/service.py`).
 
 ## A write from outside
 

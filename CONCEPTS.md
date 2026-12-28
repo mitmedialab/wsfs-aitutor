@@ -228,9 +228,17 @@ Nothing is overwritten: the current state is the newest row of each.
 **Version.** One row in one of those logs. A file's versions are its content
 rows (`TextContent`, `BlobContent`). Each says:
 
-- who wrote it (`user_id`);
+- who wrote it (`user_id`), or nobody, if it was merged from what several people
+  typed;
+- what it was made for (`origin`): a pause in the typing, a run, a question to
+  the tutor, a restore, a merge and so on
+  ([SYNCING.md](SYNCING.md#where-a-version-came-from));
 - when;
 - its size.
+
+A version is what one client could see at that moment: a person's screen, a
+whole text that somebody or something wrote, or what the documents' host had
+merged.
 
 Text is stored as the change from the version before; `reconstruct` gives
 any version's whole text. The tutor's `file_history` lists a file's versions,
@@ -257,22 +265,26 @@ deleted, became bytes or got another document. It is kept beside the refusals.
 
 **Save.** What somebody's screen said of a file they have open, at one moment:
 the exact text, kept to the letter whatever others typed meanwhile. It becomes
-what the file says if they had seen the file's newest version. Otherwise it is
-kept beside the file, and still reads back by its id.
+what the file says if they had seen the file's newest version, and nothing that
+was written from outside waits to be merged. Otherwise it is kept beside the
+file, and still reads back by its id.
 
 **Snapshot.** The versions of the files a person had on screen when they did
 something: asking the tutor a question, or running code. It lets the tutor
 read exactly what they saw, whoever had typed it, even after the files have
-changed.
+changed. It may name a save that the server hasn't received. Then that is what is
+said, until the save arrives.
 
 **Document** (`wsfs/documents.py`, [SYNCING.md](SYNCING.md)). The Yjs document of
 one text file, which an editor is bound to. Each browser with the file open has it,
 and the database keeps it as bytes beside the file's versions. Where people typed
-at once, what it says once they pause is the file's next version.
+at once, what it says once they pause is the file's next version, with the origin
+`merge` and no author.
 
 **Documents' host** ([`hocuspocus/`](hocuspocus/README.md)). The service that every
-browser with a file open is connected to. It merges what they type, and hands the
-document to the backend.
+browser with a file open is connected to. It controls live collaboration only: it
+merges what people type, and hands the document to the backend. The files, their
+versions and who may open them are wsfs's, and wsfs works without it.
 
 **Room** ([COLLABORATION.md](COLLABORATION.md)). Where the documents' host serves one
 file's document, so that what each person types, and their carets, reach the others

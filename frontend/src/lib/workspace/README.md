@@ -79,5 +79,5 @@ what must stay true. Beside it:
 | `rooms.ts` | every room a workspace holds: opened, put down, and told what the stream says |
 | `room-types.ts` | what a room is given (a provider, this machine's copy) and what it answers |
 | `room-text.ts` | a shared text made to say something |
-| `room-store.ts` | what is typed in a room saved to its file, and the file seen to say what the room does |
+| `room-store.ts` | what is on screen, saved to the letter; and while the documents' host is away, the file brought to say all that the document does |
 | `room-record.ts` | every update to a room's document, logged for browser checks (development only) |
