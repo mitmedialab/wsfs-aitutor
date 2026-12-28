@@ -178,9 +178,9 @@ declare namespace Rooms {
    * WHATEVER GOES WRONG, NOTHING TYPED IS LOST OR SAID TWICE: two people,
    * one in two tabs, a third who may only read, a program that writes, a
    * service and a backend that go away and come back, a service that is
-   * killed, lost answers, pages that are closed or killed, and a file that gets
-   * another document. What went wrong, on
-   * a few afternoons at random.
+   * killed, a connection to it that brings nothing more and doesn't say so, lost
+   * answers, pages that are closed or killed, and a file that gets another
+   * document. What went wrong, on a few afternoons at random.
    */
   export type BadAfternoons = Table<
     typeof badAfternoons,

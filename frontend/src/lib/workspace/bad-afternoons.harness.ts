@@ -96,6 +96,10 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     [2, "the service goes, or comes back", () => service.away(!service.isAway)],
     [2, "the backend goes, or comes back", () => world.backendAway(next() < 0.4, pages())],
     [2, "the service is killed, and starts again", () => service.kill()],
+    [2, "a page's connection to the service brings nothing more", () => {
+      const room = pick(places).page.room();
+      if (room) service.silence(room.doc);
+    }],
     [2, "kill a page", async () => {
       const place = pick(places);
       place.page.kill();

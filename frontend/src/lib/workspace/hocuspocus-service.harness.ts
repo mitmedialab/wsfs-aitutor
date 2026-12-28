@@ -14,9 +14,22 @@ const LATENCY_MS = 50;
 const QUIET_MS = 1_000;
 const LONGEST_MS = 5_000;
 const AGAIN_MS = 2_000;
+/** How long a page takes a connection that says nothing for one that is up (`SILENCE_MS` in `collaboration/hocuspocus.ts`). */
+const SILENCE_MS = 30_000;
 
-type Live = { entry: string; document: string; doc: Y.Doc; revision: number; absorbed: number; by?: string; changedAt?: number; timer?: ReturnType<typeof setTimeout> };
-type Connection = { room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isOver: () => void };
+/** `isStored`: the server took it as all there is, and it is nothing else since. `dueSince`: since when it is to be stored. */
+type Live = {
+  entry: string;
+  document: string;
+  doc: Y.Doc;
+  revision: number;
+  absorbed: number;
+  isStored: boolean;
+  typedAt: number;
+  dueSince?: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
+type Connection = { room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isSilent: boolean; isOver: () => void };
 
 const encodedStateOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc);
 /** Which file and document a room is of. An entry's id has one hyphen here (`E-f`), or is a UUID. */
@@ -35,7 +48,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
   const nextRevision = (last: number) => (revision = Math.max(revision, last, Date.now() * 1_000) + 1);
   const membersOf = (room: string) => [...connections].filter((one) => one.room === room);
   const leaveAll = (members: Iterable<Connection>) => {
-    for (const one of members) Object.assign(one, { isIn: false, onItsWay: 0, visit: one.visit + 1 });
+    for (const one of members) Object.assign(one, { isIn: false, onItsWay: 0, visit: one.visit + 1, isSilent: false });
   };
 
   /** The file has another document, or none. */
@@ -47,40 +60,43 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     for (const one of members) one.isOver();
   };
 
-  const take = (live: Live, updates: { id: number; update: Uint8Array; by: string }[]) => {
-    for (const { id, update, by } of updates) {
+  const take = (live: Live, updates: { id: number; update: Uint8Array }[]) => {
+    for (const { id, update } of updates) {
       if (id <= live.absorbed) continue;
-      Y.applyUpdate(live.doc, update, by);
+      Y.applyUpdate(live.doc, update);
       live.absorbed = id;
     }
   };
 
-  const store = (room: string, quiet: boolean): void => {
+  const describe = ({ doc, revision, absorbed }: Live) => ({ state: encodedStateOf(doc), text: doc.getText(CONTENT).toString(), revision, absorbed });
+
+  /** As quiet, once whoever has it open has typed nothing for a while. Then it is put down, if nobody has. */
+  const store = (room: string): void => {
     const live = open.get(room);
     if (live === undefined) return;
     clearTimeout(live.timer);
     live.timer = undefined;
-    if (isServerAway()) return void (live.timer = setTimeout(() => store(room, quiet), AGAIN_MS));
-    live.changedAt = undefined;
-    live.revision = nextRevision(live.revision);
-    const left = documents.put(live.entry, live.document, {
-      state: encodedStateOf(live.doc), text: live.doc.getText(CONTENT).toString(), revision: live.revision, absorbed: live.absorbed, quiet, by: live.by,
-    });
-    if (left === "over") return end(room);
-    if (left.some(({ id }) => id > live.absorbed)) {
+    const isUsed = membersOf(room).some(({ isIn }) => isIn);
+    if (!live.isStored) {
+      if (isServerAway()) return void (live.timer = setTimeout(() => store(room), AGAIN_MS));
+      live.dueSince = undefined;
+      live.revision = nextRevision(live.revision);
+      const quiet = !isUsed || Date.now() - live.typedAt >= QUIET_MS * 0.9;
+      const left = documents.put(live.entry, live.document, { ...describe(live), quiet });
+      if (left === "over") return end(room);
+      const isAll = left.length === 0;
+      live.isStored = quiet && isAll;
       take(live, left);
-      return store(room, true);
+      if (!quiet || !isAll) return storeSoon(room, live, quiet);
     }
-    // The file says what the document does only once that is stored as quiet.
-    if (!quiet) return void (live.timer = setTimeout(() => store(room, true), QUIET_MS));
-    if (live.changedAt === undefined && membersOf(room).every(({ isIn }) => !isIn)) open.delete(room);
+    if (!isUsed) open.delete(room);
   };
 
-  const noteChange = (room: string, live: Live) => {
+  const storeSoon = (room: string, live: Live, now = false) => {
     clearTimeout(live.timer);
-    live.changedAt ??= Date.now();
-    const left = live.changedAt + LONGEST_MS - Date.now();
-    live.timer = setTimeout(() => store(room, left > QUIET_MS), Math.max(0, Math.min(QUIET_MS, left)));
+    live.dueSince ??= Date.now();
+    const left = live.dueSince + LONGEST_MS - Date.now();
+    live.timer = setTimeout(() => store(room), now ? 0 : Math.max(0, Math.min(QUIET_MS, left)));
   };
 
   const load = (entry: string, document: string): Live | "over" | undefined => {
@@ -90,24 +106,26 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     if (isServerAway()) return undefined;
     const loaded = documents.load(entry, document);
     if (loaded === "over") return "over";
-    const live: Live = { entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, absorbed: 0 };
+    const live: Live = { entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, absorbed: 0, isStored: loaded.isUntouched, typedAt: 0 };
     open.set(room, live);
     live.doc.on("update", (update: Uint8Array, origin: unknown) => {
-      if (typeof origin === "string") live.by = origin;
-      else if (origin !== undefined && origin !== null) live.by = (origin as Connection).by;
+      live.isStored = false;
+      if (connections.has(origin as Connection)) live.typedAt = Date.now();
       for (const one of membersOf(room))
         if (one !== origin && one.isIn) later(one, () => Y.applyUpdate(one.doc, update, one));
-      noteChange(room, live);
+      storeSoon(room, live);
     });
+    // Whoever stored it may have ended before it was a version of the file.
+    if (!live.isStored) storeSoon(room, live);
     take(live, loaded.updates);
     return live;
   };
 
-  /** Unless the connection has gone by then. */
+  /** Unless the connection has gone by then, or brings nothing. */
   const later = (one: Connection, then: () => void) => {
     const { visit } = one;
     setTimeout(() => {
-      if (one.visit === visit && connections.has(one)) then();
+      if (one.visit === visit && connections.has(one) && !one.isSilent) then();
     }, LATENCY_MS);
   };
 
@@ -131,7 +149,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
 
   const enterAs = ({ by, readonly }: { by: string; readonly: boolean }): Enter => (room, doc, isOver) => {
     service.joins += 1;
-    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isOver };
+    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isSilent: false, isOver };
     const send = (update: Uint8Array, origin: unknown) => {
       if (!one.isIn || origin === one || readonly) return;
       one.onItsWay += 1;
@@ -155,8 +173,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       destroy: () => {
         doc.off("update", send);
         connections.delete(one);
-        const live = open.get(room);
-        if (live && live.changedAt === undefined && membersOf(room).length === 0) store(room, true);
+        if (membersOf(room).length === 0) store(room);
       },
     };
   };
@@ -168,15 +185,21 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       take(live, loaded.updates);
       say(live.doc, change(live.doc.getText(CONTENT).toString()));
       live.revision = nextRevision(live.revision);
-      return { state: encodedStateOf(live.doc), text: live.doc.getText(CONTENT).toString(), revision: live.revision, absorbed: live.absorbed, by: live.by };
+      return describe(live);
     },
     pull: (entry, document) => {
       if (service.isAway || isServerAway()) return;
+      const room = `${entry}-${document}`;
+      const isOpen = open.has(room);
       const live = load(entry, document);
-      if (live === "over") return end(`${entry}-${document}`);
+      if (live === "over") return end(room);
       const loaded = documents.load(entry, document);
-      if (loaded !== "over" && live !== undefined) take(live, loaded.updates);
-      store(`${entry}-${document}`, true);
+      if (live === undefined || loaded === "over") return;
+      // Stored whether or not anything waits: a save may have made the file say less than the document does.
+      live.isStored = false;
+      take(live, loaded.updates);
+      if (isOpen) storeSoon(room, live);
+      else store(room);
     },
   };
   const sweeping = setInterval(() => {
@@ -218,6 +241,19 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       for (const one of members) join(one);
     },
     kill,
+    /** A page's connection brings nothing more, either way, and the page doesn't notice until it has been silent for long. */
+    silence: (doc: Y.Doc) => {
+      for (const one of connections) {
+        if (one.doc !== doc || !one.isIn) continue;
+        const { visit } = one;
+        one.isSilent = true;
+        setTimeout(() => {
+          if (one.visit !== visit) return;
+          leaveAll([one]);
+          join(one);
+        }, SILENCE_MS);
+      }
+    },
     /** A page that is killed says no goodbye. */
     drop: (doc: Y.Doc) => {
       for (const one of connections) if (one.doc === doc) connections.delete(one);

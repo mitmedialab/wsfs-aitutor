@@ -19,14 +19,14 @@ import type { StreamListener, Transport } from "./transport";
 
 type Version = { id: string; text: string; by: string; mime?: string };
 /** `state`: none while it is still as it began. `waiting`: what browsers handed in and Hocuspocus has not said it has. */
-type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: { id: number; update: Uint8Array; by: string }[] };
+type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: { id: number; update: Uint8Array }[] };
 type File = { id: string; name: string; versions: Version[]; row?: Row };
 type Listening = { listener: StreamListener; isHeld: boolean };
 
-/** What Hocuspocus is given of a document that it doesn't have open. */
-export type Loaded = { state: Uint8Array; revision: number; updates: Row["waiting"] };
+/** What Hocuspocus is given of a document that it doesn't have open. `isUntouched`: it is still as it began. */
+export type Loaded = { state: Uint8Array; isUntouched: boolean; revision: number; updates: Row["waiting"] };
 /** What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is to say so. */
-export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean; by?: string };
+export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean };
 /** Hocuspocus, as the server asks things of it. */
 export type Host = {
   /** Make this change in the document: what the text is to say, given what it says. Nothing, if it can't be reached. */
@@ -39,6 +39,8 @@ export const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
 const AT = { minted_at: null, offset: null, accepted_at: "2026-01-01T00:00:00Z" };
 const NOTHING = toBase64(new Uint8Array([0, 0]));
+/** Whose a version is that Hocuspocus made of what everybody typed. */
+const NOBODY = "nobody";
 
 /** Make the document say `text`, by the lines in which it says something else. */
 export const say = (doc: Y.Doc, text: string) =>
@@ -132,7 +134,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     if (head(file).mime) return undefined;
     return (file.row ??= { name: head(file).id, seed: head(file).text, revision: 0, waiting: [] });
   };
-  const loadedFrom = (row: Row): Loaded => ({ state: row.state ?? seedOf(row.name, row.seed), revision: row.revision, updates: [...row.waiting] });
+  const loadedFrom = (row: Row): Loaded => ({ state: row.state ?? seedOf(row.name, row.seed), isUntouched: row.state === undefined, revision: row.revision, updates: [...row.waiting] });
   const take = (row: Row, { state, revision, absorbed }: Omit<Said, "quiet">) => {
     if (revision > row.revision) Object.assign(row, { state, revision });
     row.waiting = row.waiting.filter(({ id }) => id > absorbed);
@@ -146,7 +148,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     if (said === undefined) return false;
     take(file.row, said);
     append(file, { id, text, by });
-    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by });
+    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by: NOBODY });
     return true;
   };
 
@@ -182,15 +184,16 @@ export const judgingServer = (starters: Record<string, string>) => {
       return { rejected: false };
     }
     if (op === "save") {
-      const { content: text, document, update, content_version, live } = request as Save;
+      const { content: text, document, update, content_version } = request as Save;
       if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
       const row = file.row === undefined && head(file).id !== document ? undefined : rowOf(file);
       if (row?.name !== document) return keepBeside(text), { rejected: true, reason: OTHER_DOCUMENT };
-      if (update !== NOTHING) row.waiting.push({ id: (count += 1), update: fromBase64(update), by });
+      if (update !== NOTHING) row.waiting.push({ id: (count += 1), update: fromBase64(update) });
       const isNext = content_version === head(file).id;
       if (isNext) append(file, { id: transaction, text, by });
       else keepBeside(text, false);
-      if (!live || !isNext) setTimeout(() => host.pull(id, document), 20);
+      // Whatever it says: its page may not have seen all of the version it was made on.
+      setTimeout(() => host.pull(id, document), 20);
       return isNext ? { rejected: false } : { rejected: false, draft: true };
     }
     if (op !== "write") throw new Error(`not judged here: ${op}`);
@@ -289,14 +292,14 @@ export const judgingServer = (starters: Record<string, string>) => {
         if (file?.row?.name !== document) return "over";
         take(file.row, said);
         const isWhole = file.row.waiting.length === 0 && file.row.revision === said.revision;
-        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: said.by ?? head(file).by });
+        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: NOBODY });
         return [...file.row.waiting];
       },
       waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.length ? [{ entry: id, document: row.name }] : [])),
     },
     useHost: (one: Host) => void (host = one),
     /** What waits for Hocuspocus has an update among it that nobody can read. */
-    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), update: new Uint8Array([1, 1]), by: "nobody" }),
+    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), update: new Uint8Array([1, 1]) }),
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),

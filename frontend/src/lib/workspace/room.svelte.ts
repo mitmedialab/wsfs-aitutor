@@ -365,6 +365,7 @@ import type {
   outliveAClassmate,
   readAlone,
   restoreAVersion,
+  saveOverAVersionNotSeen,
   shutAgainAtOnce,
   typeAfterTheServerWentBack,
   typeAtOnceWithNoService,
@@ -430,6 +431,17 @@ declare namespace Room {
     Invoke<typeof openOnThisMachinesCopy, []>,
     "=",
     { opened: ["a\ntyped before\n", "a\ntyped before\n"]; file: "a and more typed before written"; isEverybodyTold: true }
+  >;
+
+  /**
+   * A page can hear of a version before its words, and take what it saves then for
+   * the newest. The save is what its author saw, and the file still says what
+   * everybody typed, though nobody types again: the service is told of every save.
+   */
+  export type OverAVersionNotSeen = Expect<
+    Invoke<typeof saveOverAVersionNotSeen, []>,
+    "=",
+    { screen: "a\n"; kept: "a\n"; isToTheLetter: true; file: "a\ntheirs\n"; document: "a\ntheirs\n"; pages: ["a\ntheirs\n", "a\ntheirs\n"] }
   >;
 
   /** One update that can't be read keeps nobody from the file, nor from what others typed. */

@@ -868,3 +868,29 @@ export const openPastAnUnreadableUpdate = async () => {
   await pass(1_000);
   return { opened, isCaughtUp: page.room()?.isCaughtUp, file: file() };
 };
+
+/**
+ * A classmate types and saves while this page's connection to the service brings
+ * nothing, which it doesn't notice: it hears of the new version all the same, by
+ * its stream. It saves what is on its screen, as a run does, with nothing typed.
+ * What everybody has a while after the connection was made again.
+ */
+export const saveOverAVersionNotSeen = async () => {
+  const { server, service, saves, shared, file, openPage } = createWorld({ f: "a\n" });
+  const [mine, classmate] = [await openPage(), await openPage(undefined, { by: "classmate" })];
+  for (const page of [mine, classmate]) await page.open();
+  service.silence(mine.room()!.doc);
+  classmate.type("theirs\n");
+  await pass(3_000);
+  const screen = mine.says();
+  const { transaction } = mine.room()!.send();
+  await pass(60_000);
+  return {
+    screen,
+    kept: server.everHad.get(transaction),
+    isToTheLetter: [...saves].every(([one, { screen }]) => server.everHad.get(one) === screen),
+    file: file(),
+    document: shared(),
+    pages: [mine.says(), classmate.says()],
+  };
+};
