@@ -199,7 +199,9 @@ class Stillborn:
         self._ids: set[UUID] = set()
 
     def __contains__(self, request: SubmittedRequest) -> bool:
-        return request.id in self._ids
+        # A snapshot is of the workspace, whichever id it was sent under, and
+        # is kept of the files that are here (`records.differences_in`).
+        return not isinstance(request, (Snapshot, Execute)) and request.id in self._ids
 
     def note(self, request: SubmittedRequest, outcome: service.Outcome) -> None:
         if isinstance(request, Create) and outcome.response.rejected:

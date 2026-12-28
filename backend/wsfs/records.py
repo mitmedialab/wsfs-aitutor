@@ -21,18 +21,19 @@ a workspace must not see them, and it cannot: they are in tables of their own
 rather than filtered out of the ones it reads. That is also why they present
 no token and cannot lose a compare-and-swap -- there is nothing to swap.
 
-WHAT THEY CAN STILL BE REFUSED FOR is the claim itself. A snapshot naming a
-version this server never heard of describes a state that never existed, and an
-execution against a snapshot nobody took is output with no subject. Keeping
-either would be keeping a sentence with no referent.
+WHAT THEY CAN STILL BE REFUSED FOR is having no subject: a snapshot that names
+no file of this workspace, and an execution against a snapshot nobody took.
 
-HEARD OF, NOT ONLY ISSUED. A client names what is on its screen, and that is
-not always a version anybody else has: text kept as a draft because it had
-reached nobody, or a write this server went on to refuse. Both are rows here,
-`reconstruct` rebuilds both, and a snapshot naming one describes something
-real -- the code a run executed, or the code a question was about. Refusing it
-left the run linked to an older version, or the question asked with no code at
-all.
+NOT FOR NAMING A VERSION THAT ISN'T HERE. A client names what is on its screen,
+and that is not always a version anybody else has: text kept as a draft because
+it had reached nobody, a write this server went on to refuse, or A SAVE THAT
+HAS NOT ARRIVED YET. A page takes the snapshot of a run or a question at the
+moment of it, and queues it with the save of what is on screen; the snapshot
+may be answered first, or alone if the save is lost. Refused, the run or the
+question was linked to an older version, which is not what its person saw. So
+a snapshot is kept as it names things, and each version reads back as what it
+said once it is here (`reconstruct`): the file's, one kept beside it, or one
+refused. Until then it is said not to have arrived.
 """
 
 from __future__ import annotations
@@ -45,63 +46,8 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Execute, SeenEntry, Snapshot, Versions
-from .models import LOGS, REFUSED_LOGS, Entry, Execution, SnapshotDifference, WorkspaceSnapshot
+from .models import Entry, Execution, SnapshotDifference, WorkspaceSnapshot
 from .tree import Node, Tree, held_paths
-
-
-async def _find_issued(session: AsyncSession, versions: set[UUID]) -> set[UUID]:
-    """Which of these this server actually minted, across every log.
-
-    All five, not just the content one: a snapshot names what an entry was
-    CALLED and where it lived as well as what it held, and a token from any of
-    those is as real as one from any other.
-    """
-    if not versions:
-        return set()
-    matches: set[UUID] = set()
-    for log in LOGS:
-        rows = (
-            await session.exec(select(log.id).where(col(log.id).in_(versions)))
-        ).all()
-        matches.update(rows)
-    return matches
-
-
-async def _find_kept_aside(
-    session: AsyncSession, workspace_id: UUID, versions: set[UUID]
-) -> set[UUID]:
-    """Which of these this workspace kept without applying: a draft, or a
-    request that was refused.
-
-    Scoped by the refused row's own workspace column, as `reconstruct` reads
-    them -- so another workspace's draft is still a version this one never
-    heard of. Every refused log, not just content: a snapshot names an entry's
-    name and place as well, and `reconstruct` rebuilds a refused rename the
-    same way it rebuilds a refused write.
-    """
-    if not versions:
-        return set()
-    matches: set[UUID] = set()
-    for table in REFUSED_LOGS:
-        rows = (
-            await session.exec(
-                select(table.transaction).where(
-                    col(table.workspace_id) == workspace_id,
-                    col(table.transaction).in_(versions),
-                )
-            )
-        ).all()
-        matches.update(rows)
-    return matches
-
-
-def _list_named_versions(differences: Sequence[SnapshotDifference]) -> set[UUID]:
-    return {
-        version
-        for one in differences
-        for version in (one.name_version, one.parent_version, one.deleted_version, one.content_version)
-        if version is not None
-    }
 
 
 def _versions(entry: UUID, holder: Node | SeenEntry | SnapshotDifference) -> Versions:
@@ -122,55 +68,45 @@ def _files_held(nodes: list[Node]) -> dict[UUID, Versions]:
 
 async def differences_in(
     session: AsyncSession, tree: Tree, workspace_id: UUID, request: Snapshot
-) -> list[SnapshotDifference]:
+) -> list[SnapshotDifference] | None:
     """Where the workspace the client describes is not the one held here now.
+    None when it names no entry of this workspace at all.
+
+    AN ENTRY THAT ISN'T HERE IS LEFT OUT, and the rest is kept: its create was
+    refused, or it is another workspace's. A VERSION THAT ISN'T HERE IS KEPT AS
+    IT IS NAMED. It may be a save that arrives a moment later, and nothing but
+    its id can say so. Whoever reads the snapshot is told which versions this
+    workspace has nothing for (`reconstruct`), and is never given another.
 
     Asked with the workspace locked (`stream.Positions`), so "now" is one
     position, and it is the one the snapshot is kept with."""
     held = _files_held(await tree.nodes(session, workspace_id))
     named = {entry.id: _versions(entry.id, entry) for entry in request.entries}
-    otherwise = [versions for entry, versions in named.items() if versions != held.get(entry)]
+    otherwise = {entry: versions for entry, versions in named.items() if versions != held.get(entry)}
+    here = set[UUID]()
+    if otherwise:
+        here |= set(
+            await session.exec(
+                select(Entry.id).where(col(Entry.id).in_(otherwise), col(Entry.workspace_id) == workspace_id)
+            )
+        )
+    if not here and len(otherwise) == len(named):
+        return None
     not_named = [Versions(id=entry) for entry in held if entry not in named]
     return [
         SnapshotDifference(
             snapshot_id=request.transaction, entry_id=one.id, **one.model_dump(exclude={"id"})
         )
-        for one in [*otherwise, *not_named]
+        for one in [*(versions for entry, versions in otherwise.items() if entry in here), *not_named]
     ]
 
 
-async def refuses_snapshot(
-    session: AsyncSession, workspace_id: UUID, request: Snapshot, differences: Sequence[SnapshotDifference]
-) -> str | None:
-    """Only the differences are looked into: a file named as it is held here
-    is, by that, in this workspace and at versions this server issued."""
+def refuses_snapshot(request: Snapshot, differences: Sequence[SnapshotDifference] | None) -> str | None:
     if not request.entries:
         return "a snapshot of nothing describes nothing"
-
-    versions = _list_named_versions(differences)
-    unknown = versions - await _find_issued(session, versions)
-    unknown -= await _find_kept_aside(session, workspace_id, unknown)
-    if unknown:
-        return (
-            f"{len(unknown)} of the versions named were never issued, so this "
-            "describes a state the workspace was never in"
-        )
-
-    entries = {one.entry_id for one in differences}
-    rows = (
-        await session.exec(
-            select(Entry.id).where(
-                col(Entry.id).in_(entries),
-                col(Entry.workspace_id) == workspace_id,
-            )
-        )
-    ).all()
-    missing = entries - set(rows)
-    return (
-        None
-        if not missing
-        else f"{len(missing)} of the entries named are not in this workspace"
-    )
+    if differences is None:
+        return "none of the entries named are in this workspace"
+    return None
 
 
 async def refuses_execution(

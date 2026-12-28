@@ -4,8 +4,13 @@ A snapshot names what was on somebody's screen: for a run, the code that ran;
 for a question, the code the tutor is shown. That is not always a version the
 file has. Text kept as a draft, and a write that was refused, are both what a
 client was showing, and both are rebuilt by `reconstruct` -- so a snapshot
-naming either is kept, and reads back as that text. A version nobody ever
-sent, or another workspace's draft, is still refused.
+naming either is kept, and reads back as that text.
+
+A SNAPSHOT MAY ARRIVE BEFORE THE SAVE IT NAMES. It is kept as it names things,
+and reads back as that save's text once the save is here, whatever became of
+the save. Until then, and for good if the save never comes or was another
+workspace's, that file's text is said not to have arrived: never another
+version's.
 
 What is stored is the workspace's position, and the files that were on screen
 otherwise than the server held them. What reads back is what was named, however
@@ -15,6 +20,7 @@ the workspace has changed since.
 import json
 from uuid import UUID
 
+import pytest
 from sqlmodel import col, select
 
 from conftest import (
@@ -39,6 +45,8 @@ from wsfs import records
 from wsfs.backend import get_backend
 from wsfs.minted import mint
 from wsfs.tree import Node
+
+from .stand_in_host import StandInHost
 
 
 class _Client:
@@ -108,6 +116,14 @@ class _Client:
         """What the snapshot reads back as, in the shape `snapshot_of` takes."""
         response = await self.client.get(f"{self.at}/snapshots/{snapshot}", headers=[self.header])
         return {UUID(one.pop("entry")): one for one in response.json()["entries"]}
+
+    async def unresolved(self, entry: UUID, content: UUID) -> list[str]:
+        response = await self.client.post(
+            f"{self.at}/reconstruction",
+            json={"entries": [{"id": str(entry), "content_version": str(content)}]},
+            headers=[self.header],
+        )
+        return response.json()["entries"][0]["unresolved_versions"]
 
     async def text_of(self, entry: UUID, content: UUID) -> str | None:
         response = await self.client.post(
@@ -187,13 +203,8 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
         read_result = await view.read_file({"path": "main.py"})
         assert read_result["text"].splitlines()[1:] == [f"1\t{text}"], read_result
 
-    # A version nobody sent is still a state that never existed.
-    _, answer = await me.snapshot(entry, first_version, mint())
-    assert answer["rejected"] is True
-    assert "never issued" in answer["reason"]
-
-    # Another workspace's draft (the same student's work in another
-    # activity) is not this workspace's to name.
+    # Another workspace's versions (the same student's work in another
+    # activity) are nothing that this workspace reads, by any name.
     other = await CourseActivity(name=f"elsewhere {mint()}", course_id=test_activity.course_id).create(test_session)
     elsewhere = await Workspace(name="default", user_id=test_student.id, activity_id=other.id).create(test_session)
     them = await _student_in(
@@ -202,8 +213,134 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     theirs, theirs_created = await them.create("main.py", "theirs")
     their_draft, answer = await them.write(theirs, theirs_created, "x", draft=True)
     assert answer.get("draft") is True, answer
-    _, answer = await me.snapshot(entry, first_version, their_draft)
+    for elsewhere_version in (their_draft, theirs_created):
+        snapshot, answer = await me.snapshot(entry, first_version, elsewhere_version)
+        assert answer["rejected"] is False, answer
+        assert await me.text_of(entry, elsewhere_version) is None
+        assert await me.unresolved(entry, elsewhere_version) == ["content_version"]
+        read_result = await _view(test_workspace.id, test_student.id, snapshot).read_file({"path": "main.py"})
+        assert read_result["ok"] is False and "has not reached the server" in read_result["text"], read_result
+    # Nor is a file of theirs one that a snapshot here may be about.
+    _, answer = await me.snapshot(theirs, theirs_created, theirs_created)
     assert answer["rejected"] is True
+
+
+def _save(entry: UUID, document: UUID, since: UUID, text: str) -> dict[str, str]:
+    named = {"op": "save", "id": str(entry), "document": str(document), "content_version": str(since)}
+    return {**named, "content": text, "update": "AAA=", "transaction": str(mint())}
+
+
+@pytest.mark.parametrize("becomes", ["what the file says", "kept beside the file", "refused", "nothing: it never comes"])
+async def test_a_snapshot_names_what_was_on_screen_before_that_save_arrives(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+    documents_host: StandInHost,
+    becomes: str,
+):
+    """The page queues both at once, and the snapshot may be answered first, or
+    alone. It is never of the version before."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    documents_host.acts = False  # these saves are texts alone
+    entry, first = await me.create("main.py", "one\n")
+    _ = await test_client.post(f"{me.at}/documents/{entry}", headers=[test_student_header])
+    on_screen = "one\non screen é🙂\n"
+    save = _save(entry, first, first, on_screen)
+    if becomes == "kept beside the file":
+        _, answer = await me.submit(**_save(entry, first, first, "one\na classmate's\n"))
+        assert answer["rejected"] is False
+    elif becomes == "refused":
+        save["document"] = str(mint())
+    version = UUID(save["transaction"])
+
+    snapshot, answer = await me.snapshot(entry, first, version)
+    assert answer["rejected"] is False, answer
+    assert (await me.named_in(snapshot))[entry]["content_version"] == str(version)
+    assert await me.text_of(entry, version) is None
+    assert await me.unresolved(entry, version) == ["content_version"]
+    view = _view(test_workspace.id, test_student.id, snapshot)
+    listing, read_result = await view.list_files({}), await view.read_file({"path": "main.py"})
+    assert "main.py  (its text has not reached the server yet)" in listing["text"], listing
+    assert read_result["ok"] is False and "has not reached the server" in read_result["text"], read_result
+    assert "one" not in read_result["text"], "never another version"
+    # A run of what was on screen is kept with it.
+    ran, answer = await me.submit(op="execute", id=str(entry), snapshot=str(snapshot), outputs=[], ok=True)
+    assert answer["rejected"] is False, answer
+
+    if becomes == "nothing: it never comes":
+        return
+    _, answer = await me.submit(**save)
+    expected = {
+        "what the file says": (False, None),
+        "kept beside the file": (False, True),
+        "refused": (True, None),
+    }[becomes]
+    assert (answer["rejected"], answer.get("draft") or None) == expected, answer
+    assert await me.text_of(entry, version) == on_screen
+    assert await me.unresolved(entry, version) == []
+    read_result = await _view(test_workspace.id, test_student.id, snapshot).read_file({"path": "main.py"})
+    assert read_result["text"].splitlines()[1:] == ["1\tone", "2\ton screen é🙂"], read_result
+    assert (await me.named_in(snapshot))[entry]["content_version"] == str(version)
+
+
+async def test_a_snapshot_is_kept_of_the_files_that_are_here(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """One that it names may never have been made (its create was refused), or
+    be gone with a backup. The rest was on screen all the same."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    entry, first = await me.create("main.py", "one\n")
+    other, others = await me.create("other.py", "two\n")
+    never_made, its_version = mint(), mint()
+    four = ("name_version", "parent_version", "deleted_version", "content_version")
+    named = {
+        entry: dict.fromkeys(four, str(first)),
+        never_made: dict.fromkeys(four, str(its_version)),
+        other: dict.fromkeys(four, str(others)),
+    }
+    for first_named in (entry, never_made):  # whichever it is sent under
+        entries = [{"id": str(one), **versions} for one, versions in named.items()]
+        snapshot, answer = await me.submit(op="snapshot", id=str(first_named), entries=entries)
+        assert answer["rejected"] is False, answer
+        assert await me.named_in(snapshot) == {entry: named[entry], other: named[other]}
+    _, answer = await me.submit(op="snapshot", id=str(never_made), entries=[{"id": str(never_made), **named[never_made]}])
+    assert answer["rejected"] is True
+
+
+async def test_a_snapshot_is_not_refused_with_a_file_whose_create_was(
+    test_session: TestSession,
+    test_client: TestClient,
+    test_student: TestStudent,
+    test_student_header: TestStudentHeader,
+    test_workspace: TestWorkspace,
+):
+    """In one outbox. It goes by its own transaction, or by a file's (older pages)."""
+    await create_tables_for_models(test_session, WorkspaceSubscription, *wsfs.TABLES)
+    me = await _student_in(test_session, test_client, test_student, test_student_header, test_workspace.id)
+    entry, first = await me.create("main.py", "one\n")
+    refused, its_create = mint(), mint()
+    four = ("name_version", "parent_version", "deleted_version", "content_version")
+    create = {"op": "create", "transaction": str(its_create), "id": str(refused), "type": "file", "name": "", "content": {"type": "text", "content": "x"}}
+    entries = [{"id": str(refused), **dict.fromkeys(four, str(its_create))}, {"id": str(entry), **dict.fromkeys(four, str(first))}]
+    snapshots = [
+        {"op": "snapshot", "transaction": str(own := mint()), "id": str(own), "entries": entries},
+        {"op": "snapshot", "transaction": str(mint()), "id": str(refused), "entries": entries},
+    ]
+    response = await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [create, *snapshots]})
+    assert response.status_code == 200, response.text
+    reply = response.json()
+    assert [one["transaction"] for one in reply["rejected_transactions"]] == [str(its_create)], reply
+    assert reply["applied_transactions"] == [one["transaction"] for one in snapshots]
+    for one in snapshots:
+        assert [*await me.named_in(UUID(one["transaction"]))] == [entry]
 
 
 async def test_a_question_names_the_files_on_screen_and_what_their_editor_shows(

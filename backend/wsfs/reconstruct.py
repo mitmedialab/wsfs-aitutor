@@ -13,9 +13,10 @@ has not ruled on and sometimes ones it went on to refuse. Those still described
 the screen. So every token is looked for in the applied logs and, failing that,
 in the refused ones, and the answer does not say which it came from.
 
-What the answer DOES say is when a token cannot be found at all. That is not
-the same as an entry with no name: it is work that never reached this server,
-sitting in an outbox or gone with the tab that held it. `unresolved_versions` names
+What the answer DOES say is when a token cannot be found at all, in this
+workspace and of that entry. That is not the same as an entry with no name: it
+is work that has not reached this server, on its way, sitting in an outbox or
+gone with the tab that held it. A snapshot may name such a one (`records`). `unresolved_versions` names
 those, so a caller rebuilding a tree can tell a hole from a fact.
 
 The route is a wrapper over `reconstruct_filesystem`. Everything is here so that
@@ -64,16 +65,21 @@ class _PropertyRows:
     applied_rows: dict[UUID, Any]
     refused_rows: dict[UUID, Any]
 
-    def at(self, token: UUID | None) -> Any | None:
+    def at(self, token: UUID | None, entry: UUID) -> Any | None:
         """Applied first.
 
         A token can be in both only if a client spent one id twice and the
         second attempt landed -- and what the filesystem HOLDS is the one that
         landed, so that is the one a reconstruction shows.
+
+        ONLY A ROW OF THE ENTRY ASKED ABOUT. A snapshot may name any id at all
+        (`records.differences_in`), and another file's version is nothing that
+        this one ever said.
         """
         if token is None:
             return None
-        return self.applied_rows.get(token) or self.refused_rows.get(token)
+        row = self.applied_rows.get(token) or self.refused_rows.get(token)
+        return row if row is not None and row.entry_id == entry else None
 
 
 async def _find_applied_rows(
@@ -196,10 +202,10 @@ async def reconstruct_filesystem(
 
     answers: list[ReconstructedEntry] = []
     for entry in versions:
-        name = names.at(entry.name_version)
-        parent = parents.at(entry.parent_version)
-        deletion = deletions.at(entry.deleted_version)
-        content = contents.at(entry.content_version)
+        name = names.at(entry.name_version, entry.id)
+        parent = parents.at(entry.parent_version, entry.id)
+        deletion = deletions.at(entry.deleted_version, entry.id)
+        content = contents.at(entry.content_version, entry.id)
 
         answers.append(
             ReconstructedEntry(

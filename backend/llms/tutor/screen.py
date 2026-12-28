@@ -624,7 +624,7 @@ async def _describe_text_file(
         view_note = f" (its metadata, shown above it: {metadata}){view_note}"
     content = stored_file.content if stored_file is not None else None
     if content is None:
-        return f"- {file.path}{view_note}"
+        return f"- {file.path}{view_note}" + ("" if stored_file is None else f" ({workspace_kit.NOT_ARRIVED})")
     if content.kind == "text":
         body = await view.text(stored_file)
         count = len(body.splitlines()) if body is not None else 0

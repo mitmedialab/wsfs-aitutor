@@ -1567,8 +1567,9 @@ async def _record(
     subscriber folding an entry's history would have to learn to ignore them.
 
     Refused for one thing only -- whether the claim refers to anything. A
-    snapshot naming a version nobody issued, or an execution against a
-    snapshot nobody took, is a sentence with no subject.
+    snapshot of no file here, or an execution against a snapshot nobody took,
+    is a sentence with no subject. A version named that isn't here is none: it
+    may be a save on its way (`records`).
     """
     session = submission.session
     workspace_id = submission.workspace
@@ -1579,7 +1580,7 @@ async def _record(
     tree = submission.schema.tree
     if isinstance(request, Snapshot):
         differences = await records.differences_in(session, tree, workspace_id, request)
-        reason = await records.refuses_snapshot(session, workspace_id, request, differences)
+        reason = records.refuses_snapshot(request, differences)
     else:
         differences = []
         reason = await records.refuses_execution(session, tree, workspace_id, request)
@@ -1592,7 +1593,7 @@ async def _record(
     if isinstance(request, Snapshot):
         session.add(records.snapshot_row(workspace_id, submission.user, request, submission.positions.at))
         await session.flush()  # the row its differences name
-        session.add_all(differences)
+        session.add_all(differences or [])
     else:
         session.add(
             records.execution_row(workspace_id, submission.user, request)

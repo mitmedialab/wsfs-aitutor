@@ -2908,7 +2908,7 @@
           "entries"
         ],
         "title": "Snapshot",
-        "description": "A claim that the workspace looked like this.\n\nNOT A MUTATION. It changes nothing about any entry, so it presents no\ntoken, cannot conflict, and is not in the event stream. What it can be\nrefused for is naming a version that was never issued -- a claim about a\nstate that never existed is not worth keeping.\n\n`id` is inherited and unused: a snapshot is about the workspace rather\nthan about one entry. It carries the transaction's own id so that dedup,\nthe outbox and `utc_offset` all work exactly as they do for everything\nelse."
+        "description": "A claim that the workspace looked like this.\n\nNOT A MUTATION. It changes nothing about any entry, so it presents no\ntoken, cannot conflict, and is not in the event stream. What it can be\nrefused for is naming no entry of this workspace. An entry that isn't here\nis left out. A VERSION THAT ISN'T HERE IS KEPT AS NAMED: it may be a save\nthat arrives after the snapshot, and reads back as that save's text then,\nwhether the save became what the file says, was kept beside it or was\nrefused (`ReconstructedEntry.unresolved_versions` until then).\n\n`id` is inherited and unused: a snapshot is about the workspace rather\nthan about one entry. It carries the transaction's own id so that dedup,\nthe outbox and `utc_offset` all work exactly as they do for everything\nelse."
       },
       "SnapshotEntry": {
         "properties": {

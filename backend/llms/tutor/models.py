@@ -43,8 +43,8 @@ class ChatQuestion(  # pyright: ignore[reportUnsafeMultipleInheritance]
     what a primary key it chose gives, at no cost.
 
     THE SNAPSHOT IS NULLABLE, and that is not sloppiness. A snapshot is itself a
-    transaction the client sent moments earlier; it can be refused, for naming a
-    version this server never issued, and a client that cannot reach the server
+    transaction the client sent moments earlier; it can be refused, for naming
+    no file of the workspace, and a client that cannot reach the server
     at all has none to name. A tutor that answers from the question alone is
     worse than one that can see the workspace and much better than an error, so
     the column records that this question came with nothing to look at.

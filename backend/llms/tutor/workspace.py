@@ -387,14 +387,26 @@ class _Content:
     show an image."""
 
 
+NOT_ARRIVED = "its text has not reached the server yet"
+"""What is said of a file whose version, as the snapshot names it, isn't here."""
+
+
+def _say_not_arrived(path: str) -> str:
+    return (
+        f"{path} was on the student's screen, but {NOT_ARRIVED}: their connection may be slow or lost. "
+        "You have not seen it. Say so if the question hangs on it, and ask them to ask again in a moment."
+    )
+
+
 @dataclass(frozen=True)
 class _File:
     path: str
     entry: UUID
     content_version: UUID | None
     content: _Content | None
-    """None when the version named could not be found: work that never reached
-    this server."""
+    """None when the version named could not be found: a save that has not
+    reached this server, or never will (`wsfs.records`). The tutor is told so
+    (`NOT_ARRIVED`), and never shown another version in its place."""
     workspace: UUID | None = None
     """The workspace it is in, for a file in one of the tutor's other folders
     (`mounts.py`); None for the student's own."""
@@ -680,7 +692,7 @@ class TutorView:
         if isinstance(file, str):
             return _refuse(file)
         if file.content is None:
-            return _refuse(f"{file.path}'s contents could not be recovered.")
+            return _refuse(_say_not_arrived(file.path))
         as_of = files.as_of
         body: str | None
         if tool_input.get("version") is not None:
@@ -1036,10 +1048,15 @@ async def _files_at_snapshot(
     gone: set[UUID] = set()
     if differed:
         for one in await reconstruct.reconstruct_filesystem(session, schema.text, workspace_id, differed):
-            if one.deleted or one.name is None:
+            # Where a version named isn't here (`records`), the file is where
+            # the server had it then.
+            name, parent = placed.get(one.id, (None, None))
+            name = name if "name_version" in one.unresolved_versions else one.name
+            parent = parent if "parent_version" in one.unresolved_versions else one.parent
+            if one.deleted or name is None:
                 gone.add(one.id)
             else:
-                placed[one.id] = (one.name, one.parent)
+                placed[one.id] = (name, parent)
     contents = await _content_infos(
         session, workspace_id, user_id, {one.content_version for one in named.values() if one.content_version}
     )
@@ -1265,7 +1282,7 @@ def _resolve(files: _FileSet, raw_path: Any, roots: Sequence[str] = ()) -> _File
 
 def _listing_line(file: _File) -> str:
     if file.content is None:
-        return f"{file.path}  (contents could not be recovered)"
+        return f"{file.path}  ({NOT_ARRIVED})"
     if file.content.kind == "text":
         return f"{file.path}  ({file.content.size:,} bytes)"
     return f"{file.path}  ({file.content.mime}, {file.content.size:,} bytes, not text)"
