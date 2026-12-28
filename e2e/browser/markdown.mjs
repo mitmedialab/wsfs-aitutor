@@ -338,12 +338,12 @@ try {
   await until(a, () => editor(a).isVisible(), 90_000);
   check(await until(a, async () => (await face(a, "both").count()) === 0), "with no room for both there are two buttons");
   check((await editor(a).isVisible()) && !(await isOnScreen(preview(a))), "the text is shown");
+  const rightOf = (name) => a.locator(`[data-region="${name}"]`).first().evaluate((one) => one.getBoundingClientRect().right);
   check(
-    await a.evaluate(() => {
-      const right = (name) => document.querySelector(`[data-region="${name}"]`).getBoundingClientRect().right;
-      return right("maximize") <= right("file-toolbar");
-    }),
+    // Not before the file is synced: what the row says until then is longer.
+    await until(a, async () => (await rightOf("maximize")) <= (await rightOf("file-toolbar"))),
     "and every button above it is in the panel",
+    `the last ends at ${await rightOf("maximize")}, the panel at ${await rightOf("file-toolbar")}`,
   );
   await shot("narrow-text-dark");
   await face(a, "drawn").click();

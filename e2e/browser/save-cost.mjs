@@ -24,7 +24,7 @@ for (const kb of (process.env.SIZES ?? "2,200").split(",").map(Number)) {
     // Nothing of theirs is routed: a page's own requests, as they are.
     const { people, ask, entry, stored } = await classmates(browser, `cost${kb}`, ["ada", "ben", "cyd"], { isCuttable: false, height: 1000 });
     const [ada, ...others] = people;
-    // Written from outside: typed in, 200 kB in one go takes the tab down on a small machine.
+    // Not by `insertText`, which goes in as typing: 50 kB took 43 s, and 200 kB the tab. A paste of that takes no time.
     const row = "# a line of forty characters, and no more\n";
     const v7 = (at) => at.toString(16).padStart(12, "0").replace(/^(.{8})(.{4})$/, "$1-$2") + crypto.randomUUID().slice(13).replace(/^-4/, "-7");
     const { content_version } = (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry);
