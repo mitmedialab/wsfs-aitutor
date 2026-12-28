@@ -336,11 +336,8 @@ Prefer these over class names.
 
 ### Known noise, and which of it is real
 
-- `net::ERR_ABORTED …/collaboration/rooms/watch` and `…/chat/stream` on shutdown are the app's own
+- `net::ERR_ABORTED …/stream` and `…/chat/stream` on shutdown are the app's own
   long-poll connections being canceled when the browser closes. Expected.
-- `liveblocks.io/loading.svg` is blocked by COEP — it sends no
-  `Cross-Origin-Resource-Policy` header and the app sets `require-corp` because
-  pyodide needs it. Cosmetic, happens in production too, genuinely broken.
 - `cdn.tldraw.com` fonts return **502 from the devcontainer proxy**, so they
   cannot be judged from in here. Check outside the container before concluding
   anything about them.

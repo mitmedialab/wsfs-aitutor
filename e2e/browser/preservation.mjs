@@ -34,7 +34,7 @@ const troubles = new WeakMap();
 const noted = (context, line) => troubles.set(context, [...(troubles.get(context) ?? []), line].slice(-12));
 const open = async (context, email) => {
   const page = await enter(context, { email, activity: ACTIVITY });
-  page.on("console", (m) => { if (m.type() === "error" && !/Liveblocks websocket/.test(m.text())) noted(context, "console: " + m.text().slice(0, 200)); });
+  page.on("console", (m) => { if (m.type() === "error" && !/WebSocket connection to/.test(m.text())) noted(context, "console: " + m.text().slice(0, 200)); });
   page.on("pageerror", (e) => noted(context, "pageerror: " + String(e).slice(0, 200)));
   await page.waitForTimeout(2500);
   await openFile(page, FILE);

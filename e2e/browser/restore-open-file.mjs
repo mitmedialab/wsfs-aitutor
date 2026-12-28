@@ -9,8 +9,6 @@
  * is queued (`Room.CatchUpAfterOwnWrite` in
  * `frontend/src/lib/workspace/room.svelte.ts`). ONE TAB, as a student usually
  * has: a second one with the file open would bring the text to the first.
- * Most worth running under a collaboration service (`DEV_ID=tour`, or a stack
- * started with COLLABORATION=y-sweet), as production has one.
  *
  *   node e2e/browser/restore-open-file.mjs
  */

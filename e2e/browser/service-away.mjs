@@ -1,7 +1,7 @@
 /**
- * Does typing survive the collaboration service going away, a tab that closes
- * right after a key, and a big file? Under `y-sweet` and `liveblocks`, whose
- * rooms the browser joins directly.
+ * Does typing survive the documents' host (`hocuspocus/`) going away for one
+ * browser, a tab that closes right after a key, and a big file? The host is cut
+ * off in the browser: `host-away.mjs` stops the container itself.
  *
  *   closing   type, and close the tab 0, 60 and 150 ms after the last key: a
  *             fresh browser has every line, once
@@ -23,41 +23,10 @@
  */
 import { APP, editorText, enter, launch, newContext, openFile } from "./agent.mjs";
 import { check, finish, session, until } from "./collab.mjs";
+import { ways } from "./people.mjs";
 
 const FILE = "main.py";
 const ACTIVITY = "week-1-python";
-const SERVICE = /liveblocks\.io|:8002|\/d\/[^/]+\/ws/;
-const BACKEND = /\/backend\//;
-
-/**
- * A page's ways out, each to be cut and put back. `cut.service`: "closed"
- * drops the sockets and refuses new ones, "silent" swallows what they carry.
- */
-const ways = async (context) => {
-  const cut = { service: "", backend: false };
-  const sockets = new Set();
-  await context.routeWebSocket(SERVICE, (page) => {
-    if (cut.service === "closed") return void page.close({ code: 1001 });
-    const server = page.connectToServer();
-    sockets.add([page, server]);
-    page.onMessage((message) => cut.service || server.send(message));
-    server.onMessage((message) => cut.service || page.send(message));
-  });
-  await context.route(BACKEND, (route) => (cut.backend ? route.abort("connectionfailed") : route.fallback()));
-  return {
-    service: (how) => {
-      cut.service = how;
-      if (how === "silent") return;
-      // Whatever was swallowed is gone: a socket that carried nothing is of no use after.
-      for (const [page, server] of sockets) {
-        void page.close({ code: 1001 }).catch(() => undefined);
-        void server.close().catch(() => undefined);
-      }
-      sockets.clear();
-    },
-    backend: (is) => (cut.backend = is),
-  };
-};
 
 const focus = (page) => page.locator(".monaco-editor").last().click();
 const clear = async (page) => {

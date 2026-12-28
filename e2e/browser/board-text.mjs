@@ -8,7 +8,7 @@
  *   1. a new, empty `.board` file opens as a board, and is written as one
  *   2. drawing a shape writes its record into the text -- and the server
  *      STORES it, as a version of the file
- *   3. the other tab draws the same shape
+ *   3. the other tab draws the same shape, and each draws the other's cursor
  *   4. the board's text can be shown beside it, and is the records
  *   5. editing that text changes the drawing, in the other tab
  *   6. moving a shape rewrites its numbers in the text and nothing else
@@ -173,6 +173,24 @@ try {
   check(await until(b, () => canvas(b).isVisible(), 30_000), "the second tab draws the board");
   const shapeIn = (page) => page.locator(`[data-region="board"] .tl-shape[data-shape-id="${shape?.id}"]`);
   check(await until(b, async () => (await shapeIn(b).count()) === 1), "with the first tab's rectangle on it");
+
+  // ── Each sees the other's cursor ─────────────────────────────────────────
+  const cursorIn = async (page) => {
+    const [one, area] = [await page.locator(".tl-collaborator__cursor").first().boundingBox({ timeout: 500 }).catch(() => null), await canvas(page).boundingBox()];
+    return one && { x: Math.round(one.x - area.x), y: Math.round(one.y - area.y) };
+  };
+  for (const [from, to, name] of [[a, b, "A"], [b, a, "B"]]) {
+    const area = await canvas(from).boundingBox();
+    await from.mouse.move(area.x + 420, area.y + 320, { steps: 5 });
+    await until(to, async () => (await cursorIn(to)) !== null, 10_000);
+    const first = await cursorIn(to);
+    await from.mouse.move(area.x + 520, area.y + 380, { steps: 5 });
+    const isFollowed = await until(to, async () => {
+      const now = await cursorIn(to);
+      return first && now && Math.abs(now.x - first.x - 100) < 5 && Math.abs(now.y - first.y - 60) < 5;
+    }, 10_000);
+    check(isFollowed, `${name}'s cursor is drawn on the other's board, and follows`, `${JSON.stringify(first)} -> ${JSON.stringify(await cursorIn(to))}`);
+  }
 
   // ── 4. Its text, beside it ────────────────────────────────────────────────
   console.log("\nthe board's text");
