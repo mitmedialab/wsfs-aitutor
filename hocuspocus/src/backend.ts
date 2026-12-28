@@ -4,7 +4,7 @@
 export type Room = { entry: string; name: string };
 
 /** What a browser handed the backend, in the order it came. */
-export type Waiting = { id: number; update: string; user: string | null };
+export type Waiting = { id: number; update: string };
 
 export type Stored = { state: string | null; seed: string | null; revision: number; updates: Waiting[] };
 
@@ -12,12 +12,13 @@ export type Store = {
   state: string;
   text: string;
   revision: number;
-  /** Nobody is typing: what the text says now is worth a version, if the file says something else. */
+  /**
+   * Nobody is typing: what the text says now is worth a version, if the file says
+   * something else. That version is nobody's: no one screen said it.
+   */
   quiet: boolean;
   /** The last of `Waiting` that is in `state`. */
   absorbed: number | null;
-  /** Who typed last. */
-  user: string | null;
 };
 
 /**

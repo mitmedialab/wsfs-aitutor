@@ -55,7 +55,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
       person.doc.getText(CONTENT).insert(place(textOf(person.doc)), word());
     } else if (what < 12) {
       dee.getText(CONTENT).insert(place(textOf(dee)), word());
-      backend.handIn(Y.encodeStateAsUpdate(dee, given), "dee");
+      backend.handIn(Y.encodeStateAsUpdate(dee, given));
       given = Y.encodeStateVector(dee);
       if (pick(2) === 0) await world.ask("pull").catch(() => undefined);
     } else if (what < 14) {
@@ -63,7 +63,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
       const at = place(said.text ?? "");
       await wait(pick(30));
       const added = word();
-      const edit = status === 200 && (await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 0, insert: added }], user: null }));
+      const edit = status === 200 && (await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 0, insert: added }] }));
       if (edit && edit.status === 200) backend.keepEdit(edit.said);
       else words -= 1; // Refused, and tried again by whoever wrote it.
     } else if (what < 16) {

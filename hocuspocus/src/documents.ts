@@ -47,8 +47,7 @@ type Kept = {
    */
   settled?: { changes: number; absorbed: number | null };
   revision: number;
-  /** Who typed last, and when anybody who has it open did. */
-  user: string | null;
+  /** When somebody who has it open last typed. */
   typedAt: number;
   /** After a store that failed: how many have in a row, and the next try. */
   failures: number;
@@ -63,8 +62,8 @@ const WRITES_REMEMBERED = 50;
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
 
-/** A change made here and not by a connection: Hocuspocus's own shape for it. */
-const madeFor = (user: string | null) => ({ source: "local" as const, context: { user } });
+/** The origin of a change made here and not by a connection: Hocuspocus's own shape for it. */
+const MADE_HERE = { source: "local" as const, context: { user: "" } };
 
 /** What no file's text has: an editor ends lines with "\n" alone, and no Postgres column takes U+0000. */
 const UNSTORABLE = /\r\n?|\0/g;
@@ -164,7 +163,7 @@ export class LiveDocuments {
    * ONE `id` IS MADE ONCE. The backend asks again when it didn't hear the answer, or
    * could not commit what it did with it, and the change is in the document by then.
    */
-  edit(room: string, id: string | undefined, state: string, edits: Edit[], user: string | null): Omit<Store, "quiet" | "user"> {
+  edit(room: string, id: string | undefined, state: string, edits: Edit[]): Omit<Store, "quiet"> {
     const document = this.hocuspocus.documents.get(room);
     // This process is another than the one that was read from.
     if (document === undefined) throw new Refusal("away");
@@ -174,7 +173,7 @@ export class LiveDocuments {
     Y.applyUpdate(copy, decode(state));
     const before = Y.encodeStateVector(copy);
     copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
-    Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), madeFor(user));
+    Y.applyUpdate(document, Y.encodeStateAsUpdate(copy, before), MADE_HERE);
     if (id !== undefined) writes.push(id);
     writes.splice(0, writes.length - WRITES_REMEMBERED);
     return this.#describe(document);
@@ -250,12 +249,11 @@ export class LiveDocuments {
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
       // Whoever stored `state` may have ended before it was a version of the file.
-      changes: 0, absorbed: null, settled: state === null ? { changes: 0, absorbed: null } : undefined, revision, user: null, typedAt: 0, failures: 0, isOver: false, writes: [],
+      changes: 0, absorbed: null, settled: state === null ? { changes: 0, absorbed: null } : undefined, revision, typedAt: 0, failures: 0, isOver: false, writes: [],
     };
     this.#kept.set(document, kept);
     document.on("update", (_update: Uint8Array, origin: unknown) => {
       kept.changes += 1;
-      kept.user = readUser(origin) ?? kept.user;
       if (isTyping(origin)) kept.typedAt = Date.now();
     });
     this.#takeIn(document, updates);
@@ -263,10 +261,10 @@ export class LiveDocuments {
 
   #takeIn(document: Document, updates: Waiting[]): void {
     const kept = this.#keptOf(document);
-    for (const { id, update, user } of updates) {
+    for (const { id, update } of updates) {
       if (kept.absorbed !== null && id <= kept.absorbed) continue;
       try {
-        Y.applyUpdate(document, decode(update), madeFor(user));
+        Y.applyUpdate(document, decode(update), MADE_HERE);
       } catch (problem) {
         // The text it goes with is a version of the file: nothing is lost by going on.
         console.error(`${document.name}: update ${id} can't be read, and is left out`, problem);
@@ -295,7 +293,7 @@ export class LiveDocuments {
   /** Take out of a document all that no file's text has, for everybody. Answers its text. */
   #tidy(document: Document): Y.Text {
     const text = document.getText(CONTENT);
-    const how = { ...madeFor(this.#keptOf(document).user), skipStoreHooks: true };
+    const how = { ...MADE_HERE, skipStoreHooks: true };
     const others = listOthers(document, text);
     if (others.length > 0) document.transact((transaction) => others.forEach((item) => item.delete(transaction)), how);
     // After that: a picture in the text takes up a place in it, and none in the string.
@@ -306,7 +304,7 @@ export class LiveDocuments {
   }
 
   /** What the backend is to keep of a document. */
-  #describe(document: Document): Omit<Store, "quiet" | "user"> {
+  #describe(document: Document): Omit<Store, "quiet"> {
     const kept = this.#keptOf(document);
     const text = this.#tidy(document);
     // Later than any before it, of an earlier process too: the backend passes over what is older than it has.
@@ -325,7 +323,7 @@ export class LiveDocuments {
     clearTimeout(kept.again);
     kept.again = undefined;
     const quiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
-    const what = { ...this.#describe(document), quiet, user: kept.user };
+    const what = { ...this.#describe(document), quiet };
     const { changes } = kept;
     try {
       const { updates } = await this.#backend.store(readRoom(document.name), what);
@@ -354,8 +352,8 @@ export class LiveDocuments {
         clientsCount: document.getConnectionsCount(),
         document,
         documentName: document.name,
-        lastContext: { user: this.#keptOf(document).user ?? "" },
-        lastTransactionOrigin: madeFor(null),
+        lastContext: MADE_HERE.context,
+        lastTransactionOrigin: MADE_HERE,
       },
       now,
     );
@@ -370,8 +368,3 @@ export class LiveDocuments {
 }
 
 const isTyping = (origin: unknown) => (origin as { source?: string } | null)?.source === "connection";
-
-const readUser = (origin: unknown): string | null => {
-  const from = origin as { source?: string; connection?: { context: { user: string } }; context?: { user: string | null } } | null;
-  return (from?.source === "connection" ? from.connection?.context.user : from?.context?.user) || null;
-};

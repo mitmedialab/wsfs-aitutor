@@ -36,7 +36,7 @@ test("two people type, both see it, and the backend has it a moment later, once"
   ben.type(8, "three\n");
   await until("it is stored", () => backend.text === "one\ntwo\nthree\n");
   assert.equal(backend.kept, "one\ntwo\nthree\n");
-  assert.equal(backend.versions.at(-1)?.user, "ben");
+  assert.ok(!("user" in (backend.stores.at(-1) as object)), "the version is nobody's: no one screen said it");
 });
 
 test("somebody who never stops typing is stored all the same, and what they say makes a version once they stop", async () => {
@@ -63,13 +63,12 @@ test("a document opens with its state, and with what waits at the backend", asyn
   for (const more of ["and ", "later: "]) {
     const before = Y.encodeStateVector(doc);
     doc.getText(CONTENT).insert(more === "and " ? 0 : 4, more);
-    backend.handIn(Y.encodeStateAsUpdate(doc, before), "ben");
+    backend.handIn(Y.encodeStateAsUpdate(doc, before));
   }
   const ada = world.join("ada");
   await until("she has all of it", () => ada.text() === "and later: one\ntyped before\n");
   await until("the backend is told", () => backend.waiting.length === 0);
   assert.equal(backend.text, "and later: one\ntyped before\n");
-  assert.equal(backend.versions.at(-1)?.user, "ben");
 });
 
 test("whoever opened the file offline and typed brings it, and nothing is there twice", async () => {
@@ -85,7 +84,7 @@ test("what was handed in by a browser that is here too is said once, and the bac
   const { doc, update } = typedAlone("once\n");
   const ada = world.join("ada", { doc });
   await until("open", ada.isSent);
-  backend.handIn(update, "ada");
+  backend.handIn(update);
   await world.ask("pull");
   await until("taken in", () => backend.waiting.length === 0);
   assert.equal(backend.kept, "one\nonce\n");
@@ -108,7 +107,7 @@ test("a save as somebody pauses, and the document is stored once", async () => {
   const ada = await open("ada");
   const before = Y.encodeStateVector(ada.doc);
   ada.type(0, "typed ");
-  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before), "ada");
+  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before));
   await world.ask("pull");
   await until("a version", () => backend.text === "typed one\n" && backend.waiting.length === 0);
   await wait(300);
@@ -122,7 +121,7 @@ test("a save that a store under way finds waiting costs one store more, and bein
   backend.mood = "locked";
   const { asked } = backend;
   await until("its store is under way", () => backend.asked > asked);
-  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before), "ada");
+  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before));
   await world.ask("pull");
   await until("asked what waits", () => backend.asked > asked + 1);
   backend.mood = "here";
@@ -132,11 +131,10 @@ test("a save that a store under way finds waiting costs one store more, and bein
 });
 
 test("pull takes in what waits for a file nobody has open, and puts it down again", async () => {
-  backend.handIn(typedAlone("handed in\n").update, "ada");
+  backend.handIn(typedAlone("handed in\n").update);
   assert.equal((await world.ask("pull")).status, 200);
   await until("in the file", () => backend.text === "one\nhanded in\n" && backend.waiting.length === 0);
   await until("put down", () => world.loaded === 0);
-  assert.equal(backend.versions.at(-1)?.user, "ada");
 });
 
 test("what was typed in a file while it was deleted is in it once it is back", async () => {
@@ -172,11 +170,11 @@ test("an update that can't be read is left out, and what comes after it isn't", 
 
 test("a store answered with what came meanwhile takes that in, and only then is there a version", async () => {
   const ada = await open("ada");
-  backend.handIn(typedAlone("from ben\n").update, "ben");
+  backend.handIn(typedAlone("from ben\n").update);
   ada.type(0, "x");
   await until("ada sees it", () => ada.text() === "xone\nfrom ben\n");
   await until("stored", () => backend.waiting.length === 0 && backend.versions.length > 0);
-  assert.deepEqual(backend.versions.map(({ text }) => text), ["xone\nfrom ben\n"]);
+  assert.deepEqual(backend.versions, ["xone\nfrom ben\n"]);
 });
 
 test("while the backend is away nothing is put down, and all of it is stored once it is back", async () => {
@@ -229,7 +227,7 @@ test("stopped while somebody types, what they had typed is a version, at the fir
   ada.type(0, "last ");
   await until("sent", ada.isSent);
   assert.deepEqual(await world.service.stop(0), []);
-  assert.equal(backend.versions.at(-1)?.text, "last one\n");
+  assert.equal(backend.versions.at(-1), "last one\n");
 });
 
 test("what an earlier process stored and didn't live to make a version of is made one as the file is opened", async () => {
@@ -259,19 +257,18 @@ test("a write from outside goes in beside what somebody types meanwhile, in the 
   ada.type(0, "typed since 🎉\n");
   await until("sent", ada.isSent);
   const edits = [{ at: 0, remove: 3, insert: "ONE" }, { at: 4, remove: 0, insert: "two\n" }];
-  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits, user: "tutor" });
+  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits });
   assert.equal(answer.said.text, "typed since 🎉\nONE\ntwo\n");
   assert.ok(answer.said.revision > 0 && answer.said.absorbed === null);
   await until("ada sees it", () => ada.text() === answer.said.text);
   await until("stored", () => backend.text === answer.said.text);
-  assert.equal(backend.versions.at(-1)?.user, "tutor");
 });
 
 test("a write from outside that is asked for again is made once", async () => {
   const ada = await open("ada");
   const write = async (id: string | undefined, insert: string) => {
     const { said } = await world.ask("read", { document: backend.document });
-    return world.ask("edit", { id, state: said.state, edits: [{ at: 0, remove: 0, insert }], user: null });
+    return world.ask("edit", { id, state: said.state, edits: [{ at: 0, remove: 0, insert }] });
   };
   assert.equal((await write("first", "b\n")).said.text, "b\none\n");
   await until("ada has it", () => ada.text() === "b\none\n");
@@ -292,11 +289,11 @@ test("a write from outside asks the backend nothing, and waits for nothing that 
   const ada = world.join("ada"); // Her loading waits for the lock that the write holds.
   await wait(50);
   const { updates, ...rest } = backend.document;
-  const waiting = { id: 7, update: encode(typedAlone("handed in\n").update), user: "ben" };
+  const waiting = { id: 7, update: encode(typedAlone("handed in\n").update) };
   const { said } = await world.ask("read", { document: { ...rest, updates: [...updates, waiting] } });
   assert.equal(said.text, "one\nhanded in\n");
   await wait(150); // A store of it is under way by now, and waits too.
-  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at: 0, remove: 0, insert: "0\n" }], user: null });
+  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at: 0, remove: 0, insert: "0\n" }] });
   assert.equal(answer.said.text, "0\none\nhanded in\n");
   assert.equal(answer.said.absorbed, 7);
   await until("ada has it", () => ada.text() === "0\none\nhanded in\n");
@@ -311,7 +308,7 @@ test("an edit after this service started again is refused, to be asked from the 
   const { said } = await world.ask("read", { document: backend.document });
   await world.service.stop();
   await world.serve(0);
-  assert.equal((await world.ask("edit", { id: randomUUID(), state: said.state, edits: [], user: null })).status, 503);
+  assert.equal((await world.ask("edit", { id: randomUUID(), state: said.state, edits: [] })).status, 503);
 });
 
 test("what no file may have is taken out of the document too", async () => {
@@ -362,7 +359,7 @@ test("places in the text are counted once what is no text is out of it", async (
   put(0);
   await until("sent", ada.isSent);
   const at = said.text.indexOf("def");
-  const { said: edited } = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 3, insert: "DEF" }], user: null });
+  const { said: edited } = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 3, insert: "DEF" }] });
   assert.deepEqual([said.text, edited.text], ["abc\ndef\none\n", "abc\nDEF\none\n"]);
   await until("on her screen", () => ada.text() === edited.text && ada.doc.getText(CONTENT).length === edited.text.length);
 });

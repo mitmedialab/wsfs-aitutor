@@ -31,7 +31,7 @@ export class FakeBackend {
   revision = 0;
   text: string;
   readonly seed: string;
-  readonly versions: { text: string; user: string | null }[] = [];
+  readonly versions: string[] = [];
   readonly stores: Store[] = [];
   waiting: Waiting[] = [];
   /**
@@ -75,19 +75,19 @@ export class FakeBackend {
     this.waiting = updates;
     if (this.mood !== "deleted" && store.quiet && updates.length === 0 && store.text !== this.text) {
       this.text = store.text;
-      this.versions.push({ text: store.text, user: store.user });
+      this.versions.push(store.text);
     }
   }
 
   /** What `edit` answered, which it keeps in the transaction it asked in. */
-  keepEdit(edited: Omit<Store, "quiet" | "user">) {
+  keepEdit(edited: Omit<Store, "quiet">) {
     const updates = this.waiting.filter(({ id }) => id > (edited.absorbed ?? 0));
-    if (edited.revision > this.revision) this.#keep({ ...edited, quiet: false, user: null }, updates);
+    if (edited.revision > this.revision) this.#keep({ ...edited, quiet: false }, updates);
   }
 
   /** What a browser gives it with a save. */
-  handIn(update: Uint8Array, user = "somebody") {
-    this.waiting.push({ id: (this.#last += 1), update: encode(update), user });
+  handIn(update: Uint8Array) {
+    this.waiting.push({ id: (this.#last += 1), update: encode(update) });
   }
 
   /** What the document it keeps says. */
