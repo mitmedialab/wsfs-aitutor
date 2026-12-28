@@ -21,15 +21,27 @@ when they saved can always be read back.**
 
 ## The idea
 
-Three programs share the work.
+**wsfs has the files. The documents' host has the typing.**
 
+- **wsfs**, the part of the backend in [`backend/wsfs/`](backend/wsfs) (Python),
+  controls the file system and its versions: creating, renaming, moving and
+  deleting files, their content versions, and snapshots. It says what a file says
+  and who may open it.
+- **The documents' host** ([`hocuspocus/`](hocuspocus)), a small Node service
+  beside it, controls live collaboration and nothing else. It merges what
+  everybody types in a file and sends it to each other.
 - **The browser** has its own copy of the file's Yjs document, in memory and on
   its computer's disk. An editor is bound to that copy.
-- **The documents' host** ([`hocuspocus/`](hocuspocus)), a small Node service,
-  merges what everybody types in a file and sends it to each other. It keeps
-  nothing on a disk.
-- **The backend**, in Python, keeps files, their versions, and who may open
-  them. It keeps each document too, as bytes that it never reads.
+
+**A version is what one client could see at that moment.** Browsers are clients of
+wsfs, and **the host is one more.** It submits the text it merged, and wsfs decides
+whether that becomes what the file says. wsfs works without the host: files are
+opened, saved, written and run while it is away.
+
+The host isn't used for versioning. It may keep its working state, so that it can
+put a document down, or be stopped, and go on later. That state is each document's
+bytes. They are in Postgres, handed to the backend, which never reads them
+(`wsfs_documents`).
 
 **Two questions are kept apart.**
 
@@ -40,7 +52,9 @@ names saves.
 
 *What does the file say?* The newest version (the **head**) answers that. It is the
 newest save or write whose author knew the head before it. Where people typed at
-once, it is what the host says their merged document says, once they pause.
+once, it is what the host says their merged document says, once they pause. That
+version was on nobody's screen, so it has no author, and says that it is a merge
+([Where a version came from](#where-a-version-came-from)).
 
 **Merging is Yjs's work, and is done on characters, never on two people's
 texts.** Yjs gives each character an identity (a client id and a number) as it is
@@ -55,8 +69,10 @@ document has a name, everybody who begins the document of that name makes the ve
 same characters, and nothing of a document of another name is ever merged into it.
 
 **One thing compares texts:** a program, the tutor or a restored version has a
-whole text and no characters. What it changed is worked out once, on the backend
-([`merge.py`](backend/wsfs/merge.py)), and made in the document by the host.
+whole text and no characters. The text is a version at once. What it changed is
+worked out on the backend when the host asks
+([`merge.py`](backend/wsfs/merge.py)), and the host makes that in the document,
+once.
 
 ## The words
 
@@ -64,8 +80,10 @@ whole text and no characters. What it changed is worked out once, on the backend
   Postgres (`wsfs_text_content`).
 - **Version.** What the file said at one moment. Its id is the **transaction**
   id, which the browser makes before it sends anything. So the same write can be
-  sent twice and be stored once. A version the host brought about has an id the
+  sent twice and be stored once. A version made of the host's text has an id the
   backend made.
+- **Origin.** What a version was made for, or by (`Origin` in
+  [`models.py`](backend/wsfs/models.py)).
 - **Head.** The newest version: what the file says now.
 - **Document.** The file's Yjs document (`wsfs_documents`: its name, its bytes
   and their revision). A file that nobody has opened in an editor has none.
@@ -78,13 +96,16 @@ whole text and no characters. What it changed is worked out once, on the backend
 - **Save.** What a browser sends of an open file: the text on screen, and a Yjs
   update (`Save` in [`contract.py`](backend/wsfs/contract.py)).
 - **Kept beside the file.** What becomes of a save whose author had not seen the
-  head. It is answered `{"rejected": false, "draft": true}`, can be read by its id
+  head, and of any save while a write from outside waits to be merged. It is answered `{"rejected": false, "draft": true}`, can be read by its id
   like a version, and never becomes what the file says.
   A file's History leaves it out ([`history.py`](backend/wsfs/history.py)).
 - **Update.** The characters a save carries. The backend keeps them
   (`wsfs_document_updates`) until the host says that it has them.
-- **Write.** A whole text, for a file that is written from outside its document:
-  by a program, the tutor, a restored version (`Write`).
+- **Write from outside.** A whole text, for a file that is written from outside its
+  document: by a program, the tutor, a restored version (`Write`). In a file with a
+  document it is a version at once, and **waits** until the host has merged it: a
+  row of `wsfs_document_updates` that names two versions, the one it replaced
+  (`base`) and its own (`after`).
 - **Outbox.** The browser's queue of writes and saves the server hasn't answered
   or the stream hasn't brought back yet, in IndexedDB.
 - **Draft.** A text a browser asks to have kept and not applied (`Workspace.keep`):
@@ -153,7 +174,7 @@ Meanwhile, in the browser that was typed in:
    | `content_version` | the newest version of the file that this document is known to have |
    | `update` | the characters the backend isn't known to have (`#beyond`), whoever typed them |
    | `origin` | what the save was made for |
-   | `live` | the host has all of this document already |
+   | `live` | whether the host has all of this document already. Nothing reads it |
 
    `origin` is said by whoever causes the save: `typing` for a pause, `run` and
    `question` for the save a run or a question to the tutor makes of what is in no
@@ -172,13 +193,18 @@ Meanwhile, in the browser that was typed in:
    [`main.py`](backend/wsfs/main.py). `open_submission` locks the workspace's
    row. `_apply_save` in [`service.py`](backend/wsfs/service.py) does the rest,
    in one transaction:
-   - If `content_version` is the head, the text is a new version, and the head.
-   - If it isn't, the text is kept beside the file (`_keep_beside`).
+   - If `content_version` is the head, and no write from outside waits, the text
+     is a new version, and the head.
+   - Otherwise the text is kept beside the file (`_keep_beside`).
    - Either way the update is kept for the host (`documents.hand_in`).
-8. Once that is committed, `Submission.commit` tells the host to come for the
-   update (`pull`), if the save was not `live` or was kept beside. Nobody waits
-   for that. A `pull` that doesn't arrive is made up for: the host asks what is
-   waiting as it starts and every 30 seconds (`LiveDocuments.sweep`).
+8. Once that is committed, `Submission.commit` tells the host of the save
+   (`pull`). **The host hears of every save,** even one that brings nothing new.
+   A page can hear of a version by the workspace's stream before its words have
+   come by the websocket. What it saves then names the head and lacks those
+   words. The host answers a `pull` by storing its document once more, and then
+   the file says what everybody typed. Nobody waits for that. A `pull` that
+   doesn't arrive is made up for: the host asks what is waiting as it starts and
+   every 30 seconds (`LiveDocuments.sweep`).
 
 So a save needs no host, and never waits for one.
 
@@ -190,19 +216,28 @@ So a save needs no host, and never waits for one.
    person leaves, and as it is stopped. A store is a `PUT` to
    [`internal_documents.py`](backend/routes/internal_documents.py) of the
    document's bytes, its text, how far through the waiting updates it has come
-   (`absorbed`), and whether anybody is typing (`quiet`).
-10. `hold_document` in `service.py` stores the bytes, and lets go of the updates
-    they have. If it is `quiet` and the text isn't what the file says, the text
-    becomes a version, by whoever typed last.
+   (`absorbed`), the write from outside that it has now if there is one (`wrote`),
+   and whether nobody is typing (`quiet`).
+10. `hold_document` in `service.py` stores the bytes, and lets go of what they
+    have. **What the host sends becomes the head by a rule of its own:**
 
-    It makes no version while an update waits that the host hasn't got: the file
-    would lose what somebody just saved. The answer has those updates. The host
-    takes them in and stores again.
+    - its document is still the file's, by name;
+    - its `revision` is newer than the one stored;
+    - it is `quiet`, and nothing waits that it hasn't got, neither an update nor a
+      write from outside;
+    - and it says something else than the file does.
+
+    The host need not have seen the head, as a person must. It answers for what it
+    was handed, not for a screen. While something waits there is no version: the
+    file would lose what somebody just saved or wrote. The answer has all that
+    waits. The host takes it in and stores again.
+
+    That version has the origin `merge` and no author.
 
 When one person types alone, their saves are the versions, and the host's text is
 the same: it adds none. When two type at once, one save is the head, another is
 kept beside, and a second after they pause the host's text is the version that has
-both.
+both. In between, the head can lack a classmate's words for about a second.
 
 ### Everybody hears
 
@@ -220,35 +255,90 @@ both.
 ### A write from outside
 
 A program, the tutor and *Restore* have a text, and the version they read it at.
-In `_apply_write`:
+**The file says it at once. The host is asked nothing, and may be away.** In
+`_apply_write`, in one transaction:
 
-- **A file with no document** just gets the text as its next version.
-- **A file with a document** needs the host. `_merge_with_document` asks it what
-  the document says now (`read`), and works out with `merge` what the writer
-  changed and where that goes in it. The host makes those edits (`edit`), in the
-  document as `read` gave it, and merges the outcome into the live one. So what is
-  typed in between is in nobody's way. Each edit names its write's transaction,
-  and the host makes one it has made already no second time, so that asking again
-  after a lost answer doubles nothing.
-- **The writer's text is a version as they wrote it.** Where the document says
-  something else then, because somebody was typing, that is a second version
-  straight after, which `merges` the first.
-- **Bytes over a text** end the document (`documents.end`), and everybody is
-  put out of its room.
+- **The text is the file's next version,** as the writer wrote it.
+- **If the file has a document,** the write also waits for the host
+  (`documents.wait_for_merge`), as `{base, after}`. After the commit the host is
+  told (`pull`).
+- **Bytes over a text** end the document and all that waited for it
+  (`documents.end`), and everybody is put out of its room.
 
-`read` and `edit` are asked while the workspace is locked. So the host asks the
-backend nothing as it answers them, and waits for nothing that may be waiting for
-that lock (`LiveDocuments.read`). The backend sends along what it has stored.
+**Then the host merges it into the document, exactly once.** For each write that
+waits, the oldest first (`LiveDocuments.#mergeAll` in `documents.ts`):
 
-**If the host doesn't answer,** such a write can't be made, and the backend stores
-nothing of it: `HostAway`, answered 503. A browser's outbox sends it again.
-In an `initialize`, it is left unanswered, with whatever goes on from it, and the
-workspace opens all the same (`Unanswered` in `main.py`). The host isn't asked
-again for the rest of that outbox (`Unreachable` in `host.py`), so one that hangs
-is waited for once (`test_a_host_that_hangs_is_waited_for_once`). The tutor is
-told that the file may or may not have been written, and to read it before it
-writes it again: if only the answer was lost, the change is in the document, and
-soon in the file.
+1. In one moment it takes the document's text and makes a **copy** of the
+   document.
+2. It asks the backend where the writer's change goes in that text:
+   `POST /internal/merge` (`merge_for_host` in `main.py`, `place_change` in
+   `service.py`). The answer is a list of edits. Nothing is written and no
+   workspace is held for it. The edits are made in the copy.
+3. It takes into the copy what was typed meanwhile, and **stores the copy,** saying
+   which write it has (`wrote`). The backend lets go of the write in the
+   transaction that stores the bytes.
+4. Only when that is answered does it make the change in the document that people
+   have open. **Now it is on their screens.**
+
+Before step 3 nobody has the write's characters. After it the stored document has
+them. So a host that dies at any point leaves the write waiting, or leaves a
+document that has it. If the answer to step 3 is lost, the same copy is stored
+again. If people typed meanwhile, the quiet store that follows makes a second
+version, a merge, that has both.
+
+**While a write waits, everybody's saves are kept beside the file,** whatever
+version they name (`_apply_save`). A page may have heard of the write and not have
+its words, and would put the old text back. What was typed waits for the host like
+any update, and is in the file once the host has merged.
+
+**While the host is away,** the file says what the writer wrote, and the tutor is
+told that it was written. An editor that has the file open doesn't show the write
+until the host is back, and a run or a question from that page is about what its
+screen says. Nor does an editor show it that opens the file meanwhile:
+`open_document` in `main.py` answers the document as it is stored, and as
+its `version` the one before the oldest write that waits.
+
+**A write that can't be read any more,** because its version is damaged, is answered
+410. The host lets go of it without making anything of it, and its log says so. The
+next version says what the document does, without the write. The write stays in the
+file's history.
+
+### Where a version came from
+
+Every version, and every save kept beside, refused or drafted, says what it was
+made for: `origin`, in the four content tables. The database takes no new row
+without one (`build_origin_check` in `models.py`).
+
+| `origin` | What it was made for | Who sets it |
+|---|---|---|
+| `typing` | a pause in the typing | the browser. A save that doesn't say is this |
+| `run` | the person ran a file | the browser: `submitSnapshot` in [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts) |
+| `question` | the person asked the tutor something | the same |
+| `leaving` | the file or the page was closed | the browser: `SharedTextFile`, `RoomStore.rescue` |
+| `write` | a person wrote the whole file: an upload, a new file, a program that ran on their page | the browser. A write that doesn't say, and a create, are this. The backend, for the files somebody asks it to add (`add_files` in `main.py`) |
+| `restore` | an earlier version was brought back | the browser: `restore` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) |
+| `tutor` | the tutor wrote it | the backend: `FolderWriter` in `backend/llms/tutor/mounts.py` |
+| `program` | the system wrote it: starter files, settings, placed files, copies of a workspace | the backend: `place`, `revise` and `clone_within` in `main.py`, unless told otherwise |
+| `merge` | the host put together what several people typed | the backend: `hold_document` |
+
+A request that claims one of the last three is answered 422 (`StatedOrigin` in
+`contract.py`). `Submission.origin_of` settles which it is.
+
+**A merged version has no author** (`user_id` is null, and the table allows that for
+a merge alone). So every version that has one is what that person's screen said, or
+what they, the tutor or a program wrote whole for them. Each reader says it its own
+way:
+
+| Where | What a merged version shows |
+|---|---|
+| The History dialog (`nameOrigin` and `nameSaver` in [`versions.ts`](frontend/src/lib/workspace/versions.ts)) | "merged typing", and no name |
+| The tutor's `file_history` (`MERGED` in `backend/llms/tutor/workspace.py`) | "by nobody (it is what people typed at the same time, put together)" |
+| A settings file's panel (`SavedVersion` in [`watch.py`](backend/wsfs/watch.py)) | since when it is in effect, without "saved by" |
+| The workspace's stream (`StreamEvent`) | `origin: "merge"`, and no `user` |
+| A person's export (`backend/scripts/export_person.py`) | `"origin": "merge"`, and `by` is null |
+
+A version made before versions said this has a null `origin`, and shows its author
+alone.
 
 ## Opening a file
 
@@ -268,7 +358,8 @@ soon in the file.
    it and may be typed in. If the copy says something else, the backend gets a
    second and a half to answer first.
 5. **`POST /documents/{entry}`** brings all that the backend has of the document:
-   its bytes or its seed, and the updates that wait for the host. It is asked
+   its bytes or its seed, and the updates that wait for the host. (Not the writes
+   that wait: only the host makes those of a document.) It is asked
    until it is answered (`catchUp`). Without a copy or a seed the room is
    `ready` only now. If the file has another document, the page goes on in that
    one (`Rooms.goOnIn`).
@@ -296,10 +387,27 @@ said, whoever had typed it.**
    file is at. It queues the snapshot there and then, in the outbox like anything
    else, so it outlives an outage and the page. It may reach the server before the
    saves it names. Only the create of a file it names always goes first.
-3. The server takes any version it knows, applied, kept beside or refused, and
-   reads each back to the letter ([`resolve.py`](backend/wsfs/resolve.py)). One
-   that hasn't arrived stays named and is said not to have come, with no other
-   version shown in its place ([`records.py`](backend/wsfs/records.py)).
+3. **The server keeps the snapshot as it names things,** also a save that it hasn't
+   received (`differences_in` in [`records.py`](backend/wsfs/records.py)). It
+   leaves out a file that isn't in the workspace, and refuses a snapshot that
+   names none that is.
+4. **Each name is looked up when the snapshot is read** (`reconstruct_filesystem` in
+   [`reconstruct.py`](backend/wsfs/reconstruct.py)). Once the save has landed, it
+   reads back to the letter, whether it became the head, was kept beside or was
+   refused.
+
+**Until then the name is unresolved, and that is what is said.** No other version is
+shown in its place. The reconstruction lists it in `unresolved_versions`. The tutor
+is told that the file's "text has not reached the server yet" (`NOT_ARRIVED` in
+`backend/llms/tutor/workspace.py`). If a browser loses a save before it was sent,
+the name stays unresolved for good.
+
+**A run** is recorded against its snapshot whether or not either has been answered
+([`recording.ts`](frontend/src/lib/workspace/recording.ts)). **A question to the
+tutor** waits up to 15 seconds for the server to have its snapshot and the saves of
+what is on screen, so that the tutor can read them (`SAVES_WAIT_MS` in
+[`tutor-question.ts`](frontend/src/lib/workspace/tutor-question.ts)). After that it
+goes with its snapshot if the server has that, and without the code files if not.
 
 A save is spent once. One that was kept beside and is sent again is answered the
 same and doesn't become the head (`_is_kept_already`). Somebody who may only read
@@ -314,11 +422,11 @@ who else has it, and how each state ends.
 |---|---|---|---|
 | **Not open yet.** The backend hasn't answered, and this computer has neither a copy nor the document's first text. The editor shows the file's text and takes no typing. (A whiteboard or notebook says "Opening…".) | The file. | | The document comes. |
 | **Live.** The ordinary state. | The host. The file is at most about two seconds behind. | Becomes the head, or is kept beside. | |
-| **Host away, backend here.** | This browser, and the backend, which has each save's text and characters. Others see it when it is saved. | The same. If it was kept beside, the page takes in what the backend has and saves again, and that says what both make (`RoomStore.look`). | The provider reconnects by itself. The host takes in what waited. |
+| **Host away, backend here.** | This browser, and the backend, which has each save's text and characters. Others see it when it is saved. | The same. If it was kept beside, the page takes in what the backend has and saves again, and that says what both make (`RoomStore.look`). If something was written from outside meanwhile, the file says that, and every save is kept beside. | The provider reconnects by itself. The host takes in what waited, writes from outside too. |
 | **Backend away, host here.** | The host, and each browser. | Waits in the outbox, tried again after half a second, up to every 30. | The saves land in their order. The host tries its store again until it is taken, and puts no document down before that. |
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, and sends the outbox and whatever is in no save. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
-| **Host killed.** | Each browser that has the file open, and the backend, up to the last store and every save. | The same. | The host starts with what is stored and what waits. Each browser brings what it lacks. |
+| **Host killed.** | Each browser that has the file open, and the backend, up to the last store, with every save and every write from outside. | The same. | The host starts with what is stored and what waits. Each browser brings what it lacks. |
 | **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page counts nothing as stored until the backend has said what it has, and brings the rest (`RoomStore.send`). |
 | **Backend set back to before the file was made.** | The browsers that have it open. | Refused: there is no such file. | Each of those browsers makes the file again from its text, and one file comes of all that (rule 19). |
 | **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one, and says that something is in the file's history (`Rooms.goOnIn`). |
@@ -362,12 +470,12 @@ wrong and every word typed numbered, so that each can be counted in the end:
 | [`protocol.py`](backend/wsfs/__tests__/protocol.py) | the backend and its database | `PROTOCOL_SEEDS=0-400` |
 
 What isn't real in one is a small model of what is real in another. `protocol.py`
-also breaks the backend in seven ways and checks that it notices
+also breaks the backend in eight ways and checks that it notices
 (`test_it_notices`).
 
 ### The author's text
 
-1. **A save's text is stored as it was sent, and nothing waits for anybody else's.**
+1. **A save's text is stored as it was sent, and it waits for nobody else's.**
    `_apply_save` diffs it to the head only to store it small. What is refused is
    kept the same way (`decline`, [`refusals.py`](backend/wsfs/refusals.py)).
    *Tests:* `test_a_save_by_somebody_who_saw_the_newest_version_is_what_the_file_says_to_the_letter`,
@@ -379,18 +487,23 @@ also breaks the backend in seven ways and checks that it notices
    *One exception:* Postgres can hold neither U+0000 nor half of a surrogate
    pair. Each is stored as `�` (`storable` in
    [`storable.py`](backend/utils/storable.py)).
-2. **A save is the head only if it names the head.** Whoever had not seen what the
-   file says would otherwise take out what they never saw. It is no failure for
-   its author, and nobody is told of one.
+2. **A save is the head only if it names the head, and nothing from outside waits to
+   be merged.** Whoever had not seen what the file says would otherwise take out
+   what they never saw. It is no failure for its author, and nobody is told of one.
    *Tests:* `test_the_head_is_the_newest_that_knew_the_one_before` (`documents.py`),
+   `test_nobody_s_save_is_what_the_file_says_while_a_write_waits`
+   (`outside_writes.py`),
    `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
    `connect.save.KeptBeside` (`mutations.ts`), `Room.TypedAtOnce`
    (`room.svelte.ts`).
-3. **A snapshot names what was on screen,** a classmate's last word included.
+3. **A snapshot names what was on screen,** a classmate's last word included, and
+   nothing else is ever shown for it.
    *Tests:* `createSnapshotTaker.NamesTheScreen` (`snapshot.ts`), and
    `e2e/browser/snapshot-on-screen.mjs`. With no connection, or if the page dies:
    `connect.snapshot.WithNoConnection` (`snapshots.ts`). From two tabs:
-   `persistenceMechanism.SavesOfTwoTabs` (`indexed.ts`).
+   `persistenceMechanism.SavesOfTwoTabs` (`indexed.ts`). Before the save arrives:
+   `test_a_snapshot_names_what_was_on_screen_before_that_save_arrives`
+   (`records.py`), and `createTutorAsker.WithItsSnapshot` (`tutor-question.ts`).
 
 ### The document
 
@@ -412,18 +525,26 @@ also breaks the backend in seven ways and checks that it notices
    (`room.svelte.ts`), `persist.AnotherDocument` (`collaborator.ts`).
 5. **What a browser hands in is stored with its save, and let go of only once the
    host's stored bytes have it.** One transaction has the text and the update.
-   `documents.store` deletes the updates up to `absorbed`, and only together with
-   a state that is newer than the one it has.
+   `documents.store` deletes the updates up to `absorbed` and the one write
+   `wrote`, and only together with a state that is newer than the one it has. An
+   `absorbed`, however high, lets no write go.
    *Tests:* `test_a_save_needs_no_host` (`saves.py`),
    `test_what_browsers_brought_waits_until_the_host_says_it_has_it`,
    `test_only_what_is_newer_is_stored` and
-   `test_the_host_finds_what_it_was_not_told_of` (`documents.py`).
-6. **The host's text becomes a version only when it has all that was saved.**
-   `hold_document` makes none while an update waits, and `LiveDocuments.#store`
-   stores again at once.
-   *Tests:* `test_what_is_typed_is_a_version_once_it_is_quiet_by_whoever_typed_last`
-   (`documents.py`), and "a store answered with what came meanwhile takes that in,
-   and only then is there a version" (`service.test.ts`).
+   `test_the_host_finds_what_it_was_not_told_of` (`documents.py`),
+   `test_what_browsers_brought_after_a_write_does_not_let_it_go`
+   (`outside_writes.py`).
+6. **The host's text becomes a version only when it has all that was saved and
+   written, and that version is nobody's.** `hold_document` makes none while
+   anything waits, and `LiveDocuments.#store` stores again at once. **And the host
+   hears of every save,** so that one that lacks something doesn't stay the head.
+   *Tests:* `test_what_is_typed_is_a_version_once_it_is_quiet_and_is_nobodys`,
+   `test_a_version_the_host_makes_is_a_merge_with_no_author_whoever_it_names`
+   (`documents.py`),
+   `test_a_page_that_only_heard_of_the_newest_version_takes_nothing_out_of_the_file`
+   (`saves.py`), `Room.OverAVersionNotSeen` (`room.svelte.ts`), and "a store
+   answered with what came meanwhile takes that in, and only then is there a
+   version" (`service.test.ts`).
 7. **The host puts no document down that the backend hasn't stored.** A store that
    fails is tried again, after a second and then up to every 30
    (`beforeUnloadDocument` and `#store` in `documents.ts`). As it is stopped it
@@ -446,15 +567,25 @@ also breaks the backend in seven ways and checks that it notices
    `test_a_line_spelled_across_two_of_the_document_s_is_still_carried` (`merge.py`),
    `test_what_the_writer_wrote_and_what_others_typed_are_two_versions` and
    `test_what_is_typed_while_a_change_is_worked_out_is_in_nobody_s_way`
-   (`outside_writes.py`), "a write from outside that is asked for again is made
-   once" (`service.test.ts`).
+   (`outside_writes.py`).
+
+   **It is made in the document exactly once,** whoever dies when, and it needs no
+   host to be the file's text. The copy that has it is stored before anybody gets
+   it (`LiveDocuments.#mergeAll`).
+   *Tests:* `test_without_the_host_a_file_people_type_in_is_written_all_the_same`,
+   `test_a_write_is_made_once_though_the_host_is_killed_before_anybody_got_it` and
+   `test_a_write_whose_storing_never_arrived_is_made_by_the_next_host`
+   (`outside_writes.py`); "a write is in the stored document before it is on
+   anybody's screen", "a store with a write whose answer is lost is made again, and
+   the write is there once" and "two writes in a row are merged in their order,
+   each in what the one before left" (`service.test.ts`).
 9. **Places in a text are counted in UTF-16 units between the backend and the
    host,** as Yjs and browsers count, and Python doesn't (`_place_in_utf16`). The
    host takes whatever isn't text out of a document before it counts
    (`#tidy` in `documents.ts`), since that takes up a place that the string
    doesn't show.
    *Tests:* `test_edits_are_placed_where_yjs_counts_them` (`outside_writes.py`),
-   "places in the text are counted once what is no text is out of it"
+   "a write goes where it was meant in a document that is tidied first"
    (`service.test.ts`).
 10. **Lines end with `\n` in a document,** whatever they end with in the file, since
     Monaco ends all lines of a model alike, and with one `\r` in the text everything
@@ -582,12 +713,13 @@ also breaks the backend in seven ways and checks that it notices
 ### The queue and the server
 
 17. **A write is judged by what it was made from.** It names the version its
-    writer read, and is refused unless the file is still at it, or at the version
-    that merged it (`_cas` and `_is_the_same_write` in `service.py`). One made on
-    top of a save that was kept beside is out of date too, and says which version
+    writer read, and is refused unless the file is still at it (`_cas` in
+    `service.py`). A merge that came after is a newer version like any other. One
+    made on top of a save that was kept beside is out of date too, and says which version
     that save was typed on.
     *Tests:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
-    `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
+    `test_a_write_over_what_people_have_typed_in_since_is_out_of_date`
+    (`outside_writes.py`), `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
     (`saves.py`), `connect.ownSaves.AfterASaveBeside` (`workspace.ts`).
 18. **Each is applied once, however often it is sent.** `adjudicate` in
     `service.py` looks for its transaction first, among the versions and among the
@@ -659,14 +791,18 @@ also breaks the backend in seven ways and checks that it notices
 
 ## Known limits
 
-- **The host remembers a write from outside for as long as its document is open,**
-  the last fifty of them, and for ten seconds after it was asked about one that
-  nobody has open. A write whose answer was lost and that is sent again after that,
-  or after the host was started again, is worked out anew. `merge` leaves alone
-  what the document says already, but a line that somebody typed in between may be
-  there twice.
+- **The head can lack a classmate's words for about a second** (step 8 above): from
+  the save of a page that hadn't got them until the host's next quiet store, or a
+  newer save that has them. While people type on, there is no quiet store.
+- **Somebody who may only read can be left with a line that the file lacks.** A host
+  that is killed within a second of receiving something may have passed it on and
+  not stored it. Everybody who may write brings such a line back. If none of them
+  has it, it stays on the reader's screen alone: what a reader's page sends is not
+  taken in (`has_what_the_host_took_with_it` in `protocol.py`).
+- **A write whose version is damaged isn't made in the document** (410, above). It is
+  in the file's history alone.
 - **Two characters can't be stored** (rule 1): U+0000 and half of a surrogate
-  pair are `�` in a stored save.
+  pair are `�` in a stored save. The screen and the save differ by that.
 - **A host killed in the middle of a store.** If its `PUT` is still on its way as
   the next process starts and loads the older bytes, the next process may store
   over it. What is lost then is only what no save carried and no open page
@@ -678,6 +814,12 @@ also breaks the backend in seven ways and checks that it notices
   60,000 bytes or more is sent the ordinary way as the page goes
   (`fitsKeepalive` in `rescue.ts`), and otherwise by the next visit from that
   computer.
+- **There is no size limit on editing a text file together,** and a very large one
+  costs something. The host has the whole document in memory while it is open. It
+  sends all of it to the backend at each store, at least every five seconds while
+  people type, and each save sends the whole text. The document's record of what
+  was typed and deleted is never trimmed. The one limit is that of any text file:
+  a request carries 64 MB (`isTooLong` in `mutations.ts`).
 - **An update has every deletion there ever was in its document,** as Yjs writes
   one, so a file that was edited in many thousands of places has large ones. One
   longer than 16 Mi characters of base64 is refused (`LONGEST_UPDATE` in
@@ -698,8 +840,8 @@ also breaks the backend in seven ways and checks that it notices
 **The host** (`hocuspocus/src/`):
 
 1. **[`documents.ts`](hocuspocus/src/documents.ts)** has the documents people have
-   open: loaded, stored, tried again, edited from outside. Nothing here decides
-   what a file says or who may type.
+   open: loaded, stored, tried again, and given what was written from outside.
+   Nothing here decides what a file says or who may type.
 2. **[`backend.ts`](hocuspocus/src/backend.ts)** is all it asks of the backend, and
    [`token.ts`](hocuspocus/src/token.ts) who is let in.
 
@@ -712,8 +854,9 @@ also breaks the backend in seven ways and checks that it notices
 4. **[`documents.py`](backend/wsfs/documents.py)** keeps each document's bytes and
    what waits for the host. It reads neither, and must not begin to: `pycrdt` is
    there for the tests alone.
-5. **[`host.py`](backend/wsfs/host.py)** is all it asks of the host, and signs
-   what lets a browser into a room.
+5. **[`host.py`](backend/wsfs/host.py)** is all it tells the host, after a commit and
+   with nobody waiting: come for something (`pull`), and put somebody out
+   (`close`). It also signs what lets a browser into a room.
 6. **[`merge.py`](backend/wsfs/merge.py)** makes a writer's change in a text that
    has moved on (`merge`). It is the only place in the backend that compares
    texts to find out what somebody did. It touches no host and no database, and
@@ -785,19 +928,19 @@ beside the file. For everybody's, and for those:
 
 ```sql
 -- `timestamp` is when the server stored it; `made`, read from the id, is when
--- the browser made it, or the backend for one the host brought about.
--- `merges` names the write from outside that this version put together with what
--- others were typing.
-SELECT id, position, user_id, timestamp, size, merges,
+-- the browser made it, or the backend for what the server wrote or the host merged.
+-- `origin` is what it was made for. A `merge` has no `user_id`.
+SELECT id, position, user_id, origin, timestamp, size,
        to_timestamp(('x' || left(replace(id::text, '-', ''), 12))::bit(48)::bigint / 1000.0) AS made
   FROM wsfs_text_content
  WHERE entry_id = '<file>' ORDER BY position;
-SELECT transaction, user_id, timestamp, size, reason, presented_version
+SELECT transaction, user_id, origin, timestamp, size, reason, presented_version
   FROM wsfs_refused_text_content
  WHERE entry_id = '<file>' ORDER BY timestamp;
--- Its document, and what the host hasn't said it has.
+-- Its document, and what the host hasn't said it has: what browsers brought
+-- (`update`), and what was written from outside (`write`, from `base` to `after`).
 SELECT name, revision, length(state) FROM wsfs_documents WHERE entry_id = '<file>';
-SELECT id, name, user_id, created, length(update) FROM wsfs_document_updates
+SELECT id, name, kind, user_id, created, length(update), base, after FROM wsfs_document_updates
  WHERE entry_id = '<file>' ORDER BY id;
 ```
 
@@ -807,7 +950,7 @@ transaction: `GET /wsfs/workspaces/<id>/entries/<file>/content?content=<transact
 
 | What you find | What it means | Look at |
 |---|---|---|
-| A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id` and time say who. Restore the earlier version. | Who made the later one. A save takes out what its author's page deleted, or what somebody else's did before. |
+| A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id`, `origin` and time say who, and why it was made. Restore the earlier version. | Who made the later one. A save takes out what its author's page deleted, or what somebody else's did before. |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rules 14 and 15 |
 | No version has it, a save kept beside does | Two people typed at once, and what both make never became a version. | Whether something waits in `wsfs_document_updates`: then the host hasn't come for it, or can't be reached. Its log says. |
 | No version has it, a refused row does | A program's write came after another; or a save was refused, because its author may only read or the file was deleted. | The row's `reason` |
@@ -815,7 +958,8 @@ transaction: `GET /wsfs/workspaces/<id>/entries/<file>/content?content=<transact
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the document |
 | Nothing is missing, and the letters of two lines are mixed | Two people typed at one spot and carried each other's carets along | `placesOf`, which keeps a caret by the letter on its left. One line cut in two by another is the case that is left ([COLLABORATION.md](COLLABORATION.md)): somebody pressed Enter at its end while it was being typed. |
 | Nothing is missing, one line is in two or three pieces, and the pieces are far apart | A browser took a long stretch of the text out and put it back, while somebody typed in it. In the document, one client has a block of old lines as its first insertion. | Rule 13 |
-| It is there twice, from one version to the next | If that version `merges` another, a program wrote the line that somebody was typing in: rule 8. If not, two sets of characters met: rule 4. | Whether the document's name is a version of this file, and what that version said |
+| It is there twice, from one version to the next | If that version is a `merge` right after one of `tutor`, `program`, `write` or `restore`, the writer wrote the line that somebody was typing in: rule 8. If not, two sets of characters met: rule 4. | Whether the document's name is a version of this file, and what that version said |
+| The version is right, its `origin` is `tutor`, `program`, `write` or `restore`, and no open editor shows it | The host hasn't merged it yet | A `write` in `wsfs_document_updates`, and the host's log |
 | The version is right and the screen isn't | That browser hasn't heard of it, or has more that nobody saved | Open the file again: the first is put right as it opens, the second is saved. |
 
 **Then the logs.** The backend's (`backend/backend_logs`, or
@@ -824,15 +968,16 @@ transaction: `GET /wsfs/workspaces/<id>/entries/<file>/content?content=<transact
 | The line says | It means |
 |---|---|
 | `the documents' host will come for this later: …` | A `pull` didn't reach the host. The host asks by itself within half a minute of being back. |
-| `503 POST …: /documents/…` | A write from outside was turned away because the host didn't answer. The backend stored nothing of it. |
-| `workspace …: a write is left for later: …` | The same, as a browser sent its outbox. It is in that browser still. |
+| `the documents' host was not told to close a room: …` | Somebody whose access changed is still in a room. It is tried three times more, and their token runs out within ten minutes. |
 | `entry …: what its document says can't be made a version: …` | The file's newest version can't be read back. Something in the database is damaged: look for what else is. |
 
 The host's (`./backend/cli/prod-compose.sh logs hocuspocus`):
 
 | The line says | It means |
 |---|---|
-| `backend: PUT …` | A store failed. It is tried again. |
+| `backend: PUT …` | A store failed. It is tried again. `GET /health` says how many documents are `unstored`, and for how long the oldest has been. |
+| `backend: POST merge…` | The backend couldn't say where a write from outside goes. It waits, and is tried again within half a minute. |
+| `…: write … can't be read by the backend, and is let go` | A version is damaged. The write is in the file's history, and not in its document. |
 | `…: update … can't be read, and is left out` | Bytes that are no Yjs update. The text saved with them is kept. |
 | `…: the file has another document, or is no text any more` | Everybody in that room was put out, and goes on in the other document. |
 | `…: NOT STORED before the end` | The host was stopped while the backend didn't answer. Browsers that have the file open bring it back. |
@@ -867,8 +1012,9 @@ lose or double text, or make a snapshot say what nobody saw.
 
 **On the host**
 
-- **Asking the backend for something while it answers `read` or `edit`.** The
-  backend holds the workspace's lock, and what it would be asked waits for that.
+- **Making a write's edits in the open document first,** and storing it after. If the
+  host died in between, a browser would bring the characters back, the write would
+  still wait, and it would be there twice.
 - **Telling the backend `quiet` while somebody types.** Each store would be a
   version.
 - **Forgetting an update once it is in the document.** It is let go of when a
@@ -879,12 +1025,19 @@ lose or double text, or make a snapshot say what nobody saw.
 
 - **Storing the merged text as somebody's save,** since it says more. The save is
   what they saw, and a snapshot names it.
-- **Reading a document here,** to save a call to the host. There would be two
+- **Asking the host for something while a request is answered.** Files are written
+  while it is away.
+- **Letting a save be the head while a write waits,** since it names the newest
+  version. Its page may have the old text (`_apply_save`).
+- **Naming somebody as the author of a merge.** Nobody saw it.
+- **Naming another version in a snapshot** because the one it names hasn't come. It
+  may come yet, and the other is not what was on screen.
+- **Reading a document here,** to spare the host the work. There would be two
   programs that merge, and they would have to agree about every byte.
 - **Refusing a save that is out of date.** Its author did nothing wrong, and their
   characters are in the document already.
 - **Making a version of the host's text while something waits.** It would take out
-  what was just saved.
+  what was just saved or written.
 - **Keeping a document's name when a new one is made of the file,** or beginning
   one at any other version than the head. Whoever has the first would merge the
   two.
@@ -906,7 +1059,7 @@ lose or double text, or make a snapshot say what nobody saw.
 - **Binding the editor before there is a document,** to show it sooner. The
   binding makes the editor say what the document says, which is nothing yet. The
   editor is on screen already, on the file's text, to be read.
-- **Merging an outside write into the document here,** since the browser has
+- **Merging a write from outside into the document here,** since the browser has
   both versions. Every browser would do it, each with its own characters.
 - **Taking what somebody else typed for something the backend has,** while the host
   is away. It would be lost with a classmate's page that died.
