@@ -37,18 +37,20 @@ export const TIMING: Timing = { quietMs: 1_000, mostMs: 5_000, againMs: 1_000, l
 
 /** What is known of a document beside what is in it. */
 type Kept = {
-  /** How often it changed or its file did (`pull`), and how often it had when the backend last took it. */
+  /** How often it changed, or its file did (`pull`). */
   changes: number;
-  stored: number;
-  /** The last of what waited that is in it, and that the backend knows is. */
+  /** The last of what waited that is in it. */
   absorbed: number | null;
-  told: number | null;
-  /** Whether what was stored last was stored as `quiet`. */
-  saidQuiet: boolean;
+  /**
+   * What it was when the backend last took it as all there is: stored as `quiet`,
+   * with nothing waiting. It is unstored whenever it is anything else than that.
+   */
+  settled?: { changes: number; absorbed: number | null };
   revision: number;
   /** Who typed last, and when anybody who has it open did. */
   user: string | null;
   typedAt: number;
+  /** After a store that failed: how many have in a row, and the next try. */
   failures: number;
   again?: NodeJS.Timeout;
   /** The backend has another document for the file, or none: nothing of this one is wanted. */
@@ -130,7 +132,7 @@ export class LiveDocuments {
       beforeUnloadDocument: async ({ document }) => {
         if (!this.#isUnstored(document) || this.#stage === "finished") return;
         // After a failure there is a next try already.
-        if (this.#keptOf(document).failures === 0) this.#storeSoon(document, true);
+        if (this.#keptOf(document).again === undefined) this.#storeSoon(document, true);
         throw undefined; // Not put down.
       },
     });
@@ -234,8 +236,8 @@ export class LiveDocuments {
   }
 
   #isUnstored(document: Document): boolean {
-    const { isOver, changes, stored, absorbed, told, saidQuiet } = this.#keptOf(document);
-    return !isOver && (changes > stored || absorbed !== told || !saidQuiet);
+    const { isOver, changes, absorbed, settled } = this.#keptOf(document);
+    return !isOver && !(settled?.changes === changes && settled.absorbed === absorbed);
   }
 
   async #load(document: Document, given?: Stored): Promise<void> {
@@ -248,7 +250,7 @@ export class LiveDocuments {
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
       // Whoever stored `state` may have ended before it was a version of the file.
-      changes: 0, stored: 0, absorbed: null, told: null, saidQuiet: state === null, revision, user: null, typedAt: 0, failures: 0, isOver: false, writes: [],
+      changes: 0, absorbed: null, settled: state === null ? { changes: 0, absorbed: null } : undefined, revision, user: null, typedAt: 0, failures: 0, isOver: false, writes: [],
     };
     this.#kept.set(document, kept);
     document.on("update", (_update: Uint8Array, origin: unknown) => {
@@ -321,6 +323,7 @@ export class LiveDocuments {
     if (this.#stage === "finished" || !this.#isUnstored(document)) return;
     const kept = this.#keptOf(document);
     clearTimeout(kept.again);
+    kept.again = undefined;
     const quiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
     const what = { ...this.#describe(document), quiet, user: kept.user };
     const { changes } = kept;
@@ -328,7 +331,8 @@ export class LiveDocuments {
       const { updates } = await this.#backend.store(readRoom(document.name), what);
       // With more to take in, the backend made no version of it: somebody's save is newer.
       const isAll = updates.length === 0;
-      Object.assign(kept, { stored: changes, told: what.absorbed, saidQuiet: quiet && isAll, failures: 0 });
+      kept.settled = quiet && isAll ? { changes, absorbed: what.absorbed } : undefined;
+      kept.failures = 0;
       this.#takeIn(document, updates);
       if (!quiet || !isAll) this.#storeSoon(document, quiet);
     } catch (problem) {
