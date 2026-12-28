@@ -101,7 +101,7 @@ ROUNDS=3 node e2e/browser/preservation.mjs     # every hazard, three times; ONLY
 
 `browser/restore-open-file.mjs` restores an earlier version of a file that is
 open: the restored text is in the editor at once and on the server, and typing
-goes on from it. Run it with a collaboration service, as production has one.
+goes on from it.
 `browser/versions.mjs` looks at old versions of a Python file, a deck, a
 whiteboard and a notebook: each is drawn in its own editor, read-only, and
 compared with the file now and with the version before it; the comparison
@@ -174,9 +174,9 @@ a student typed sat in the outbox until their next keystroke:
 OUTAGE=10000 WAIT=20000 node e2e/browser/stalled-saves.mjs
 ```
 
-`browser/service-away.mjs` is the collaboration service going away under
-somebody who types, for a stack on `y-sweet` or `liveblocks`: a tab closed right
-after a key, the service and then the backend out of reach, the backend back well
+`browser/service-away.mjs` is the documents' host (`hocuspocus/`) going away
+for one browser, whose websocket to `/collaboration` is cut: a tab closed right
+after a key, the host and then the backend out of reach, the backend back well
 before the service, a connection that stays open and carries nothing, a person
 cut off while another writes the same file, and files of 1 and 5 MB. Each time a
 browser that has never seen the file must find every line in it, once (for `big`,
@@ -190,6 +190,62 @@ at a time, or tabs are killed for want of memory ("Page crashed").
 node e2e/browser/service-away.mjs
 ONLY=closing,cut node e2e/browser/service-away.mjs
 ```
+
+`browser/host-away.mjs` stops the containers themselves while two classmates
+type in one file: the documents' host restarted (`host`), stopped for 40 s
+(`gone`), the backend restarted (`backend`), both stopped with the backend back
+first (`both`), and one person with no network at all for 30 s (`offline`).
+Afterwards every line either typed is in the file and on both screens once and in
+order, the document that the host stored says the same, and so do both pages
+after a reload. `DEV_ID` has to be given, since it stops that stack's containers:
+
+```bash
+DEV_ID=<id> node e2e/browser/host-away.mjs
+ONLY=host,backend DEV_ID=<id> node e2e/browser/host-away.mjs
+```
+
+`browser/snapshots-exact.mjs` is three classmates typing in one file at random
+places and paces for `SECONDS`, each cut off from the host, the backend or both
+now and then, and running the file now and then. Every page keeps each text that
+its editor drew, with the time. So each save, and each run's snapshot as the server
+rebuilds it, is compared with what was on its author's screen in the millisecond
+it was made: it prints how many were what the screen showed, and the first that
+wasn't, with the difference. At the end every word typed is in the file and on
+every screen once. `SEED=` picks other places and cuts:
+
+```bash
+SEED=2 SECONDS=180 node e2e/browser/snapshots-exact.mjs
+```
+
+`browser/save-cost.mjs` measures what one person's save costs the others who
+have the file open: the requests each of their pages makes to the backend, by
+path, and the bytes, for a file of 2 kB and one of 200 kB.
+
+```bash
+SAVES=10 SIZES=2,200 node e2e/browser/save-cost.mjs
+```
+
+`browser/restore-while-typing.mjs` puts an older version back, from History, while
+two others type in the file: with the documents' host there (`up`), and with it
+stopped before the restore and started 20 s after (`away`). The restored text is
+in the file once, so is every line typed since, all screens and the stored
+document agree, also after a reload, and History shows the restore and the merged
+typing.
+
+```bash
+DEV_ID=<id> node e2e/browser/restore-while-typing.mjs
+```
+
+`browser/big-files.mjs` measures a file of 10 kB, 1 MB and 5 MB: how long it takes
+to open and to take a key, how long a key takes to be drawn, for how long the page
+is held up, and how big each save's requests are.
+
+```bash
+SIZES=0.01,1,5 node e2e/browser/big-files.mjs
+```
+
+`browser/people.mjs` is what these share: classmates in one workspace, each with
+a browser profile of their own, whose ways out can be cut and put back.
 
 `browser/typed-at-once.mjs` opens `main.py` and types and runs the moment
 the editor appears, with no wait, and checks the server then holds what was
@@ -251,9 +307,7 @@ named as the call remembers a name, and checks that each tab draws the
 other's caret: at once, before anybody has moved; with the selection shaded
 and the name beside the caret, in one color; following the caret to another
 line, and down when a line is added above it; and gone when its tab closes.
-The tab that gave no name is drawn by its color alone. Under
-`COLLABORATION=none`, which carries no cursors, it checks that nobody's caret
-is drawn and that typing still reaches the other tab.
+The tab that gave no name is drawn by its color alone.
 
 ```bash
 node e2e/browser/code-cursors.mjs
@@ -274,7 +328,8 @@ SHOTS=/some/dir node e2e/browser/json-dual-editing.mjs   # and keep screenshots
 `browser/board-text.mjs` is the same design backing a whiteboard: a `.board`
 file is its JSON text, one record per line, drawn by tldraw. In two tabs it
 checks that a new, empty board is written and stored as one; that drawing a
-shape stores its record; that the other tab draws it; that the board's text
+shape stores its record; that the other tab draws it, and each the other's
+cursor; that the board's text
 can be shown beside it and edited there, changing the drawing in the other
 tab; that moving a shape changes that one line and nothing else; that broken
 text is said and holds the shape as it was; that both tabs dragging one
@@ -837,14 +892,8 @@ This cost three "failing" runs before it was spotted.
 attachment and the whiteboard each mount one, so `.view-lines` first() often
 resolves to an empty one. Read them all and join.
 
-### Known asset failures, and which are real
+### Known asset failures
 
-- `https://liveblocks.io/loading.svg` is reachable but sends **no
-  `Cross-Origin-Resource-Policy` header**, and the app sets
-  `Cross-Origin-Embedder-Policy: require-corp` (which pyodide needs). COEP
-  therefore blocks it, and the console shows `EncodingError: The source image
-  cannot be decoded`. This happens in production too. It is cosmetic — a
-  Liveblocks spinner — but it is real.
 - `https://cdn.tldraw.com/...` fonts and embed icons fail here with
   `ERR_FAILED`; that host returns **502 from the devcontainer proxy**, so it
   cannot be judged from inside one. Check it outside the container before

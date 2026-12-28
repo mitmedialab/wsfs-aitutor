@@ -181,15 +181,17 @@ try {
   };
   for (const [from, to, name] of [[a, b, "A"], [b, a, "B"]]) {
     const area = await canvas(from).boundingBox();
-    await from.mouse.move(area.x + 420, area.y + 320, { steps: 5 });
-    await until(to, async () => (await cursorIn(to)) !== null, 10_000);
-    const first = await cursorIn(to);
-    await from.mouse.move(area.x + 520, area.y + 380, { steps: 5 });
-    const isFollowed = await until(to, async () => {
-      const now = await cursorIn(to);
-      return first && now && Math.abs(now.x - first.x - 100) < 5 && Math.abs(now.y - first.y - 60) < 5;
-    }, 10_000);
-    check(isFollowed, `${name}'s cursor is drawn on the other's board, and follows`, `${JSON.stringify(first)} -> ${JSON.stringify(await cursorIn(to))}`);
+    const seen = [];
+    for (const [x, y] of [[420, 320], [520, 380]]) {
+      await from.mouse.move(area.x + x, area.y + y, { steps: 5 });
+      // It glides there.
+      const isThere = await until(to, async () => {
+        const now = await cursorIn(to);
+        return now && Math.abs(now.x - x) < 5 && Math.abs(now.y - y) < 5;
+      }, 10_000);
+      seen.push([isThere, await cursorIn(to)]);
+    }
+    check(seen.every(([isThere]) => isThere), `${name}'s cursor is drawn on the other's board, and follows`, JSON.stringify(seen));
   }
 
   // ── 4. Its text, beside it ────────────────────────────────────────────────

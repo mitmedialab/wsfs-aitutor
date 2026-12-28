@@ -792,6 +792,8 @@ Any session:
 const verify = async () => {
   const result = {};
   const quiet = async () => new Promise((done) => setTimeout(done, 4000));
+  // A file nobody has opened yet is written as it is opened, and stored a moment later.
+  for (const page of Object.values(pages)) for (const view of [deckView, beatView, circuitView, moleculeView]) await view(page);
   await quiet();
   // Notebook: every tab shows what the server has, and it is a notebook.
   const views = {};
