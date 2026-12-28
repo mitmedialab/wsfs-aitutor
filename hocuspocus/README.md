@@ -48,6 +48,14 @@ npm run check             # types
 They have real browsers' code (`@hocuspocus/provider`) and a small model of the
 backend (`FakeBackend` in [`test/people.ts`](test/people.ts)).
 
+## What a save costs
+
+The backend tells this service of every save (`pull`). For a file somebody has
+open that is one question to the backend (what waits, answered with the stored
+document too) and one store of the whole document, a second after the last
+thing typed, however many saves came in that second. A store that was under way
+when the save came finds the save waiting, and is followed by one more.
+
 ## What to know of Hocuspocus 4.11
 
 - A store that failed is not tried again until somebody types, and its document

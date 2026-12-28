@@ -92,6 +92,45 @@ test("what was handed in by a browser that is here too is said once, and the bac
   assert.equal(ada.text(), "one\nonce\n");
 });
 
+test("a save made the file say less than its document does: told of it, the document is stored and the file says it all", async () => {
+  const ada = await open("ada");
+  ada.type(0, "theirs ");
+  await until("a version", () => backend.text === "theirs one\n");
+  const { length } = backend.stores;
+  backend.text = "one\n"; // Somebody's screen, which had not got it yet.
+  await world.ask("pull");
+  await until("a version again", () => backend.text === "theirs one\n");
+  await wait(300);
+  assert.equal(backend.stores.length, length + 1);
+});
+
+test("a save as somebody pauses, and the document is stored once", async () => {
+  const ada = await open("ada");
+  const before = Y.encodeStateVector(ada.doc);
+  ada.type(0, "typed ");
+  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before), "ada");
+  await world.ask("pull");
+  await until("a version", () => backend.text === "typed one\n" && backend.waiting.length === 0);
+  await wait(300);
+  assert.equal(backend.stores.length, 1);
+});
+
+test("a save that a store under way finds waiting costs one store more, and being told of it none", async () => {
+  const ada = await open("ada");
+  const before = Y.encodeStateVector(ada.doc);
+  ada.type(0, "typed ");
+  backend.mood = "locked";
+  const { asked } = backend;
+  await until("its store is under way", () => backend.asked > asked);
+  backend.handIn(Y.encodeStateAsUpdate(ada.doc, before), "ada");
+  await world.ask("pull");
+  await until("asked what waits", () => backend.asked > asked + 1);
+  backend.mood = "here";
+  await until("a version", () => backend.text === "typed one\n" && backend.waiting.length === 0);
+  await wait(300);
+  assert.equal(backend.stores.length, 2);
+});
+
 test("pull takes in what waits for a file nobody has open, and puts it down again", async () => {
   backend.handIn(typedAlone("handed in\n").update, "ada");
   assert.equal((await world.ask("pull")).status, 200);

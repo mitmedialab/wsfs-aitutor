@@ -37,7 +37,7 @@ export const TIMING: Timing = { quietMs: 1_000, mostMs: 5_000, againMs: 1_000, l
 
 /** What is known of a document beside what is in it. */
 type Kept = {
-  /** How often it changed, and how often it had when the backend last took it. */
+  /** How often it changed or its file did (`pull`), and how often it had when the backend last took it. */
   changes: number;
   stored: number;
   /** The last of what waited that is in it, and that the backend knows is. */
@@ -179,8 +179,9 @@ export class LiveDocuments {
   }
 
   /**
-   * Take in what waits for this document at the backend. One at a time for each,
-   * and whoever asks meanwhile has it done once more, for what came after.
+   * The backend says the file changed without this service: take in what waits for
+   * its document, and store it, once. One at a time for each, and whoever asks
+   * meanwhile has it done once more, for what came after.
    */
   pull(room: string): Promise<void> {
     const before = this.#pulling.get(room) ?? Promise.resolve();
@@ -277,11 +278,15 @@ export class LiveDocuments {
     if (document === undefined) {
       // To load it is to take in what waits, and to put it down is to store it.
       const connection = await this.hocuspocus.openDirectConnection(room, { user: "" });
+      this.#keptOf(connection.document as Document).changes += 1;
       return connection.disconnect();
     }
+    // THE BACKEND HEARS THE DOCUMENT ONCE MORE, whatever waits: a save may have made the
+    // file say less than the document does, and only the backend can tell. Counted
+    // before anything is asked, so that a store begun from now on is that one, and
+    // one that was under way is not.
+    this.#keptOf(document).changes += 1;
     this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates);
-    // Even with nothing taken in: while the file was deleted, no version was made of what is typed in it.
-    this.#keptOf(document).saidQuiet = false;
     this.#storeSoon(document);
   }
 
