@@ -53,6 +53,7 @@ export type { Metadata } from './models/Metadata';
 export type { Move } from './models/Move';
 export type { Occurrence } from './models/Occurrence';
 export type { OpenedDocument } from './models/OpenedDocument';
+export type { Origin } from './models/Origin';
 export type { PlacedEntry } from './models/PlacedEntry';
 export type { PlacementRequest } from './models/PlacementRequest';
 export type { PlacementResult } from './models/PlacementResult';

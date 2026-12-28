@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlmodel import col, select
 
 from conftest import TestSession
 from database.models.workspace import Workspace
@@ -36,7 +37,7 @@ from wsfs.host import HostAway
 from wsfs.main import initialize_within
 from wsfs.merge import Change, merge
 from wsfs.minted import mint
-from wsfs.models import FileDocument
+from wsfs.models import FileDocument, Origin, TextContent
 
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
@@ -73,6 +74,13 @@ async def test_what_the_writer_wrote_and_what_others_typed_are_two_versions(worl
     versions = await world.versions()
     assert [text for _, text in versions] == ["a = 1\nb = 2\n", "a = 1\nb = 20\n", both]
     assert [version for version, _ in versions][:2] == [first, written]
+    # The writer's is the writer's. The two put together were on nobody's screen.
+    async with db.session() as session:
+        rows = [await session.get_one(TextContent, version) for version, _ in versions]
+    assert [(row.user_id, row.origin) for row in rows] == [
+        (world.user, Origin.WRITE), (world.user, Origin.WRITE), (None, Origin.MERGE)
+    ]
+    assert rows[2].merges == written
     student.sync()
     assert student.text() == both == await world.room_text()
     await world.rest()
@@ -365,10 +373,17 @@ async def test_files_placed_together_are_placed_together_or_not_at_all(world: Wo
     assert await _names(world) == {name} and await world.text() == "one\n"
 
     world.host.is_away = False
-    placed = await main.place(workspace=world.workspace, files=files, user=world.user)
+    placed = await main.place(workspace=world.workspace, files=files, user=world.user, origin=Origin.TUTOR)
     assert placed.refused_paths == [] and await _names(world) == {name, "a.txt"}
     await world.tell()
     assert await world.text() == "typed\none\ntwo\n" == student.text()
+    # Every file of them says who placed it, and the one put together with the typing nobody.
+    async with db.session() as session:
+        rows = (await session.exec(select(TextContent).order_by(col(TextContent.position)))).all()
+    assert [(row.user_id, row.origin) for row in rows][:1] == [(world.user, Origin.WRITE)]
+    assert sorted((str(row.user_id), row.origin.value) for row in rows[1:] if row.origin) == sorted(
+        [(str(world.user), "tutor"), (str(world.user), "tutor"), ("None", "merge")]
+    )
 
 
 async def test_a_copy_of_a_workspace_has_documents_of_its_own(world: World, test_session: TestSession) -> None:

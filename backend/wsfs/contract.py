@@ -39,7 +39,14 @@ from pydantic_core import to_jsonable_python
 
 from utils.storable import storable, with_whole_characters
 
-from .models import Type
+from .models import Origin, Type
+
+StatedOrigin = Literal[
+    Origin.TYPING, Origin.RUN, Origin.QUESTION, Origin.LEAVING, Origin.WRITE, Origin.RESTORE
+]
+"""The origins a request may state. `tutor`, `program` and `merge` are the
+server's to say: a request stating one is not a request (422), and none of its
+batch is judged."""
 
 
 class Operation(str, enum.Enum):
@@ -305,6 +312,14 @@ class Write(TransactionRequest):
     bytes. The token this presents is NOT consumed.
     """
 
+    origin: StatedOrigin | None = None
+    """What the person was doing (`Origin`): `write` for an upload, a paste
+    into a file that isn't open or anything else that says the whole file, and
+    `restore` for an earlier version brought back. Absent is `write`. Kept with the version, and
+    with the text when it is kept beside the file or refused. A write the
+    server makes for itself (the tutor's, a program's) is not sent as one of
+    these, and says its own."""
+
     predecessor: UUID | None = None
     """This client's previous write to this entry, if it had one and it lost.
 
@@ -353,6 +368,11 @@ class Save(TransactionRequest):
     live: bool = False
     """Nothing reads this: the host is told of every save. A browser says here
     whether it is connected to the host and has nothing unsent."""
+
+    origin: StatedOrigin | None = None
+    """What made the browser save (`Origin`): a pause in `typing`, a `run`, a
+    `question` for the tutor, or `leaving` the file. Absent is `typing`. Kept with the version, and
+    with the text when it is kept beside the file or refused."""
 
 
 class SeenEntry(BaseModel):
@@ -692,7 +712,11 @@ class Version(BaseModel):
     saved_by: str | None = None
     """Who saved it, as the host shows a person (`watch.People`), for a
     version the workspace accepted. Null for a draft or a refusal, which are
-    always the reader's own, and when the host can't say."""
+    always the reader's own, when the host can't say, and for a version with
+    no author (`origin` is `merge`)."""
+
+    origin: Origin | None = None
+    """Where it came from. Null only for a version made before versions said."""
 
 
 class History(BaseModel):
@@ -799,6 +823,10 @@ class StreamEvent(BaseModel):
     """On a write, the file's Yjs document (`Metadata.document`). Absent where
     it has none: nobody has typed in it, or it holds bytes now."""
     user: UUID | None = None
+    """Who did it. Absent on a write that is nobody's (`origin` is `merge`)."""
+    origin: Origin | None = None
+    """On an event that brings content (a write, or a create of a file): where
+    that version came from."""
     at: Occurrence
     """When the transaction this announces happened. A create's `value` carries
     the same pair as the entry's `modified_at`, because at a birth they are the

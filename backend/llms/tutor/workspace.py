@@ -427,7 +427,9 @@ class _Version:
     number: int
     content_version: UUID
     saved_at: datetime
-    user_id: UUID
+    user_id: UUID | None
+    """None for a version nobody's screen said: what people typed at the same
+    time, put together (`wsfs.models.Origin.MERGE`)."""
     size: int
     kind: Literal["text", "binary"]
 
@@ -442,6 +444,10 @@ def _refuse(text: str) -> dict[str, Any]:
 
 async def _default_author(workspace: UUID | None, user_id: UUID) -> str:
     return "someone"
+
+
+MERGED = "nobody (it is what people typed at the same time, put together)"
+"""How `file_history` says who saved a version that has no author."""
 
 
 @dataclass
@@ -868,10 +874,10 @@ class TutorView:
         page = [one for one in reversed(versions) if one.number < before][:MOST_VERSIONS_LISTED]
         if not page:
             return _refuse(f"{file.path} has no versions before version {before}.")
-        authors: dict[UUID, str] = {}
+        authors: dict[UUID | None, str] = {None: MERGED}
         lines: list[str] = []
         for version in page:
-            if version.user_id not in authors:
+            if version.user_id is not None and version.user_id not in authors:
                 authors[version.user_id] = await self.author_label(file.workspace, version.user_id)
             current_note = " -- the one this question sees" if version.content_version == file.content_version else ""
             what = "" if version.kind == "text" else ", not text"
@@ -889,7 +895,7 @@ class TutorView:
     async def _versions(self, file: _File) -> list[_Version]:
         """Every version the workspace accepted for this file, oldest first
         and numbered from 1. Drafts and refused writes are nobody's version."""
-        rows: list[tuple[UUID, datetime, UUID, int, Literal["text", "binary"]]] = []
+        rows: list[tuple[UUID, datetime, UUID | None, int, Literal["text", "binary"]]] = []
         async with self.backend.database.session() as session:
             for log, kind in ((TextContent, "text"), (BlobContent, "binary")):
                 results = await session.exec(

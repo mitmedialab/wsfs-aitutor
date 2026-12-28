@@ -518,3 +518,70 @@ async def test_a_write_whose_commit_got_no_answer_is_told_to_everybody(
     assert answer["rejected"] is False, answer
     assert await hear() == []
     await backend.registry.release_stream(workspace, queue)
+
+
+# -- where a version came from --
+
+STATED = ["typing", "run", "question", "leaving", "write", "restore"]
+"""What a browser may say of its own (`contract.StatedOrigin`)."""
+
+THE_SERVERS = ["tutor", "program", "merge"]
+
+
+async def _origins(me: _Client, entry: UUID) -> dict[str, str | None]:
+    """Where History says each version came from, by its transaction."""
+    answer = await me.client.get(f"{me.at}/entries/{entry}/history", headers=[me.header])
+    assert answer.status_code == 200, answer.text
+    return {one["transaction"]: one["origin"] for one in answer.json()["versions"]}
+
+
+async def _kept(entry: UUID) -> dict[UUID, wsfs.Origin | None]:
+    """Where each text kept beside the file, or refused, says it came from."""
+    async with get_backend().database.reading() as session:
+        rows = await session.exec(select(wsfs.RefusedText).where(col(wsfs.RefusedText.entry_id) == entry))
+        return {row.transaction: row.origin for row in rows}
+
+
+@pytest.mark.usefixtures("as_it_is_stored")
+@pytest.mark.parametrize("origin", STATED)
+async def test_a_save_and_a_write_say_where_they_came_from_whatever_becomes_of_them(me: _Client, origin: str):
+    entry, first = await me.create("main.py", "begun\n")
+    written, answer = await me.write(entry, first, "a write\n", origin=origin)
+    assert answer["rejected"] is False, answer
+    refused, answer = await me.write(entry, first, "a write by somebody behind\n", origin=origin)
+    assert answer["rejected"] is True, answer
+    draft, answer = await me.write(entry, written, "a draft\n", draft=True, origin=origin)
+    assert answer.get("draft") is True, answer
+    applied, answer = await me.submit(**_say(entry, written, written, "a save\n", origin=origin))
+    assert answer == {"rejected": False, "draft": False}
+    beside, answer = await me.submit(**_say(entry, written, written, "a save by somebody behind\n", origin=origin))
+    assert answer == {"rejected": False, "draft": True}
+
+    # A new file is a write of the whole of it. History leaves out what is kept beside.
+    assert await _origins(me, entry) == {
+        str(applied): origin, str(draft): origin, str(refused): origin, str(written): origin, str(first): "write"
+    }
+    assert await _kept(entry) == {one: wsfs.Origin(origin) for one in (beside, refused, draft)}
+
+
+@pytest.mark.usefixtures("as_it_is_stored")
+async def test_a_browser_that_does_not_say_is_typing_when_it_saves_and_writing_when_it_writes(me: _Client):
+    entry, first = await me.create("main.py", "begun\n")
+    written, _ = await me.write(entry, first, "a write\n")
+    saved, _ = await me.submit(**_say(entry, written, written, "a save\n"))
+    beside, _ = await me.submit(**_say(entry, written, written, "another\n"))
+    assert await _origins(me, entry) == {str(saved): "typing", str(written): "write", str(first): "write"}
+    assert await _kept(entry) == {beside: wsfs.Origin.TYPING}
+
+
+@pytest.mark.parametrize("origin", THE_SERVERS + ["anything else"])
+async def test_no_browser_says_what_is_the_servers_to_say(me: _Client, origin: str):
+    """Not a request at all (422): nothing of it is judged, and nothing kept."""
+    entry, first = await me.create("main.py", "begun\n")
+    write = {"op": "write", "id": str(entry), "content_version": str(first), "content": {"type": "text", "content": "x"}}
+    for request in (_say(entry, first, first, "mine\n"), write, write | {"draft": True}):
+        body = {"transaction": str(mint()), **request, "origin": origin}
+        for path, sent in (("transactions", body), ("initialize", {"outbox": [body]})):
+            answer = await me.client.post(f"{me.at}/{path}", headers=[me.header], json=sent)
+            assert answer.status_code == 422, answer.text
+    assert await _origins(me, entry) == {str(first): "write"} and await _kept(entry) == {}

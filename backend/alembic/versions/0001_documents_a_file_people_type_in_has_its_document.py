@@ -9,6 +9,12 @@ room goes by that. No page keeps typing as a draft until its room opens, so none
 says that a draft got out (`cleared`). A version that a program wrote may be
 followed by the same with what people had typed meanwhile (`merges`).
 
+Every version, and every text or bytes kept beside a file or refused, says where
+it came from (`origin`). The ones made before this say nothing, and the check
+that none goes without is `NOT VALID` for their sake: it holds every row written
+from now on. A version of text may have no author (`user_id`), which only a
+merge has.
+
 The tables of rooms go at once and with no copy of them, which rules 5 and 7 of
 MIGRATIONS.md forbid once anything is deployed: nothing is yet. The text of each
 file is in its versions, and the documents begin with that as files are opened.
@@ -35,6 +41,11 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+_CONTENT = ('wsfs_text_content', 'wsfs_blob_content', 'wsfs_refused_text_content', 'wsfs_refused_blob_content')
+
+_ORIGINS = ('typing', 'run', 'question', 'leaving', 'write', 'restore', 'tutor', 'program', 'merge')
+
+
 _REFUSED = (
     'wsfs_refused_blob_content', 'wsfs_refused_deletions', 'wsfs_refused_names', 'wsfs_refused_parentage',
     'wsfs_refused_text_content', 'wsfs_taken_ids', 'wsfs_unknown_entries',
@@ -44,6 +55,17 @@ _REFUSED = (
 def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
     op.add_column('wsfs_text_content', sa.Column('merges', sa.Uuid(), nullable=True))
+    for table in _CONTENT:
+        op.add_column(table, sa.Column('origin', sa.Enum(*_ORIGINS, name='origin', native_enum=False), nullable=True))
+        op.create_check_constraint(
+            op.f(f'{table}_says_where_it_came_from_check'), table, 'origin IS NOT NULL', postgresql_not_valid=True
+        )
+    op.alter_column('wsfs_text_content', 'user_id', existing_type=sa.Uuid(), nullable=True)
+    op.create_check_constraint(
+        op.f('wsfs_text_content_nobody_wrote_only_a_merge_check'),
+        'wsfs_text_content',
+        "user_id IS NOT NULL OR origin = 'merge'",
+    )
     op.create_table('wsfs_documents',
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('name', sa.Uuid(), nullable=False),
@@ -113,3 +135,20 @@ def downgrade() -> None:
     op.drop_table('wsfs_document_updates')
     op.drop_table('wsfs_documents')
     op.drop_column('wsfs_text_content', 'merges')
+    # A merge has no author, and the column held one for every row: it goes
+    # back to whoever wrote the version before it, as it was said before.
+    op.drop_constraint(op.f('wsfs_text_content_nobody_wrote_only_a_merge_check'), 'wsfs_text_content', type_='check')
+    op.execute(
+        """
+        UPDATE wsfs_text_content AS merged SET user_id = (
+            SELECT before.user_id FROM wsfs_text_content AS before
+            WHERE before.entry_id = merged.entry_id AND before.position < merged.position
+              AND before.user_id IS NOT NULL
+            ORDER BY before.position DESC LIMIT 1
+        ) WHERE merged.user_id IS NULL
+        """
+    )
+    op.alter_column('wsfs_text_content', 'user_id', existing_type=sa.Uuid(), nullable=False)
+    for table in _CONTENT:
+        op.drop_constraint(op.f(f'{table}_says_where_it_came_from_check'), table, type_='check')
+        op.drop_column(table, 'origin')

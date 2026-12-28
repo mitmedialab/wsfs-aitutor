@@ -2164,6 +2164,22 @@
         "title": "OpenedDocument",
         "description": "A file's Yjs document (`documents.py`), as far as it is stored: for a\nbrowser that can't reach the documents' host."
       },
+      "Origin": {
+        "type": "string",
+        "enum": [
+          "typing",
+          "run",
+          "question",
+          "leaving",
+          "write",
+          "restore",
+          "tutor",
+          "program",
+          "merge"
+        ],
+        "title": "Origin",
+        "description": "Where a version came from: what was happening when it was made.\n\nA browser says the first six of its own (`contract.Save.origin`,\n`contract.Write.origin`). The last three are the server's to say, and no\nrequest may claim them."
+      },
       "PlacedEntry": {
         "properties": {
           "path": {
@@ -2617,6 +2633,25 @@
             "type": "boolean",
             "title": "Live",
             "default": false
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "typing",
+                  "run",
+                  "question",
+                  "leaving",
+                  "write",
+                  "restore"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
           }
         },
         "type": "object",
@@ -2660,6 +2695,16 @@
               }
             ],
             "title": "Saved By"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Origin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3048,6 +3093,16 @@
               }
             ],
             "title": "User"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Origin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "at": {
             "$ref": "#/components/schemas/Occurrence"
@@ -3563,6 +3618,16 @@
               }
             ],
             "title": "Saved By"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Origin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3808,6 +3873,25 @@
             "type": "boolean",
             "title": "Draft",
             "default": false
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "typing",
+                  "run",
+                  "question",
+                  "leaving",
+                  "write",
+                  "restore"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
           },
           "predecessor": {
             "anyOf": [

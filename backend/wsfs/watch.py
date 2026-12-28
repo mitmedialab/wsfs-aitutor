@@ -68,7 +68,7 @@ from database.sqlmodel_utils.associations import now
 
 from .contract import Kind
 from .controller import Notice
-from .models import TextContent, WatchedFile
+from .models import Origin, TextContent, WatchedFile
 from .service import Workspaces
 from .stream import CommittedEvent
 from .tree import Node
@@ -156,6 +156,10 @@ WATCHED_STATE = "watched_state"
 """The stream's event that says where a watched file stands."""
 
 
+def _origin(stored: str | None) -> Origin | None:
+    return None if stored is None else Origin(stored)
+
+
 class SavedVersion(BaseModel):
     """One version of a watched file, as the file's history has it."""
 
@@ -166,7 +170,10 @@ class SavedVersion(BaseModel):
     longer has."""
     saved_by: str | None
     """Who saved it, as the host shows a person (`People`); None when it
-    can't say."""
+    can't say, and for a version nobody wrote (`origin` is `merge`)."""
+    origin: Origin | None = None
+    """Where it came from (`models.Origin`). None for a version the history
+    no longer has, or one made before versions said."""
 
 
 class WatchedState(BaseModel):
@@ -314,14 +321,19 @@ class Watcher:
             return {}
         rows = (
             await session.exec(
-                select(TextContent.id, TextContent.timestamp, TextContent.user_id).where(
+                select(TextContent.id, TextContent.timestamp, TextContent.user_id, TextContent.origin).where(
                     col(TextContent.id).in_(list(versions))
                 )
             )
         ).all()
-        names_by_user = {} if self.people is None else await self.people.describe_people(session, {user for _, _, user in rows})
+        names_by_user = {} if self.people is None else await self.people.describe_people(
+            session, {user for _, _, user, _ in rows if user is not None}
+        )
         found_versions = {
-            version: SavedVersion(version=version, saved_at=at, saved_by=names_by_user.get(user)) for version, at, user in rows
+            version: SavedVersion(
+                version=version, saved_at=at, saved_by=None if user is None else names_by_user.get(user), origin=_origin(origin)
+            )
+            for version, at, user, origin in rows
         }
         return {
             version: found_versions.get(version, SavedVersion(version=version, saved_at=None, saved_by=None))

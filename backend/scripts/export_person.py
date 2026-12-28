@@ -285,11 +285,11 @@ class Export:
                     said = {"change": "deleted" if row.deleted else "undeleted"}
                 elif log is BlobContent:
                     holds[entry] = row.hash
-                    said = {"change": "saved", "stored": row.hash, "type": row.mime, "size": row.size}
+                    said = {"change": "saved", "origin": row.origin, "stored": row.hash, "type": row.mime, "size": row.size}
                 else:
                     texts[entry] = apply_delta(texts.get(entry, ""), unseed(row.delta, row.seed_text))
                     holds[entry] = None
-                    said = {"change": "saved", "text": texts[entry]}
+                    said = {"change": "saved", "origin": row.origin, "text": texts[entry]}
                 about = {
                     "at": row.timestamp.isoformat(),
                     "by": row.user_id,
@@ -340,6 +340,7 @@ class Export:
                     "file": row.entry_id,
                     "in": await self._label(row.workspace_id),
                     "why": row.reason,
+                    "origin": row.origin,
                     "text": await refusals.text_of(self.session, reader, row),
                 }
                 out.write(json.dumps(line, default=str, ensure_ascii=False).encode() + b"\n")

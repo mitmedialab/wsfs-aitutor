@@ -575,7 +575,11 @@ class FolderWriter:
         """Write the file with what `revision` makes of it: its entry."""
         try:
             outcome = await wsfs.revise(
-                workspace=await self._workspace(mount), path=inside, edit=revision, user=self.asker
+                workspace=await self._workspace(mount),
+                path=inside,
+                edit=revision,
+                user=self.asker,
+                origin=wsfs.Origin.TUTOR,
             )
         except HostAway:
             raise _Refusal(

@@ -6,6 +6,7 @@ import type { Event } from './Event';
 import type { Location } from './Location';
 import type { Metadata } from './Metadata';
 import type { Occurrence } from './Occurrence';
+import type { Origin } from './Origin';
 /**
  * DEPARTURE: a create's metadata rides in `value`, as every other event's
  * payload does. The contract spreads it over the event, where its `type`
@@ -24,6 +25,7 @@ export type StreamEvent = {
     value?: (Metadata | Location | string | boolean | null);
     document?: (string | null);
     user?: (string | null);
+    origin?: (Origin | null);
     at: Occurrence;
 };
 

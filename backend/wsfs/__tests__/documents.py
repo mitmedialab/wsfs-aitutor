@@ -29,7 +29,7 @@ from wsfs.backend import get_backend
 from wsfs.contract import Acknowledgment, Delete, Event, InitializeRequest, Refusal, Rejection, SeenVersions
 from wsfs.host import name_room
 from wsfs.minted import mint
-from wsfs.models import DocumentUpdate, FileDocument, TextContent
+from wsfs.models import DocumentUpdate, FileDocument, Origin, TextContent
 from wsfs.service import Workspaces
 from wsfs.stream import Positions
 
@@ -66,7 +66,7 @@ async def _load(entry: UUID, name: UUID) -> tuple[int, Any]:
 
 def _says(text: str, revision: int, **more: Any) -> dict[str, Any]:
     state = b64encode(f"a state that says {text!r}".encode()).decode()  # nobody here reads it
-    return {"state": state, "text": text, "revision": revision, "quiet": True, "absorbed": None, "user": None, **more}
+    return {"state": state, "text": text, "revision": revision, "quiet": True, "absorbed": None, **more}
 
 
 async def _store(entry: UUID, name: UUID, says: dict[str, Any]) -> tuple[int, Any]:
@@ -223,7 +223,7 @@ async def test_a_save_with_nothing_new_leaves_nothing_waiting(world: World) -> N
     assert await _updates(world.entry) == [] and await world.read_version(save.transaction) == "one\n"
 
 
-async def test_what_is_typed_is_a_version_once_it_is_quiet_by_whoever_typed_last(
+async def test_what_is_typed_is_a_version_once_it_is_quiet_and_is_nobodys(
     world: World, test_session: TestSession
 ) -> None:
     bob = await User(email=encode_uuid(uuid4())).create(test_session)
@@ -245,20 +245,26 @@ async def test_what_is_typed_is_a_version_once_it_is_quiet_by_whoever_typed_last
     version, text = await world.read()
     assert text == "one\nAda's\nBob's\n"
     [event] = ada.told
-    assert (event.type, event.transaction, event.document, event.user) == (Event.WRITE, version, first, bob.id)
+    assert (event.type, event.transaction, event.document) == (Event.WRITE, version, first)
+    assert (event.user, event.origin) == (None, Origin.MERGE), "neither of them had it on screen when it was made"
+    assert "user" not in event.payload() and event.payload()["origin"] == "merge"
     await world.rest()
     assert (await world.read())[0] == version, "a version once"
+    await world.check_whose_each_version_is()
 
 
-async def test_a_quiet_version_nobody_is_named_for_is_by_the_author_of_the_one_before(world: World) -> None:
+async def test_a_version_the_host_makes_is_a_merge_with_no_author_whoever_it_names(world: World) -> None:
+    """The host's rule is its own: it has seen no version but the first, and
+    each of these becomes what the file says."""
     first = await world.create_file("one\n")
     _ = await _load(world.entry, first)
-    for revision, user in enumerate((None, str(uuid4())), start=1):
-        assert (await _store(world.entry, first, _says(f"{revision}\n", revision, user=user)))[0] == 200
+    for revision, more in enumerate(({}, {"user": None}, {"user": str(world.user)}, {"user": str(uuid4())}), start=1):
+        assert (await _store(world.entry, first, _says(f"{revision}\n", revision, **more)))[0] == 200
         async with db.session() as session:
-            version, _ = await world.read()
+            version, text = await world.read()
             row = await session.get(TextContent, version)
-            assert row is not None and row.user_id == world.user
+            assert row is not None and text == f"{revision}\n"
+            assert (row.user_id, row.origin) == (None, Origin.MERGE)
 
 
 async def test_a_deleted_file_s_document_is_stored_and_makes_no_version(world: World) -> None:

@@ -118,6 +118,35 @@ class Type(str, enum.Enum):
     FOLDER = "folder"
 
 
+class Origin(str, enum.Enum):
+    """Where a version came from: what was happening when it was made.
+
+    A browser says the first six of its own (`contract.Save.origin`,
+    `contract.Write.origin`). The last three are the server's to say, and no
+    request may claim them."""
+
+    TYPING = "typing"
+    """A person paused while typing."""
+    RUN = "run"
+    """A person ran the file."""
+    QUESTION = "question"
+    """A person asked the tutor something."""
+    LEAVING = "leaving"
+    """A person closed the file, or the page."""
+    WRITE = "write"
+    """A person wrote the whole file: an upload, a paste into a file that
+    isn't open, a new file."""
+    RESTORE = "restore"
+    """A person brought an earlier version back."""
+    TUTOR = "tutor"
+    """The tutor wrote it."""
+    PROGRAM = "program"
+    """Any other writer on the server: settings, placed files, copies."""
+    MERGE = "merge"
+    """The documents' host put together what several people typed. Nobody's
+    screen said it when it was made, so it has no author."""
+
+
 # -- the tables ----------------------------------------------------------------
 #
 # Every field is declared where it can be read and typed. The abstract bases
@@ -293,6 +322,16 @@ class ContentPayload(  # pyright: ignore[reportUnsafeMultipleInheritance]
 ):
     size: int = Field(default=0, nullable=False)
     mime: str = Field(default="text/plain", nullable=False)
+    origin: Origin | None = EnumField(Origin, nullable=True, native_enum=False)
+    """Where this came from. Every row made since rows said so has one
+    (`build_origin_check`); None only on a row from before."""
+
+
+def build_origin_check() -> CheckConstraint:
+    """No new content row goes without its origin. The migration that added the
+    column made this `NOT VALID`, which holds every row written from then on to
+    it and leaves the ones before, whose origin nobody recorded, without."""
+    return CheckConstraint("origin IS NOT NULL", name="says_where_it_came_from")
 
 
 class TextPayload(ContentPayload, IsAbstractClass):
@@ -350,15 +389,24 @@ class TextContent(ContentRow, TextPayload, name_table("text_content"), table=Tru
     or a restored version wrote, and this is the same with what people who had
     the file open had typed meanwhile. Both are stored in one transaction."""
 
+    user_id: ID | None = ForeignKeyField(  # pyright: ignore[reportIncompatibleVariableOverride]
+        USERS, index=False, ondelete="RESTRICT", nullable=True
+    )
+    """Whose screen said this text, or who wrote it whole. None for a merge
+    alone (`Origin.MERGE`): what the documents' host put together was on
+    nobody's screen when it was made, and is nobody's."""
+
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         *build_log_constraints("text_content"),
         build_time_range_index("text_content"),
+        build_origin_check(),
+        CheckConstraint("user_id IS NOT NULL OR origin = 'merge'", name="nobody_wrote_only_a_merge"),
         CheckConstraint("seed IS NULL OR delta = '[]'::jsonb", name="seed_or_delta"),
     )
 
 
 class BlobContent(ContentRow, BlobPayload, name_table("blob_content"), table=True):
-    __table_args__: ClassVar[tuple[SchemaItem, ...]] = build_log_constraints("blob_content")
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (*build_log_constraints("blob_content"), build_origin_check())
 
 
 class RefusedRow(WithID, WithTime, IsAbstractClass):
@@ -447,11 +495,13 @@ class RefusedText(
     could not: by the time this row exists the answer has already been given.
     """
 
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (build_origin_check(),)
+
 
 class RefusedBlob(
     RefusedRow, BlobPayload, name_table("refused_blob_content"), table=True
 ):
-    pass
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (build_origin_check(),)
 
 
 class UnknownEntry(RefusedRow, name_table("unknown_entries"), table=True):

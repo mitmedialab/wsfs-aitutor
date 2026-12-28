@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { Kind } from './Kind';
 import type { Occurrence } from './Occurrence';
+import type { Origin } from './Origin';
 import type { Standing } from './Standing';
 /**
  * One thing this file has said, and where that stands.
@@ -16,5 +17,6 @@ export type Version = {
     size?: (number | null);
     why?: (string | null);
     saved_by?: (string | null);
+    origin?: (Origin | null);
 };
 

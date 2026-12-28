@@ -111,6 +111,7 @@ from .contract import (
 )
 from .controller import Notice, StreamItem, WorkspaceController
 from .models import (
+    Origin,
     BlobContent,
     Entry,
     Head,
@@ -374,6 +375,7 @@ async def open_submission(
     user_id: UUID,
     writable: bool = True,
     bodies: Iterable[TextBody | BinaryBody | None] = (),
+    origin: Origin | None = None,
 ) -> AsyncGenerator[service.Submission]:
     """The workspace is not checked for existence here. The host's dependency
     already said this user may reach it; re-deciding that would be this
@@ -388,6 +390,9 @@ async def open_submission(
     bytes are looked for in the blob store HERE, before the lock -- in
     production that is a call to S3, which has no business inside it. Bytes
     are never deleted, so bytes found now are still there when judged.
+
+    `origin`: where what is written comes from, when the server is the writer
+    and no person's request is (`service.Submission.origin`).
     """
     stored = await _stored_blobs(backend, bodies)
     with limits.told_as_busy():
@@ -410,6 +415,7 @@ async def open_submission(
                 writable=writable,
                 pinned_names=await backend.watcher.list_pinned(session, controller.workspace_id),
                 stored_blobs=stored,
+                origin=origin,
             )
 
 
@@ -495,7 +501,7 @@ async def _tell_again(backend: Backend, submission: service.Submission) -> list[
 
 
 async def clone_within(
-    backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID
+    backend: Backend, controller: WorkspaceController, user_id: UUID, source: UUID, origin: Origin = Origin.PROGRAM
 ) -> tuple[CloneResult, list[CommittedEvent]]:
     """ONE database transaction, in the TARGET's controller, for the same
     reason Initialize is one: what is being appended is a tree, and a tree
@@ -505,7 +511,7 @@ async def clone_within(
     Holding both would be two locks in an order nothing agrees on, and a
     workspace cloning itself would deadlock on the first one.
     """
-    async with open_submission(backend, controller, user_id) as submission:
+    async with open_submission(backend, controller, user_id, origin=origin) as submission:
         clone_result, events = await cloning.copy_into(submission, source)
         await submission.commit()
         return clone_result, events
@@ -519,12 +525,13 @@ async def place_within(
     prune: bool,
     overwrite: bool,
     copied_from: UUID | None,
+    origin: Origin = Origin.PROGRAM,
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
     """ONE database transaction, like Initialize and like a clone: what is
     being appended is a tree, and a tree half-appended is a workspace holding
     folders whose contents never arrived."""
     bodies = [content for content in targets.values() if isinstance(content, BinaryBody)]
-    async with open_submission(backend, controller, user_id, bodies=bodies) as submission:
+    async with open_submission(backend, controller, user_id, bodies=bodies, origin=origin) as submission:
         placement, events = await placing.place_into(
             submission, targets, prune=prune, overwrite=overwrite, copied_from=copied_from
         )
@@ -807,6 +814,7 @@ async def place(
     prune: bool = False,
     overwrite: bool = True,
     copied_from: UUID | None = None,
+    origin: Origin = Origin.PROGRAM,
 ) -> PlacementResult:
     """Make a workspace hold these files, at these paths, with this text.
 
@@ -856,6 +864,10 @@ async def place(
     Over the route it is `authorize` that says who; called directly it is
     this argument, which is the one difference between the two doors.
 
+    `origin` is where every version this makes says it came from: a program,
+    unless the caller is the tutor. Never one of a person's: no screen said
+    these texts.
+
     Raises `HostAway` when a file people may be typing in is to change and
     the documents' host can't be asked. Nothing is written here then, though
     the host may have made a change whose answer was lost (`host.py`).
@@ -869,7 +881,7 @@ async def place(
     targets = placing.parse_files(files)  # raises before the controller is taken
     async with hold_controller(backend, workspace) as controller:
         placement = await controller.submit(
-            lambda: place_within(backend, controller, user, targets, prune, overwrite, copied_from)
+            lambda: place_within(backend, controller, user, targets, prune, overwrite, copied_from, origin)
         )
     return placement
 
@@ -880,6 +892,7 @@ async def revise(
     path: str,
     edit: Callable[[str | None], str],
     user: UUID,
+    origin: Origin = Origin.PROGRAM,
 ) -> PlacementResult:
     """Write a file with what `edit` makes of its current text: None when
     nothing is there (or bytes, or a folder), which it may refuse by raising.
@@ -893,14 +906,14 @@ async def revise(
 
     In-process only, like `place`'s overwrite: it presents no token a client
     saw. `user` is who this is done on behalf of, and nothing checks them.
-    Raises `place.Unusable` for a path that is not one, and `HostAway` as
-    `place` does.
+    `origin` is as `place`'s. Raises `place.Unusable` for a path that is not
+    one, and `HostAway` as `place` does.
     """
     backend = get_backend()
     target = placing.segments(path)
     async with hold_controller(backend, workspace) as controller:
         placement = await controller.submit(
-            lambda: revise_within(backend, controller, user, target, edit)
+            lambda: revise_within(backend, controller, user, target, edit, origin)
         )
     return placement
 
@@ -911,8 +924,9 @@ async def revise_within(
     user_id: UUID,
     target: placing.Segments,
     edit: Callable[[str | None], str],
+    origin: Origin = Origin.PROGRAM,
 ) -> tuple[PlacementResult, list[CommittedEvent]]:
-    async with open_submission(backend, controller, user_id) as submission:
+    async with open_submission(backend, controller, user_id, origin=origin) as submission:
         paths = placing.held_paths(
             await backend.schema.tree.nodes(submission.session, controller.workspace_id)
         )
@@ -1491,16 +1505,17 @@ async def store_document(
     revision: int,
     quiet: bool,
     absorbed: int | None,
-    user: UUID | None,
 ) -> list[HandedIn]:
-    """Store what the host says of the file's document (`service.hold_document`).
-    Answers what browsers brought since that it hasn't got. Raises `NotText` and
-    `OtherDocument`."""
+    """Store what the host says of the file's document (`service.hold_document`,
+    which says the rule: still the file's document, a newer revision, nothing
+    waiting that it has not absorbed). A version this makes is a merge and has
+    no author. Answers what browsers brought since that it hasn't got. Raises
+    `NotText` and `OtherDocument`."""
     async with backend.database.reading() as session:
         file = await _find_text_file(session, entry_id)
 
     async def store_within() -> tuple[list[HandedIn], list[CommittedEvent]]:
-        async with open_submission(backend, controller, user or NOBODY) as submission:
+        async with open_submission(backend, controller, NOBODY) as submission:
             held = await documents.find_name(submission.session, entry_id)
             if held != name:
                 raise OtherDocument
@@ -1512,7 +1527,6 @@ async def store_document(
                 revision=revision,
                 quiet=quiet,
                 absorbed=absorbed,
-                user=user,
             )
             waiting = await documents.list_updates(submission.session, entry_id, name, after=absorbed or 0)
             await submission.commit()
@@ -1523,8 +1537,8 @@ async def store_document(
 
 
 NOBODY = UUID(int=0)
-"""Whose unit of work it is when the host doesn't say who typed. Nothing is
-stored under it."""
+"""Whose unit of work the host's is. Nothing is stored under it: what the host
+makes a version of has no author."""
 
 
 @router.post("/workspaces/{workspace_id}/documents/{entry_id}")

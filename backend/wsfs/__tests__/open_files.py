@@ -49,7 +49,7 @@ from wsfs.controller import StreamItem
 from wsfs.host import name_room
 from wsfs.main import apply_within, open_document
 from wsfs.minted import mint
-from wsfs.models import RefusedText, TextContent, Type
+from wsfs.models import Origin, RefusedText, TextContent, Type
 from wsfs.resolve import resolve_content
 from wsfs.service import Workspaces
 from wsfs.stream import CommittedEvent
@@ -188,6 +188,17 @@ class World:
         """RULE 1: each save reads back as what was on its author's screen."""
         for version, text in self.sent.items():
             assert await self.read_version(version) == text
+        await self.check_whose_each_version_is()
+
+    async def check_whose_each_version_is(self) -> None:
+        """What the host put together is nobody's, and says so. Everything else
+        has its author, and no save that anybody sent is said to be nobody's."""
+        async with db.session() as session:
+            rows = (await session.exec(select(TextContent).where(col(TextContent.entry_id) == self.entry))).all()
+        for row in rows:
+            assert row.origin is not None, row.id
+            assert (row.user_id is None) is (row.origin is Origin.MERGE), (row.id, row.origin)
+            assert row.user_id is not None or row.id not in self.sent, row.id
 
     async def write(self, text: str, *, over: UUID | None = None) -> UUID:
         """A program, or the tutor, writes the whole file: what it says now

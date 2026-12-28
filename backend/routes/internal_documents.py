@@ -43,8 +43,6 @@ class StoreRequest(BaseModel):
     """Nobody is typing: what it says is to be what the file says."""
     absorbed: int | None = None
     """The newest of what browsers brought (`HandedIn.id`) that `state` has."""
-    user: UUID | None = None
-    """Who typed last."""
 
 
 class StoreAnswer(BaseModel):
@@ -82,7 +80,16 @@ async def store(
     entry_id: UUID, name: UUID, body: StoreRequest, backend: Backend = Depends(backend_dependency)
 ) -> StoreAnswer:
     """Refused as `load` is. One no newer than what is stored changes nothing,
-    and is answered like any other."""
+    and is answered like any other.
+
+    THE HOST'S RULE IS ITS OWN, and is not a person's. What it sends is stored
+    when (a) `name` is still the file's document and (b) `revision` is above
+    what is stored. Its text becomes what the file says when also `quiet`, and
+    (c) nothing waits that it has not absorbed (`absorbed`). It need not have
+    seen the file's newest version, as a browser's save must: it answers for
+    the updates it was handed, not for a screen. The version that makes has
+    `origin: merge` and no author. Who typed is not asked: a `user` in the
+    body is ignored."""
     try:
         updates = await store_document(
             backend,
@@ -93,7 +100,6 @@ async def store(
             revision=body.revision,
             quiet=body.quiet,
             absorbed=body.absorbed,
-            user=body.user,
         )
     except NotText:
         raise HTTPException(404, "no such file of text")

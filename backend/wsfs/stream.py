@@ -257,6 +257,7 @@ class Stream:
                 value=self._value(event, rows, entry),
                 document=document if event is Event.WRITE else None,
                 user=first_row.user_id,
+                origin=next((row.origin for row in rows if isinstance(row, ContentRow)), None),
                 at=occurrence_of(first_row),
             ),
         )

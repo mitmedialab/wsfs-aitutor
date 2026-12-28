@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import event
+from sqlmodel import col, select
 
 from conftest import TestClient, TestSession
 from database.models.course import Course
@@ -35,6 +36,7 @@ from database.models.course_activity import CourseActivity
 from database.models.user import User
 from database.models.workspace import Workspace
 from database.models.workspace_subscription import WorkspaceSubscription
+from database.root import db
 from llms.tutor import kept, mounts
 from llms.tutor import workspace as workspace_kit
 from llms.tutor import models as tutor_models
@@ -43,7 +45,8 @@ from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from routes.dependencies import authorize_workspace_access
 from utils.time import now
 from wsfs import main as wsfs
-from wsfs.__tests__.stand_in_host import StandInHost
+from wsfs.__tests__.stand_in_host import StandInHost, put_together
+from wsfs.models import Origin, TextContent
 from wsfs.backend import get_backend
 
 README = "# Data structures, fall\n\nBe kind, be curious. Office hours are on Tuesdays.\n"
@@ -475,6 +478,18 @@ async def test_a_progress_file_changed_in_place_keeps_its_history_for_the_tutor_
     theirs = (await workspace_kit.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
     assert "version 2:" in theirs and "by course staff" in theirs.splitlines()[1]
     assert "by the student" in theirs.splitlines()[2]
+
+    # What the tutor wrote says so, and what a program did; and a version that
+    # the documents' host put together is said to be nobody's.
+    async with db.session() as session:
+        origins = (await session.exec(select(TextContent.origin).order_by(col(TextContent.timestamp)))).all()
+    assert origins.count(Origin.TUTOR) == 3 and origins[-1] is Origin.PROGRAM and None not in origins
+    file = (await view.student_files()).files["main.py"]
+    _ = await put_together(file.entry, MAIN + "# reviewed\n# typed at once\n")
+    view, _ = await here.prepare_question(test_session)
+    theirs = (await workspace_kit.server_tools(view)["file_history"]({"path": "main.py"}))["text"]
+    assert "version 3:" in theirs and f"by {workspace_kit.MERGED}," in theirs.splitlines()[1]
+    assert "by course staff" in theirs.splitlines()[2]
 
 
 # -- other activities ---------------------------------------------------------------------

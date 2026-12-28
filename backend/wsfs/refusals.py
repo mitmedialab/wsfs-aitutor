@@ -300,7 +300,12 @@ async def _record_content(
 
     if isinstance(body, BinaryBody):
         return RefusedBlob(
-            **common, presented_version=presented_version, hash=body.hash, size=body.size, mime=body.mime
+            **common,
+            presented_version=presented_version,
+            hash=body.hash,
+            size=body.size,
+            mime=body.mime,
+            origin=submission.origin_of(request),
         )
 
     assert isinstance(body, TextBody)
@@ -314,6 +319,7 @@ async def _record_content(
         size=len(body.content.encode()),
         mime="text/plain",
         delta=diff_to_delta(base, after=body.content),
+        origin=submission.origin_of(request),
     )
     submission.session.add(row)
     await _remember(submission, row, body.content)

@@ -21,6 +21,7 @@ from llms.tutor.contract import FAILED
 from routes.__tests__.filesystems import a_course, someone, tables, work_of
 from scripts.export_person import ANYBODYS_IN_THEIR_FILES, SECRET, TABLES_LEFT_OUT, THEIRS, UNDER, export
 from utils.base58 import encode_uuid
+from wsfs.__tests__.stand_in_host import put_together
 from wsfs.backend import get_backend
 from wsfs.minted import mint
 
@@ -153,6 +154,19 @@ async def test_all_of_a_persons_work_is_in_it(test_client: TestClient, test_db: 
     assert len(lines(files["rows/wsfs_chat_usage.jsonl"])) == 2
     assert b"a sketch on their board" in files.values()
     assert "missing.txt" not in files
+
+
+async def test_a_version_says_where_it_came_from_and_one_that_is_nobodys_names_nobody(theirs):
+    student, _, _, _, essay, versions, _ = theirs
+    merged = await put_together(essay, "What two people typed at once.")
+    files = await unzipped(student.email)
+    (history,) = [lines(data) for name, data in files.items() if name.endswith("/history.jsonl")]
+    saves = [line for line in history if line["file"] == str(essay) and line["change"] == "saved"]
+    assert [(line["version"], line["origin"]) for line in saves] == [*((one, "write") for one in versions), (str(merged), "merge")]
+    assert saves[-1]["by"] is None and saves[-1]["text"] == "What two people typed at once."
+    (photo,) = [line for line in history if line["change"] == "saved" and "stored" in line]
+    assert photo["origin"] == "write"
+    assert [line["origin"] for line in lines(files["kept-aside.jsonl"])] == ["write"]
 
 
 @pytest.mark.parametrize(

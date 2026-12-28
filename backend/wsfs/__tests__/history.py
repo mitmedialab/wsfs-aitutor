@@ -30,7 +30,7 @@ from wsfs.main import place
 from wsfs.minted import mint
 
 from .records import _Client, _student_in  # pyright: ignore[reportPrivateUsage]
-from .stand_in_host import StandInHost
+from .stand_in_host import StandInHost, put_together
 
 
 async def test_each_saved_version_says_who_saved_it(
@@ -57,12 +57,20 @@ async def test_each_saved_version_says_who_saved_it(
     assert response.status_code == 200, response.text
     versions = response.json()["versions"]
     assert (versions[0]["transaction"], versions[-1]["transaction"]) == (str(refused_version), str(created_version))
-    assert [(one["standing"], one["saved_by"]) for one in versions] == [
-        ("refused", None),
-        ("applied", "a guest"),
-        ("applied", partner.email),
-        ("applied", test_student.email),
+    assert [(one["standing"], one["saved_by"], one["origin"]) for one in versions] == [
+        ("refused", None, "write"),
+        ("applied", "a guest", "program"),
+        ("applied", partner.email, "program"),
+        ("applied", test_student.email, "write"),
     ]
+
+    # What the documents' host put together is nobody's, and is not said to be anybody's.
+    merged = await put_together(entry, "three, and what two people typed at once")
+    response = await test_client.get(f"{me.at}/entries/{entry}/history", headers=[test_student_header])
+    assert response.status_code == 200, response.text
+    newest = response.json()["versions"][0]
+    assert (newest["transaction"], newest["standing"], newest["origin"]) == (str(merged), "applied", "merge")
+    assert newest["saved_by"] is None
 
 
 async def test_somebody_in_by_a_guest_link_is_told_nobodys_name(

@@ -139,7 +139,15 @@ async def test_what_holds_work_can_not_be_deleted_and_a_sign_in_is_given_its_tim
         await _insert(
             db,
             "wsfs_text_content",
-            {"id": ids["text"], "entry_id": ids["entry"], "user_id": ids["user"], "position": 1, "size": 2, "delta": "[]"},
+            {
+                "id": ids["text"],
+                "entry_id": ids["entry"],
+                "user_id": ids["user"],
+                "position": 1,
+                "size": 2,
+                "delta": "[]",
+                "origin": "typing",
+            },
         )
         await _insert(
             db, "wsfs_chat_questions", {"id": ids["question"], "workspace_id": ids["workspace"], "user_id": ids["user"]}
@@ -156,6 +164,42 @@ async def test_what_holds_work_can_not_be_deleted_and_a_sign_in_is_given_its_tim
 
         await db.execute("INSERT INTO after_auth_redirects (id, state, route) VALUES (gen_random_uuid(), 'begun', '/app/')")
         assert await db.fetchval("SELECT now() - created_at < interval '1 minute' FROM after_auth_redirects")
+
+
+async def test_a_version_from_before_says_nothing_of_where_it_came_from_and_every_one_after_must():
+    """And only what the documents' host put together may be nobody's."""
+    ids = {name: uuid.uuid4() for name in ("user", "course", "activity", "workspace", "entry")}
+    async with _fresh_database() as (env, db):
+        _alembic(env, "upgrade", "initial")
+        for table, row in {
+            "users": {"id": ids["user"], "email": "student@example.edu"},
+            "courses": {"id": ids["course"], "name": "Course"},
+            "course_activities": {"id": ids["activity"], "course_id": ids["course"], "name": "Week 1"},
+            "workspaces": {"id": ids["workspace"], "kind": "work", "activity_id": ids["activity"], "user_id": ids["user"]},
+            "wsfs_entries": {"id": ids["entry"], "workspace_id": ids["workspace"], "type": "file"},
+        }.items():
+            await _insert(db, table, row)
+        version = {"entry_id": ids["entry"], "user_id": ids["user"], "size": 2, "delta": "[]"}
+        await _insert(db, "wsfs_text_content", version | {"id": uuid.uuid4(), "position": 1})
+        _alembic(env, "upgrade", "head")
+        assert [tuple(row) for row in await db.fetch("SELECT origin, user_id FROM wsfs_text_content")] == [(None, ids["user"])]
+
+        for position, more, kept in (
+            (2, {}, False),
+            (3, {"origin": "run"}, True),
+            (4, {"origin": "run", "user_id": None}, False),
+            (5, {"origin": "merge", "user_id": None}, True),
+        ):
+            try:
+                await _insert(db, "wsfs_text_content", version | {"id": uuid.uuid4(), "position": position} | more)
+            except asyncpg.CheckViolationError:
+                assert not kept, more
+            else:
+                assert kept, more
+
+        # Going back, what was nobody's is by whoever wrote the version before it.
+        _alembic(env, "downgrade", "initial")
+        assert [tuple(row) for row in await db.fetch("SELECT DISTINCT user_id FROM wsfs_text_content")] == [(ids["user"],)]
 
 
 async def _insert(db: asyncpg.Connection, table: str, row: dict[str, object]) -> None:

@@ -29,6 +29,41 @@ from wsfs.host import EditedDocument, HandedIn, HostAway, LiveDocument, PlacedEd
 
 CONTENT = "content"
 
+
+async def put_together(entry: UUID, text: str) -> UUID:
+    """A version as the host makes one of what people typed: the file's document
+    says `text`, and nobody is typing. For tests of whatever reads versions."""
+    from sqlmodel import col, select
+
+    from wsfs import main
+    from wsfs.backend import get_backend
+    from wsfs.models import FileDocument, Head
+
+    backend = get_backend()
+
+    async def head() -> UUID:
+        async with backend.database.reading() as session:
+            found = (await session.exec(select(Head.content_version).where(col(Head.entry_id) == entry))).one()
+            assert found is not None
+            return found
+
+    async with backend.database.reading() as session:
+        held = await session.get(FileDocument, entry)
+    name = (await head()) if held is None else held.name
+    _ = await main.load_document(backend, entry, name)
+    _ = await main.store_document(
+        backend,
+        entry,
+        name,
+        state=b"nobody here reads it",
+        text=text,
+        revision=1 if held is None else held.revision + 1,
+        quiet=True,
+        absorbed=None,
+    )
+    await backend.errands.wait_until_done()
+    return await head()
+
 UNSTORABLE = re.compile(r"\r\n?|\x00")
 
 
@@ -190,7 +225,6 @@ class StandInHost:
             "revision": self._next(live),
             "quiet": quiet,
             "absorbed": live.absorbed,
-            "user": None if live.user is None else str(live.user),
         }
 
     async def settle(self, room: str) -> None:

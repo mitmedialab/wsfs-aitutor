@@ -971,6 +971,16 @@ export interface components {
             /** Updates */
             updates: string[];
         };
+        /**
+         * Origin
+         * @description Where a version came from: what was happening when it was made.
+         *
+         *     A browser says the first six of its own (`contract.Save.origin`,
+         *     `contract.Write.origin`). The last three are the server's to say, and no
+         *     request may claim them.
+         * @enum {string}
+         */
+        Origin: "typing" | "run" | "question" | "leaving" | "write" | "restore" | "tutor" | "program" | "merge";
         /** PlacedEntry */
         PlacedEntry: {
             /** Path */
@@ -1215,6 +1225,8 @@ export interface components {
              * @default false
              */
             live: boolean;
+            /** Origin */
+            origin?: ("typing" | "run" | "question" | "leaving" | "write" | "restore") | null;
         };
         /**
          * SavedVersion
@@ -1230,6 +1242,7 @@ export interface components {
             saved_at: string | null;
             /** Saved By */
             saved_by: string | null;
+            origin?: components["schemas"]["Origin"] | null;
         };
         /**
          * ScreenFile
@@ -1462,6 +1475,7 @@ export interface components {
             document?: string | null;
             /** User */
             user?: string | null;
+            origin?: components["schemas"]["Origin"] | null;
             at: components["schemas"]["Occurrence"];
         };
         /**
@@ -1650,6 +1664,7 @@ export interface components {
             why?: string | null;
             /** Saved By */
             saved_by?: string | null;
+            origin?: components["schemas"]["Origin"] | null;
         };
         /**
          * Versions
@@ -1735,6 +1750,8 @@ export interface components {
              * @default false
              */
             draft: boolean;
+            /** Origin */
+            origin?: ("typing" | "run" | "question" | "leaving" | "write" | "restore") | null;
             /** Predecessor */
             predecessor?: string | null;
         };

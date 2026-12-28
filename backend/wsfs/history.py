@@ -22,7 +22,7 @@ is also why a user with no network still has a history to read.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, exists, tuple_
@@ -32,7 +32,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Kind, Occurrence, Refusal, Standing, Version
 from .minted import minted_at
-from .models import CONTENT, REFUSED_CONTENT, ContentRow, Entry, RefusedText, TextContent
+from .models import CONTENT, REFUSED_CONTENT, ContentPayload, ContentRow, Entry, RefusedText, TextContent
 from .watch import People
 
 
@@ -67,7 +67,8 @@ async def _list_applied_versions(
 
     Each names who saved it: every row records its writer (`user_id`), and
     the host says how to show them -- the same way a watched file's history
-    does (`watch.SavedVersion`). Without `people`, nobody is named.
+    does (`watch.SavedVersion`). Without `people`, nobody is named. Nobody is
+    named either for a version with no writer, which `origin` says is a merge.
 
     By `position`, which a file's rows are indexed by, and which is the order
     of their `timestamp` too: both are given under the workspace's lock.
@@ -86,7 +87,9 @@ async def _list_applied_versions(
             )
         ).all()
         found_rows.extend((log, row) for row in rows)
-    names_by_user = {} if people is None else await people.describe_people(session, {row.user_id for _, row in found_rows})
+    names_by_user = {} if people is None else await people.describe_people(
+        session, {row.user_id for _, row in found_rows if row.user_id is not None}
+    )
     return [
         Version(
             transaction=row.id,
@@ -94,7 +97,8 @@ async def _list_applied_versions(
             standing=Standing.APPLIED,
             kind=Kind.TEXT if log is TextContent else Kind.BINARY,
             size=_measure(row),
-            saved_by=names_by_user.get(row.user_id),
+            saved_by=None if row.user_id is None else names_by_user.get(row.user_id),
+            origin=row.origin,
         )
         for log, row in found_rows
     ]
@@ -149,6 +153,7 @@ async def _mine(
                 kind=Kind.TEXT if table is RefusedText else Kind.BINARY,
                 size=_measure(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
+                origin=cast(ContentPayload, row).origin,
             )
             for row in rows
         )

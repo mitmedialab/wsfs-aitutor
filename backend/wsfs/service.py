@@ -38,7 +38,7 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from typing import Any, cast, final
 from uuid import UUID
 
-from sqlalchemy import bindparam, column, literal, table, union_all
+from sqlalchemy import bindparam, literal, union_all
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -77,12 +77,12 @@ from .models import (
     CONTENT,
     LOGS,
     REFUSED_CONTENT,
-    USERS,
     BlobContent,
     ContentRow,
     Deletion,
     Entry,
     Name,
+    Origin,
     Parent,
     RefusedText,
     TextContent,
@@ -191,6 +191,11 @@ class Submission:
 
     errands: Errands = field(kw_only=True)
     """What the host is told, which `commit` does."""
+
+    origin: Origin | None = None
+    """Where everything written here comes from, when the server is the
+    writer (`Origin.TUTOR`, `Origin.PROGRAM`). None for a person's requests,
+    each of which says its own (`origin_of`)."""
     told: Told = field(default_factory=Told)
 
     looked_up: dict[UUID, Node | None] = field(default_factory=dict)
@@ -213,6 +218,15 @@ class Submission:
     @property
     def stream(self) -> "stream.Stream":
         return self.schema.stream
+
+    def origin_of(self, request: TransactionRequest) -> Origin:
+        """Where the content this request brings comes from. The server's own
+        word first. A person's create is a write of the whole file."""
+        if self.origin is not None:
+            return self.origin
+        if isinstance(request, Save):
+            return request.origin or Origin.TYPING
+        return (request.origin if isinstance(request, Write) else None) or Origin.WRITE
 
     async def commit(self) -> None:
         """Commit everything done here, and only then tell the host of it."""
@@ -911,6 +925,7 @@ async def create_first(
                 mime="text/plain",
                 delta=[],
                 seed=digests[body.content],
+                origin=submission.origin_of(request),
                 **stamp,
             )
         else:
@@ -1099,7 +1114,8 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
     Of a file with a document, the change they made is made in that too, by the
     documents' host. If that says anything else than they wrote, because
     somebody was typing or their lines end otherwise, it is a second version
-    straight after (`TextContent.merges`). Bytes end the document.
+    straight after (`TextContent.merges`), which is nobody's: a merge, with no
+    author. Bytes end the document.
 
     Raises `HostAway` where the host is needed and can't be asked."""
     node, body = await _live(submission, request), request.content
@@ -1135,7 +1151,8 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
     rows = await approve(submission, row)
     both = TextContent(
         id=minted.mint(),
-        user_id=submission.user,
+        user_id=None,
+        origin=Origin.MERGE,
         entry_id=node.id,
         size=size_of(merged.text),
         mime="text/plain",
@@ -1220,6 +1237,7 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
             size=size_of(request.content),
             mime="text/plain",
             delta=diff_to_delta(standing, after=request.content),
+            origin=submission.origin_of(request),
             **_by(submission.user, request),
         )
         outcome = await _acknowledge(submission, await _append_text(submission, row, request.content))
@@ -1279,14 +1297,19 @@ async def hold_document(
     revision: int,
     quiet: bool,
     absorbed: int | None,
-    user: UUID | None,
 ) -> Outcome | None:
     """Store what the host says the file's document is, which the file has.
 
-    Once nobody is typing (`quiet`), what it says is what the file says: a
-    version by whoever typed last, if the file says something else. Not while
-    somebody's save waits that the host hasn't got: the file says more than the
-    document then."""
+    THE HOST'S RULE IS ITS OWN. Its document is stored when it is still the
+    file's (the caller found it by name) and its revision is newer. Once nobody
+    is typing (`quiet`), what it says becomes what the file says, if the file
+    says something else and nothing waits that the host has not absorbed: a
+    save still waiting says more than the document does. The host does not
+    have to have seen the head, as a person's save does: its document holds
+    every update it was handed, which is what it answers for.
+
+    That version is a merge (`Origin.MERGE`) and has no author: it was on
+    nobody's screen when it was made."""
     session = submission.session
     if not await documents.store(session, entry_id, state=state, revision=revision, absorbed=absorbed):
         return None
@@ -1301,25 +1324,16 @@ async def hold_document(
         return None
     if text == line_feeds(standing):
         return None
-    if user is None or not await _is_somebody(session, user):
-        newest = await session.get(TextContent, node.content_version)
-        assert newest is not None
-        user = newest.user_id
     row = TextContent(
         id=minted.mint(),
-        user_id=user,
+        user_id=None,
+        origin=Origin.MERGE,
         entry_id=entry_id,
         size=size_of(text),
         mime="text/plain",
         delta=diff_to_delta(standing, after=text),
     )
     return await _acknowledge(submission, await _append_text(submission, row, text))
-
-
-async def _is_somebody(session: AsyncSession, user: UUID) -> bool:
-    """Whether the app has this person. The host only passes on whom it heard of."""
-    found = await session.execute(select(literal(1)).select_from(table(USERS)).where(column("id") == user))
-    return found.first() is not None
 
 
 async def _content_row(
@@ -1332,7 +1346,7 @@ async def _content_row(
 ) -> ContentRow | None:
     if body is None:
         return None
-    stamp = _by(submission.user, request)
+    stamp = {**_by(submission.user, request), "origin": submission.origin_of(request)}
     if isinstance(body, BinaryBody):
         return BlobContent(
             entry_id=entry_id, hash=body.hash, size=body.size, mime=body.mime, **stamp

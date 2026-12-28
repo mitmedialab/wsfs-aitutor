@@ -20,6 +20,7 @@ from routes.__tests__.fixture import add_user_and_get_auth_header
 from scripts.delete_people import delete_people, delete_with_what_it_holds, main
 from wsfs import models as wsfs
 from wsfs.__tests__.records import _Client, _student_in
+from wsfs.__tests__.stand_in_host import put_together
 
 @pytest.fixture
 async def someone(test_session: TestSession, test_client: TestClient, test_activity: TestActivity):
@@ -94,6 +95,9 @@ async def test_people_go_with_their_work_and_nobody_elses(someone, capsys: pytes
     # The friend helped in my file: refused, and all of theirs is still there.
     _, answer = await (await joins(UUID(me.at.rpartition("/")[2]))).write(entry, version, "me@example.edu\nhelped\n")
     assert answer["rejected"] is False, answer
+    # And what the documents' host put together of it is nobody's: it holds nobody back.
+    _ = await put_together(entry, "me@example.edu\nhelped\nand typed at once\n")
+    _ = await put_together(their_entry, "friend@example.edu\nmore\nand typed at once\n")
     assert await main(["friend@example.edu", "--yes"]) == 1
     assert "wrote in somebody else's workspace" in capsys.readouterr().out
     assert await friend.text_of(their_entry, their_version) == "friend@example.edu\nmore\n"
@@ -103,6 +107,7 @@ async def test_people_go_with_their_work_and_nobody_elses(someone, capsys: pytes
     assert await _ask("SELECT email FROM users") == ["friend@example.edu"]
     assert await _ask("SELECT DISTINCT entry_id FROM wsfs_text_content") == [their_entry]
     assert await friend.text_of(their_entry, their_version) == "friend@example.edu\nmore\n"
+    assert await _ask("SELECT count(*) FROM wsfs_text_content WHERE user_id IS NULL") == [1]
 
     # And now nothing of the friend's is in anybody else's.
     assert await delete_people("friend@example.edu", _yes) == 1
