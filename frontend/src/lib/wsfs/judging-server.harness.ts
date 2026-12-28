@@ -13,11 +13,11 @@ import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { seedOf } from "../workspace/seed";
 import { fromBase64, toBase64 } from "./bytes";
-import { ID_TAKEN, OTHER_DOCUMENT, type ExecutionRequest, type Metadata, type OpenedDocument, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { ID_TAKEN, OTHER_DOCUMENT, type ExecutionRequest, type Metadata, type OpenedDocument, type Origin, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
-type Version = { id: string; text: string; by: string; mime?: string };
+type Version = { id: string; text: string; by: string; origin: Origin; mime?: string };
 /** `state`: none while it is still as it began. `waiting`: what browsers handed in and Hocuspocus has not said it has. */
 type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: { id: number; update: Uint8Array }[] };
 type File = { id: string; name: string; versions: Version[]; row?: Row };
@@ -96,11 +96,13 @@ const plainHost: Host = {
 export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
   for (const [name, text] of Object.entries(starters))
-    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter" }] });
+    files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter", origin: "program" }] });
   /** The text of every write and save it was given and did not make a file's content, by its transaction. */
   const beside = new Map<string, string>();
   /** The text of every one it ever had, whatever became of the file. */
   const everHad = new Map<string, string>();
+  /** Where each came from. */
+  const origins = new Map<string, Origin>();
   /** What an author finds in the file's history and not in the file: drafts, and what was refused. Not a save that is only beside the file. */
   const refused: string[] = [];
   const streams = new Set<Listening>();
@@ -125,6 +127,7 @@ export const judgingServer = (starters: Record<string, string>) => {
   const append = (file: File, version: Version) => {
     file.versions.push(version);
     everHad.set(version.id, version.text);
+    origins.set(version.id, version.origin);
     announce(file, "write");
   };
   const nextId = (file: File) => `V-${file.versions.length + 1}-${file.name}-${(count += 1)}`;
@@ -141,14 +144,14 @@ export const judgingServer = (starters: Record<string, string>) => {
   };
 
   /** Text written from outside the document: made in it too, if the file has one. False: Hocuspocus is away. */
-  const writeText = (file: File, id: string, text: string, by: string): boolean => {
-    if (file.row === undefined) return append(file, { id, text, by }), true;
+  const writeText = (file: File, id: string, text: string, by: string, origin: Origin): boolean => {
+    if (file.row === undefined) return append(file, { id, text, by, origin }), true;
     const base = lineFeeds(head(file).text);
     const said = host.edit(file.id, file.row.name, loadedFrom(file.row), (says) => merged(says, base, lineFeeds(text)));
     if (said === undefined) return false;
     take(file.row, said);
-    append(file, { id, text, by });
-    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by: NOBODY });
+    append(file, { id, text, by, origin });
+    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by: NOBODY, origin: "merge" });
     return true;
   };
 
@@ -156,6 +159,9 @@ export const judgingServer = (starters: Record<string, string>) => {
   const snapshots = new Map<string, Map<string, string | null>>();
   /** Each run it has, and the snapshot it was made against. */
   const runs = new Map<string, string>();
+
+  const originOf = (request: SubmittedRequest): Origin =>
+    (request as Save | Write).origin ?? (request.op === "save" ? "typing" : "write");
 
   const judge = (request: SubmittedRequest, by: string): Response => {
     const { op, transaction, id } = request;
@@ -172,13 +178,13 @@ export const judgingServer = (starters: Record<string, string>) => {
       return { rejected: false };
     }
     const file = files.get(id);
-    const keepBeside = (text: string, isInHistory = true) => (beside.set(transaction, text), everHad.set(transaction, text), isInHistory && refused.push(text));
+    const keepBeside = (text: string, isInHistory = true) => (beside.set(transaction, text), everHad.set(transaction, text), origins.set(transaction, originOf(request)), isInHistory && refused.push(text));
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
     if (beside.has(transaction)) return { rejected: false, draft: true };
     if (op === "create") {
       const { name, content } = request as unknown as { name: string; content: { content: string } };
       if (file !== undefined) return { rejected: true, reason: ID_TAKEN };
-      const made: File = { id, name, versions: [{ id: transaction, text: content.content, by }] };
+      const made: File = { id, name, versions: [{ id: transaction, text: content.content, by, origin: "write" }] };
       files.set(id, made);
       announce(made, "create");
       return { rejected: false };
@@ -190,7 +196,7 @@ export const judgingServer = (starters: Record<string, string>) => {
       if (row?.name !== document) return keepBeside(text), { rejected: true, reason: OTHER_DOCUMENT };
       if (update !== NOTHING) row.waiting.push({ id: (count += 1), update: fromBase64(update) });
       const isNext = content_version === head(file).id;
-      if (isNext) append(file, { id: transaction, text, by });
+      if (isNext) append(file, { id: transaction, text, by, origin: originOf(request) });
       else keepBeside(text, false);
       // Whatever it says: its page may not have seen all of the version it was made on.
       setTimeout(() => host.pull(id, document), 20);
@@ -202,7 +208,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     if (draft) return keepBeside(text), { rejected: false, draft: true };
     if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
     if (content_version !== head(file).id) return keepBeside(text), { rejected: true, reason: "content was already updated", version: head(file).id };
-    if (!writeText(file, transaction, text, by)) throw new Error("503");
+    if (!writeText(file, transaction, text, by, originOf(request))) throw new Error("503");
     return { rejected: false };
   };
 
@@ -277,6 +283,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     client,
     refused,
     everHad,
+    origins,
     snapshots,
     runs,
     /** Hocuspocus, as it asks things of the server (`/internal/documents` in the real one). */
@@ -292,7 +299,7 @@ export const judgingServer = (starters: Record<string, string>) => {
         if (file?.row?.name !== document) return "over";
         take(file.row, said);
         const isWhole = file.row.waiting.length === 0 && file.row.revision === said.revision;
-        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: NOBODY });
+        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: NOBODY, origin: "merge" });
         return [...file.row.waiting];
       },
       waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.length ? [{ entry: id, document: row.name }] : [])),
@@ -315,7 +322,7 @@ export const judgingServer = (starters: Record<string, string>) => {
      */
     makeAgain: (name: string, text = head(named(name)).text) => {
       const file = named(name);
-      file.versions.push({ id: nextId(file), text: "", by: "backup", mime: "image/png" }, { id: nextId(file), text, by: "backup" });
+      file.versions.push({ id: nextId(file), text: "", by: "backup", origin: "program", mime: "image/png" }, { id: nextId(file), text, by: "backup", origin: "program" });
       file.row = undefined;
     },
     /** A copy of what it has of the file, to be put back later. Nobody is told then. */
@@ -330,10 +337,10 @@ export const judgingServer = (starters: Record<string, string>) => {
     storeBytes: (name: string, mime: string) => {
       const file = named(name);
       file.row = undefined;
-      append(file, { id: nextId(file), text: "", by: "classmate", mime });
+      append(file, { id: nextId(file), text: "", by: "classmate", origin: "program", mime });
     },
     names: () => [...files.values()].map((one) => one.name),
     /** A program writes the file. False: it couldn't, and was told so. */
-    store: (name: string, text: string): boolean => writeText(named(name), nextId(named(name)), text, "classmate"),
+    store: (name: string, text: string): boolean => writeText(named(name), nextId(named(name)), text, "classmate", "program"),
   };
 };

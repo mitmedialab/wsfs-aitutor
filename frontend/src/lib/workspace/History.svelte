@@ -1,8 +1,9 @@
 <!--
   @component
   A dialog listing what one file has said, newest first -- unsent work, then
-  the server's versions, drafts and refusals. Each version the server took
-  says who saved it and how much it added or took away. Pick one to see it
+  the server's versions, drafts and refusals. Each says where it came from
+  (typing, a run, a question to the tutor), and each that the server took who
+  saved it and how much it added or took away. Pick one to see it
   as the file is seen, compare it with the file now or with another version,
   or put it back as a new write (`VersionPane.svelte`). Open it by binding
   `open`.
@@ -35,7 +36,7 @@
   import { Button } from "../components/ui/button";
   import * as Dialog from "../components/ui/dialog";
   import VersionPane from "./VersionPane.svelte";
-  import { standingLabels, when, type Look } from "./versions";
+  import { nameOrigin, nameSaver, standingLabels, when, type Look } from "./versions";
   import { untrack } from "svelte";
   import type Self from "./History.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -292,12 +293,18 @@
             {#if version.why}
               <span class="text-muted-foreground w-full truncate text-xs">{version.why}</span>
             {/if}
-            {#if version.saved_by}
-              <!-- Who saved it, as the app shows a person. Only a version
-                   the workspace took names anybody: an unsent write, a
-                   draft and a refusal are always the reader's own. -->
-              <span class="text-muted-foreground w-full truncate text-xs" data-region="saved-by" title={version.saved_by}>
-                by {version.saved_by}
+            {#if nameOrigin(version) || nameSaver(version)}
+              <!-- Where it came from, and who saved it, as the app shows a
+                   person. Only a version the workspace took names anybody: an
+                   unsent write, a draft and a refusal are always the reader's
+                   own, and merged typing is nobody's. -->
+              <span class="text-muted-foreground flex w-full gap-1 text-xs">
+                {#if nameOrigin(version)}
+                  <span class="shrink-0" data-region="origin">{nameOrigin(version)}</span>
+                {/if}
+                {#if nameSaver(version)}
+                  <span class="truncate" data-region="saved-by" title={version.saved_by}>{nameSaver(version)}</span>
+                {/if}
               </span>
             {/if}
           </button>
@@ -362,8 +369,9 @@
 </Dialog.Root>
 
 <!--
-  TESTS. Each version the workspace took names who saved it; a refusal and an
-  unsent write are the reader's own, and name nobody. A save the server was
+  TESTS. Each version says where it came from, and each the workspace took names
+  who saved it; a refusal and an unsent write are the reader's own, and name
+  nobody. Nor does merged typing. A save the server was
   sent more than once is listed once, as what became of it. A version is drawn
   as its file is, read-only, and compared with the older one on the left; the
   drawn files are decks, since Monaco (`TextView.svelte`) needs a page.
@@ -380,10 +388,11 @@
   {test(async ({ expect, user }) => {
     await h.sleep(100);
     expect(h.listVersions()).toEqual([
-      ["Q-1", null],
-      ["R-1", null],
-      ["V-2", "by bob@example.edu"],
-      ["V-1", "by ada@example.edu"],
+      ["Q-1", "leaving", null],
+      ["R-1", "run", null],
+      ["M-1", "merged typing", null],
+      ["V-2", null, "by bob@example.edu"],
+      ["V-1", null, "by ada@example.edu"],
     ]);
     await user.keyboard("{Escape}");
     await h.sleep(300);

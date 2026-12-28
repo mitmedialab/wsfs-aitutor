@@ -113,6 +113,7 @@ declare namespace listStashed {
         content_version: "V-1";
         content: "typed\r\n\t\u{1F642}";
         update: "Bwg=";
+        origin: "typing";
         live: false;
       };
       theirs: 1;

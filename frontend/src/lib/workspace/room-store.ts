@@ -161,23 +161,24 @@ export class RoomStore {
     return this.#beyond(this.#sent && together(this.#stored, this.#sent.had)) && this.#changedAt;
   }
 
-  #typed(): Typed {
+  #typed(origin: contract.StatedOrigin): Typed {
     const { room } = this;
     return {
       text: room.text.toString(),
       document: room.document!,
       since: this.#since ?? room.document!,
       update: this.#beyond() ?? NOTHING,
+      origin,
       isLive: room.hasAll,
     };
   }
 
   /** What `Room.send` does. */
-  send(): Submission {
+  send(origin: contract.StatedOrigin = "typing"): Submission {
     const { room } = this;
-    if (room.replacement !== undefined) return this.#keepAsDraft();
+    if (room.replacement !== undefined) return this.#keepAsDraft(origin);
     const askedAt = Date.now();
-    const typed = this.#typed();
+    const typed = this.#typed(origin);
     const submission = room.rooms.workspace.save(room.entry, typed);
     const { transaction } = submission;
     const sent = (this.#sent = { typed, had: Y.snapshot(room.doc), transaction });
@@ -223,26 +224,27 @@ export class RoomStore {
 
   /** The room is being put down: nobody here will look again. */
   sendWhatIsLeft(): void {
-    if (this.room.replacement === undefined && this.#sent === undefined && this.unsavedSince() !== undefined) this.send();
+    if (this.room.replacement === undefined && this.#sent === undefined && this.unsavedSince() !== undefined) this.send("leaving");
   }
 
   /**
    * The page is going, with something on screen that the server has not answered
    * for: it is sent once more in a request that outlives the page, and noted on
    * this machine for the next visit (`Workspace.rescue`). As the last save, if
-   * nothing was typed since: the server takes that once, however often it arrives.
+   * nothing was typed since: the server takes that once, however often it arrives,
+   * and it says what it was made for then.
    */
   rescue(): void {
     const { document, replacement, rooms, entry } = this.room;
     if (document === undefined || replacement !== undefined || rooms.readonly || this.#changedAt === undefined) return;
     if (this.#sent !== undefined && this.#sent.typed.text === this.room.text.toString())
       return rooms.workspace.rescue(entry, this.#sent.typed, this.#sent.transaction);
-    if (this.#beyond() !== undefined && this.#refused?.text !== this.room.text.toString()) rooms.workspace.rescue(entry, this.#typed());
+    if (this.#beyond() !== undefined && this.#refused?.text !== this.room.text.toString()) rooms.workspace.rescue(entry, this.#typed("leaving"));
   }
 
   /** The file is not this room's text any more, so what is typed can go nowhere but its history. */
-  #keepAsDraft(): Submission {
-    return this.room.rooms.workspace.keep(this.room.entry, this.room.text.toString());
+  #keepAsDraft(origin: contract.StatedOrigin = "typing"): Submission {
+    return this.room.rooms.workspace.keep(this.room.entry, this.room.text.toString(), undefined, origin);
   }
 
   /**

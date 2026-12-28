@@ -72,6 +72,10 @@ export type RejectedTransaction = Schemas["RejectedTransaction"];
 export type Versions = Schemas["Versions"];
 export type Standing = Schemas["Standing"];
 export type Version_ = Schemas["Version"];
+/** Where a version came from. */
+export type Origin = Schemas["Origin"];
+/** Those that a browser may say of what it sends. The others are the server's to say. */
+export type StatedOrigin = NonNullable<Save["origin"]>;
 export type History = Schemas["History"];
 export type ReconstructedEntry = Schemas["ReconstructedEntry"];
 export type ReconstructionRequest = Schemas["ReconstructionRequest"];

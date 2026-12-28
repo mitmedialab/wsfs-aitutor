@@ -112,7 +112,7 @@ export const createRunRecorder = ({
      * What ran is what was on screen, so unsaved typing is stored first and
      * the snapshot names that write. See `submitSnapshot`.
      */
-    const { submission } = submitSnapshot(workspace, snapshot);
+    const { submission } = submitSnapshot(workspace, snapshot, "run");
     // One that could not be sent yet is in the outbox, and is sent again from there.
     submission.settled.catch(() => undefined);
     const run = goingRuns.begin({ entry, snapshot: submission.transaction, outputs });

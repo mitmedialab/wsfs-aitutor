@@ -100,7 +100,7 @@ export const createTutorAsker = ({
      * room. This used to be reachable only through the chat box's `oninput`.
      */
     reportAction("asked", { length: text.length });
-    const { snapshot: current, files: named, submission } = submitSnapshot(workspace, snapshot);
+    const { snapshot: current, files: named, submission } = submitSnapshot(workspace, snapshot, "question");
     // Asked now: what is typed from here on is not part of the question.
     const saved = workspace.whenAnswered(named);
     /**

@@ -738,7 +738,8 @@ export const closeWithSomethingUnsaved = async ({ minutes }: { minutes: number }
   await pass(minutes * 60_000);
   if (minutes) backendAway(false, [page]);
   await pass(60_000);
-  return { file: file().split("\n").sort().join(" ").trim(), stillJoined: service.members() };
+  const madeFor = [...server.origins.values()].filter((origin) => origin !== "program" && origin !== "merge");
+  return { file: file().split("\n").sort().join(" ").trim(), madeFor, stillJoined: service.members() };
 };
 
 /**

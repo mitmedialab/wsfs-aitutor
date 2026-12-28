@@ -152,7 +152,17 @@ Meanwhile, in the browser that was typed in:
    | `document` | the name of the document it was typed in |
    | `content_version` | the newest version of the file that this document is known to have |
    | `update` | the characters the backend isn't known to have (`#beyond`), whoever typed them |
+   | `origin` | what the save was made for |
    | `live` | the host has all of this document already |
+
+   `origin` is said by whoever causes the save: `typing` for a pause, `run` and
+   `question` for the save a run or a question to the tutor makes of what is in no
+   version yet (`submitSnapshot` in
+   [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts)), and `leaving` as the
+   file or the page is closed. It waits in the outbox, and in what a page leaves on
+   its computer, with the save it belongs to. So a save sent after a reload still
+   says why it was made. *Tests:* `SharedTextFile.SaysWhyItWasMade`
+   (`open-file.svelte.ts`) and `connect.save.BehindAnother` (`mutations.ts`).
 
 6. `save` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) mints the
    transaction and gives the save to `Pump.write` in

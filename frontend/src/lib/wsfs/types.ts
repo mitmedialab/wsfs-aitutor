@@ -19,6 +19,7 @@ import type {
   OpenedDocument,
   Transaction,
   Transcript,
+  StatedOrigin,
   Version,
   WatchedState,
 } from "./contract";
@@ -101,6 +102,8 @@ export type Typed = {
   since: Version;
   /** What the document has that no answered save had, as a Yjs update. */
   update: Uint8Array;
+  /** Why it is saved now. It says so wherever it waits, and in the file's history. */
+  origin: StatedOrigin;
   /** Hocuspocus has all of that already. */
   isLive: boolean;
 };
@@ -380,11 +383,14 @@ export type Workspace = {
    * BY ENTRY, NOT BY PATH, and that is the case it exists for: a file being
    * deleted underneath somebody is exactly when their unstored work needs
    * keeping, and by then it has no path to name.
+   *
+   * `origin`: what made its author save it. `write`, unless it is given.
    */
   keep: (
     entry: Id,
     content: string | Uint8Array,
     mime?: string,
+    origin?: StatedOrigin,
   ) => Submission;
   /**
    * Save what somebody typing in an open file has on screen. The file shows it

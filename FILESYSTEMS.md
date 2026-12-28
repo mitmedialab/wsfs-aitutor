@@ -175,6 +175,18 @@ refusal are always the reader's own and name nobody. Somebody who came by a
 guest link is told nobody's name, as they are not told the owner's email
 (`PEOPLE.tells`).
 
+**Where a version came from.** Each version says what it was made for
+(`Origin` in `backend/wsfs/models.py`), and the dialog shows it beside the
+name in a word or two (`originLabels` in
+`frontend/src/lib/workspace/versions.ts`): a pause in the typing, a run, a
+question to the tutor, leaving the file, a whole file written, an earlier
+version put back, the tutor, or a program. *Merged typing* is what several
+people typed at once, put together. It was on nobody's screen when it was
+made, so it names nobody. What the tutor wrote is "for" a person, not "by"
+them. Saves in a row count as one only if they were made for the same
+reason, so a version somebody ran is always in the list. One from before
+versions said this shows only its name.
+
 **Looking at an old version changes nothing.** The dialog draws it in the
 file's own editor, read-only and from a copy: nothing is written, nobody else
 sees it, and the tutor goes on reading the file as it is now. It can be

@@ -8,19 +8,28 @@ import { documents } from "../documents/registry.svelte";
 import { layout } from "../json/document";
 import type { Workspace } from "../wsfs";
 import type { HistoryVersion } from "../wsfs/history";
+import { describeVersion, when } from "./versions";
 
 export { sleep } from "$lib/harness";
+
+/** What `describeVersion` says of one, but for when: the server took it, unless it is told otherwise. */
+export const describeOne = (one: Partial<HistoryVersion>) => {
+  const version = { transaction: "V", at: at("2026-12-18T10:00:00Z"), standing: "applied", kind: "text", size: 1, why: null, ...one } as HistoryVersion;
+  return describeVersion(version).slice(`${when(version)}, `.length);
+};
 
 const at = (acceptedAt: string | null) => ({ minted_at: null, offset: null, accepted_at: acceptedAt });
 
 /**
  * A file two people wrote, newest first: a write of mine not sent yet, one
- * the server refused, then the versions it took -- the newest by a partner,
- * the first by me.
+ * the server refused, then the versions it took -- what both typed at once,
+ * merged, then one by a partner, and the first by me. Those two are from before
+ * a version said where it came from.
  */
 export const VERSIONS: HistoryVersion[] = [
-  { transaction: "Q-1", at: at(null), standing: "queued", kind: "text", size: null, why: null },
-  { transaction: "R-1", at: at("2026-12-18T10:03:00Z"), standing: "refused", kind: "text", size: 5, why: "stale" },
+  { transaction: "Q-1", at: at(null), standing: "queued", origin: "leaving", kind: "text", size: null, why: null },
+  { transaction: "R-1", at: at("2026-12-18T10:03:00Z"), standing: "refused", origin: "run", kind: "text", size: 5, why: "stale" },
+  { transaction: "M-1", at: at("2026-12-18T10:02:30Z"), standing: "applied", origin: "merge", kind: "text", size: 6, why: null },
   {
     transaction: "V-2",
     at: at("2026-12-18T10:02:00Z"),
@@ -78,10 +87,11 @@ export const workspaceWithSavesSentTwice = () => {
   } as unknown as Workspace;
 };
 
-/** Each version listed, as `[transaction, who saved it]`: null where it names nobody. */
-export const listVersions = (): [string | undefined, string | null][] =>
+/** Each version listed, as `[transaction, where it came from, who saved it]`: null where it says neither. */
+export const listVersions = (): [string | undefined, string | null, string | null][] =>
   [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].map((row) => [
     row.dataset.transaction,
+    row.querySelector('[data-region="origin"]')?.textContent?.trim() ?? null,
     row.querySelector('[data-region="saved-by"]')?.textContent?.replace(/\s+/g, " ").trim() ?? null,
   ]);
 

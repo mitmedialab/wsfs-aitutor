@@ -143,6 +143,7 @@ const wire = (request: SubmittedRequest) => {
     against: write.content_version,
     text: write.content.type === "text" ? write.content.content : undefined,
     draft: write.draft,
+    origin: write.origin,
   };
 };
 
@@ -255,8 +256,8 @@ export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no
   page.transport.submit = (id, request, options) => (
     asked.push({ ...options, notesWhenAsked: listStashed("WS-1").length }), submit(id, request, options)
   );
-  page.workspace.rescue("MAIN", typed("on screen"), "T-1");
-  page.workspace.rescue("MAIN", typed("on screen"), "T-1"); // hidden, and then closed
+  page.workspace.rescue("MAIN", typed("on screen", { origin: "leaving" }), "T-1");
+  page.workspace.rescue("MAIN", typed("on screen", { origin: "leaving" }), "T-1"); // hidden, and then closed
   const [sent] = page.requests;
   const beforeYielding = new Set(page.requests.map(({ transaction }) => transaction)).size;
   page.workspace.stop();
@@ -277,7 +278,7 @@ export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no
   const { inHistory } = await recovery;
   const again = next.requests;
   return {
-    sent: { op: sent.op, transaction: sent.transaction, ...asked.at(-1), beforeYielding },
+    sent: { op: sent.op, transaction: sent.transaction, origin: (sent as Save).origin, ...asked.at(-1), beforeYielding },
     isSentAgain: again.length > 0 && again.every((one) => JSON.stringify(one) === JSON.stringify(sent)) && (sent as Save).content === "on screen",
     timesSent: again.length > 2 ? "until the page goes" : again.length,
     inHistory: inHistory.length,
@@ -345,7 +346,7 @@ export const keepADeletedFile = async () => {
   push({ type: "delete", id: "MAIN", transaction: removal.transaction, value: true });
   await tick();
   const pathGone = workspace.index().at("main.py") === undefined;
-  await workspace.keep("MAIN", "unstored work").settled;
+  await workspace.keep("MAIN", "unstored work", undefined, "run").settled;
   return { pathGone, keptRequest: wire(requests[1]!) };
 };
 
@@ -621,7 +622,7 @@ export const saveBehindASave = async (until: "the connection is back" | "the pag
   const [memory, bytes] = [createInMemoryStorage(), inMemory()];
   const page = await connectToFake({ bytes, outboxStore: memory.outboxStore });
   page.offline(true);
-  const saves = [page.workspace.save("MAIN", typed(texts[0]!)), page.workspace.save("MAIN", typed(texts[1]!, { since: "V-7", isLive: true }))];
+  const saves = [page.workspace.save("MAIN", typed(texts[0]!, { origin: "run" })), page.workspace.save("MAIN", typed(texts[1]!, { since: "V-7", origin: "question", isLive: true }))];
   for (const { settled } of saves) settled.catch(() => undefined);
   while (memory.restoreOutbox().entries.length < 2) await tick();
   const nameOf = (transaction: string) => ["first", "second"][saves.findIndex((one) => one.transaction === transaction)];
@@ -649,9 +650,10 @@ export const saveBehindASave = async (until: "the connection is back" | "the pag
   for (let n = 0; n < 100 && sent().length < 2; n += 1) await tick();
   return {
     waiting,
-    sent: sent().map(({ transaction, content_version, live, content }) => ({
+    sent: sent().map(({ transaction, content_version, origin, live, content }) => ({
       transaction: nameOf(transaction),
       against: content_version,
+      origin,
       live,
       isExact: content === textFor(transaction),
     })),

@@ -10,7 +10,7 @@
  * `describeTabs` reads from one what a question says besides: the file in
  * focus, and the ones open in tabs behind.
  */
-import type { Submission, Workspace } from "../wsfs";
+import type { contract, Submission, Workspace } from "../wsfs";
 import type { Id } from "./tree-model";
 import type { OpenFile } from "./open-file.svelte";
 import type { InView } from "./inview.svelte";
@@ -78,6 +78,8 @@ export type SnapshotOptions = {
    * snapshot.
    */
   resolveDirty?: boolean;
+  /** What the snapshot is for, which is what each of those saves says made it. A pause in the typing, unless it is given. */
+  origin?: contract.StatedOrigin;
 };
 
 /**
@@ -103,7 +105,7 @@ export const createSnapshotTaker = ({
   /** How many of each file's runs its terminal shows. */
   runs: RunHistory;
 }) => {
-  const snapshot = ({ resolveDirty = false }: SnapshotOptions = {}): Snapshot => {
+  const snapshot = ({ resolveDirty = false, origin }: SnapshotOptions = {}): Snapshot => {
     // One pass, before anything is read, so every entry below is described
     // as of the same moment.
     const storedTransactions = new Map<Id, string>();
@@ -120,7 +122,7 @@ export const createSnapshotTaker = ({
          * A file that is not text any more names a draft: the server can
          * rebuild that as well.
          */
-        const transaction = sharedText.send()?.transaction;
+        const transaction = sharedText.send(origin)?.transaction;
         if (transaction !== undefined) storedTransactions.set(entry, transaction);
       }
 
@@ -177,14 +179,16 @@ const collectStoredWrites = (snapshot: Snapshot) =>
  *
  * `snapshot` describes it, `files` are the entries it names, and `submission` is the
  * transaction naming it on the server. What is on screen and in no version is
- * stored first (`resolveDirty`), so the snapshot names that write. Writes already on
+ * stored first (`resolveDirty`), so the snapshot names that write, which says that it
+ * was made for a run or a question (`origin`). Writes already on
  * their way are named by `workspace.snapshot` itself.
  */
 export const submitSnapshot = (
   workspace: Pick<Workspace, "snapshot">,
   takeSnapshot: (options?: SnapshotOptions) => Snapshot,
+  origin: "run" | "question",
 ): { snapshot: Snapshot; files: Id[]; submission: Submission } => {
-  const snapshot = takeSnapshot({ resolveDirty: true });
+  const snapshot = takeSnapshot({ resolveDirty: true, origin });
   const files = snapshot.entries.map((one) => one.entry);
   const submission = workspace.snapshot(files, { storedTransactions: collectStoredWrites(snapshot) });
   return { snapshot, files, submission };

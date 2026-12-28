@@ -227,14 +227,15 @@ declare namespace Rooms {
   /**
    * What was typed in a file and not saved when it was closed is in it once
    * there is a connection, however long that takes, though nobody opens it
-   * again, and beside what was written meanwhile.
+   * again, and beside what was written meanwhile. It is saved once, as what was
+   * left when the file was closed.
    */
   export type ClosedWithSomethingUnsaved = Table<
     typeof closeWithSomethingUnsaved,
     [
-      [args: [{ minutes: 0 }], expected: { file: "a typed written"; stillJoined: 0 }],
-      [args: [{ minutes: 1 }], expected: { file: "a typed written"; stillJoined: 0 }],
-      [args: [{ minutes: 10 }], expected: { file: "a typed written"; stillJoined: 0 }],
+      [args: [{ minutes: 0 }], expected: { file: "a typed written"; madeFor: ["leaving"]; stillJoined: 0 }],
+      [args: [{ minutes: 1 }], expected: { file: "a typed written"; madeFor: ["leaving"]; stillJoined: 0 }],
+      [args: [{ minutes: 10 }], expected: { file: "a typed written"; madeFor: ["leaving"]; stillJoined: 0 }],
     ]
   >;
 

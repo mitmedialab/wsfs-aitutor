@@ -16,7 +16,7 @@ import type { Awareness } from "../editors/code/presence";
 import { chosenName } from "../call/name.svelte";
 import { lineFeeds } from "../line-ends";
 import { nameOf, holderOf } from "./paths";
-import { MappedDebouncer, type Submission, type Workspace } from "../wsfs";
+import { MappedDebouncer, type contract, type Submission, type Workspace } from "../wsfs";
 import type { Room } from "./room.svelte";
 import type { Rooms } from "./rooms";
 import type { editor } from "monaco-editor";
@@ -307,9 +307,9 @@ export class SharedTextFile {
     typingDebouncer.enqueue(this.id, () => void this.store().catch(() => undefined));
   }
 
-  /** Saves what was typed, and answers once the server has. */
-  async store(): Promise<void> {
-    await this.send()?.settled;
+  /** Saves what was typed, and answers once the server has. `origin`: why, if not for a pause in the typing. */
+  async store(origin?: contract.StatedOrigin): Promise<void> {
+    await this.send(origin)?.settled;
   }
 
   /**
@@ -317,8 +317,8 @@ export class SharedTextFile {
    * it was asked for, and waiting would describe a later one. Nothing while there
    * is no document, since nobody can have typed.
    */
-  send(): Submission | undefined {
-    const submission = this.room?.send();
+  send(origin?: contract.StatedOrigin): Submission | undefined {
+    const submission = this.room?.send(origin);
     if (submission === undefined) return undefined;
     typingDebouncer.clear(this.id);
     this.dirty = false;
@@ -356,7 +356,7 @@ export class SharedTextFile {
 
   /** Save what was typed and not saved yet: the tab is closed, or the page hidden, which may be the last that happens to it. */
   keepWhatWasTyped() {
-    if (this.dirty) void this.store().catch(() => undefined);
+    if (this.dirty) void this.store("leaving").catch(() => undefined);
   }
 
   /**
@@ -394,9 +394,34 @@ export class SharedTextFile {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `open-file.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { openWhileTheBackendIsAway } from "./open-file.harness";
+import type { openWhileTheBackendIsAway, saveBecauseOf } from "./open-file.harness";
 
 declare namespace SharedTextFile {
+  /**
+   * EVERY VERSION SAYS WHY IT WAS MADE, from where the save is caused to where the
+   * server keeps it: also one that waits for a connection until the page is gone,
+   * and is sent by the next. What two people typed at once is merged by the
+   * documents' host, and says that.
+   */
+  export type SaysWhyItWasMade = Table<
+    typeof saveBecauseOf,
+    [
+      [args: ["a pause"], expected: "typing"],
+      [args: ["a run"], expected: "run"],
+      [args: ["a question"], expected: "question"],
+      [args: ["the tab is closed"], expected: "leaving"],
+      [args: ["the page is hidden"], expected: "leaving"],
+      [args: ["the page goes"], expected: "leaving"],
+      [args: ["a program here"], expected: "write"],
+      [args: ["an older version"], expected: "restore"],
+      [args: ["a run", withNoConnection: true], expected: "run"],
+      [args: ["a question", withNoConnection: true], expected: "question"],
+      [args: ["the tab is closed", withNoConnection: true], expected: "leaving"],
+      [args: ["the page goes", withNoConnection: true], expected: "leaving"],
+      [args: ["typing at once"], expected: "merge"],
+    ]
+  >;
+
   /**
    * An editor shows what the file says at once, and takes no typing until the
    * file's document is here, which it then shows. A document that nobody has

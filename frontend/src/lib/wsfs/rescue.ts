@@ -113,5 +113,5 @@ declare namespace connect.rescue {
       [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
     ]
   >;
-  type Sent = { op: "save"; transaction: "T-1"; keepalive: true; notesWhenAsked: 1; beforeYielding: 1 };
+  type Sent = { op: "save"; transaction: "T-1"; origin: "leaving"; keepalive: true; notesWhenAsked: 1; beforeYielding: 1 };
 }

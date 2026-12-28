@@ -24,6 +24,7 @@ import {
   type Response,
   type Save,
   type SnapshotRequest,
+  type StatedOrigin,
   type SubmittedRequest,
   type Transaction,
   type Version,
@@ -60,8 +61,8 @@ const isTooLong = (text: string) =>
   (text.length > MOST_TEXT / 6 && sizeInJson(text) > MOST_TEXT);
 
 /** A save, as the server is asked for it. */
-export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, isLive }: Typed): Save => ({
-  op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), live: isLive,
+export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, origin, isLive }: Typed): Save => ({
+  op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), origin, live: isLive,
 });
 
 /** What the operations read and send through, lent by `connect`. */
@@ -343,7 +344,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
-    draft = false,
+    { draft = false, origin = "write" }: { draft?: boolean; origin?: StatedOrigin } = {},
   ): Submission => {
     const submission = send(entry, payload, mime, draft, async (transaction, made) => {
       return {
@@ -353,6 +354,7 @@ export const mutations = (wiring: Wiring): Mutations => {
         content_version: made.version,
         content: await stage(payload, mime),
         draft,
+        origin,
       } as Write;
     });
     if (isText(payload) && !draft) awaitHearing(entry.id, submission);
@@ -400,7 +402,7 @@ export const mutations = (wiring: Wiring): Mutations => {
             "back is a copy rather than a write. Not yet supported.",
         );
       // An ordinary write: in a file somebody has open, the server makes the change in its document.
-      return writeEntry(heldEntry(entry), payload.text, TEXT);
+      return writeEntry(heldEntry(entry), payload.text, TEXT, { origin: "restore" });
     },
 
     write: (path, payload, mime = TEXT) => {
@@ -409,7 +411,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       return writeEntry(entry, payload, mime);
     },
 
-    keep: (entry, payload, mime = TEXT) => writeEntry(heldEntry(entry), payload, mime, true),
+    keep: (entry, payload, mime = TEXT, origin) => writeEntry(heldEntry(entry), payload, mime, { draft: true, origin }),
 
     create: (path, payload, mime = TEXT) => createFile(path, payload, mime),
 
@@ -588,13 +590,14 @@ declare namespace connect.create {
 declare namespace connect.restore {
   /**
    * A NEW WRITE, not a rewind: the old text goes out against the token that
-   * is current NOW, so it is refused if somebody moved the file on.
+   * is current NOW, so it is refused if somebody moved the file on. It says that
+   * it was put back.
    */
   export type NewWrite = Expect<
     Invoke<typeof restoreOldVersion, []>,
     "=",
     {
-      request: { op: "write"; id: "MAIN"; against: "V-1"; text: "what it said then"; draft: false };
+      request: { op: "write"; id: "MAIN"; against: "V-1"; text: "what it said then"; draft: false; origin: "restore" };
       sameTransaction: true;
       rejected: false;
     }
@@ -625,8 +628,8 @@ declare namespace connect.keep {
       isRecorded: true;
       read: "server's MAIN";
       wire: [
-        { id: "MAIN"; against: "V-1"; text: "reached nobody"; draft: true },
-        { id: "MAIN"; against: "V-1"; text: "reached everybody"; draft: false },
+        { id: "MAIN"; against: "V-1"; text: "reached nobody"; draft: true; origin: "write" },
+        { id: "MAIN"; against: "V-1"; text: "reached everybody"; draft: false; origin: "write" },
       ];
     }
   >;
@@ -639,7 +642,7 @@ declare namespace connect.keep {
   export type FileDeletedUnderneath = Expect<
     Invoke<typeof keepADeletedFile, []>,
     "=",
-    { pathGone: true; keptRequest: { id: "MAIN"; against: "V-1"; text: "unstored work"; draft: true } }
+    { pathGone: true; keptRequest: { id: "MAIN"; against: "V-1"; text: "unstored work"; draft: true; origin: "run" } }
   >;
 }
 
@@ -714,6 +717,7 @@ declare namespace connect.write {
           content_version: "V-1";
           content: "from the room";
           update: "Bwg=";
+          origin: "typing";
           live: false;
           offset: "filled";
         },
@@ -727,7 +731,8 @@ declare namespace connect.save {
    * ONE TYPED WITH NO CONNECTION, behind another, waits as text in the byte
    * store, and its row in the outbox has none. Both go once there is a
    * connection, or in the next page: each with its own text to the letter, and
-   * its own version, whatever became of the one in front.
+   * its own version, whatever became of the one in front, and still saying why it
+   * was made.
    */
   export type BehindAnother = Table<
     typeof saveBehindASave,
@@ -742,8 +747,8 @@ declare namespace connect.save {
       { transaction: "second"; content: null; isWhole: false; readsBack: true },
     ];
     sent: [
-      { transaction: "first"; against: "V-1"; live: false; isExact: true },
-      { transaction: "second"; against: "V-7"; live: true; isExact: true },
+      { transaction: "first"; against: "V-1"; origin: "run"; live: false; isExact: true },
+      { transaction: "second"; against: "V-7"; origin: "question"; live: true; isExact: true },
     ];
   };
 

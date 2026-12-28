@@ -57,6 +57,7 @@ export const typed = (text: string, more: Partial<Typed> = {}): Typed => ({
   document: "D-1",
   since: "V-1",
   update: new Uint8Array([7, 8]),
+  origin: "typing",
   isLive: false,
   ...more,
 });
@@ -70,6 +71,7 @@ export const save = (id: string, transaction: string, text: string): Save => ({
   content_version: "V-1",
   content: text,
   update: "Bwg=",
+  origin: "typing",
   live: false,
 });
 

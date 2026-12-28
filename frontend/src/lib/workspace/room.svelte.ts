@@ -284,9 +284,9 @@ export class Room {
     return this.#provider?.awareness;
   }
 
-  /** Save what is on screen, as a version. */
-  send(): Submission {
-    return this.#roomStore.send();
+  /** Save what is on screen, as a version, which says why (`origin`): a pause in the typing, unless it is given. */
+  send(origin?: contract.StatedOrigin): Submission {
+    return this.#roomStore.send(origin);
   }
 
   /** The page is going, with typing the server has not answered for. See `RoomStore.rescue`. */

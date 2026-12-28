@@ -779,7 +779,7 @@ declare namespace connect.reconnect {
     {
       caller: "offline";
       outboxWhileOffline: [true];
-      replay: [{ id: "MAIN"; against: "V-1"; text: "typed offline"; draft: false; mine: true }];
+      replay: [{ id: "MAIN"; against: "V-1"; text: "typed offline"; draft: false; origin: "write"; mine: true }];
       outboxAfterwards: 0;
       isRecorded: true;
       pumpRequests: 0;
@@ -837,7 +837,7 @@ declare namespace connect.reconnect {
     Invoke<typeof afterAReload, []>,
     "=",
     {
-      presentation: [{ transaction: "TX-KEPT"; id: "MAIN"; against: "V-1"; text: "typed before the reload"; draft: false }];
+      presentation: [{ transaction: "TX-KEPT"; id: "MAIN"; against: "V-1"; text: "typed before the reload"; draft: false; origin: undefined }];
       lostTransactions: ["TX-LOST"];
       pumpRequests: 0;
     }

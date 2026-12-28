@@ -53,6 +53,7 @@ const fromOutbox = (entry: Entry): HistoryVersion | undefined => {
     kind: "text",
     size: null,
     why: null,
+    origin: request.origin,
   };
 };
 
@@ -112,7 +113,9 @@ const isLoss = (before: number | null, after: number | null) =>
 /**
  * The versions gathered as a person would tell them apart, newest first, each
  * gathering newest first too. Somebody typing saves every second or so, and a
- * list of those is no list: one person's saves within {@link BURST} are one.
+ * list of those is no list: one person's saves within {@link BURST} are one, as
+ * long as they were made for the same reason. What was run, or asked about, is
+ * looked for by that.
  *
  * WHAT WAS THERE JUST BEFORE A LOT WENT begins one of its own, however soon it
  * went: it is the version a history is most often opened for. So does
@@ -132,6 +135,7 @@ export const gatherBursts = (versions: HistoryVersion[]): HistoryVersion[][] => 
       version.standing === "applied" &&
       after.kind === version.kind &&
       after.saved_by === version.saved_by &&
+      after.origin === version.origin &&
       time(newest) - time(version) <= BURST &&
       !isLoss(version.size, after.size);
     if (isMore) burst!.push(version);
@@ -152,16 +156,17 @@ declare namespace mergeHistory {
    * Queued work first, newest first, as FOUR standings: queued writes are
    * "queued", with no size and no acceptance -- nobody has accepted them, and
    * inventing a time would sort unsent work among work that landed -- but a
-   * real minted time, read from their v7 id. Then the server's, as it said.
+   * real minted time, read from their v7 id, and why they were made. Then the
+   * server's, as it said.
    */
   export type QueuedFirst = Expect<
     Invoke<typeof mergeOneFile, []>,
     "=",
     [
-      { transaction: "01a01976-a101-7000-8000-000000000002"; standing: "queued"; size: null; minted_at: "2026-08-19T10:00:00.001Z"; accepted_at: null },
-      { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "queued"; size: null; minted_at: "2026-08-19T10:00:00.000Z"; accepted_at: null },
-      { transaction: "S-2"; standing: "applied"; size: 10; minted_at: null; accepted_at: "2026-08-19T09:00:00Z" },
-      { transaction: "S-1"; standing: "refused"; size: null; minted_at: null; accepted_at: "2026-08-19T08:00:00Z" },
+      { transaction: "01a01976-a101-7000-8000-000000000002"; standing: "queued"; origin: "restore"; size: null; minted_at: "2026-08-19T10:00:00.001Z"; accepted_at: null },
+      { transaction: "01a01976-a100-7000-8000-000000000001"; standing: "queued"; origin: null; size: null; minted_at: "2026-08-19T10:00:00.000Z"; accepted_at: null },
+      { transaction: "S-2"; standing: "applied"; origin: "run"; size: 10; minted_at: null; accepted_at: "2026-08-19T09:00:00Z" },
+      { transaction: "S-1"; standing: "refused"; origin: "typing"; size: null; minted_at: null; accepted_at: "2026-08-19T08:00:00Z" },
     ]
   >;
 
@@ -198,6 +203,8 @@ declare namespace gatherBursts {
       [args: [saves: [["a", 0, 100], ["b", 1, 200], ["gone", 2, 0], ["d", 3, 5]]], expected: ["d gone", "b a"]],
       /** a word taken back is not a loss */
       [args: [saves: [["a", 0, 200], ["b", 1, 190]]], expected: ["b a"]],
+      /** what was run is a row of its own, among what was only typed */
+      [args: [saves: [["a", 0, 10], ["ran", 1, 12, "ada", "applied", "run"], ["c", 2, 14]]], expected: ["c", "ran", "a"]],
       /** what the server refused stands alone */
       [args: [saves: [["a", 0, 10], ["no", 1, 12, "ada", "refused"], ["c", 2, 14]]], expected: ["c", "no", "a"]],
     ]
