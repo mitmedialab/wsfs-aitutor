@@ -18,11 +18,12 @@ from base64 import b64decode, b64encode
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from typing import Any
 from uuid import UUID
 
 import pytest
 from fastapi import HTTPException
-from pycrdt import TransactionEvent
+from pycrdt import Doc, TransactionEvent
 from sqlmodel import col, select
 
 from conftest import TestSession, TestStudent, TestWorkspace
@@ -247,6 +248,7 @@ class Browser:
         self.has_unsent = False
         """Something was typed that the room hasn't got."""
         self._is_from_elsewhere = False
+        self._connection: Doc[Any] | None = None
 
     async def open(self) -> "Browser":
         self.world.tabs.append(self)
@@ -265,12 +267,12 @@ class Browser:
         seed = [build_seed(document, text)] if version == document else []
         self.doc = stand_in_host.open_document(*(copy or seed))
         self.disk.copies[document] = [self.doc.get_update()]
+        _ = self.doc.observe(self._note)
         self.known = b"\0" if copy else self.doc.get_state()
         """What the backend is known to have of the document. Of a copy, nobody
         noted which of it was ever saved."""
         self.had: dict[UUID, bytes] = {}
         """What each save that isn't answered yet had of it."""
-        _ = self.doc.observe(self._note)
         self.is_live = False
         if copy:
             self.has_unsaved = self.has_unsent = True
@@ -300,7 +302,8 @@ class Browser:
         """The room; or, when the host is away, what the backend has stored."""
         room = name_room(self.world.entry, self.document)
         version, _ = await self.world.read()
-        self.is_live = await self.world.host.join(room) is not None
+        self._connection = await self.world.host.join(room)
+        self.is_live = self._connection is not None
         if self.is_live:
             self.sync()
             self._know(version)
@@ -331,10 +334,11 @@ class Browser:
         """Everything goes both ways between it and the room; only to it, if it
         may not write."""
         room = name_room(self.world.entry, self.document)
-        if not self.is_live or self.world.host.is_away or room not in self.world.host.rooms:
-            self.is_live = False
+        host = self.world.host
+        if not self.is_live or host.is_away or room not in host.rooms or host.rooms[room].doc is not self._connection:
+            self.is_live = False  # or it was started again, and hung up
             return
-        live = self.world.host.rooms[room].doc
+        live = host.rooms[room].doc
         if self.writable:
             self.world.host.hear(room, self.doc.get_update(live.get_state()), self.user)
             self.has_unsent = False
