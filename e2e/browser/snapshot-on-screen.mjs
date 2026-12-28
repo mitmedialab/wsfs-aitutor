@@ -11,7 +11,8 @@
  *
  *   1. RUN straight after typing: the run is recorded against a snapshot, and
  *      the server rebuilds that snapshot's version of the file as the code
- *      that ran.
+ *      that ran, once the save it names is there. The snapshot doesn't wait
+ *      for that.
  *   2. ASK while the save is in transit: the question names a snapshot whose
  *      version of the file is the text on screen. The question is caught on
  *      its way out (no model is called); how long it waited is printed.
@@ -116,14 +117,17 @@ try {
   }
   check(executed !== undefined, "the run was recorded");
   if (executed) {
-    const text = await rebuilt(executed.snapshot);
+    const early = await rebuilt(executed.snapshot);
+    check(early === "" || early.includes(`ran-${stamp}`), "until the save it names is there, no other version is shown for it", JSON.stringify(early.slice(0, 60)));
+    let text = early;
+    for (const end = Date.now() + HOLD + 20_000; !text.includes(`ran-${stamp}`) && Date.now() < end; await page.waitForTimeout(250)) text = await rebuilt(executed.snapshot);
     check(text.includes(`ran-${stamp}`), "its snapshot rebuilds as the code that ran", JSON.stringify(text.slice(0, 60)));
     const snapshot = sent.find((one) => one.transaction === executed.snapshot);
-    const write = sent.filter((one) => isWrite(one) && one.at <= snapshot.at).at(-1);
+    const write = sent.find((one) => isWrite(one) && one.content?.includes?.(`ran-${stamp}`));
     check(
-      write !== undefined && snapshot.at >= write.at,
-      "the snapshot went after the write it names",
-      write === undefined ? "it went before any write" : `${snapshot.at - write.at} ms later`,
+      write !== undefined && snapshot.entries.some((one) => one.content_version === write.transaction),
+      "it names the save of what was typed",
+      write === undefined ? "there was none" : `the save went ${write.at - snapshot.at} ms after the snapshot`,
     );
   }
 
