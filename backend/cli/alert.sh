@@ -25,6 +25,8 @@
 # ALERT_FAILED_REQUESTS   requests answered 500 or above, but 503 (busy, and
 #                         tried again), in ten minutes (default 10)
 # ALERT_FAILED_ANSWERS    tutor answers that failed in ten minutes (default 3)
+# ALERT_UNSTORED_SECONDS  how long the documents' host has had something typed
+#                         that it could not give the backend (default 120)
 
 set -uo pipefail
 
@@ -57,8 +59,13 @@ elif [[ "$ready" != *'"status":"ready"'* ]]; then
     wrong ready "the backend is not ready: $ready"
 fi
 
-if ! documents_answer; then
+if ! said="$(documents_say)"; then
     wrong together "the documents' host doesn't answer, so nobody sees what others type (docker says: $(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1))"
+else
+    read -r _ _ unstored oldest <<<"$said"
+    if [ "${oldest:-0}" -ge "$(limit ALERT_UNSTORED_SECONDS 120)" ]; then
+        wrong unstored "the documents' host has not been able to store $unstored open files for $oldest seconds: what is typed in them is in people's pages and its memory only (./backend/cli/prod-compose.sh logs hocuspocus says why)"
+    fi
 fi
 
 # --- Disks, and backups -------------------------------------------------------------

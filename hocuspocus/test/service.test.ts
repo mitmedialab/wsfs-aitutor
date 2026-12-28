@@ -452,9 +452,24 @@ test("each store is later than the one before, of an earlier process too", async
   assert.deepEqual(revisions, revisions.toSorted((a, b) => a - b));
 });
 
+test("it says how many documents the backend lacks something of, and for how long", async () => {
+  const say = async () => (await fetch(`http://localhost:${world.service.port}/health`)).json() as Promise<Record<string, number>>;
+  const ada = await open("ada");
+  assert.deepEqual(await say(), { documents: 1, connections: 1, unstored: 0, oldestUnstoredSeconds: 0 });
+  backend.mood = "away";
+  ada.type(0, "typed ");
+  await until("sent", ada.isSent);
+  await wait(1100);
+  const { unstored, oldestUnstoredSeconds } = await say();
+  assert.deepEqual([unstored, oldestUnstoredSeconds], [1, 1]);
+  backend.mood = "here";
+  await until("stored", () => backend.text === "typed one\n");
+  assert.equal((await say()).unstored, 0);
+});
+
 test("only the backend may ask", async () => {
   for (const what of ["read", "edit", "pull", "close"]) assert.equal((await world.ask(what, {}, { secret: "guess" })).status, 401);
   assert.equal((await world.ask("nothing")).status, 404);
   const health = await fetch(`http://localhost:${world.service.port}/health`);
-  assert.deepEqual(await health.json(), { documents: 0, connections: 0 });
+  assert.deepEqual(await health.json(), { documents: 0, connections: 0, unstored: 0, oldestUnstoredSeconds: 0 });
 });

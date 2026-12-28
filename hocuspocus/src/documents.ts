@@ -49,6 +49,8 @@ type Kept = {
   revision: number;
   /** When somebody who has it open last typed. */
   typedAt: number;
+  /** Since when it says something that the backend was not given, if it does. */
+  behindSince?: number;
   /** After a store that failed: how many have in a row, and the next try. */
   failures: number;
   again?: NodeJS.Timeout;
@@ -206,6 +208,20 @@ export class LiveDocuments {
         connection.close({ code: 4403, reason: user === null ? "document-over" : "access-changed" });
   }
 
+  /** For whoever looks after this service. A number of seconds that grows is a document whose storing fails. */
+  say(): { documents: number; connections: number; unstored: number; oldestUnstoredSeconds: number } {
+    const since = [...this.hocuspocus.documents.values()].flatMap((document) => {
+      const kept = this.#kept.get(document);
+      return kept === undefined || kept.isOver || kept.behindSince === undefined ? [] : [kept.behindSince];
+    });
+    return {
+      documents: this.hocuspocus.getDocumentsCount(),
+      connections: this.hocuspocus.getConnectionsCount(),
+      unstored: since.length,
+      oldestUnstoredSeconds: Math.floor((Date.now() - Math.min(Date.now(), ...since)) / 1000),
+    };
+  }
+
   /** Store everything, for as long as `graceMs`, and then nothing more. Answers what could not be. */
   async finish(graceMs: number): Promise<string[]> {
     const endsAt = Date.now() + graceMs;
@@ -254,6 +270,7 @@ export class LiveDocuments {
     this.#kept.set(document, kept);
     document.on("update", (_update: Uint8Array, origin: unknown) => {
       kept.changes += 1;
+      kept.behindSince ??= Date.now();
       if (isTyping(origin)) kept.typedAt = Date.now();
     });
     this.#takeIn(document, updates);
@@ -324,7 +341,8 @@ export class LiveDocuments {
     kept.again = undefined;
     const quiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
     const what = { ...this.#describe(document), quiet };
-    const { changes } = kept;
+    const { changes, behindSince } = kept;
+    kept.behindSince = undefined; // Until something more is typed, or this fails.
     try {
       const { updates } = await this.#backend.store(readRoom(document.name), what);
       // With more to take in, the backend made no version of it: somebody's save is newer.
@@ -335,6 +353,7 @@ export class LiveDocuments {
       if (!quiet || !isAll) this.#storeSoon(document, quiet);
     } catch (problem) {
       if (problem instanceof Refusal && problem.reason !== "away") return this.#end(document);
+      kept.behindSince = behindSince ?? kept.behindSince;
       kept.failures += 1;
       const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (kept.failures - 1));
       kept.again = setTimeout(() => this.#storeSoon(document, true), wait);

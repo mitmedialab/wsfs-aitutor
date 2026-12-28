@@ -29,7 +29,7 @@ const ANSWERS: Record<string, (documents: LiveDocuments, room: string, body: any
 const STATUS: Record<Refusal["reason"], number> = { "other-document": 409, "not-text": 404, "not-allowed": 403, away: 503 };
 
 const answer = async (documents: LiveDocuments, secret: string, request: IncomingMessage): Promise<[number, unknown]> => {
-  if (request.url === "/health") return [200, { documents: documents.hocuspocus.getDocumentsCount(), connections: documents.hocuspocus.getConnectionsCount() }];
+  if (request.url === "/health") return [200, documents.say()];
   const [, top, room = "", what = ""] = (request.url ?? "").split("/");
   const act = ANSWERS[what];
   if (request.method !== "POST" || top !== "documents" || act === undefined) return [404, { detail: "no such thing" }];

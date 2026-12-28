@@ -486,8 +486,9 @@ Nobody is told anything until you set this up.
    ```
 
    The first checks that the site answers over HTTPS, that the backend is ready
-   and the documents' host answers, the space left on each disk, the newest backup's age, and the requests and
-   the tutor's answers that failed in the last ten minutes. The second adds
+   and the documents' host answers and has stored what was typed two minutes
+   ago, the space left on each disk, the newest backup's age, and the requests
+   and the tutor's answers that failed in the last ten minutes. The second adds
    what reads the whole database: whether every version of every file can still
    be read, and every stored file is there ([Damaged work](#damaged-work)). You
    hear when something goes wrong, every six hours while it stays so, and when
@@ -522,7 +523,10 @@ above what anybody's work needs:
   by default, and on a host that runs out Linux kills whatever is largest,
   which can be the database. On a host with 4 GB or less, set
   `BACKEND_MEMORY_LIMIT=2g` in `backend/.env`: then it is the backend that is
-  stopped, and it is back in a few seconds.
+  stopped, and it is back in a few seconds. The documents' host ran in about
+  100 MB with nothing open (not measured with a class in it), and holds every
+  open file's document: `HOCUSPOCUS_MEMORY_LIMIT=512m` does the same for it,
+  and people's pages bring back what it had not stored.
 
 ## Day to day
 
@@ -659,6 +663,12 @@ interrupted run is simply run again.
   with different values of `HOCUSPOCUS_SECRET`, which `prod.sh` puts right.
   With a proxy of your own in front of Caddy, check that it lets websockets
   through to `/collaboration`.
+- **`alert.sh` says the documents' host has not been able to store open
+  files,** or `health.sh` shows a "not yet stored" that lasts longer than some
+  seconds. People see each other type, and their own saves reach the backend,
+  but what the host merged is in its memory only. Its log says what the backend
+  answers it. Don't restart it before that is put right unless people's pages
+  are still open: they are what brings back what it holds.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what

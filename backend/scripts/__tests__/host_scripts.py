@@ -82,6 +82,16 @@ def test_an_alert_that_reached_nobody_is_said_again_at_the_next_run(host: _Host)
     assert told() == 3
 
 
+@pytest.mark.parametrize("says, told", [("3 2 0 0", False), ("3 2 1 119", False), ("3 2 2 400", True), ("3 2", False)])
+def test_somebody_is_told_of_files_the_documents_host_cannot_store(host: _Host, says: str, told: bool):
+    """Not of what is typed this second; and one from before it said so says nothing of it."""
+    host.program("curl", "exit 7")
+    host.program("docker", f'case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo {says} ;; *) exit 1 ;; esac')
+    said = host.script("alert.sh").stderr
+    assert "documents' host doesn't answer" not in said
+    assert ("not been able to store 2 open files for 400 seconds" in said) is told
+
+
 @pytest.mark.parametrize("answers, says", [("exit 2", "can't be told"), ("echo ab", "1 stored files"), ("exit 0", "")])
 def test_the_nightly_check_says_when_it_could_not_look(host: _Host, answers: str, says: str):
     host.program("curl", "exit 7")

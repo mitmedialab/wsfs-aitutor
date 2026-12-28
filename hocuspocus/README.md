@@ -48,6 +48,15 @@ npm run check             # types
 They have real browsers' code (`@hocuspocus/provider`) and a small model of the
 backend (`FakeBackend` in [`test/people.ts`](test/people.ts)).
 
+## How it is doing
+
+`GET /health` answers without being asked who asks: `documents` open and
+`connections` to them, how many documents say something the backend was not
+given yet (`unstored`), and for how many seconds the oldest of those has
+(`oldestUnstoredSeconds`). While people type that is a few seconds. One that
+grows is a document whose storing fails: the log says why. `health.sh` shows
+these and `alert.sh` tells somebody ([DEPLOY.md](../DEPLOY.md)).
+
 ## What a save costs
 
 The backend tells this service of every save (`pull`). For a file somebody has

@@ -93,7 +93,14 @@ echo "  checkout: $(git -C "$REPO_DIR" log -1 --format='%h %s (%cr)') on $(git -
 for c in "$APP" "$TOGETHER" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-caddy-server}"; do
     printf '  %-24s %s\n' "$c" "$(state "$c")"
 done
-echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" 2>/dev/null || echo down)"
+echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" "$TOGETHER" 2>/dev/null | paste -sd, - | sed 's/,/, /g; s/^$/down/')"
+if said="$(AI_TUTOR_HOCUSPOCUS_CONTAINER="$TOGETHER" documents_say)"; then
+    read -r open joined unstored oldest <<<"$said"
+    # More than a few seconds: the backend doesn't take what it stores (its log says why).
+    echo "  typing together: $open files open, $joined connections, $unstored not yet stored (the oldest for $oldest s)"
+else
+    echo "  typing together: the documents' host doesn't answer"
+fi
 if [ -f "$SAMPLES" ]; then
     # Rising across days with no fall is what the old leak looked like.
     echo "  memory samples (oldest, then one a day, then newest):"

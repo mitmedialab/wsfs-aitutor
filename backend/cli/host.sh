@@ -89,6 +89,14 @@ documents_answer() {
         "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1
 }
 
+# What it says of itself, as four numbers: documents open, connections to them,
+# documents it has not given the backend all of, and for how many seconds the
+# oldest of those. Fails when it doesn't answer.
+documents_say() {
+    docker exec "$AI_TUTOR_HOCUSPOCUS_CONTAINER" node -e \
+        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0), () => process.exit(1))" 2>/dev/null
+}
+
 # Python for the backend's container: print what /readyz answers, whether it
 # is ready or not.
 # shellcheck disable=SC2034

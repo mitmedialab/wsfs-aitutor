@@ -60,6 +60,10 @@ services:
       file: common.compose.yml
       service: hocuspocus
     restart: unless-stopped
+    # 0 is no limit. It holds each open file's document, and for a moment several
+    # times that of one it stores. Past the limit it is killed and starts again,
+    # and people's pages bring back what it had not stored.
+    mem_limit: ${HOCUSPOCUS_MEMORY_LIMIT:-0}
     environment:
       BACKEND_URL: http://app.:80
       HOCUSPOCUS_SECRET: ${HOCUSPOCUS_SECRET:-}
