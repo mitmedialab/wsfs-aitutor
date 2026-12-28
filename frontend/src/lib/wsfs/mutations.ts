@@ -14,6 +14,7 @@ import { digestOf, toBase64, type Store } from "./bytes";
 import type { ConfirmedView } from "./confirmed";
 import type { Content, Payload } from "./content";
 import {
+  changesNothing,
   ID_TAKEN,
   isSettledHere,
   UNSOUND,
@@ -22,6 +23,7 @@ import {
   type Metadata,
   type Response,
   type Save,
+  type SnapshotRequest,
   type SubmittedRequest,
   type Transaction,
   type Version,
@@ -34,6 +36,7 @@ import { offset } from "./minted";
 import * as outbox from "./outbox";
 import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
+import { sayIfDropped } from "./snapshots";
 import { NotStored, type Transport } from "./transport";
 import type { Creation, Options, Submission, Typed, Workspace } from "./types";
 import type { Answers } from "./waiting";
@@ -135,7 +138,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     index,
     entryAt,
     recompute,
-    answers: { recordAnswer, awaitAnswer },
+    answers: { answeredTransactions, recordAnswer, awaitAnswer },
     knownToTheServer,
     nudge,
     warm,
@@ -153,9 +156,9 @@ export const mutations = (wiring: Wiring): Mutations => {
    * response acknowledges it -- those are different moments, and dropping it
    * at the first one opens a window where the entry is in neither the outbox
    * nor the confirmed map, so a file blinks out of the tree just after it is
-   * created. A rejection is the one answer no event will ever follow, so that
-   * is one of the two this evicts itself; a draft, which was never going to
-   * become content, is the other.
+   * created. What no event will ever follow this evicts itself: a rejection, a
+   * draft, which was never going to become content, and a snapshot or a run,
+   * which changes nothing.
    */
   const submit = async (
     submission: SubmittedRequest,
@@ -191,7 +194,9 @@ export const mutations = (wiring: Wiring): Mutations => {
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction);
     if (response.rejected && response.reason === ID_TAKEN) await knownToTheServer(request.id);
-    if (isSettledHere(response)) {
+    // Not again, if a reconnect was told the same meanwhile.
+    if (response.rejected) sayIfDropped(queue.find(request.transaction)?.request, response.reason);
+    if (isSettledHere(response) || changesNothing(request)) {
       if (response.rejected && response.reason === UNSOUND) nudge();
       bytes.forget(queue.evict([request.transaction]));
       recompute();
@@ -217,9 +222,13 @@ export const mutations = (wiring: Wiring): Mutations => {
     }
   };
 
-  /** The entries a request cannot be applied without. */
+  /**
+   * The entries a request cannot be applied without. Of a snapshot, every one it
+   * names: the server leaves out an entry it has never heard of, and nothing would
+   * put that back. A version it has never heard of it keeps the name of.
+   */
   const needs = (request: SubmittedRequest): Id[] =>
-    [
+    request.op === "snapshot" ? (request as SnapshotRequest).entries.map(({ id }) => id) : [
       request.op !== "create" && "id" in request ? request.id : undefined,
       "parent" in request ? request.parent : undefined,
     ].filter((id) => id != null);
@@ -256,7 +265,20 @@ export const mutations = (wiring: Wiring): Mutations => {
    * server has answered it. A refusal is an answer, and what waits then goes
    * and is refused in its turn. A failure is not one.
    */
-  const findBarrier = (entry: Id) => pendingCreates.get(entry);
+  const findBarrier = (entry: Id): Promise<unknown> | undefined => {
+    const pending = pendingCreates.get(entry);
+    if (pending !== undefined) return pending;
+    const left = queue.entries().find(({ request }) => request.op === "create" && request.id === entry)?.request.transaction;
+    return left === undefined || answeredTransactions.has(left) ? undefined : awaitLeftCreate(left);
+  };
+  /**
+   * A create that an earlier page left is Initialize's to send, and the first one
+   * may have had no room for it (`presentQueue`). One whose text turns out to be
+   * lost leaves the queue with no answer.
+   */
+  const awaitLeftCreate = async (transaction: Transaction) => {
+    while (!isStopped && queue.find(transaction) !== undefined && !(await awaitAnswer(transaction, RETRY.maxMs)));
+  };
 
   const flight = writes.pump({
     queue,
@@ -728,8 +750,7 @@ declare namespace connect.save {
   /**
    * A save that is kept beside the file is no failure, and no event follows
    * it: it leaves the outbox with its answer, whoever made it is told which it
-   * was, and the file is shown as the server has it. By a reconnect, too,
-   * whose answer doesn't say which: the file is at another version then.
+   * was, and the file is shown as the server has it. By a reconnect, too.
    */
   export type KeptBeside = Table<
     typeof saveKeptBeside,

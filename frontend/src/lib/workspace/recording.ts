@@ -112,31 +112,23 @@ export const createRunRecorder = ({
      * What ran is what was on screen, so unsaved typing is stored first and
      * the snapshot names that write. See `submitSnapshot`.
      */
-    const { files, submission } = submitSnapshot(workspace, snapshot);
+    const { submission } = submitSnapshot(workspace, snapshot);
+    // One that could not be sent yet is in the outbox, and is sent again from there.
+    submission.settled.catch(() => undefined);
     const run = goingRuns.begin({ entry, snapshot: submission.transaction, outputs });
     const outcome = await result;
     const printed = run.end(outcome.ok);
     model.fire("execution", entry, submission, outputs(), outcome);
-    /** Begun while the snapshot is still on its way, so it rarely adds a wait. */
-    const keeping = keepOutputs(printed as Output.Any[], workspace.assets.put, pictureWaitMs);
+    const kept = await keepOutputs(printed as Output.Any[], workspace.assets.put, pictureWaitMs);
     /**
-     * Awaited so an execution never names a snapshot that was refused.
-     * EVERY RUN IS RECORDED: if the snapshot is refused anyway -- by a server
-     * older than this client, say -- the run goes against one naming only
-     * confirmed versions instead of being dropped. One that could not be
-     * sent yet is in the outbox, and the run goes in behind it.
+     * Whether or not the snapshot is answered yet: the run goes behind it in the
+     * outbox, however long that takes. If the server refuses the snapshot it
+     * refuses the run too, and both are dropped.
      */
-    const isRefused = async ({ settled }: Submission) =>
-      (await settled.catch(() => undefined))?.rejected === true;
-    let against = submission;
-    if (await isRefused(against)) {
-      against = workspace.snapshot(files, { confirmedOnly: true });
-      if (await isRefused(against)) return run.forget();
-    }
     const execution = workspace.recordExecution(
       entry,
-      against.transaction,
-      await keeping,
+      submission.transaction,
+      kept,
       outcome.ok,
       { transaction: run.transaction },
     );
@@ -162,14 +154,14 @@ import type { recordOnce, recordRun } from "./recording.harness";
 declare namespace createRunRecorder {
   /**
    * What the run printed is recorded whether or not its file is still open,
-   * under the name it was given as it started; against a snapshot of what the
-   * server knows, if it refused the first. Once recorded, nothing is kept here.
+   * under the name it was given as it started, against the snapshot taken then:
+   * also if that is refused, and the run with it. Once answered, nothing is kept here.
    */
   export type Recorded = Table<
     typeof recordOnce,
     [
       [
-        args: [tab: "open", firstSnapshot: "kept"],
+        args: [tab: "open", itsSnapshot: "kept"],
         expected: {
           recorded: [
             ["announced", 1],
@@ -180,11 +172,11 @@ declare namespace createRunRecorder {
         },
       ],
       [
-        args: [tab: "closed", firstSnapshot: "refused"],
+        args: [tab: "closed", itsSnapshot: "refused"],
         expected: {
           recorded: [
             ["announced", 1],
-            ["E", "S-2", [{ output_type: "stream"; name: "stdout"; text: "hello\n" }], true, "RUN"],
+            ["E", "S-1", [{ output_type: "stream"; name: "stdout"; text: "hello\n" }], true, "RUN"],
           ];
           kept: 0;
           onTheTerminal: null;
@@ -192,7 +184,7 @@ declare namespace createRunRecorder {
       ],
       /** a snapshot that could not be sent yet is still on its way, and so is the run */
       [
-        args: [tab: "open", firstSnapshot: "not sent"],
+        args: [tab: "open", itsSnapshot: "not sent"],
         expected: {
           recorded: [
             ["announced", 1],

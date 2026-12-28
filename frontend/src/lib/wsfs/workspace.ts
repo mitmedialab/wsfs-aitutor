@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, isSave, type Id, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, type Id, type Metadata, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -30,7 +30,7 @@ import { mutations } from "./mutations";
 import * as outbox from "./outbox";
 import * as paths from "./paths";
 import { rescueAndRecovery } from "./rescue";
-import { createRecorder } from "./snapshots";
+import { createRecorder, sayIfDropped } from "./snapshots";
 import type { ChangeListener, DocumentListener, Options, Workspace } from "./types";
 import { countQueue } from "./unsaved";
 import { createAnswers, createArrivals } from "./waiting";
@@ -207,7 +207,6 @@ export const connect = (options: Options): Workspace => {
     waitUntilHeard: awaitAnswer,
     submit,
     submitLeaving: (request) => transport.submit(workspace, request, { keepalive: true }),
-    options,
   });
 
   /**
@@ -309,11 +308,10 @@ export const connect = (options: Options): Workspace => {
       ...applied,
       ...snapshot.rejected_transactions.map(({ transaction }) => transaction),
     ];
+    const beside = new Set(snapshot.beside_transactions);
     for (const transaction of applied) {
       const request = queue.find(transaction)?.request;
-      /** Not said of a save, which may be beside the file. It is, as far as anybody can tell, if the file is at something else. */
-      const isBeside = request !== undefined && isSave(request) && !shown.includes(transaction);
-      const { draft = isBeside } = (request ?? {}) as { draft?: boolean };
+      const { draft = beside.has(transaction) } = (request ?? {}) as { draft?: boolean };
       flight.settle(transaction, { rejected: false, draft });
     }
     ruled.forEach(recordAnswer);
@@ -322,6 +320,7 @@ export const connect = (options: Options): Workspace => {
     map = entries;
     createAll.forEach((create) => create());
     for (const { transaction, reason, version } of snapshot.rejected_transactions) {
+      sayIfDropped(queue.find(transaction)?.request, reason);
       flight.settle(transaction, { rejected: true, reason, version });
     }
     bytes.forget(queue.evict(applied, { landed: true }));
@@ -471,6 +470,7 @@ export const connect = (options: Options): Workspace => {
 
     snapshot: recorder.snapshot,
     recordExecution: recorder.recordExecution,
+    whenAnswered: recorder.whenAnswered,
     restore: mutator.restore,
     write: mutator.write,
     save: mutator.save,

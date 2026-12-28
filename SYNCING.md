@@ -283,11 +283,13 @@ said, whoever had typed it.**
    once, and waits for nothing.
 2. `Workspace.snapshot` in [`snapshots.ts`](frontend/src/lib/wsfs/snapshots.ts)
    names that save, or the newest one still in the outbox, or the version the
-   file is at. It waits up to 15 seconds for the saves it names to be answered,
-   and then queues the snapshot, in the outbox like anything else. One that still
-   has no answer by then is named as the version the file is at.
+   file is at. It queues the snapshot there and then, in the outbox like anything
+   else, so it outlives an outage and the page. It may reach the server before the
+   saves it names. Only the create of a file it names always goes first.
 3. The server takes any version it knows, applied, kept beside or refused, and
-   reads each back to the letter ([`resolve.py`](backend/wsfs/resolve.py)).
+   reads each back to the letter ([`resolve.py`](backend/wsfs/resolve.py)). One
+   that hasn't arrived stays named and is said not to have come, with no other
+   version shown in its place ([`records.py`](backend/wsfs/records.py)).
 
 A save is spent once. One that was kept beside and is sent again is answered the
 same and doesn't become the head (`_is_kept_already`). Somebody who may only read
@@ -376,7 +378,9 @@ also breaks the backend in seven ways and checks that it notices
    (`room.svelte.ts`).
 3. **A snapshot names what was on screen,** a classmate's last word included.
    *Tests:* `createSnapshotTaker.NamesTheScreen` (`snapshot.ts`), and
-   `e2e/browser/snapshot-on-screen.mjs`.
+   `e2e/browser/snapshot-on-screen.mjs`. With no connection, or if the page dies:
+   `connect.snapshot.WithNoConnection` (`snapshots.ts`). From two tabs:
+   `persistenceMechanism.SavesOfTwoTabs` (`indexed.ts`).
 
 ### The document
 

@@ -28,6 +28,15 @@ import type { RunHistory } from "./runs.svelte";
 import { describeTabs, submitSnapshot, type Snapshot, type SnapshotOptions } from "./snapshot";
 
 /**
+ * How long a question waits for the server to have its snapshot and the text on
+ * screen. The snapshot may be there before the saves it names, and a tutor that
+ * reads the files then finds that their text has not come. A save is answered in
+ * well under a second, so this is only used up when the server is slow or away,
+ * and it is as long as somebody can be left with no sign of an answer.
+ */
+const SAVES_WAIT_MS = 15_000;
+
+/**
  * Put a question to the tutor, with what the person is looking at.
  *
  * A SNAPSHOT FIRST, and awaited. The tutor is shown the files as they
@@ -36,17 +45,19 @@ import { describeTabs, submitSnapshot, type Snapshot, type SnapshotOptions } fro
  * names it. `resolveDirty` is what makes that possible for a file being
  * typed into: it stores what is on screen and names the transaction,
  * rather than naming a version that does not exist yet. Writes already
- * sent are named by `workspace.snapshot`, which waits (a bounded while)
- * for the server to answer them -- the tutor is shown the code on screen,
+ * sent are named by `workspace.snapshot`, and waited for too
+ * (`workspace.whenAnswered`) -- the tutor is shown the code on screen,
  * not the code before the last few saves, which is what it used to be
  * shown whenever the student kept typing while their saves were queued.
  *
- * A REFUSED SNAPSHOT IS NOT A REFUSED QUESTION. It names a version this
- * server never issued, which happens when work has not arrived; the
- * question still goes, without the text files it would have named -- the
- * tutor could not read them -- but with the boards and documents on
- * screen, which carry themselves, and the tutor answers from what was
- * asked. A person waiting on an answer should not be given an error about
+ * NOT FOR EVER (`SAVES_WAIT_MS`). After that the question goes with its snapshot
+ * if the server has it, though not all of its saves, and without one otherwise.
+ *
+ * A REFUSED SNAPSHOT IS NOT A REFUSED QUESTION. It names nothing the server
+ * has, as in a workspace with no files; the question still goes, without the
+ * text files it would have named -- the tutor could not read them -- but with
+ * the boards and documents on screen, which carry themselves, and the tutor
+ * answers from what was asked. A person waiting on an answer should not be given an error about
  * bookkeeping.
  */
 export const createTutorAsker = ({
@@ -89,7 +100,9 @@ export const createTutorAsker = ({
      * room. This used to be reachable only through the chat box's `oninput`.
      */
     reportAction("asked", { length: text.length });
-    const { snapshot: current, submission } = submitSnapshot(workspace, snapshot);
+    const { snapshot: current, files: named, submission } = submitSnapshot(workspace, snapshot);
+    // Asked now: what is typed from here on is not part of the question.
+    const saved = workspace.whenAnswered(named);
     /**
      * EVERY FILE ON SCREEN, each as its editor has it, read now -- before
      * the snapshot is awaited -- so it is what was on screen as they asked.
@@ -116,12 +129,16 @@ export const createTutorAsker = ({
     });
 
     let snapshotTransaction: string | undefined;
-    try {
-      const answer = await submission.settled;
-      if (!answer.rejected) snapshotTransaction = submission.transaction;
-    } catch {
-      /** Unsent. The question goes without it -- see above. */
-    }
+    const arrived = submission.settled.then(async ({ rejected }) => {
+      if (rejected) return;
+      snapshotTransaction = submission.transaction;
+      await saved;
+    });
+    await Promise.race([
+      /** Unsent, it goes without one -- see above. */
+      arrived.catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, SAVES_WAIT_MS)),
+    ]);
     const files = await screenFiles;
     const { focusedPath, backgroundTabPaths } = describeTabs(current.entries, focusedEntry());
     const { model, thinking } = settings();
@@ -137,3 +154,27 @@ export const createTutorAsker = ({
       messageId: extra.messageId,
     });
   };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `tutor-question.harness.ts`.
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { askWhile } from "./tutor-question.harness";
+
+declare namespace createTutorAsker {
+  /**
+   * A question names its snapshot, and goes once the server has that and the saves
+   * that it names. When its time is up it goes with the snapshot alone if the
+   * server has it, and it doesn't wait for the saves of one that was refused.
+   */
+  export type WithItsSnapshot = Table<
+    typeof askWhile,
+    [
+      [args: [{ snapshot: "taken"; saves: "answered" }], expected: [{ names: "S-1"; afterSeconds: 0 }]],
+      [args: [{ snapshot: "taken"; saves: "unanswered" }], expected: [{ names: "S-1"; afterSeconds: 15 }]],
+      [args: [{ snapshot: "unanswered"; saves: "unanswered" }], expected: [{ names: null; afterSeconds: 15 }]],
+      [args: [{ snapshot: "refused"; saves: "unanswered" }], expected: [{ names: null; afterSeconds: 0 }]],
+      [args: [{ snapshot: "not sent"; saves: "unanswered" }], expected: [{ names: null; afterSeconds: 0 }]],
+    ]
+  >;
+}

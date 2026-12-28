@@ -4,12 +4,14 @@
  * connection, the page or another tab comes between them. Imported by
  * `workspace.ts` as types only.
  */
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { filesystem } from "./adapters/kernel";
 import { inMemory } from "./bytes";
 import { typed } from "./fixtures.harness";
 import { judgingServer, tick } from "./judging-server.harness";
-import { createInMemoryStorage } from "./kept";
+import { collectDigests, createInMemoryStorage } from "./kept";
+import { MOST_TEXT } from "./outbox";
+import { noNotes } from "./stash.harness";
 import { connect, type Options } from "./workspace";
 
 const TIMING = { watchdogMs: 60_000, minBackoffMs: 5, maxBackoffMs: 20 };
@@ -110,6 +112,146 @@ export const writeAfterASaveBeside = async () => {
   me.way.takesSaves = true;
   await until(() => server.everHad.has(write.transaction));
   return { shown, file: server.text("f"), beside: server.everHad.get(save.transaction), refused: server.refused };
+};
+
+/**
+ * With no connection: three saves of a file, one behind another, a snapshot
+ * right after the last, and a run against it. What the server has in the end of
+ * the snapshot and the run, and what became of the save that it names.
+ */
+export const snapshotWithNoConnection = async (
+  then: "the connection is back" | "the page dies" | "the page dies before the last save is written down" | "the browser loses the saves",
+  meanwhile: "nobody else saves" | "a classmate saves" | "the file is made again",
+) => {
+  noNotes();
+  const server = judgingServer({ f: LONG });
+  const me = server.client();
+  const [disk, bytes] = [createInMemoryStorage(), inMemory()];
+  const lost: string[] = [];
+  const kept = { bytes, outboxStore: disk.outboxStore, onLoss: (entries: { transaction: string }[]) => void lost.push(...entries.map(({ transaction }) => transaction)) };
+  const workspace = await visit(me.transport, kept);
+  const { document, version } = await workspace.openDocument("E-f");
+  me.online(false);
+  let last = { transaction: version, typed: typed("") };
+  const saveOne = (text: string) => {
+    const one = typed(text, { document, since: last.transaction, update: new Uint8Array([0, 0]) });
+    const { transaction, settled } = workspace.save("E-f", one);
+    settled.catch(() => undefined);
+    last = { transaction, typed: one };
+  };
+  saveOne(`${LONG}1\n`);
+  saveOne(`${LONG}1\n2\n`);
+  await until(() => disk.restoreOutbox().entries.length === 2);
+  saveOne(`${LONG}1\n2\n3\n`);
+  const snapshot = workspace.snapshot(["E-f"]);
+  snapshot.settled.catch(() => undefined);
+  const isOnDisk = disk.restoreOutbox().entries.some(({ request }) => request.transaction === snapshot.transaction);
+  const run = workspace.recordExecution("E-f", snapshot.transaction, ["printed"], true);
+  run.settled.catch(() => undefined);
+  if (meanwhile === "a classmate saves") server.store("f", `${LONG}theirs\n`);
+  if (meanwhile === "the file is made again") server.makeAgain("f");
+
+  const diesAt = disk.restoreOutbox();
+  if (then === "the page dies before the last save is written down") workspace.rescue("E-f", last.typed, last.transaction);
+  await tick(300);
+  if (then === "the browser loses the saves") await bytes.forget(collectDigests(disk.restoreOutbox().entries));
+  if (then === "the connection is back" || then === "the browser loses the saves") me.online(true);
+  else {
+    workspace.stop();
+    const isEarly = then === "the page dies before the last save is written down";
+    const next = await visit(server.client().transport, { ...kept, restoredOutbox: isEarly ? diesAt : disk.restoreOutbox() });
+    // As `recoverRuns` does with the note of a run that was queued as well.
+    if (!isEarly) void next.recordExecution("E-f", snapshot.transaction, ["printed"], true, { transaction: run.transaction }).settled.catch(() => undefined);
+    await next.recover();
+  }
+  const isLost = then === "the browser loses the saves";
+  await until(() => server.runs.size > 0 && (isLost || server.everHad.has(last.transaction)));
+  await tick(100);
+  const text = server.everHad.get(last.transaction);
+  const named = server.snapshots.get(snapshot.transaction)?.get("E-f");
+  return {
+    isOnDisk,
+    names: named === last.transaction ? "the last save" : named,
+    screen: server.everHad.get(named ?? "")?.slice(LONG.length) ?? null,
+    save: text === undefined ? "never came" : server.versionIds("f").includes(last.transaction) ? "the file's" : server.refused.includes(text) ? "refused" : "beside",
+    run: server.runs.get(run.transaction) === snapshot.transaction ? "against it" : "nowhere",
+    isLost: lost.includes(last.transaction),
+    waiting: disk.restoreOutbox().entries.filter(({ request }) => request.op === "snapshot" || request.op === "execute").length,
+  };
+};
+
+/**
+ * A snapshot of a file and of one that was made here, which the server has not
+ * heard of yet: which of the two it has them in, and whether it can read the new
+ * one. An earlier page left it behind another as large as a request may be, so it
+ * is on screen before the server is told of it.
+ */
+export const snapshotOfANewFile = async (how: "its create is slow" | "an earlier page made it") => {
+  const server = judgingServer({ f: "start\n" });
+  const [disk, bytes] = [createInMemoryStorage(), inMemory()];
+  const kept = { bytes, outboxStore: disk.outboxStore };
+  const NEW = "made here\n".repeat(100);
+  const make = async (workspace: Visit, name: string, text: string) => {
+    const { entry, settled } = workspace.create(name, text);
+    settled.catch(() => undefined);
+    await until(() => workspace.entries().has(entry));
+    return entry;
+  };
+  const me = server.client();
+  let workspace = await visit(me.transport, kept);
+  let entry: string;
+  if (how === "its create is slow") {
+    const { submit } = me.transport;
+    me.transport.submit = async (...given) => {
+      if (given[1].op === "create") await tick(200);
+      return submit(...given);
+    };
+    entry = await make(workspace, "new", NEW);
+  } else {
+    me.online(false);
+    await make(workspace, "large", "x".repeat(MOST_TEXT - 500));
+    entry = await make(workspace, "new", NEW);
+    workspace.stop();
+    const { transport } = server.client();
+    const { initialize } = transport;
+    let asked = 0;
+    transport.initialize = async (...given) => {
+      if ((asked += 1) === 2) await tick(200);
+      return initialize(...given);
+    };
+    workspace = await visit(transport, { ...kept, restoredOutbox: disk.restoreOutbox() });
+    await until(() => workspace.entries().has(entry));
+  }
+  const isHeardOf = server.names().includes("new");
+  const { transaction, settled } = workspace.snapshot(["E-f", entry]);
+  settled.catch(() => undefined);
+  await until(() => server.snapshots.has(transaction));
+  const names = server.snapshots.get(transaction);
+  return {
+    isHeardOf,
+    names: [...(names?.keys() ?? [])].map((id) => (id === entry ? "new" : id === "E-f" ? "f" : id)),
+    isReadable: names?.get(entry) === server.versionIds("new")[0] && server.text("new") === NEW,
+  };
+};
+
+/** A snapshot that the server refuses, of nothing it has, and the run made against it: what it has of them, what still waits, and what the console says. */
+export const dropWhatIsRefused = async (how: "on its answer" | "by a reconnect") => {
+  const said: string[] = [];
+  const warn = vi.spyOn(console, "warn").mockImplementation((...words) => void said.push(words.join(" ")));
+  onTestFinished(() => warn.mockRestore());
+  const server = judgingServer({ f: "start\n" });
+  const me = server.client();
+  const disk = createInMemoryStorage();
+  const workspace = await visit(me.transport, { outboxStore: disk.outboxStore });
+  if (how === "by a reconnect") me.online(false);
+  const { transaction, settled } = workspace.snapshot([]);
+  settled.catch(() => undefined);
+  workspace.recordExecution("E-f", transaction, [], true).settled.catch(() => undefined);
+  const queued = disk.restoreOutbox().entries.length;
+  await tick(50);
+  me.online(true);
+  await until(() => disk.restoreOutbox().entries.length === 0);
+  return { queued, waiting: disk.restoreOutbox().entries.length, has: server.snapshots.size + server.runs.size, said };
 };
 
 /** The same numbers for the same seed. */

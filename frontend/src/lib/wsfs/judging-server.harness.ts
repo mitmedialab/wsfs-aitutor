@@ -13,7 +13,7 @@ import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { seedOf } from "../workspace/seed";
 import { fromBase64, toBase64 } from "./bytes";
-import { ID_TAKEN, OTHER_DOCUMENT, type Metadata, type OpenedDocument, type Response, type Save, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { ID_TAKEN, OTHER_DOCUMENT, type ExecutionRequest, type Metadata, type OpenedDocument, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
@@ -150,8 +150,25 @@ export const judgingServer = (starters: Record<string, string>) => {
     return true;
   };
 
+  /** Each snapshot it has, and which version of each file it names: also one it never got. */
+  const snapshots = new Map<string, Map<string, string | null>>();
+  /** Each run it has, and the snapshot it was made against. */
+  const runs = new Map<string, string>();
+
   const judge = (request: SubmittedRequest, by: string): Response => {
     const { op, transaction, id } = request;
+    if (op === "snapshot") {
+      const known = (request as SnapshotRequest).entries.filter((one) => files.has(one.id));
+      if (known.length === 0) return { rejected: true, reason: "a snapshot of nothing describes nothing" };
+      snapshots.set(transaction, new Map(known.map((one) => [one.id, one.content_version ?? null])));
+      return { rejected: false };
+    }
+    if (op === "execute") {
+      const { snapshot } = request as ExecutionRequest;
+      if (!snapshots.get(snapshot)?.has(id)) return { rejected: true, reason: "no snapshot of that name" };
+      runs.set(transaction, snapshot);
+      return { rejected: false };
+    }
     const file = files.get(id);
     const keepBeside = (text: string, isInHistory = true) => (beside.set(transaction, text), everHad.set(transaction, text), isInHistory && refused.push(text));
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
@@ -202,6 +219,7 @@ export const judgingServer = (starters: Record<string, string>) => {
           token: String(announced.length),
           entries: [...files.values()].map(metadata),
           applied_transactions: answers.filter(({ rejected }) => !rejected).map(({ transaction }) => transaction),
+          beside_transactions: answers.filter((one) => !one.rejected && one.draft).map(({ transaction }) => transaction),
           rejected_transactions: answers.filter(({ rejected }) => rejected),
         };
       },
@@ -256,6 +274,8 @@ export const judgingServer = (starters: Record<string, string>) => {
     client,
     refused,
     everHad,
+    snapshots,
+    runs,
     /** Hocuspocus, as it asks things of the server (`/internal/documents` in the real one). */
     documents: {
       load: (entry: string, document: string): Loaded | "over" => {

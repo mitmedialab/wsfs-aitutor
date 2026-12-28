@@ -30,6 +30,8 @@ type Server = {
   tree?: Metadata[];
   /** What a file held, by `id@version`; anything else reads `server's <id>`. An Error is a read that fails. */
   files?: Record<string, Payload | Error>;
+  /** Whether each save that Initialize presents is kept beside its file. */
+  keepsBeside?: boolean;
 };
 
 const text = (content: string): Payload => ({ kind: "text", text: content });
@@ -38,6 +40,7 @@ const server = ({
   answer = () => ({ rejected: false }),
   tree = [entry("MAIN", "main.py"), folder("LIB", "lib")],
   files = {},
+  keepsBeside = false,
 }: Server = {}) => {
   const requests: SubmittedRequest[] = [];
   const contentReads: string[] = [];
@@ -60,6 +63,7 @@ const server = ({
         token: "T",
         entries: tree.map((one) => ({ ...one })),
         applied_transactions: outbox.map(({ transaction }) => transaction),
+        beside_transactions: outbox.filter(({ op }) => op === "save" && keepsBeside).map(({ transaction }) => transaction),
         rejected_transactions: [],
       }
     ),
@@ -118,9 +122,10 @@ export const connectToFake = async ({
   answer,
   tree,
   files,
+  keepsBeside,
   ...options
 }: Server & Partial<Omit<Options, "workspace" | "transport">> = {}) => {
-  const fake = server({ answer, tree, files });
+  const fake = server({ answer, tree, files, keepsBeside });
   const workspace = connect({ workspace: "WS-1", transport: fake.transport, timing: QUICKLY, ...options });
   onTestFinished(() => workspace.stop());
   const announcements: Change[][] = [];
@@ -658,6 +663,7 @@ export const saveKeptBeside = async (how: "sent" | "presented by a reconnect") =
   const memory = createInMemoryStorage();
   const { workspace } = await connectToFake({
     answer: () => (how === "sent" ? { rejected: false, draft: true } : new Promise(() => {})),
+    keepsBeside: true,
     tree: [entry("MAIN", "main.py", { content_version: "V-THEIRS" })],
     outboxStore: memory.outboxStore,
   });
@@ -1047,6 +1053,21 @@ export const runBehindAFailedSnapshot = async () => {
   return requests.map((one) => one.op);
 };
 
+/** Whether the server has answered the writes to a file, asked as one is on its way, with another made after that. */
+export const waitForAnswers = async () => {
+  const { answer, release } = holdWrites();
+  const { workspace } = await connectToFake({ answer });
+  let isAnswered = false;
+  const none = await workspace.whenAnswered(["MAIN"]).then(() => true);
+  workspace.write("main.py", "typed just now");
+  void workspace.whenAnswered(["MAIN"]).then(() => (isAnswered = true));
+  workspace.write("main.py", "typed after that").settled.catch(() => undefined);
+  await tick(50);
+  const beforeTheAnswer = isAnswered;
+  await release();
+  return { ofAFileWithNone: none, beforeTheAnswer, afterTheAnswer: isAnswered };
+};
+
 /** A write the caller has only just made, named through `storedTransactions`. */
 export const snapshotOfStored = async () => {
   const { answer, release } = holdWrites();
@@ -1068,31 +1089,24 @@ export const snapshotWithNothingToWaitFor = async () => {
   return summarize(requests[0]);
 };
 
-/** `confirmedOnly` names what the server has confirmed, and waits for nothing. */
-export const snapshotConfirmedOnly = async () => {
-  const { answer } = holdWrites();
-  const { workspace, requests } = await connectToFake({ answer });
-  workspace.write("main.py", "typed just now");
-  await tick();
-  workspace.snapshot(["MAIN"], { confirmedOnly: true });
-  return summarize(requests.find((one) => one.op === "snapshot")!);
-};
-
-/**
- * A write that is never answered, and a create that never is either: after
- * the wait, the file is named at its confirmed version and the new file is
- * left out -- the server has heard of neither.
- */
-export const snapshotGivesUpWaiting = async () => {
+/** A write that is never answered, and a create that never is either: what is in the outbox of a snapshot of both, and whether it was sent. */
+export const snapshotOfWhatIsUnanswered = async () => {
+  const memory = createInMemoryStorage();
   const never: Answerer = (request) =>
     request.op === "snapshot" ? { rejected: false } : new Promise<Response>(() => {});
-  const { workspace, requests } = await connectToFake({ answer: never, snapshotWaitMs: 50 });
-  workspace.write("main.py", "typed just now");
+  const { workspace, requests } = await connectToFake({ answer: never, outboxStore: memory.outboxStore });
+  const write = workspace.write("main.py", "typed just now");
   const creation = workspace.create("lib/new.py", "brand new");
-  await tick();
-  const submission = workspace.snapshot(["MAIN", creation.entry]);
-  await tick();
-  const hasWaited = !requests.some((one) => one.op === "snapshot");
-  await submission.settled;
-  return { hasWaited, ...summarize(requests.find((one) => one.op === "snapshot")!) };
+  while (!workspace.entries().has(creation.entry)) await tick();
+  const { transaction, settled } = workspace.snapshot(["MAIN", creation.entry]);
+  settled.catch(() => undefined);
+  const queued = summarize(memory.restoreOutbox().entries.find(({ request }) => request.transaction === transaction)!.request as SubmittedRequest);
+  await tick(100);
+  return {
+    sent: requests.some((one) => one.op === "snapshot"),
+    queued: {
+      content: queued.content === write.transaction ? "the write" : queued.content,
+      entries: queued.entries?.map((id) => (id === creation.entry ? "the new file" : id)),
+    },
+  };
 };

@@ -121,6 +121,8 @@ export type Queue = {
   /** What a write that is begun or queued was made from. */
   madeOn: (transaction: Transaction) => Made | undefined;
   capture: (request: SubmittedRequest, content?: Digest, basis?: Transaction) => Entry;
+  /** The last write or save of an entry made here and still in the queue, or on its way into it. A draft too. */
+  newest: (entry: Id) => Transaction | undefined;
   /**
    * Take these out. `landed`: the server has them, each as a version of its file,
    * so what was made after one is made from that version. What was made after one
@@ -260,6 +262,10 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
       const isShown = (begun.get(last)?.isSave ?? isSave(items.find(({ request }) => request.transaction === last)!.request)) || madeOn(last)!.version === confirmed;
       return isShown ? { version: confirmed, after: last } : { version: confirmed };
     },
+
+    newest: (entry) =>
+      [...begun].findLast(([, one]) => one.entry === entry)?.[0] ??
+      items.findLast(({ request }) => isContent(request) && request.id === entry)?.request.transaction,
 
     capture: (request, content, basis) => {
       const made = begun.get(request.transaction)?.made;

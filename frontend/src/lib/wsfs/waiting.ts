@@ -2,9 +2,9 @@
  * Waiting for the server to have heard of something.
  *
  * Two things are waited on. An answer to one of this client's own
- * transactions (`createAnswers`): a snapshot naming a write waits for it, because
- * one that overtook the write would name a version the server has not got
- * yet. And an entry existing at all (`createArrivals`): a room is opened the moment
+ * transactions (`createAnswers`): a run waits for its snapshot, because the server
+ * keeps no run against a snapshot it has not got, and a question to the tutor
+ * waits a while for the saves of what is on screen. And an entry existing at all (`createArrivals`): a room is opened the moment
  * a file is, and the server answers for an entry minted a moment ago with a
  * truthful 404. Waiting for an entry gives up in the end and goes anyway;
  * waiting for an answer does only when it is given a limit. `connect`

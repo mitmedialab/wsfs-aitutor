@@ -69,11 +69,6 @@ export type Options = {
    * finds out much later, from a file that is missing something.
    */
   onLoss?: (entries: outbox.Unreadable[]) => void;
-  /**
-   * How long a snapshot waits for the writes it names to be answered before
-   * naming what the server has confirmed instead. See `snapshot`.
-   */
-  snapshotWaitMs?: number;
 };
 
 /**
@@ -86,12 +81,6 @@ export type SnapshotBasis = {
    * the editor this instant, which may not have reached the outbox yet.
    */
   storedTransactions?: ReadonlyMap<Id, Transaction>;
-  /**
-   * Name exactly what the server has confirmed, and wait for nothing: what a
-   * snapshot was before it named this client's own writes. The fallback for a
-   * snapshot that was refused anyway -- a server older than this client, say.
-   */
-  confirmedOnly?: boolean;
 };
 
 /**
@@ -321,8 +310,8 @@ export type Workspace = {
    *
    * A transaction, so it goes through the outbox and survives being offline
    * -- which is the whole reason it is one. It changes nothing, presents no
-   * token and cannot conflict; what it can be refused for is naming a version
-   * the server never heard of.
+   * token and cannot conflict; what it can be refused for is naming nothing
+   * the server has. It is dropped then.
    *
    * WHAT IS ON SCREEN, NOT WHAT IS CONFIRMED. A snapshot says which code a run
    * executed, or which code the tutor is shown for a question, and both are
@@ -334,16 +323,23 @@ export type Workspace = {
    * already changed: a write in flight or queued is not dirty any more, but
    * the server has not confirmed it either.
    *
-   * IT WAITS FOR THOSE WRITES to be answered, however the server rules,
-   * because writes to a file go out one at a time on their own and a snapshot
-   * overtaking one would name a version that does not exist yet. A refused
-   * write or a draft is still named: the server keeps both and rebuilds both.
-   * The wait is bounded (`Options.snapshotWaitMs`); a write still unanswered by
-   * then is named as the confirmed version, and an entry the server has not
-   * heard of at all is left out -- a snapshot that goes late and approximate
-   * is worth more than one that never goes.
+   * IT IS IN THE OUTBOX FROM THE MOMENT IT IS TAKEN, and waits for none of the
+   * writes it names: the server keeps the name of one it has not had, and reads
+   * it back once it is there, however it ruled. Only what was made here goes
+   * first (`create`). `settled` rejects when it was sent and got no answer; it is
+   * sent again then, and if the page dies, by the next one. Whoever needs the
+   * server to have the writes as well asks `whenAnswered`.
+   *
+   * A write that this browser lost before it was sent (`Options.onLoss`) stays
+   * named: the server says that it never came, and shows nothing in its place.
    */
   snapshot: (entries: Id[], basis?: SnapshotBasis) => Submission;
+  /**
+   * Once the server has answered every write and save made here to these files
+   * until now. Pending for as long as there is no connection, and for ever if one
+   * was lost: set a limit.
+   */
+  whenAnswered: (entries: Id[]) => Promise<void>;
   /**
    * Record what running a file produced, against a snapshot.
    *

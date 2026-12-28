@@ -1181,7 +1181,8 @@ declare namespace persistenceMechanism {
   /**
    * TWO TABS OF ONE PERSON, each with saves of one file waiting behind one
    * another, some of the same text: every save reaches the server as it was
-   * typed, no tab takes one for lost, and nothing is left on the disk. Whichever
+   * typed, no tab takes one for lost, and nothing is left on the disk. A snapshot
+   * taken in each names the last save made there, and its run is kept. Whichever
    * comes back first, or if one is closed and a third finds what both left.
    */
   export type SavesOfTwoTabs = Configure<
@@ -1197,7 +1198,7 @@ declare namespace persistenceMechanism {
       ]
     >
   >;
-  type AllSent = { missing: []; lost: []; waiting: [0, 0, 0, 0, 0, 0]; isChained: true };
+  type AllSent = { missing: []; lost: []; misnamed: []; waiting: [0, 0, 0, 0, 0, 0]; isChained: true };
 }
 
 declare namespace bytesWhileStoring {

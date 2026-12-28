@@ -67,7 +67,9 @@ const textOf = (tab: string, nth: number) =>
  * One person has a file open in two tabs, A and B, and types in both with no
  * connection: `SAVES` saves in each, one behind another. Then the connection is
  * back: which saves the server never had as they were typed, what a tab gave up
- * as lost, and how many still wait on the disk. Several browsers do it at once,
+ * as lost, and how many still wait on the disk. In each tab a snapshot is taken
+ * after the last save, and a run made against it: which of those the server has
+ * otherwise, or not at all. Several browsers do it at once,
  * each a little later than the one before.
  */
 export const saveInTwoTabs = async (
@@ -82,6 +84,8 @@ export const saveInTwoTabs = async (
     const keptUnder = keepUnder("WS-1", `ada ${nth}`);
     const lost: string[] = [];
     const typedTexts = new Map<string, { name: string; text: string }>();
+    /** Each tab's snapshot, the save it was taken after, and its run. */
+    const taken: { tab: string; snapshot: string; save: string; run: string }[] = [];
     /** A tab, which has a connection for long enough to load, and keeps it if it `staysOnline`. */
     const open = async (staysOnline = false) => {
       const { transport, online } = server.client("ada");
@@ -105,6 +109,10 @@ export const saveInTwoTabs = async (
         typedTexts.set(transaction, { name: `${tab}${n + 1}`, text });
         since = transaction;
       }
+      const snapshot = workspace.snapshot(["E-f"]);
+      const run = workspace.recordExecution("E-f", snapshot.transaction, ["printed"], true);
+      for (const { settled } of [snapshot, run]) settled.catch(() => undefined);
+      taken.push({ tab, snapshot: snapshot.transaction, save: since, run: run.transaction });
     };
     const missing = () => [...typedTexts].filter(([transaction, { text }]) => server.everHad.get(transaction) !== text).map(([, { name }]) => name);
 
@@ -146,13 +154,17 @@ export const saveInTwoTabs = async (
       await tick(100);
       waiting = (await persistenceMechanism(keptUnder)).restoredOutbox.entries.length;
     }
-    return { missing: missing(), lost, waiting, chained };
+    const misnamed = taken
+      .filter(({ snapshot, save, run }) => server.snapshots.get(snapshot)?.get("E-f") !== save || server.runs.get(run) !== snapshot)
+      .map(({ tab }) => tab);
+    return { missing: missing(), lost, misnamed, waiting, chained };
   };
 
   const browsers = await Promise.all(Array.from({ length: 6 }, (_, nth) => browser(nth)));
   return {
     missing: browsers.flatMap(({ missing }, nth) => missing.map((name) => `${nth}: ${name}`)),
     lost: browsers.flatMap(({ lost }, nth) => lost.map((name) => `${nth}: ${name}`)),
+    misnamed: browsers.flatMap(({ misnamed }, nth) => misnamed.map((tab) => `${nth}: ${tab}`)),
     waiting: browsers.map(({ waiting }) => waiting),
     /** That there was anything to lose: saves kept as their difference from another, in each tab that was typed in while the other waited. */
     isChained: browsers.every(({ chained }) => chained >= (how === "B is opened while A's wait" ? SAVES - 1 : 2 * (SAVES - 1))),

@@ -238,9 +238,11 @@ result names a picture by its hash. The model is shown it only when the
 workspace, or one of the tutor's folders, holds that blob (`pictures` in
 `briefing.py`); so is a picture sent with the question. Runs are recorded
 on their own; a file's `EditorView` names only the ids of the runs its
-terminal shows (`execution_ids`). When the snapshot is refused, the code
-files are left out of the question, and the documents, which
-carry what they hold, still go.
+terminal shows (`execution_ids`). A question waits up to 15 seconds for the
+server to have its snapshot and the saves that it names (`SAVES_WAIT_MS` in
+`tutor-question.ts`). When the snapshot is refused, or isn't there by then, the
+code files are left out of the question, and the documents, which carry what
+they hold, still go.
 
 **One place decides what goes up front:** `build_up_front_context` in
 `screen.py`, by one rule (`select_up_front`):
