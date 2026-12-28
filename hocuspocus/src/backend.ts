@@ -3,8 +3,18 @@
 /** One file's document: the file, and the version the document began at, which is its name. */
 export type Room = { entry: string; name: string };
 
-/** What a browser handed the backend, in the order it came. */
-export type Waiting = { id: number; update: string };
+/** At `at` in the text, `remove` UTF-16 units go and then `insert` comes. */
+export type Edit = { at: number; remove: number; insert: string };
+
+/** What somebody wrote in the file from outside: the version it replaced, and the one it made. */
+export type Write = { base: string; after: string };
+
+/**
+ * What waits for a document, oldest first: what a browser handed the backend
+ * (`update`), and a write from outside that is the file's text and not yet in its
+ * document. A write is listed every time, until a store lets it go (`wrote`).
+ */
+export type Waiting = { id: number } & ({ kind: "update"; update: string } | ({ kind: "write" } & Write));
 
 export type Stored = { state: string | null; seed: string | null; revision: number; updates: Waiting[] };
 
@@ -17,8 +27,10 @@ export type Store = {
    * something else. That version is nobody's: no one screen said it.
    */
   quiet: boolean;
-  /** The last of `Waiting` that is in `state`. */
+  /** The last update of `Waiting` that is in `state`: those up to it are let go. */
   absorbed: number | null;
+  /** The one write of `Waiting` that `state` has and no store before it had: it is let go as this is stored. */
+  wrote: number | null;
 };
 
 /**
@@ -62,19 +74,29 @@ export class Backend {
     return this.#ask("GET", `${entry}/${name}`);
   }
 
-  /** Answers what has come in beyond `absorbed`. */
+  /** Answers the updates that have come in beyond `absorbed`, and every write that still waits. */
   store({ entry, name }: Room, what: Store): Promise<{ updates: Waiting[] }> {
     return this.#ask("PUT", `${entry}/${name}`, what);
   }
 
-  /** The documents that browsers handed something in for, which nobody has taken in. */
+  /** The documents that something waits for, which nobody has taken in. */
   waiting(): Promise<Room[]> {
     return this.#ask("GET", "waiting");
   }
 
-  async #ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /**
+   * Where what a write changed (`base` to `after`) goes in `text`, which is what
+   * the document says now: in order, not over each other. Nothing if the backend
+   * can't read the write any more. It may be asked again.
+   */
+  async merge({ entry }: Room, what: { text: string } & Write): Promise<Edit[] | null> {
+    const answer = await this.#ask<{ edits: Edit[] } | null>("POST", "merge", { entry, ...what }, "/internal");
+    return answer === null ? null : answer.edits;
+  }
+
+  async #ask<T>(method: string, path: string, body?: unknown, under = "/internal/documents"): Promise<T> {
     const headers = { authorization: `Bearer ${this.#secret}`, "content-type": "application/json" };
-    const answer = await fetch(`${this.#url}/internal/documents/${path}`, {
+    const answer = await fetch(`${this.#url}${under}/${path}`, {
       method,
       headers,
       body: body === undefined ? null : JSON.stringify(body),
@@ -85,6 +107,7 @@ export class Backend {
     });
     if (answer.ok) return (await answer.json()) as T;
     await answer.body?.cancel();
+    if (answer.status === 410 && under === "/internal") return null as T;
     if (answer.status === 409) throw new Refusal("other-document");
     if (answer.status === 404) throw new Refusal("not-text");
     console.error(`backend: ${method} ${path}: ${answer.status}`);

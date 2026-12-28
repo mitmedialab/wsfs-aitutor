@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 import * as Y from "yjs";
@@ -232,7 +231,7 @@ test("stopped while somebody types, what they had typed is a version, at the fir
 
 test("what an earlier process stored and didn't live to make a version of is made one as the file is opened", async () => {
   const { doc } = typedAlone("typed\n");
-  backend.keepEdit({ state: encode(Y.encodeStateAsUpdate(doc)), text: textOf(doc), revision: 5, absorbed: null });
+  backend.keepUnfinished({ state: encode(Y.encodeStateAsUpdate(doc)), text: textOf(doc), revision: 5, absorbed: null });
   assert.equal(backend.text, "one\n");
   await open("ada");
   await until("a version", () => backend.text === "one\ntyped\n");
@@ -250,65 +249,159 @@ test("stopped with nothing stored, it goes on with nothing", async () => {
   assert.equal(backend.asked, asked);
 });
 
-test("a write from outside goes in beside what somebody types meanwhile, in the place it was meant for", async () => {
-  const ada = await open("ada");
-  const { said } = await world.ask("read", { document: backend.document });
-  assert.equal(said.text, "one\n");
+test("a write from outside is merged under what somebody types meanwhile: both are there, the write once", async () => {
+  const [ada, ben] = [await open("ada"), await open("ben")];
+  backend.mergeMs = 80;
+  backend.write(4, "two\n");
+  assert.equal((await world.ask("pull")).status, 200);
+  await until("asked where it goes", () => backend.merges === 1);
   ada.type(0, "typed since 🎉\n");
-  await until("sent", ada.isSent);
-  const edits = [{ at: 0, remove: 3, insert: "ONE" }, { at: 4, remove: 0, insert: "two\n" }];
-  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits });
-  assert.equal(answer.said.text, "typed since 🎉\nONE\ntwo\n");
-  assert.ok(answer.said.revision > 0 && answer.said.absorbed === null);
-  await until("ada sees it", () => ada.text() === answer.said.text);
-  await until("stored", () => backend.text === answer.said.text);
+  await until("on both screens", () => ada.text() === "typed since 🎉\none\ntwo\n" && ben.text() === ada.text());
+  await until("a version", () => backend.text === ada.text() && backend.kept === ada.text());
+  assert.deepEqual(backend.versions, [ada.text()]);
+  assert.deepEqual([backend.merges, backend.waiting.length], [1, 0]);
+  assert.deepEqual(backend.stores.flatMap(({ wrote }) => wrote ?? []), [1]);
 });
 
-test("a write from outside that is asked for again is made once", async () => {
+test("a write is in the stored document before it is on anybody's screen", async () => {
   const ada = await open("ada");
-  const write = async (id: string | undefined, insert: string) => {
-    const { said } = await world.ask("read", { document: backend.document });
-    return world.ask("edit", { id, state: said.state, edits: [{ at: 0, remove: 0, insert }] });
-  };
-  assert.equal((await write("first", "b\n")).said.text, "b\none\n");
-  await until("ada has it", () => ada.text() === "b\none\n");
-  ada.type(0, "typed ");
-  await until("typed", ada.isSent);
-  const { status, said } = await write("first", "b\n");
-  assert.deepEqual([status, said.text], [200, "typed b\none\n"]);
-  assert.equal((await write("second", "a\n")).said.text, "a\ntyped b\none\n");
-  assert.ok((await write("first", "b\n")).said.revision > said.revision);
-  await write(undefined, "0\n");
-  await write(undefined, "0\n"); // Two that nobody named are two.
-  await until("stored", () => backend.text === "0\n0\na\ntyped b\none\n");
+  let onScreen = "";
+  backend.onKept = ({ wrote }) => void (wrote === null || (onScreen = ada.text()));
+  backend.write(0, "zero\n", 0);
+  await world.service.documents.pull(ROOM);
+  await until("on her screen", () => ada.text() === "zero\none\n");
+  assert.equal(onScreen, "one\n");
+  const [first] = backend.stores.filter(({ wrote }) => wrote !== null);
+  assert.deepEqual([first?.text, first?.quiet], ["zero\none\n", false]);
 });
 
-test("a write from outside asks the backend nothing, and waits for nothing that waits for the backend", async () => {
-  await until("the first sweep is over", () => backend.asked > 0);
-  backend.mood = "locked";
-  const ada = world.join("ada"); // Her loading waits for the lock that the write holds.
-  await wait(50);
-  const { updates, ...rest } = backend.document;
-  const waiting = { id: 7, update: encode(typedAlone("handed in\n").update) };
-  const { said } = await world.ask("read", { document: { ...rest, updates: [...updates, waiting] } });
-  assert.equal(said.text, "one\nhanded in\n");
-  await wait(150); // A store of it is under way by now, and waits too.
-  const answer = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at: 0, remove: 0, insert: "0\n" }] });
-  assert.equal(answer.said.text, "0\none\nhanded in\n");
-  assert.equal(answer.said.absorbed, 7);
-  await until("ada has it", () => ada.text() === "0\none\nhanded in\n");
-  assert.equal(backend.stores.length, 0);
+test("this service dies after a write was stored and before anybody had it: it is there once, with what they typed", async () => {
+  const [ada, ben] = [await open("ada"), await open("ben")];
+  const { port } = world.service;
+  backend.onKept = ({ wrote }) => (wrote === null ? undefined : ((backend.mood = "away"), "silent"));
+  backend.write(4, "two\n");
+  void world.ask("pull");
+  await until("stored with the write", () => backend.mood === "away");
+  ada.type(0, "ada ");
+  await until("ben has it", () => ben.text() === "ada one\n");
+  await world.service.stop(0);
+  await wait(50); // For what was under way.
+  backend.onKept = undefined;
   backend.mood = "here";
-  await until("stored", () => backend.kept === "0\none\nhanded in\n");
-  ada.leave();
-  await until("put down", () => world.loaded === 0);
+  await world.serve(port);
+  await until("all of it, once", () => backend.text === "ada one\ntwo\n" && backend.kept === backend.text);
+  await until("on every screen", () => ada.text() === backend.text && ben.text() === backend.text);
+  assert.deepEqual([backend.merges, backend.waiting.length], [1, 0]);
 });
 
-test("an edit after this service started again is refused, to be asked from the start", async () => {
-  const { said } = await world.ask("read", { document: backend.document });
-  await world.service.stop();
-  await world.serve(0);
-  assert.equal((await world.ask("edit", { id: randomUUID(), state: said.state, edits: [] })).status, 503);
+test("a store with a write whose answer is lost is made again, and the write is there once", async () => {
+  const ada = await open("ada");
+  let lost = 0;
+  backend.onKept = ({ wrote }) => (wrote !== null && (lost += 1) === 1 ? "silent" : undefined);
+  backend.write(4, "two\n");
+  void world.ask("pull");
+  await until("on her screen", () => ada.text() === "one\ntwo\n");
+  await until("stored", () => backend.kept === "one\ntwo\n" && backend.waiting.length === 0);
+  assert.deepEqual([backend.merges, lost], [1, 2]);
+  await wait(300);
+  assert.deepEqual(backend.versions, []);
+});
+
+test("this service dies before a write was stored: it waits, and is merged once by the next", async () => {
+  const ada = await open("ada");
+  const { port } = world.service;
+  backend.onMerge = () => void (backend.mood = "away");
+  backend.write(4, "two\n");
+  void world.ask("pull");
+  await until("asked where it goes", () => backend.mood === "away");
+  await wait(50);
+  await world.service.stop(0);
+  await wait(50); // For what was under way.
+  assert.deepEqual([ada.text(), backend.waiting.length, backend.stores.length], ["one\n", 1, 0]);
+  backend.onMerge = undefined;
+  backend.mood = "here";
+  await world.serve(port);
+  await until("on her screen", () => ada.text() === "one\ntwo\n");
+  await until("stored", () => backend.kept === "one\ntwo\n" && backend.waiting.length === 0);
+  assert.equal(backend.merges, 2);
+});
+
+test("two writes in a row are merged in their order, each in what the one before left", async () => {
+  const ada = await open("ada");
+  backend.write(4, "two\n");
+  backend.write(8, "three\n");
+  backend.write(0, "ONE", 3);
+  await world.service.documents.pull(ROOM);
+  await until("on her screen", () => ada.text() === "ONE\ntwo\nthree\n");
+  await until("stored", () => backend.kept === ada.text() && backend.waiting.length === 0);
+  assert.deepEqual(backend.stores.flatMap(({ wrote }) => wrote ?? []), [1, 2, 3]);
+  assert.equal(backend.merges, 3);
+  await wait(300);
+  assert.deepEqual(backend.versions, []); // The file said so already.
+});
+
+test("a write of a file nobody has open is merged into its document, which is put down again", async () => {
+  backend.handIn(typedAlone("handed in\n").update);
+  backend.write(0, "zero\n");
+  await world.service.documents.pull(ROOM);
+  await until("put down", () => world.loaded === 0);
+  assert.deepEqual([backend.kept, backend.waiting.length], ["zero\none\nhanded in\n", 0]);
+  assert.deepEqual(backend.versions, ["zero\none\nhanded in\n"]);
+});
+
+test("while the backend can't say where a write goes, what people type is stored, and the write is merged once it can", async () => {
+  const ada = await open("ada");
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  ada.type(0, "ada ");
+  await until("stored", () => backend.kept === "ada one\n");
+  await wait(300);
+  // No version while it waits, and no store after store.
+  assert.deepEqual([backend.versions, backend.waiting.length, ada.text()], [[], 1, "ada one\n"]);
+  const { asked } = backend;
+  await wait(300);
+  assert.equal(backend.asked, asked);
+  backend.merging = "here";
+  await world.service.documents.pull(ROOM);
+  await until("on her screen", () => ada.text() === "ada one\ntwo\n");
+  await until("a version", () => backend.text === ada.text() && backend.waiting.length === 0);
+  assert.deepEqual(backend.versions, ["ada one\ntwo\n"]);
+});
+
+test("a write waiting does not keep a document that nobody has open", async () => {
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  await until("put down", () => world.loaded === 0);
+  assert.equal(backend.waiting.length, 1);
+  backend.merging = "here";
+  await world.service.documents.sweep();
+  await until("merged", () => backend.kept === "one\ntwo\n" && backend.waiting.length === 0 && world.loaded === 0);
+});
+
+test("a write the backend can't read any more is let go, and the file says what its document does", async () => {
+  const ada = await open("ada");
+  backend.merging = "gone";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  await until("let go", () => backend.waiting.length === 0);
+  await until("a version", () => backend.text === "one\n");
+  assert.deepEqual([ada.text(), backend.merges], ["one\n", 1]);
+});
+
+test("a write listed again and again while it is merged is merged once", async () => {
+  const ada = await open("ada");
+  backend.mergeMs = 150;
+  backend.write(4, "two\n");
+  for (let n = 0; n < 4; n += 1) {
+    void world.ask("pull");
+    ada.type(0, `${n}`);
+    await wait(30);
+  }
+  await until("on her screen", () => ada.text() === "3210one\ntwo\n");
+  await until("stored", () => backend.text === ada.text() && backend.waiting.length === 0);
+  assert.equal(backend.merges, 1);
 });
 
 test("what no file may have is taken out of the document too", async () => {
@@ -344,7 +437,7 @@ test("what is no text is taken out of the document too, whoever put it there", a
   assert.ok(onlyText(kept) && kept.getMap("more").size === 0 && kept.getArray("list").length === 0);
 });
 
-test("places in the text are counted once what is no text is out of it", async () => {
+test("a write goes where it was meant in a document that is tidied first", async () => {
   const ada = await open("ada");
   const put = (at: number) => ada.doc.getText(CONTENT).insertEmbed(at, { picture: "of something" });
   ada.doc.transact(() => {
@@ -352,16 +445,15 @@ test("places in the text are counted once what is no text is out of it", async (
     ada.type(1, "abc\r\ndef\n");
   });
   await until("stored", () => backend.text === "abc\ndef\none\n");
-  // Read before the next store has seen to it, and edited while there is another.
+  // Merged before the next store has seen to it.
+  backend.write(4, "DEF", 3);
   put(0);
+  ada.type(1, "\r");
   await until("sent", ada.isSent);
-  const { said } = await world.ask("read", { document: backend.document });
-  put(0);
-  await until("sent", ada.isSent);
-  const at = said.text.indexOf("def");
-  const { said: edited } = await world.ask("edit", { id: randomUUID(), state: said.state, edits: [{ at, remove: 3, insert: "DEF" }] });
-  assert.deepEqual([said.text, edited.text], ["abc\ndef\none\n", "abc\nDEF\none\n"]);
-  await until("on her screen", () => ada.text() === edited.text && ada.doc.getText(CONTENT).length === edited.text.length);
+  await world.service.documents.pull(ROOM);
+  const text = "\nabc\nDEF\none\n";
+  await until("on her screen", () => ada.text() === text && ada.doc.getText(CONTENT).length === text.length);
+  await until("stored", () => backend.text === text);
 });
 
 test("a file with another document: nobody is let in, and whoever was in is told", async () => {
@@ -468,8 +560,8 @@ test("it says how many documents the backend lacks something of, and for how lon
 });
 
 test("only the backend may ask", async () => {
-  for (const what of ["read", "edit", "pull", "close"]) assert.equal((await world.ask(what, {}, { secret: "guess" })).status, 401);
-  assert.equal((await world.ask("nothing")).status, 404);
+  for (const what of ["pull", "close"]) assert.equal((await world.ask(what, {}, { secret: "guess" })).status, 401);
+  for (const what of ["nothing", "read", "edit"]) assert.equal((await world.ask(what)).status, 404);
   const health = await fetch(`http://localhost:${world.service.port}/health`);
   assert.deepEqual(await health.json(), { documents: 0, connections: 0, unstored: 0, oldestUnstoredSeconds: 0 });
 });

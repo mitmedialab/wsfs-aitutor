@@ -4,8 +4,8 @@ import { json } from "node:stream/consumers";
 
 import crossws from "crossws/adapters/node";
 
-import { Backend, Refusal, type Stored } from "./backend.ts";
-import { LiveDocuments, TIMING, type Edit, type Timing } from "./documents.ts";
+import { Backend, Refusal } from "./backend.ts";
+import { LiveDocuments, TIMING, type Timing } from "./documents.ts";
 import { isSame } from "./token.ts";
 
 export type Settings = { port: number; secret: string; backendUrl: string; timing?: Timing; sweepMs?: number };
@@ -18,9 +18,6 @@ export type Service = { port: number; documents: LiveDocuments; stop: (graceMs?:
 
 /** What the backend asks of a document: `POST /documents/{room}/{what}`. */
 const ANSWERS: Record<string, (documents: LiveDocuments, room: string, body: any) => unknown> = {
-  read: (documents, room, { document }: { document: Stored }) => documents.read(room, document),
-  edit: (documents, room, { id, state, edits }: { id?: string; state: string; edits: Edit[] }) =>
-    documents.edit(room, id, state, edits),
   /** Not waited for: it is done sooner or later (`sweep`). */
   pull: (documents, room) => void documents.pull(room).catch(() => undefined),
   close: (documents, room, { user }: { user: string | null }) => documents.close(room, user),
