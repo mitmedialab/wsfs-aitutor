@@ -160,20 +160,21 @@ Two students have `stats.py` open. Both type, and half a second later both brows
 
 Those are two questions, and the app keeps two answers.
 
-**What a person saw is their save.** It is the text on their screen, to the letter, whoever had typed it. Nothing is merged into it afterwards. A run and a question to the tutor name it, so the tutor reads what that student was looking at:
+**A version is what one client could see at that moment, and what a person saw is their save.** It is the text on their screen, to the letter, whoever had typed it. Nothing is merged into it afterwards. A run and a question to the tutor name it, so the tutor reads what that student was looking at:
 
 ```snippet
 file: backend/wsfs/service.py
 from: async def _apply_save(
 to: return outcome
 mark: is_newest = request.content_version == node.content_version
+mark: documents.find_oldest_write(session, node.id) is None
 mark: _keep_beside(submission, request, Refusal.NOT_SEEN)
 mark: documents.hand_in(
 ```
 
 A save says which version of the file its author had seen (`content_version`). If that is still the newest, the save is what the file says now. If somebody else got in first, it is **kept beside the file**: stored under its id, readable for good, and answered `{"rejected": false, "draft": true}`. Nobody is told of an error, because there is none.
 
-**What the file says is what both of them typed.** That can't be worked out from two texts without guessing. So an open file is a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. The **documents' host** merges the two students' characters, and once they pause for a second it hands the outcome to the backend, which makes a version of it:
+**What the file says is what both of them typed.** That can't be worked out from two texts without guessing. So an open file is a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. The **documents' host** merges the two students' characters, and once they pause for a second it hands the outcome to the backend, which makes a version of it. That version was on nobody's screen, so it has no author, and History calls it "merged typing". The host is one more client here: it submits a text, and the backend decides:
 
 ```snippet
 file: backend/wsfs/service.py
@@ -181,6 +182,7 @@ from: async def hold_document(
 to: return await _acknowledge(submission, await _append_text(submission, row, text))
 mark: documents.is_any_waiting(session, entry_id)
 mark: if text == line_feeds(standing):
+mark: origin=Origin.MERGE,
 ```
 
 The backend never reads the document. It stores the bytes, and the text the host says they make.
@@ -189,7 +191,7 @@ Neither student's typing depends on the host being there. A save also carries th
 
 ```snippet
 file: frontend/src/lib/workspace/room-store.ts
-from: #typed(): Typed {
+from: #typed(origin: contract.StatedOrigin): Typed {
 to: isLive: room.hasAll,
 mark: text: room.text.toString(),
 mark: update: this.#beyond()
@@ -197,15 +199,28 @@ mark: update: this.#beyond()
 
 So a save that waited in the outbox until the next day takes nobody's lines out. It is kept as what its author saw, and its characters go in beside everybody else's.
 
-**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. The backend asks the host what the document says, works out what the writer changed in the text they had read, line by line, and has the host make that change beside what others typed meanwhile. What the writer wrote is a version as they wrote it, and where the two differ, what the file says after is another:
+**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is what the file says at once, as the writer wrote it, whether the host is there or not. If the file has a document, the write also waits for the host, as the two versions it lies between:
 
 ```snippet
 file: backend/wsfs/service.py
-from: async def _merge_with_document(
-to: return await submission.host.edit(
-mark: submission.host.read(room, document)
-mark: merge, live.text, change
+from: async def _apply_write(
+to: return await _acknowledge(submission, rows)
+mark: documents.wait_for_merge(
+mark: submission.told.pulls.add(room)
 ```
+
+The host then makes the same change in the document. It asks the backend where the change goes in what the document says by now, line by line, beside what others typed meanwhile. It makes it in a copy, and **stores the copy before anybody sees it**. So a host that dies in the middle leaves the write waiting or leaves it stored, and it is never there twice:
+
+```snippet
+file: hocuspocus/src/documents.ts
+from: async #mergeAll(
+to: if (kept.making !== undefined) return;
+mark: this.#backend.merge(
+mark: kept.making = { id, copy };
+mark: this.#store(document)
+```
+
+Until that is done, everybody's saves are kept beside the file. A page that has heard of the write and hasn't got its words would put the old text back.
 
 The tests spend afternoons at random with everything going wrong: the host is killed or goes away, the backend dies before or after it commits, tabs are killed, programs write. Each save is read back, and must be what was on that screen. Every word typed is numbered, and in the end each must be in the file, in its document and on every screen, once:
 
@@ -226,7 +241,15 @@ cd hocuspocus && npm ci && npm test                           # and from the hos
 
 ## History and restore
 
-The history route lists a file's versions, newest first. What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. Saves kept beside the file are left out: what they typed is in the file with the rest. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
+The history route lists a file's versions, newest first. Each says what it was made for, its **origin**: a pause in the typing, a run, a question to the tutor, leaving the file, a restore, the tutor, a program, or a merge. The browser says its own, and can't claim the last three:
+
+```snippet
+file: backend/wsfs/contract.py
+from: StatedOrigin = Literal[
+to: batch is judged."""
+```
+
+ What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. Saves kept beside the file are left out: what they typed is in the file with the rest. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
 
 ```snippet
 file: backend/wsfs/main.py
@@ -234,7 +257,7 @@ from: async def read_history(
 to: return History(versions=versions, more=more)
 ```
 
-Restore, in the browser, is one call. It writes the old text as a new version through the same outbox, so it's refused the same way a write would be (for example, read-only for this person):
+Restore, in the browser, is one call. It writes the old text as a new version through the same outbox, so it's refused the same way a write would be (for example, read-only for this person), and says that it is a restore:
 
 ```snippet
 file: frontend/src/lib/workspace/History.svelte
@@ -262,7 +285,7 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/undelete.py
 
 The video restores a version in the only tab that has the file open. The restored text is no typing of that tab's: it goes to the server as a write, and the editor must come to show it. Otherwise the next key would be typed into the old text, and saved over the restore.
 
-The change comes back the way a classmate's typing does. The host makes it in the document and sends it to every browser in the room, the one that asked for it included. A tab that can't reach the host asks the backend instead. The workspace's stream tells every open file of each version the server has accepted, whoever made it, and the room decides whether it has to ask:
+The change comes back the way a classmate's typing does. The host merges it into the document and sends it to every browser in the room, the one that asked for it included. While the host is away the file says the restored text, and the editor shows it once the host is back. What others *typed* reaches such a tab all the same: it asks the backend for that. The workspace's stream tells every open file of each version the server has accepted, whoever made it, and the room decides whether it has to ask:
 
 ```snippet
 file: frontend/src/lib/workspace/room.svelte.ts

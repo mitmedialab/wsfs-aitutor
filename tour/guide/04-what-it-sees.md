@@ -117,6 +117,8 @@ to: it: a file made elsewhere that had not arrived yet.
 
 Usually there are no differences, so a question asked in a workspace of a thousand files costs one row.
 
+A row may name a save that the server hasn't received yet: a snapshot is queued the moment it is taken, and can overtake the save. It is kept as it names things, and reads back as that save once it lands. Until then the tutor is told that the file's text hasn't reached the server, and is shown no other version in its place. To have it there, a question waits up to 15 seconds for its saves ([SYNCING.md](SYNCING.md#a-snapshot)).
+
 ## Nothing is stored twice
 
 An answer is kept with every tool call it made. What those calls returned is mostly files, and the files are already kept. So the answer keeps a way back instead of a copy:

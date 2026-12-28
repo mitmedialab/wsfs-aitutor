@@ -83,11 +83,11 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 
 ## Typing together: rooms
 
-When two people have one file open, each browser has its own copy of the file's Yjs document, and all of them are connected to the **documents' host** ([`hocuspocus/`](hocuspocus/README.md)), a small Node service around [Hocuspocus](https://tiptap.dev/docs/hocuspocus). It serves each open file in a **room**, merges what people type, and sends it on at once with their carets. A second after they pause it hands the document to the backend, which keeps it.
+When two people have one file open, each browser has its own copy of the file's Yjs document, and all of them are connected to the **documents' host** ([`hocuspocus/`](hocuspocus/README.md)), a small Node service around [Hocuspocus](https://tiptap.dev/docs/hocuspocus). It serves each open file in a **room**, merges what people type, and sends it on at once with their carets. A second after they pause it hands the document to the backend, which keeps it. Live typing is all it does. Files, their versions and who may open them are the backend's, and that works without the host.
 
-Each browser saves too, through the same outbox as always, and that records what its own person saw ([Saving](#saving)). A write that came from elsewhere (a script, a restore, a tutor's note) goes into the document through the host, so it reaches every screen like anybody's typing.
+Each browser saves too, through the same outbox as always, and that records what its own person saw ([Saving](#saving)). A write that came from elsewhere (a script, a restore, a tutor's note) is what the file says at once. The host then merges it into the document, so it reaches every screen like anybody's typing.
 
-A browser is let into a room by a token from the backend, which gives one only to somebody who may open that workspace. The token says whether they may type, and it runs out. The host then closes the connection, and the browser has to ask again:
+A browser is let into a room by a token from the backend, which gives one only to somebody who may open that workspace. The token says whether they may type, and it runs out after ten minutes. The host then closes the connection, and the browser has to ask again:
 
 ```snippet
 file: backend/routes/collaboration.py
@@ -108,7 +108,7 @@ Somebody else can also rename, move or delete the file you have open. Your edito
 
 ### When the host goes away
 
-People stop seeing each other type, and nothing else stops. A file opens from the backend, is saved to it, and hears from it what others saved ([COLLABORATION.md](COLLABORATION.md#when-the-host-is-away)). When the host is back, each browser brings what it has, the host takes in what was saved meanwhile, and everything is there once.
+People stop seeing each other type, and a file they have open doesn't show what the tutor or a program writes to it, though it is written ([COLLABORATION.md](COLLABORATION.md#when-the-host-is-away)). Nothing else stops. A file opens from the backend, is saved to it, and hears from it what others typed and saved. When the host is back, each browser brings what it has, the host takes in what was saved meanwhile, and everything is there once.
 
 A browser needn't even ask before it opens a file that nobody has typed in. The document begins with the file's text, and is named after the version that has it. The host makes the same characters of the same name, so the two are one:
 
