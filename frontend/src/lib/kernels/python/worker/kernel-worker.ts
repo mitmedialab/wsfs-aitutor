@@ -48,6 +48,8 @@ export namespace Kernel {
        * an animation is sent as a few snapshots rather than every frame.
        */
       liveUpdates?: boolean;
+      /** No file of its own: it is more of what ran last, as the next cell of a notebook is. */
+      goesOn?: boolean;
     };
     load: Source;
     /** The page has drawn what was sent; see `Outflow`. */
@@ -112,7 +114,7 @@ const handler = {
   },
   onRun: async (
     manager,
-    { code, file, unloadLocalModules, liveUpdates = false },
+    { code, file, unloadLocalModules, liveUpdates, goesOn },
   ) => {
     let hasLoaded = false;
     manager.outflow.begin();
@@ -121,7 +123,7 @@ const handler = {
       if (unloadLocalModules) await manager.pyodide.unloadLocalModules();
       hasLoaded = true;
       manager.postMessage({ type: "loadEnd" });
-      const value = await manager.pyodide.run(code, file, liveUpdates);
+      const value = await manager.pyodide.run(code, file, { liveUpdates, goesOn });
       if (value) manager.output(value);
     } catch (e) {
       manager.output(

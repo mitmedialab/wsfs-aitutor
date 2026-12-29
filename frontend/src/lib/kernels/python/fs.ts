@@ -42,9 +42,10 @@ export namespace FileSystem {
   ) => Awaitable<Contents | undefined | null | { directory: true }>;
 
   /**
-   * `madeFrom`: what `get` had answered as the program opened the file, or what it put
+   * `madeFrom`: what `get` had answered as the program last read the file, or what it put
    * there last, and so what it made `value` from. `null`: there was no such file. By now
    * the file may say something else, if others change it too, which the program never saw.
+   * A program that never read the file, and writes it anew, hands back what it says now.
    */
   export type Put = (
     path: string,
@@ -66,7 +67,11 @@ export namespace FileSystem {
     to: string;
   }) => Awaitable<void>;
 
-  export type Delete = (path: string) => Awaitable<void>;
+  /**
+   * `madeFrom`: what the program had last read of the file, or put there, and so what it
+   * takes itself to delete. Nothing for a folder, and for a file that it never read.
+   */
+  export type Delete = (path: string, madeFrom?: Contents) => Awaitable<void>;
 
   export type Read = {
     /** Read file contents or directory marker for a path. */
@@ -270,7 +275,7 @@ export const writeOnly = (
             move({ from: at(opts), to: sanitizePath(opts.newPath, options) }),
           )
       : fallback.move,
-    delete: remove ? (opts) => answerOk(remove(at(opts))) : fallback.delete,
+    delete: remove ? (opts) => answerOk(remove(at(opts), normalizeWrite(opts.madeFrom ?? null) ?? undefined)) : fallback.delete,
     put: (opts) => answerOk(put(at(opts), normalizeWrite(opts.value), normalizeWrite(opts.madeFrom))),
   };
 };
@@ -326,7 +331,7 @@ import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vit
 import type { passOver } from "./fs.harness";
 
 declare namespace readWrite {
-  /** What a file was made from goes with it, as text again: what had been read, what was put last, or that there was none. */
+  /** What a file was made from goes with it, as text again: what had been read, what was put last, or that there was none. And with what is deleted, if it was known. */
   export type HandsBack = Expect<
     Invoke<typeof passOver, []>,
     "=",
@@ -334,6 +339,8 @@ declare namespace readWrite {
       ["data.txt", "1\n", "old\n"],
       ["data.txt", "2\n", "1\n"],
       ["new.txt", "n", null],
+      ["data.txt", "deleted", "2\n"],
+      ["new.txt", "deleted", undefined],
     ]
   >;
 }

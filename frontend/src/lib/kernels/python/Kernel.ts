@@ -341,7 +341,10 @@ export default class PythonKernel {
    */
   run(request: {
     code: string;
-    /** Where the code runs as, relative to the filesystem root. Default `temp.py`. */
+    /**
+     * Where the code runs as, relative to the filesystem root. Default `temp.py`, and
+     * then it is more of the program that ran last: the next cell of a notebook, say.
+     */
     path?: string;
     on?: Run.On;
     /**
@@ -443,6 +446,7 @@ export default class PythonKernel {
           unloadLocalModules:
             typeof arg === "string" ? false : arg.unloadLocalModules,
           liveUpdates: Boolean(on?.update),
+          goesOn: typeof arg === "string" || arg.path === undefined,
         } satisfies Kernel.Request<"run">);
 
         await loadEnd;

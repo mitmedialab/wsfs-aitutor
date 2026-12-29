@@ -57,8 +57,9 @@ export interface SyncFileSystem {
 
   /**
    * Deletes a file or directory at a given path
+   * @param opts.madeFrom What the program last read or wrote there, if it is a file and it did
    */
-  delete(opts: { path: string }): SyncResult<undefined>;
+  delete(opts: { path: string; madeFrom?: Contents }): SyncResult<undefined>;
 
   /**
    * Move a file or directory to a new path. Can be used for renaming
@@ -243,21 +244,45 @@ const methods = (
 
   const openStreams = new Set<CustomStream>();
 
+  /**
+   * WHAT THE PROGRAM LAST READ OR WROTE OF EACH FILE IN THIS RUN. It has one job, and
+   * `Held` can't do it: `text = open(p).read()`, and later `open(p, "w").write(text + row)`.
+   * The second `open` hands the program nothing of the file, so what the host says by then
+   * is not what the program goes by. Taken for that, it has a line that a classmate saved
+   * in between deleted, and nobody told. So WHATEVER REPLACES OR REMOVES A FILE WITHOUT
+   * READING IT (`"w"`, `os.truncate`, `os.replace` over it, `os.remove`) is made from
+   * this. If there is none, the program never knew the file, and replaces what is there.
+   *
+   * To open a file so that it is loaded is to read it. To ask for its size, or whether it
+   * is there, or to list its folder, is not; nor is what the kernel reads for itself.
+   */
+  let lastKnown = new WeakMap<FS.FSNode, Contents>();
+  let isKernelReading = false;
+  const know = (node: FS.FSNode, said: Contents) => {
+    if (!isKernelReading) lastKnown.set(node, said);
+  };
+
   const heldOf = (stream: FS.FSStream): Held => {
     const { held } = stream as CustomStream;
     if (held === undefined) throw new FS.ErrnoError(ERRNO_CODES["EPERM"]);
     return held;
   };
 
-  /** What the program holds of `node`, or what it holds from now on. `isMaking`: there needn't be such a file. */
-  const hold = (node: FS.FSNode, isMaking = false): Held => {
+  /**
+   * What the program holds of `node`, or what it holds from now on. `isMaking`: there
+   * needn't be such a file. `isDiscarding`: the program isn't handed what it says, so
+   * what it holds is what it last knew.
+   */
+  const hold = (node: FS.FSNode, { isMaking = false, isDiscarding = false } = {}): Held => {
     const held = heldNow(node);
     const unsaved = held.findLast((one) => one.isDirty);
     if (unsaved !== undefined) return unsaved;
     const result = custom.get({ path: realPath(node) });
     if (!result.ok && result.status === NOT_FOUND && isMaking) return { bytes: new Uint8Array(), madeFrom: null, isDirty: true };
-    const madeFrom = answered(result);
-    if (madeFrom === null) throw new FS.ErrnoError(ERRNO_CODES["EISDIR"]);
+    const said = answered(result);
+    if (said === null) throw new FS.ErrnoError(ERRNO_CODES["EISDIR"]);
+    const madeFrom = (isDiscarding ? lastKnown.get(node) : undefined) ?? said;
+    know(node, madeFrom);
     // A copy, since bytes are written in place.
     return held.find((one) => one.madeFrom !== null && contents.equal(one.madeFrom, madeFrom)) ?? { bytes: contents.toBytes(madeFrom).slice(), madeFrom, isDirty: false };
   };
@@ -280,6 +305,7 @@ const methods = (
     const value = held.bytes.slice();
     changed(custom.put({ path: realPath(node), value, madeFrom: held.madeFrom }));
     held.madeFrom = value;
+    know(node, value);
   };
 
   /**
@@ -340,7 +366,7 @@ const methods = (
   /** `os.truncate(path, size)`. If the program is writing the file, it is part of that, and is stored with it. */
   const truncate = (node: FS.FSNode, size: number) => {
     if (!FS.isFile(node.mode)) throw new FS.ErrnoError(ERRNO_CODES["EINVAL"]);
-    const held = hold(node);
+    const held = hold(node, { isDiscarding: true });
     const isBeingWritten = held.isDirty;
     resize(held, size);
     if (!isBeingWritten) save(node, held);
@@ -403,13 +429,15 @@ const methods = (
       else {
         // The host moves nothing over a file. The one there has a history, which goes on: it says what this one did.
         const held = hold(oldNode);
-        const { madeFrom } = hold(replaced);
+        const { madeFrom: source } = held;
+        const { madeFrom } = hold(replaced, { isDiscarding: true });
         const value = held.bytes.slice();
         changed(custom.put({ path: newPath, value, madeFrom }));
         replaced.isGone = true;
         FS.hashRemoveNode(replaced);
         Object.assign(held, { madeFrom: value, isDirty: false });
-        changed(custom.delete({ path }));
+        know(oldNode, value);
+        changed(custom.delete({ path, madeFrom: source ?? undefined }));
       }
       oldNode.name = newName;
     },
@@ -418,7 +446,7 @@ const methods = (
       logCall("nodeOps.unlink", { parent: parent.name, name });
       const path = realPath(parent, name);
       const node: CustomNode = FS.lookupNode(parent, name);
-      changed(custom.delete({ path }));
+      changed(custom.delete({ path, madeFrom: lastKnown.get(node) }));
       node.isGone = true;
     },
 
@@ -454,7 +482,7 @@ const methods = (
       logCall("streamOps.open", { path: realPath(node), flags: stream.flags });
       if (!FS.isFile(node.mode)) return;
       // Emptying it, too, is a change of what it said: one that can't be read can't be emptied.
-      const held = hold(node, (stream.flags & O_CREAT) !== 0);
+      const held = hold(node, { isMaking: (stream.flags & O_CREAT) !== 0, isDiscarding: emptied === node });
       if (emptied === node) resize(held, 0);
       openStreams.add(Object.assign(stream as CustomStream, { held }));
     },
@@ -547,6 +575,8 @@ const methods = (
     streamOps,
     createNode,
     openToWrite: () => [...openStreams].flatMap((one) => (one.isWrite ? (one.fd ?? []) : [])),
+    beginProgram: () => void (lastKnown = new WeakMap()),
+    setKernelReading: (isReading: boolean) => void (isKernelReading = isReading),
   };
 };
 
@@ -570,6 +600,16 @@ export class EMFS implements Emscripten.FileSystemType {
   /** The descriptors of files that are open to be written. Python may hold more of them than has come here. */
   openToWrite(): number[] {
     return this.methods.openToWrite();
+  }
+
+  /** Another program runs from here on. It knows nothing of the files, whatever the last one had read. */
+  beginProgram() {
+    this.methods.beginProgram();
+  }
+
+  /** Until it is told otherwise, what is read is read by the kernel, for itself: no program knows it by that. */
+  setKernelReading(isReading: boolean) {
+    this.methods.setKernelReading(isReading);
   }
 
   mount(_: FS.Mount) {
@@ -709,6 +749,34 @@ declare namespace EMFS {
       [args: [['import fileinput', 'for line in fileinput.input("data.txt", inplace=True): print(line.upper(), end="")']], expected: { puts: ["move data.txt to data.txt.bak", 'data.txt: ""', 'data.txt: "OLD\\n"', "delete data.txt.bak"]; says: ['data.txt: "OLD\\n"'] }],
       [args: [['import shutil', 'shutil.copy("data.txt", "c.txt"); shutil.move("c.txt", "d.txt")']], expected: { puts: ['c.txt: ""', 'c.txt: "old\\n"', "move c.txt to d.txt"]; says: ['data.txt: "old\\n"', 'd.txt: "old\\n"'] }],
       [args: [['import zipfile', 'for name in "ab":', '  with zipfile.ZipFile("z.zip", "a") as z: z.writestr(name, name)', 'print(zipfile.ZipFile("z.zip").testzip(), zipfile.ZipFile("z.zip").namelist())']], expected: { puts: ['z.zip: ""', "z.zip: 101 bytes", "z.zip: 180 bytes"]; printed: ["None ['a', 'b']"]; says: ['data.txt: "old\\n"', "z.zip: 180 bytes"] }],
+    ]
+  >;
+
+  /**
+   * WHAT REPLACES A FILE WITHOUT READING IT IS MADE FROM WHAT THE PROGRAM LAST KNEW OF IT:
+   * it reads the file, a classmate saves it, and the program replaces it, by whichever way.
+   * What they wrote is taken out by nobody who hasn't seen it.
+   */
+  export type ReplacedUnread = Table<
+    typeof runInFiles,
+    [
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "w") as f: f.write(text + "row\\n")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ['data.txt: "old\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "w") as f: f.write(text + "row\\n")'], { isOpen: true }], expected: { puts: ['data.txt: "old\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\nrow\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'print(os.path.getsize("data.txt"), os.path.exists("data.txt"), os.listdir())', 'with open("data.txt", "w") as f: f.write(text + "row\\n")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ['data.txt: "old\\nrow\\n"']; printed: ["14 True ['data.txt']"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'os.truncate("data.txt", 0)']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ['data.txt: ""']; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'os.truncate("data.txt", 0)'], { isOpen: true }], expected: { puts: ['data.txt: ""']; says: ['data.txt: "CLASSMATE\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'with open("tmp.txt", "w") as f: f.write(text + "row\\n")', 'os.replace("tmp.txt", "data.txt")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ['tmp.txt: ""', 'tmp.txt: "old\\nrow\\n"', 'data.txt: "old\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\n"', 'tmp.txt: "old\\nrow\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'with open("tmp.txt", "w") as f: f.write(text + "row\\n")', 'os.replace("tmp.txt", "data.txt")'], { isOpen: true }], expected: { puts: ['tmp.txt: ""', 'tmp.txt: "old\\nrow\\n"', 'data.txt: "old\\nrow\\n"', "delete tmp.txt"]; says: ['data.txt: "old\\nCLASSMATE\\nrow\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'os.remove("data.txt")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ["delete data.txt"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      /** what it wrote it knows too, and a try that was refused taught it nothing */
+      [args: [['with open("data.txt", "w") as f: f.write("mine\\n")', 'classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "w") as f: f.write("again\\n")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it"]; puts: ['data.txt: "mine\\n"', 'data.txt: "again\\n"']; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'try:', '  with open("data.txt", "w") as f: f.write(text + "row\\n")', 'except PermissionError: pass', 'with open("data.txt", "w") as f: f.write(text + "row\\n")']], expected: { raised: "PermissionError"; told: ["somebody else had changed it", "somebody else had changed it"]; puts: ['data.txt: "old\\nrow\\n"', 'data.txt: "old\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      /** unless it reads it again */
+      [args: [['text = open("data.txt").read()', 'classmate("old\\nCLASSMATE\\n")', 'text = open("data.txt").read()', 'with open("data.txt", "w") as f: f.write(text + "row\\n")']], expected: { puts: ['data.txt: "old\\nCLASSMATE\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\nrow\\n"'] }],
+      /** and one that never read it replaces what is there, whatever an earlier program had read */
+      [args: [['classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "w") as f: f.write("mine\\n")']], expected: { puts: ['data.txt: "mine\\n"']; says: ['data.txt: "mine\\n"'] }],
+      [args: [['classmate("old\\nCLASSMATE\\n")', 'os.remove("data.txt")']], expected: { puts: ["delete data.txt"]; says: [] }],
+      [args: [['classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "w") as f: f.write("mine\\n")'], { before: ['open("data.txt").read()'] }], expected: { puts: ['data.txt: "mine\\n"']; says: ['data.txt: "mine\\n"'] }],
     ]
   >;
 }

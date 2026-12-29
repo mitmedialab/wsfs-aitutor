@@ -271,13 +271,16 @@ export class PyodideInstance {
   /**
    * Interrupts are checked between bytecodes, which would cut package loading
    * off half way, so they are off while it happens — and back on afterwards,
-   * or the run that follows could never be interrupted either.
+   * or the run that follows could never be interrupted either. What the kernel reads
+   * meanwhile, to see what a program imports, that program has not read.
    */
   private async whileUninterruptible<T>(work: () => Promise<T>) {
     this.pyodide!.setInterruptBuffer(undefined as any);
+    this.files?.setKernelReading(true);
     try {
       return await work();
     } finally {
+      this.files?.setKernelReading(false);
       this.pyodide!.setInterruptBuffer(this.interruptBuffer);
     }
   }
@@ -303,10 +306,11 @@ export class PyodideInstance {
     });
   }
 
+  /** `goesOn`: it is more of the program that ran last, as the next cell of a notebook is, and knows what that had read. */
   async run(
     code: string,
     filename: string,
-    liveUpdates = false,
+    { liveUpdates = false, goesOn = false } = {},
   ): Promise<Output.Specific | undefined | void> {
     if (!this.pyodide)
       return console.warn("Worker has not yet been initialized");
@@ -348,6 +352,7 @@ export class PyodideInstance {
       console.warn("could not reset matplotlib before the run", error);
     }
 
+    if (!goesOn) this.files?.beginProgram();
     let result = await this.pyodide
       .runPythonAsync(code, { filename })
       .catch((error) => error);
@@ -532,8 +537,8 @@ export class PyodideInstance {
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `../Kernel.harness.ts`.
-import type { Expect, Invoke } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { startOverAnUnreadableFile } from "../Kernel.harness";
+import type { Expect, Invoke, Table } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { runTwoPieces, startOverAnUnreadableFile } from "../Kernel.harness";
 
 declare namespace PyodideInstance {
   /**
@@ -541,4 +546,17 @@ declare namespace PyodideInstance {
    * a program runs, and the Run that was given one that hadn't started never ended.
    */
   export type OverAnUnreadableFile = Expect<Invoke<typeof startOverAnUnreadableFile, ["data.txt"]>, "=", "started">;
+
+  /**
+   * The first piece reads `helper.py`, a classmate adds to it, and the second writes it
+   * anew without reading it. In a notebook the second cell goes by what the first had
+   * read, and by nothing that the kernel read since. Another program never knew the file.
+   */
+  export type WhatTheSecondGoesBy = Table<
+    typeof runTwoPieces,
+    [
+      [args: ["cells"], expected: "a = 1\n"],
+      [args: ["programs"], expected: "a = 1\nCLASSMATE = 2\n"],
+    ]
+  >;
 }

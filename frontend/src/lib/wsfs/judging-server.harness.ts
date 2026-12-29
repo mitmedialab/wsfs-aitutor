@@ -15,7 +15,7 @@ import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { seedOf } from "../workspace/seed";
 import { fromBase64, toBase64 } from "./bytes";
-import { ID_TAKEN, OTHER_DOCUMENT, type ExecutionRequest, type Metadata, type OpenedDocument, type Origin, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
+import { ID_TAKEN, OTHER_DOCUMENT, type Delete, type ExecutionRequest, type Metadata, type OpenedDocument, type Origin, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
 import { deltaBetween, editsFor, type Edit } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
@@ -324,6 +324,15 @@ export const judgingServer = (starters: Record<string, string>) => {
       return { rejected: false };
     }
     const file = files.get(id);
+    if (op === "delete") {
+      if (file === undefined) return { rejected: true, reason: "no such entry" };
+      if (file.deletedBy === transaction) return { rejected: false };
+      const { seen_versions: seen } = request as Delete;
+      if (file.deletedBy !== undefined || seen.content_version !== head(file).id) return { rejected: true, reason: "the entry was already updated" };
+      file.deletedBy = transaction;
+      announce(file, "delete");
+      return { rejected: false };
+    }
     const { content: sent } = request as Save | Write;
     const said = typeof sent === "string" ? sent : sent.type === "text" ? sent.content : "";
     const kept = beside.get(keptAs(transaction, by));

@@ -22,9 +22,14 @@ changes are listed here rather than signaled by a version bump.
   be told of an empty file first. It could take that and refuse the text, or answer
   it late, and then had an empty file. A file opened so and not written to is still
   put, empty. `os.truncate` still puts at once, unless the program is writing the file.
-- **`FileSystem.Put` is handed what the program had read** of the file as it opened it, or
+- **`FileSystem.Put` is handed what the program had read** of the file last, or
   put there last (`madeFrom`), or `null` if there was no such file. So a host whose files
-  others change too can tell what a write was made from.
+  others change too can tell what a write was made from. For what replaces a file without
+  reading it (`open(path, "w")`, `os.truncate`, `os.replace`) it is what the run last
+  read or wrote there, and what the file says now only if it never did.
+  **`FileSystem.Delete` is handed the same,** or nothing.
+- **A run without a `path` goes on from the last,** as a notebook's cell does: it knows what
+  that had read. One with a `path` begins knowing nothing of the files.
 - **A file that is open twice is one file.** Each open file had a copy of its own, so of
   two that added to it the second undid the first, and what was flushed was not there to
   be read. A program that has it open and reads it after the host's has changed still

@@ -333,14 +333,26 @@ file is open in a tab there and its document is here, and otherwise the version 
 
 **A write of its takes out only what the program had read.** The text that it had read
 comes with each write (`madeFrom` of `FileSystem.Put` in
-[`fs.ts`](frontend/src/lib/kernels/python/fs.ts)). **That is kept with what was made
-from it, and not for each file:** a program may have a file open, and read it once more
-after somebody typed in it.
+[`fs.ts`](frontend/src/lib/kernels/python/fs.ts)). **It is what the program knows of the
+file, and not what the file says at that moment,** unless the program is handed just
+that.
 
 - **Python** ([`emscripten-fs.ts`](frontend/src/lib/kernels/python/worker/emscripten-fs.ts))
-  reads a whole file as it opens it, also with `open(path, "w")`, and holds what it read
-  until it closes the file (`Held`). Two that have opened the same version hold one text,
-  as on a disk. What it wrote is what it holds the file to have said from then on.
+  goes by one of two texts:
+  - *It opens a file so that it is loaded* (`"r"`, `"r+"`, `"a"`, `"a+"`). What it writes
+    there is made from the text that it was handed. That is kept with the open file until
+    it is closed (`Held`), since the program may read the file once more meanwhile, after
+    somebody typed in it. Two that have opened the same version hold one text, as on a
+    disk.
+  - *It replaces or removes a file without reading it* (`"w"`, `"w+"`, `os.truncate`,
+    `os.replace` or `os.rename` over it, `os.remove`). That is made from what this run
+    last read or wrote there, by whichever open file (`lastKnown`). `text =
+    open(p).read()`, and later `open(p, "w").write(text + row)`, is made from `text`,
+    whatever was typed in between. If the run never read or wrote the file, it is made
+    from what the file says now: such a program replaces it, whatever is there.
+
+  To ask for a file's size, or whether it is there, or to list its folder, is not to read
+  it. A run begins knowing nothing, and a notebook's cells are one run.
 - **C, C++ and Go** are given all files as the program starts, and what each was read as
   goes back with what the program wrote over it.
 - **A file that wasn't there as the program made it** has nothing to hand back, and says
@@ -363,6 +375,8 @@ Then:
   can't be read can't be opened either, not even to empty it. A C++ program that ran
   without a file, say, since it is too large, writes nothing over it: the terminal says
   why, and nothing is kept.
+- **It deletes the file.** If the file says something else than the program last knew, it
+  isn't deleted, and the program gets an error.
 
 **"It can't be read now" is never said as "there is no such file".** A program that
 hears that begins the file anew. Whether there is a file, and whether it is a folder, is
@@ -941,8 +955,9 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
     (`outside_writes.py`), `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
     (`saves.py`), `connect.ownSaves.AfterASaveBeside` and
     `connect.ownSaves.BesideAWaitingSave` (`workspace.ts`),
-    `openFilesOverride.BesideAClassmate` (`override.ts`), `EMFS.OnOneFile`
-    (`emscripten-fs.ts`), `cppRunnerFor.EndsBesideAClassmate` (`kernels.ts`),
+    `openFilesOverride.BesideAClassmate` (`override.ts`), `EMFS.OnOneFile` and
+    `EMFS.ReplacedUnread` (`emscripten-fs.ts`), `PyodideInstance.WhatTheSecondGoesBy`
+    (`instance.ts`), `cppRunnerFor.EndsBesideAClassmate` (`kernels.ts`),
     `filesystem.Unreadable` (`adapters/kernel.ts`), `mergeLines.LosesNothing`
     (`delta.ts`).
 18. **Each is applied once, however often it is sent.** `adjudicate` in
@@ -1132,6 +1147,14 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
   from the document.
 - **A line that somebody is typing in as a program writes the same line** may be
   there twice, once as each has it (rule 8).
+- **A program that replaces or deletes a file it never read** does so, whatever is there.
+  `open(path, "w")`, `os.truncate`, `os.replace` over it and `os.remove` ask nothing, as
+  on any computer. What a classmate had saved there is in the file's History, and a
+  deleted file can be brought back.
+- **A program that adds to a file knows all of it from then on.** If it reads a file,
+  somebody types there, and it then opens it with `"a"` and later with `"w"`, to write
+  what it made from the first reading, their line is taken out: the file was loaded
+  for the `"a"`, though the program didn't look at it. It is in the History.
 - **A program that writes a file again and again without reading it** gets a
   `PermissionError` from the moment somebody else changes the file, if it isn't open in
   a tab on that page. Each text it writes after that is in the file's History alone.

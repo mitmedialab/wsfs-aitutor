@@ -147,6 +147,12 @@ declare namespace openFilesOverride {
       [args: ["closed", "opens it empty, and writes over it"], expected: { told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
       [args: ["open", "opens it empty, and writes over it"], expected: { told: ["done"]; says: "over\nCLASSMATE\n"; inHistory: [] }],
       [args: ["closed", "looks long before, and writes over it twice"], expected: { told: ["done", "done"]; says: "over again\n"; inHistory: [] }],
+      /** nor does it delete what it hasn't seen, if it has seen anything of it */
+      [args: ["closed", "deletes it"], expected: { read: "a\none\n"; told: ["f was not deleted: somebody else had changed it."]; says: "a\none\nCLASSMATE\n"; inHistory: [] }],
+      [args: ["open", "deletes it"], expected: { read: "a\none\n"; told: ["f was not deleted: somebody else had changed it."]; says: "a\none\nCLASSMATE\n"; inHistory: [] }],
+      [args: ["typed in, and closed since", "deletes it"], expected: { read: "a\none\nown\n"; told: ["done"]; says: undefined; inHistory: ["a\none\nown\n"] }],
+      /** what somebody was still saving as it went is in its History */
+      [args: ["closed", "never saw it, and deletes it"], expected: { told: ["done"]; says: undefined; inHistory: ["a\none\nCLASSMATE\n"] }],
       /** in a tab whose document isn't here yet, which shows less than the file says */
       [args: ["opening", "adds a line"], expected: { read: "a\none\ntwo\nCLASSMATE\n"; told: ["done"]; says: "a\none\ntwo\nCLASSMATE\nrow\n"; inHistory: [] }],
       [args: ["opening", "opens it empty, and writes over it"], expected: { told: ["done"]; says: "over\n"; inHistory: [] }],

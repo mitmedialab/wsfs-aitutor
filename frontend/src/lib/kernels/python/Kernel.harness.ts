@@ -32,6 +32,35 @@ export const startOverAnUnreadableFile = async (name: string) => {
   return python.init(manager, "/home/pyodide").then(() => "started", (reason: Error) => reason.message.trim().split("\n").at(-1)!);
 };
 
+/** One kernel runs two pieces of code, and loads each before. What the second's write of `helper.py` was made from. */
+export const runTwoPieces = async (as: "cells" | "programs") => {
+  let says = "a = 1\n";
+  let madeFrom: unknown = "nothing was put";
+  // By the path in the folder that is mounted.
+  const isFolder = (path: string) => path === "" || path === "/";
+  const isIt = (path: string) => path === "/helper.py";
+  const syncFs = {
+    get: ({ path }) => (isIt(path) ? { ok: true, data: says } : notFound),
+    look: ({ path }) => (isFolder(path) || isIt(path) ? { ok: true, data: { directory: !isIt(path) } } : notFound),
+    stat: ({ path }) => (isFolder(path) || isIt(path) ? { ok: true, data: { size: isIt(path) ? says.length : 0, directory: !isIt(path) } } : notFound),
+    listDirectory: () => ({ ok: true, data: ["helper.py"] }),
+    put: (opts) => (isIt(opts.path) && (madeFrom = opts.madeFrom), { ok: true, data: undefined }),
+    delete: () => notFound,
+    move: () => notFound,
+  } satisfies SyncFileSystem;
+  const python = new PyodideInstance({ globalThisId: "", interruptBuffer: new Uint8Array(1), indexURL: PYODIDE });
+  const manager = { syncFs, output: () => undefined, flushOutput: () => undefined } as unknown as Kernel;
+  const run = async (code: string) => {
+    await python.load(manager, code, "/home/pyodide/main.py");
+    await python.run(code, "/home/pyodide/main.py", { goesOn: as === "cells" });
+  };
+  await python.init(manager, "/home/pyodide");
+  await run('text = open("/home/pyodide/helper.py").read()');
+  says += "CLASSMATE = 2\n";
+  await run('with open("/home/pyodide/helper.py", "w") as f: f.write("b = 3\\n")');
+  return madeFrom;
+};
+
 /** The worker of a kernel, on this thread: `kernel-worker.ts` as it is, or one that never says a word, or whose code can't be fetched. */
 const stubWorker = (isMute: boolean, isMissing: boolean) => {
   class HereWorker extends EventTarget {

@@ -81,14 +81,18 @@ export const filesystem = (
     throw new Error(`${path} was not saved: ${why}.${value.length > 0 ? " What was written is in the file's History." : ""}`);
   };
 
-  const save = async (path: Path, entry: Metadata, value: Contents, read: Contents | null): Promise<void> => {
-    if (read === null) return keepBeside(path, entry, value, "there is a file of that name, which the program hasn't read");
-    if (typeof value === "string" && typeof read === "string" && fileOverride?.put(path, value, read)) return;
-    // One that can't be read has moved on: what the program read could be.
+  /** What the file says, if that is still what the program had read. One that can't be read has moved on: what the program read could be. */
+  const lookFor = async (path: Path, entry: Metadata, read: Contents) => {
     const now = await look(path, entry).catch((reason) => {
       if (reason instanceof Withdrawn) throw reason;
     });
-    const madeFrom = now && isTheSame(now.contents, read) ? now.version : undefined;
+    return now && isTheSame(now.contents, read) ? now : undefined;
+  };
+
+  const save = async (path: Path, entry: Metadata, value: Contents, read: Contents | null): Promise<void> => {
+    if (read === null) return keepBeside(path, entry, value, "there is a file of that name, which the program hasn't read");
+    if (typeof value === "string" && typeof read === "string" && fileOverride?.put(path, value, read)) return;
+    const madeFrom = (await lookFor(path, entry, read))?.version;
     if (madeFrom === undefined) return keepBeside(path, entry, value, "somebody else had changed it");
     await make("save", path, () => workspace.write(path, value, undefined, madeFrom));
   };
@@ -139,7 +143,12 @@ export const filesystem = (
 
     move: async ({ from, to }) => void (await make("move", from, () => workspace.move(from, to))),
 
-    delete: async (path) => void (await make("delete", path, () => workspace.remove(path))),
+    delete: async (path, read) => {
+      const entry = entryAt(path);
+      if (entry !== undefined && entry.type !== "folder" && read !== undefined && !(await lookFor(path, entry, read)))
+        throw new Error(`${path} was not deleted: somebody else had changed it.`);
+      await make("delete", path, () => workspace.remove(path));
+    },
   };
 };
 

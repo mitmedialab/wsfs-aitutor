@@ -76,7 +76,9 @@ type Program =
   | "writes it back"
   | "adds two lines, one by one"
   | "adds two lines to what it holds"
-  | "makes a picture of it, and another of that";
+  | "makes a picture of it, and another of that"
+  | "deletes it"
+  | "never saw it, and deletes it";
 
 /**
  * A program on one page writes a file that says "a\none\n", in which a classmate typed
@@ -130,9 +132,15 @@ export const writeBesideAClassmate = async (tab: Tab, does: Program, types = "CL
     await writing;
     return value;
   };
+  const remove = async () => {
+    const removing = Promise.resolve(files.delete!("f", read ?? undefined)).then(() => told.push("done"), (reason: Error) => told.push(reason.message));
+    await pass(5_000);
+    await removing;
+  };
   if (does.includes("reads it again")) await openIt();
   if (does.includes("asks for its size")) await files.stat!("f");
-  if (does.endsWith("adds a line")) await write(`${read}row\n`, read);
+  if (does.endsWith("deletes it")) await remove();
+  else if (does.endsWith("adds a line")) await write(`${read}row\n`, read);
   else if (does === "changes a line") await write(String(read).replace("one", "ONE"), read);
   else if (does === "writes it back") await write(String(read), read);
   else if (does.endsWith("what its tab shows")) await write(openFiles.get("E-f")!.sharedText!.source, read);
@@ -149,5 +157,5 @@ export const writeBesideAClassmate = async (tab: Tab, does: Program, types = "CL
   } else if (does.endsWith("twice")) await write("over again\n", await write("over\n", await openIt()));
   else await write("over\n", read);
   await pass(60_000);
-  return { ...(does.startsWith("opens it empty") || read === null ? {} : { read }), told, says: server.text("f"), inHistory: [...server.refused] };
+  return { ...(does.startsWith("opens it empty") || read === null ? {} : { read }), told, says: page.workspace.index().at("f") && server.text("f"), inHistory: [...server.refused] };
 };

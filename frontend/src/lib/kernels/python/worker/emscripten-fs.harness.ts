@@ -3,6 +3,7 @@
  * Node, over a host that is a map of files. Imported as types only.
  */
 import { loadPyodide, type PyodideAPI } from "pyodide";
+import { mergeLines } from "../../../wsfs/delta";
 import { contents, type Contents } from "../contents";
 import { closeFiles } from "../pyodide/modules";
 import { EMFS, sayFailures, type SyncFileSystem } from "./emscripten-fs";
@@ -18,13 +19,15 @@ const notFound = { ok: false, status: 404, error: new Error("Not found") } as co
  * Run `lines` in a folder that holds `data.txt`, which says "old\n". What the host
  * is asked to put, move and delete, in order; what the program printed, what it raised
  * and what it was told; and what the files say at the end. The host refuses to have a
- * file written by whoever made that from something else than it says, or from none. The program can have a
+ * file written, or deleted, by whoever goes by something else than it says, and written
+ * by whoever goes by none. `isOpen`: somebody has the files open in a tab, and what is
+ * written is merged, as the page does it. The program can have a
  * classmate save `data.txt` meanwhile, or delete it: `classmate("text")`, `classmate(None)`. `refuses` is what the host
  * answers a put with, and `cantRead` what it answers the program when it asks what
  * `data.txt` says, or how large it is. `isKnown`: something else in Python had looked at
- * that before the program began.
+ * that before the program began. `before`: another program that ran first.
  */
-export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown = false }: { refuses?: string; cantRead?: string; isKnown?: boolean } = {}) => {
+export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown = false, isOpen = false, before }: { refuses?: string; cantRead?: string; isKnown?: boolean; isOpen?: boolean; before?: string[] } = {}) => {
   const pyodide = await (loading ??= loadPyodide());
   const root = `/work${++mounts}`;
   const show = (said: Contents) => (typeof said === "string" ? JSON.stringify(said) : `${said.length} bytes`);
@@ -46,11 +49,18 @@ export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown =
       const said = contents.fromBytes(value as Uint8Array);
       puts.push(`${nameOf(path)}: ${show(said)}`);
       if (refuses !== undefined) return fail(refuses);
-      if (files.has(path) && (madeFrom === null || !contents.equal(files.get(path)!, madeFrom))) return fail("somebody else had changed it");
-      files.set(path, said);
+      const now = files.get(path);
+      if (isOpen && now !== undefined && madeFrom !== null) files.set(path, mergeLines(String(madeFrom instanceof Uint8Array ? contents.fromBytes(madeFrom) : madeFrom), String(said), String(now)));
+      else if (now !== undefined && (madeFrom === null || !contents.equal(now, madeFrom))) return fail("somebody else had changed it");
+      else files.set(path, said);
       return { ok: true, data: undefined };
     },
-    delete: ({ path }) => (puts.push(`delete ${nameOf(path)}`), files.delete(path), { ok: true, data: undefined }),
+    delete: ({ path, madeFrom }) => {
+      puts.push(`delete ${nameOf(path)}`);
+      if (madeFrom !== undefined && files.has(path) && !contents.equal(files.get(path)!, madeFrom)) return fail("somebody else had changed it");
+      files.delete(path);
+      return { ok: true, data: undefined };
+    },
     move: ({ path, newPath }) => {
       puts.push(`move ${nameOf(path)} to ${nameOf(newPath)}`);
       if (files.has(newPath)) return fail("that name is taken");
@@ -70,8 +80,11 @@ export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown =
   const globals = pyodide.globals.get("dict")();
   globals.set("classmate", (text?: string) => void (text === undefined ? files.delete("/data.txt") : files.set("/data.txt", text)));
   let raised: string | undefined;
+  const run = (program: string[]) => pyodide.runPython([`import os; os.chdir("${root}")`, ...program].join("\n"), { globals });
+  if (before !== undefined) run(before);
+  mounted.beginProgram();
   try {
-    pyodide.runPython([`import os; os.chdir("${root}")`, ...lines].join("\n"), { globals });
+    run(lines);
   } catch (reason) {
     raised = (reason as Error).message.split("\n").findLast((line) => RAISED.test(line))?.match(RAISED)?.[1];
   }
