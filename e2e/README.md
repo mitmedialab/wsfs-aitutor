@@ -238,6 +238,30 @@ DEV_ID=<id> node e2e/browser/outside-writes.mjs
 ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
 ```
 
+`browser/page-knows.mjs` is about what a page takes a file to be at, where it could
+be wrong: a file that others began to type in since the page was loaded (`late`), one
+that a program on this page wrote and nobody has yet (`program`), what a snapshot
+names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
+write from outside in the same moment as a save (`moment`). `solo` looks for one
+student's name and "run" in History, and `together` counts how many of two people's
+saves are kept beside the file. `browser/host-owes.mjs` starts the documents' host
+with a file that it owes something and nobody there (`owed`), and with the backend
+away (`health`). Both say more at their start:
+
+```bash
+DEV_ID=<id> node e2e/browser/page-knows.mjs
+ONLY=snapshot FAULT=snapshot DEV_ID=<id> node e2e/browser/page-knows.mjs
+DEV_ID=<id> node e2e/browser/host-owes.mjs
+```
+
+`browser/backup.mjs` puts the stack's database back to a dump it made a minute
+before, with the documents' host running and two people typing, and gives the stack
+its own database back at the end. Nothing else may use the stack meanwhile:
+
+```bash
+DEV_ID=<id> node e2e/browser/backup.mjs
+```
+
 `browser/restore-while-typing.mjs` puts an older version back, from History, while
 two others type in the file: with the documents' host there (`up`), and with it
 stopped before the restore and started 20 s after (`away`). The restored text is
@@ -879,10 +903,13 @@ they are at that moment. If somebody edits them there while a script runs, it ha
 checked nobody's commit, and the pages reload under it. For results that are to
 count, serve a worktree that nobody works in, name its commit in `SERVED_COMMIT`
 (every script prints it first), and run this before and after. It compares every
-file under `frontend/src/lib` with what the app serves:
+file under `frontend/src/lib` and `frontend/src/routes` with what the app serves. That
+says nothing of whether it works, so `browser/opens.mjs` opens a workspace and types
+in it: run both before a set of checks.
 
 ```bash
 SERVED_COMMIT=<commit> node e2e/browser/served.mjs
+node e2e/browser/opens.mjs
 ```
 
 **If Chromium will not start** (`libcairo.so.2: cannot open shared object

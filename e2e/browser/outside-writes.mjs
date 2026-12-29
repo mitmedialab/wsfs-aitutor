@@ -38,20 +38,21 @@ const change = (round) => (text) => text.replace(`# round ${round - 1}\n`, `# ro
 
 /** In `room-store.ts`, as Vite serves it. */
 const FAULTS = {
-  "saves-again": ["this.#besideOn !== undefined && this.#besideOn !== this.#since", "this.#besideOn !== undefined"],
-  "never-waits-longer": ["this.#lookSoon(this.#isBehind ? this.#nextWait() : undefined);", "this.#lookSoon();"],
-  "asks-once": ["if (isBehind) void room.catchUp();", ""],
-  "reader-never-looks": ["room.replacement !== undefined || room.isClosing) return;\n\t\tif (room.hasAll)", "room.replacement !== undefined || room.isClosing || room.rooms.readonly) return;\n\t\tif (room.hasAll)"],
+  "saves-again": ["answer.draft === true && typed.since !== this.#proof", "answer.draft === true"],
+  "never-waits-longer": ["Math.min(QUIET_MS * 2 ** times, LONGEST_ASK_MS)", "QUIET_MS"],
+  "asks-once": ["this.#asks += 1;\n\t\t\tvoid this.room.catchUp();", "this.#asks += 1;"],
+  "reader-never-looks": ["if (this.#missing === undefined || this.room.isClosing) {", "if (this.#missing === undefined || this.room.isClosing || this.room.rooms.readonly) {"],
   /** In `saved.ts`. */
   "catching-up-first": ["if (isLate(facts.cutOffSince)", "if (!facts.isCaughtUp) return CATCHING_UP;\n\tif (isLate(facts.cutOffSince)"],
 };
+const planted = new Set();
 const plant = async (context) => {
   if (!process.env.FAULT) return;
   const [from, to] = FAULTS[process.env.FAULT];
   await context.route(/\/src\/lib\/workspace\/(room-store|saved)\.ts/, async (route) => {
     const answer = await route.fetch();
     const code = await answer.text();
-    if (code.split(from).length === 2) console.log(`        with a fault in ${new URL(route.request().url()).pathname}`);
+    if (code.split(from).length === 2) planted.add(new URL(route.request().url()).pathname);
     await route.fulfill({ response: answer, body: code.replace(from, to) });
   });
 };
@@ -291,4 +292,6 @@ for (const name of process.env.ONLY?.split(",").filter(Boolean) ?? Object.keys(s
     docker("start", HOST);
   }
 }
+// Or it would seem that the check can't fail.
+if (process.env.FAULT) check(planted.size === 1, `the fault was in ${[...planted]}`);
 process.exit(finish());

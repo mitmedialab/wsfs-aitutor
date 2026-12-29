@@ -161,24 +161,34 @@ export const classmates = async (browser, prefix, names, { isCuttable = true, is
     return answer.json();
   };
   const entry = (await ask("initialize", { outbox: [] })).entries.find((one) => one.name === FILE).id;
-  const stored = async () => (await ask(`entries/${entry}/content`)).content ?? "";
-  /**
-   * Write the file whole, from outside its document, as an upload does: `change`
-   * is given what the file says now. Somebody may have saved between the two, and
-   * then the write is refused, so it is read and written again.
-   */
-  const write = async (change) => {
-    for (let tries = 1; ; tries++) {
-      const { content_version } = (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry);
-      const { content } = await ask(`entries/${entry}/content?content=${content_version}`);
-      try {
-        return void (await ask("transactions", { op: "write", transaction: mint(), id: entry, content_version, content: { type: "text", content: change(content ?? "") } }));
-      } catch (reason) {
-        if (tries === 20 || !reason.message.includes(": 409 ")) throw reason;
+  /** What the server has for a file, and a way to write it. */
+  const about = (entry) => {
+    const stored = async () => (await ask(`entries/${entry}/content`)).content ?? "";
+    /**
+     * Write the file whole, from outside its document, as an upload does: `change`
+     * is given what the file says now. Somebody may have saved between the two, and
+     * then the write is refused, so it is read and written again.
+     */
+    const write = async (change) => {
+      for (let tries = 1; ; tries++) {
+        const { content_version } = (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry);
+        const { content } = await ask(`entries/${entry}/content?content=${content_version}`);
+        try {
+          return void (await ask("transactions", { op: "write", transaction: mint(), id: entry, content_version, content: { type: "text", content: change(content ?? "") } }));
+        } catch (reason) {
+          if (tries === 20 || !reason.message.includes(": 409 ")) throw reason;
+        }
       }
-    }
+    };
+    return { entry, stored, write };
   };
-  return { people, ask, entry, stored, write };
+  /** Make a text file, the way an upload does. */
+  const create = async (name, content) => {
+    const id = mint();
+    await ask("transactions", { op: "create", transaction: mint(), id, type: "file", name, parent: null, content: { type: "text", content } });
+    return about(id);
+  };
+  return { people, ask, create, ...about(entry) };
 };
 
 const instance = process.env.DEV_ID ?? "";
@@ -194,6 +204,43 @@ export const storedDocument = (entry) => {
   if (state) Y.applyUpdate(doc, Buffer.from(state, "base64"));
   return { text: state ? doc.getText("content").toString() : undefined, waiting: Number(query(`SELECT count(*) FROM wsfs_document_updates WHERE entry_id = '${entry}'`)) };
 };
+
+/** Of the file in front, where several are open. */
+const inFront = (page, what) => page.locator(`[data-region="file"]:visible ${what}`).first();
+export const editorInFront = (page) => inFront(page, ".monaco-editor");
+export const textInFront = (page) =>
+  inFront(page, ".monaco-editor .view-lines").evaluate((lines) =>
+    [...lines.querySelectorAll(":scope > .view-line")]
+      .sort((x, y) => parseFloat(x.style.top) - parseFloat(y.style.top))
+      .map((line) => line.textContent)
+      .join("\n")
+      .replace(/\u00a0/g, " "),
+  );
+/** Open a file from the tree, or bring it to the front. */
+export const show = async (page, name) => {
+  await page.getByRole("treeitem", { name, exact: true }).click({ timeout: 30_000 });
+  await page.locator(`[role="treeitem"][aria-label="${name}"][aria-selected="true"]`).waitFor({ timeout: 10_000 });
+  await inFront(page, ".monaco-editor .view-lines").waitFor({ timeout: 40_000 });
+};
+/** Keep what the file in front says and what its toolbar says of it, whenever either changes, in `window.__told`. */
+export const noteWhatIsTold = (page) =>
+  page.evaluate(() => {
+    const told = (window.__told = []);
+    clearInterval(window.__telling);
+    window.__telling = setInterval(() => {
+      const file = [...document.querySelectorAll('[data-region="file"]')].find((one) => one.checkVisibility() && one.getBoundingClientRect().width > 0);
+      const lines = file?.querySelector(".monaco-editor .view-lines");
+      if (!lines) return;
+      const text = [...lines.querySelectorAll(":scope > .view-line")]
+        .sort((x, y) => parseFloat(x.style.top) - parseFloat(y.style.top))
+        .map((line) => line.textContent)
+        .join("\n")
+        .replace(/\u00a0/g, " ");
+      const label = file.querySelector("[data-sync]")?.dataset.sync;
+      const last = told.at(-1);
+      if (last?.text !== text || last.label !== label) told.push({ t: Date.now(), label, text });
+    }, 40);
+  });
 
 /** Whether the backend answers, whatever it says. */
 const isBackendUp = async () => ((await fetch(`${APP}/backend/dev/login`).catch(() => undefined))?.status ?? 500) < 500;

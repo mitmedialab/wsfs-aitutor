@@ -1,6 +1,7 @@
 /**
  * Whether the app serves the commit it is said to: every source file under
- * `frontend/src/lib`, as the development server gives it, against the commit's.
+ * `frontend/src/lib` and `frontend/src/routes`, as the development server gives it,
+ * against the commit's.
  * Run it before a set of checks and after. No browser.
  *
  *   SERVED_COMMIT=<commit> node e2e/browser/served.mjs
@@ -14,7 +15,7 @@ const commit = process.env.SERVED_COMMIT;
 if (!commit) throw new Error("say which commit: SERVED_COMMIT=<commit>");
 const git = (...args) => execFileSync("git", args, { cwd: import.meta.dirname, encoding: "utf8", maxBuffer: 2 ** 28 });
 const root = git("rev-parse", "--show-toplevel").trim();
-const names = git("-C", root, "ls-tree", "-r", "--name-only", commit, "frontend/src/lib")
+const names = git("-C", root, "ls-tree", "-r", "--name-only", commit, "frontend/src/lib", "frontend/src/routes")
   .split("\n")
   .filter((name) => /\.(ts|tsx|svelte|css)$/.test(name) && !name.endsWith(".d.ts"));
 
