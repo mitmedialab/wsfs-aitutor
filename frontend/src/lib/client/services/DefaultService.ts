@@ -1942,6 +1942,13 @@ export class DefaultService {
     /**
      * Read Content
      * Omitting `content` asks for the entry's newest.
+     *
+     * A `content` that was applied is that version of the file, to everybody.
+     * One that was not reads back only what the caller sent under it themselves
+     * (`resolve_content`): somebody else's draft is not read by its id, as it is
+     * not listed in the file's history. `kept` names one row of the caller's
+     * own that was refused or kept beside, as their history lists it
+     * (`Version.kept`), and is read instead of `content`.
      * @returns any Successful Response
      * @throws ApiError
      */
@@ -1949,10 +1956,12 @@ export class DefaultService {
         workspaceId,
         entryId,
         content,
+        kept,
     }: {
         workspaceId: string,
         entryId: string,
         content?: (string | null),
+        kept?: (string | null),
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: 'GET',
@@ -1963,6 +1972,7 @@ export class DefaultService {
             },
             query: {
                 'content': content,
+                'kept': kept,
             },
             errors: {
                 422: `Validation Error`,
@@ -2096,10 +2106,18 @@ export class DefaultService {
     }
     /**
      * Reconstruct Entries
-     * What a client was looking at, from the transactions it wrote down.
+     * What a snapshot of this workspace was looking at, from the transactions
+     * it wrote down. 404 for a snapshot that isn't this workspace's.
      *
      * A POST because the question is a list, and a long one -- a snapshot of
      * a whole workspace names four tokens per entry. Nothing is mutated.
+     *
+     * READ AS THE SNAPSHOT IS (`records.PastWorkspace.reader`), of its moment:
+     * somebody else's version counts only if it was applied by the time the
+     * snapshot got here, so nobody says afterwards what its taker saw. What its
+     * taker had refused or kept beside is read only when its taker asks. To
+     * anybody else those versions are not here: they reached nobody, and nothing
+     * in the app shows one person another's.
      *
      * The work is `reconstruct.reconstruct_filesystem`, which anything inside this
      * process can call directly. An assistant assembling the files a user

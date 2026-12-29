@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { Versions } from './Versions';
 export type ReconstructionRequest = {
+    snapshot: string;
     entries: Array<Versions>;
 };
 

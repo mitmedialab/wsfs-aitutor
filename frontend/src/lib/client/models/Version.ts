@@ -18,5 +18,6 @@ export type Version = {
     why?: (string | null);
     saved_by?: (string | null);
     origin?: (Origin | null);
+    kept?: (string | null);
 };
 
