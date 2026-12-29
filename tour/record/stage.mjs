@@ -172,7 +172,7 @@ export class Stage {
       starts[person.name] = (person.born - first) / 1000;
     }
     // When each page's video began, after the first: how `tour/build` lines them up side by side.
-    if (!single) fs.writeFileSync(path.join(VIDEOS, `${this.name}.json`), JSON.stringify({ starts }, null, 2) + "\n");
+    if (recorded.length > 1) fs.writeFileSync(path.join(VIDEOS, `${this.name}.json`), JSON.stringify({ starts }, null, 2) + "\n");
     await this.browser.close();
     fs.rmSync(this.raw, { recursive: true, force: true });
     for (const file of out) console.log(`recorded ${path.relative(process.cwd(), file)}`);
@@ -188,13 +188,22 @@ export const treeShown = (page) =>
     { timeout: 120_000 },
   );
 
+/**
+ * Wait until the open file's toolbar says "Synced": its document is here, so
+ * it can be typed in, and the server has everything on screen (`SyncState.svelte`).
+ */
+export const synced = (page) =>
+  page.locator('[data-region="sync-state"][data-sync="synced"]:visible').first().waitFor({ timeout: 60_000 });
+
 /** A row of the file tree, by its file's name (the tree is shadow DOM; see e2e/DRIVING-THE-APP.md). */
 export const treeItem = (page, name) => page.getByRole("treeitem", { name, exact: true });
 
 /**
  * Ask the tutor, visibly: click the question box, type, press Submit, and wait
- * until the answer is done -- the button says "Submit" again (it says "Stop"
- * while an answer, tool rounds and all, is under way; see e2e/browser/agent.mjs's `ask`).
+ * until the answer is done -- it has begun, and the button says "Submit" again
+ * (it says "Stop" while an answer, tool rounds and all, is under way; see
+ * e2e/browser/agent.mjs's `ask`). Not the button alone: a question first waits
+ * for what is on screen to be saved, and the button says "Submit" until then.
  */
 export const askTutor = async (person, question, { timeout = 180_000 } = {}) => {
   const page = person.page;
@@ -203,7 +212,10 @@ export const askTutor = async (person, question, { timeout = 180_000 } = {}) => 
   await person.click(box);
   await person.type(question, 35);
   const submit = panel.getByRole("button", { name: "Submit" });
+  const answers = panel.locator('[data-from="assistant"]');
+  const before = await answers.count();
   await person.click(submit, { after: 300 });
+  await answers.nth(before).waitFor({ timeout });
   const deadline = Date.now() + timeout;
   let last = -1;
   while (Date.now() < deadline) {
@@ -217,6 +229,7 @@ export const askTutor = async (person, question, { timeout = 180_000 } = {}) => 
 /** Run the file on screen and wait for the run to finish. */
 export const runFile = async (person) => {
   const page = person.page;
+  await synced(page);
   const before = await page.locator('[data-region="execution"]').count();
   await person.click(page.getByRole("button", { name: "Run", exact: true }).first());
   await page.waitForFunction(

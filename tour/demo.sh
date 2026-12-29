@@ -44,10 +44,17 @@ stand_in_up() {
     echo $! >"$STAND_IN_PID"
 }
 
+# The app answers, and so does the documents' host: no file can be typed in without it.
 wait_ready() {
+    local host
+    host=$(source backend/cli/instance.sh && echo "$AI_TUTOR_HOCUSPOCUS_CONTAINER")
     printf 'waiting for the app'
     for _ in $(seq 1 180); do
-        if curl -sf http://localhost:5173/backend/readyz >/dev/null 2>&1; then echo ' ready'; return 0; fi
+        if curl -sf http://localhost:5173/backend/readyz >/dev/null 2>&1 &&
+            [ "$(docker inspect -f '{{.State.Health.Status}}' "$host" 2>/dev/null)" = healthy ]; then
+            echo ' ready'
+            return 0
+        fi
         printf '.'
         sleep 2
     done
@@ -63,6 +70,9 @@ case "${1:-}" in
             DEV_COMPOSE_OVERRIDE="$TOUR/stand-in-model/compose.yml" \
                 nohup ./dev.sh --id "$DEV_ID" --skip-api >"$DEV_LOG" 2>&1 &
             wait_ready || exit 1
+        elif ! kill -0 "$(cat "$STATE_DIR/$DEV_ID.pid" 2>/dev/null)" 2>/dev/null; then
+            echo "Another stack is at port 5173, without the stand-in model. Stop it first (./dev.sh down)." >&2
+            exit 1
         fi
         node "$TOUR/lib/world.mjs"
         echo "The app: http://localhost:5173   (its log: $DEV_LOG)"

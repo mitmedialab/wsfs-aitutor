@@ -9,7 +9,7 @@
  */
 import { signInLink } from "../lib/api.mjs";
 import { ensureWorld, freshStudent } from "../lib/world.mjs";
-import { Stage, askTutor, treeItem, treeShown } from "./stage.mjs";
+import { Stage, askTutor, synced, treeItem, treeShown } from "./stage.mjs";
 
 const world = await ensureWorld();
 const dev = await freshStudent(world, "dev");
@@ -30,6 +30,7 @@ try {
   await me.pause(800);
   if (!(await page.locator('[data-region="board"]').first().isVisible())) await me.click(treeItem(page, "algebra.board"));
   await page.locator('[data-region="board"] .tl-canvas').first().waitFor({ timeout: 60_000 });
+  await synced(page);
 
   await me.click(page.locator('[data-testid="board-add-steps"]'), { after: 800 });
   await me.click(line(0), { after: 300 });

@@ -6,7 +6,7 @@
  */
 import { signInLink } from "../lib/api.mjs";
 import { ensureWorld, freshStudent } from "../lib/world.mjs";
-import { Stage, treeItem, treeShown } from "./stage.mjs";
+import { Stage, synced, treeItem, treeShown } from "./stage.mjs";
 
 const world = await ensureWorld();
 const ada = await freshStudent(world, "ada");
@@ -30,6 +30,7 @@ try {
   await me.click(treeItem(page, "main.py"), { after: 700 });
 
   await me.caption("<b>Run</b> executes Python right in her browser (Pyodide): no server runs her code", 2400);
+  await synced(page);
   await me.click(page.getByRole("button", { name: "Run", exact: true }).first());
   await page
     .locator('[data-region="execution"]:not([data-ok="running"])')
