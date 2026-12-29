@@ -8,11 +8,18 @@
  *             opens it, and nothing is waiting any more
  *   health    the host is started with the backend silent (paused): 503, `backend-silent`. The
  *             backend is started: 200 within seconds, and people can type
+ *   fenced    a file is written from outside. The backend is paused as the host stores
+ *             the document with that write in it, and the host is killed. The next host
+ *             asks for the document, and the backend goes on with both requests at
+ *             hand. Whichever it sees to first, the write is in the file once. The host
+ *             that died may store nothing once the next has loaded: 412. Up to 24
+ *             times, until that has been seen
  *
  *   DEV_ID=<id> node e2e/browser/host-owes.mjs
  *
  * It stops containers, those of the stack that DEV_ID names.
  */
+import { execFileSync, spawn } from "node:child_process";
 import { launch } from "./agent.mjs";
 import { check, finish, until } from "./collab.mjs";
 import { backendIsBack, classmates, container, docker, editorInFront, health, healthUntil, show, storedDocument, textInFront, wait } from "./people.mjs";
@@ -90,6 +97,52 @@ const scenarios = {
     await ada.page.keyboard.press("Control+Home");
     await ada.page.keyboard.type("# it works\n", { delay: 40 });
     check(await until(ben.page, async () => (await textInFront(ben.page)).startsWith("# it works\n") && (await stored()).startsWith("# it works\n"), 20_000), "and what one types the other sees, and the file has");
+  },
+
+  fenced: async (browser) => {
+    const { people, create } = await classmates(browser, "fenced", ["ada"], { height: 2000 });
+    const [{ page }] = people;
+    const notes = await create("notes.txt", "top\n");
+    await show(page, "notes.txt");
+    await wait(2000);
+    await editorInFront(page).click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("typed.\n", { delay: 40 });
+    await wait(4000);
+    /** What the backend answered every store of the document since `from`. */
+    const stores = (from) =>
+      execFileSync("sh", ["-c", `docker logs --since "$1" "$2" 2>&1`, "sh", from, BACKEND], { encoding: "utf8", maxBuffer: 1 << 26 })
+        .split("\n")
+        .flatMap((line) => line.match(new RegExp(`PUT '/internal/documents/${notes.entry}/[^']*' (\\d+)`))?.[1] ?? []);
+    const seen = [];
+    let expected = "top\ntyped.\n";
+    let wrong;
+    for (let round = 0; round < 24 && !(round >= 8 && seen.flat().includes("412")) && wrong === undefined; round++) {
+      const from = new Date().toISOString();
+      expected += `written ${round}.\n`;
+      // The host stores some milliseconds after the write, and `docker pause` takes a while itself: so it is begun first.
+      const pausing = spawn("docker", ["pause", BACKEND], { stdio: "ignore" });
+      const isPaused = new Promise((resolve) => pausing.on("exit", resolve));
+      await wait([0, 15, 30, 45, 60, 75, 90, 105][round % 8]);
+      const written = notes.write((text) => `${text}written ${round}.\n`);
+      await isPaused;
+      try {
+        docker("kill", HOST);
+        docker("start", HOST);
+        await wait(5000);
+      } finally {
+        docker("unpause", BACKEND);
+      }
+      await written;
+      await until(page, async () => (await notes.stored()) === expected && (await textInFront(page)) === expected && storedDocument(notes.entry).waiting === 0, 40_000);
+      await wait(1500);
+      const [file, screen, { text, waiting }] = [await notes.stored(), await textInFront(page), storedDocument(notes.entry)];
+      seen.push(stores(from));
+      if (file !== expected || screen !== expected || text !== expected || waiting !== 0) wrong = `round ${round}: ${say({ file, screen, text, waiting })}`;
+    }
+    console.log(`        the answers to the stores of each round: ${say(seen)}`);
+    check(wrong === undefined, `each of ${seen.length} writes is in the file, on the screen and in the stored document, once`, wrong);
+    if (!seen.flat().includes("412")) console.log("        NOT SEEN: no store of a host that had died came after the next had loaded");
   },
 };
 

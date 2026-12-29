@@ -246,7 +246,8 @@ ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
 `browser/page-knows.mjs` is about what a page takes a file to be at, where it could
 be wrong: a file that others began to type in since the page was loaded (`late`), one
 that a program on this page wrote and nobody has yet (`program`, and with Stop pressed
-as it waits, `program-stopped`), what a snapshot
+as it waits, `program-stopped`, `cpp-stopped`), a program that can't read a file
+(`unreadable`) or writes one that a classmate saved meanwhile (`stale`), what a snapshot
 names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
 write from outside in the same moment as a save (`moment`). `solo` looks for one
 student's name and "run" in History, and `together` counts how many of two people's
@@ -254,7 +255,8 @@ saves are kept beside the file. In `rescue` a classmate and the documents' host 
 gone, and the page that is left saves what he typed: History says "saved from the
 shared document". `browser/host-owes.mjs` starts the documents' host
 with a file that it owes something and nobody there (`owed`), and with the backend
-away (`health`). Both say more at their start:
+away (`health`), and kills it as it stores a write from outside (`fenced`). Both say
+more at their start:
 
 ```bash
 DEV_ID=<id> node e2e/browser/page-knows.mjs
@@ -278,6 +280,17 @@ no longer counted once it is deleted. Takes about eight minutes, alone on the st
 
 ```bash
 DEV_ID=<id> node e2e/browser/incomplete.mjs
+WAITS=0 DEV_ID=<id> node e2e/browser/incomplete.mjs   # without waiting for `owed`
+```
+
+`browser/left-behind.mjs` is about what a page leaves on its computer as it goes, and
+whether the next visit finds it: after a backup was put back that the page had only
+just heard of (`set-back`), and from a tab that crashed with saves waiting behind some
+that another tab had sent (`two-tabs`). `set-back` has to be alone on the stack:
+
+```bash
+DEV_ID=<id> node e2e/browser/left-behind.mjs
+ONLY=two-tabs FAULT=behind DEV_ID=<id> node e2e/browser/left-behind.mjs
 ```
 
 `browser/restore-while-typing.mjs` puts an older version back, from History, while

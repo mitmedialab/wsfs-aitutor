@@ -18,6 +18,12 @@
  *             (`program-free`). Both screens and the file agree in the end, it is
  *             the whole write or none of it, and "Synced" is said only of a text
  *             that the server had by then
+ *             A C++ program writes two files and is stopped as the first waits, and she
+ *             types in the second (`cpp-stopped`): neither is written
+ *   unreadable  the backend can't say what a file says that a program adds to, and
+ *             begins if it isn't there: the program is told so, and the file stays
+ *   stale     a program reads a file that is closed, ben saves it, and the program
+ *             writes it: that is refused, and what it wrote is in History
  *   snapshot  such a write waits, a classmate's typing becomes the file, and ada
  *             runs something: the snapshot names what her screen says
  *   refused   a save is turned away once, and is refused as it is sent again: the
@@ -57,7 +63,15 @@ const FAULTS = {
   // To hear of a version is to have it.
   moment: ["workspace/room-store.ts", "this.#missing = isOwn || version === this.#proof ? undefined : version;", "this.#proof = version;\n\t\t\tthis.#missing = undefined;"],
   // Whoever saves is said to have typed it.
-  rescue: ["workspace/room-store.ts", "? origin : \"rescue\"", "? origin : origin"],
+  rescue: ["workspace/room-store.ts", "? \"rescue\" : origin", "? origin : origin"],
+  // A request that was turned away is tried again, though its program was stopped since.
+  stopped: ["wsfs/mutations.ts", "isWanted: () => !isWithdrawn(request.transaction)", "isWanted: () => true"],
+  // A program's write is made on what the file says by then.
+  stale: ["wsfs/adapters/kernel.ts", "workspace.write(path, value, undefined, madeFrom)", "workspace.write(path, value)"],
+  // A C++ program's files are written one after another, though it was stopped.
+  cpp: ["kernels/cpp/CppKernel.ts", "if (wasStopped()) say(", "if (false) say("],
+  // Whatever can't be read isn't there.
+  unreadable: ["kernels/python/worker/emscripten-fs.ts", "result.status === NOT_FOUND", "true"],
 };
 let planted = 0;
 const plant = async (context) => {
@@ -195,7 +209,7 @@ const WRITTEN = "score,name\n7,grace\n8,lin\n";
 /** Every run that the file in front shows: whether it went well, or still goes, and what it printed. */
 const runsOf = (page) =>
   page.locator('[data-region="file"]:visible [data-region="execution"]').evaluateAll((runs) => runs.map((one) => [one.dataset.ok, one.textContent.replace(/\s+/g, " ").trim().slice(0, 300)]));
-const terminalOf = (page) => page.locator('[data-region="file"]:visible [data-region="outputs"]').first().innerText({ timeout: 2000 }).then((text) => text.replace(/\s+/g, " ").trim().slice(0, 400), () => "nothing");
+const terminalOf = (page, most = 400) => page.locator('[data-region="file"]:visible [data-region="outputs"]').first().innerText({ timeout: 2000 }).then((text) => text.replace(/\s+/g, " ").trim().slice(0, most), () => "nothing");
 /** Once the program that the file in front ran is over: whether it ended well, and what its terminal says. */
 const endOf = async (page) => {
   await until(page, async () => (await runsOf(page)).length > 0 && (await runsOf(page)).every(([ok]) => ok !== "running"), 40_000);
@@ -311,6 +325,140 @@ const scenarios = {
   "program-typed": program("busy", true),
   "program-stopped": stopped(false),
   "program-stopped-early": stopped(true),
+  "cpp-stopped": async (browser, name) => {
+    const all = await enter(browser, name, ["ada"]);
+    const [ada] = all.people;
+    const [one, two] = [await all.create("one.txt", "1\n"), await all.create("two.txt", "2\n")];
+    await all.create("hello.cpp", '#include <cstdio>\nint main() { puts("hello"); }\n');
+    await all.create("both.cpp", '#include <fstream>\nint main() {\n  std::ofstream("one.txt") << "by the program\\n";\n  std::ofstream("two.txt") << "by the program\\n";\n}\n');
+    await wait(1500);
+    // So that the compiler is here.
+    await show(ada.page, "hello.cpp");
+    await wait(1500);
+    await run(ada.page);
+    await show(ada.page, "both.cpp");
+    await wait(2500);
+    const writes = [];
+    ada.page.on("request", (request) => {
+      if (!/\/transactions$/.test(request.url())) return;
+      const { op, id } = JSON.parse(request.postData() ?? "{}");
+      if (op === "write") writes.push(id === one.entry ? "one.txt" : id === two.entry ? "two.txt" : id);
+    });
+    ada.way = { of: ({ op }) => op === "write", does: "busy" };
+    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
+    const isTold = await until(ada.page, async () => /waiting to save one\.txt/.test(await terminalOf(ada.page)), 60_000);
+    check(isTold, "the terminal says that the program waits to save one.txt", say(await terminalOf(ada.page)));
+    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Stop", exact: true }).click();
+    const [ended, terminal] = await endOf(ada.page);
+    check(ended === "false" && /one\.txt/.test(terminal) && /two\.txt/.test(terminal), "stopped, it ends, and the terminal names both files as not saved", say([ended, terminal]));
+    const before = writes.length;
+    await show(ada.page, "two.txt");
+    await wait(2000);
+    await typeAtEnd(ada.page, "mine.\n");
+    ada.letGo();
+    await until(ada.page, async () => (await two.stored()) === "2\nmine.\n", 20_000);
+    await wait(20_000);
+    check(writes.length === before && before > 0 && !writes.includes("two.txt"), "no write goes out once it was stopped", say(writes));
+    check((await one.stored()) === "1\n", "one.txt says what it did", say(await one.stored()));
+    check((await two.stored()) === "2\nmine.\n" && (await textInFront(ada.page)) === "2\nmine.\n", "and two.txt what she typed in it", say([await two.stored(), await textInFront(ada.page)]));
+  },
+
+  unreadable: async (browser, name) => {
+    const all = await enter(browser, name, ["ada"]);
+    const [ada] = all.people;
+    await all.create("say.py", 'print("hello")\n');
+    await all.create(
+      "adds.py",
+      `import os
+def told(what, do):
+    try:
+        print(what, do())
+    except OSError as error:
+        print(what, "raises", type(error).__name__)
+def add():
+    with open("data.txt", "a") as file:
+        file.write("9,more\\n")
+    return "went well"
+def begin():
+    if not os.path.exists("data.txt"):
+        with open("data.txt", "w") as file:
+            file.write("begun\\n")
+    return "went on"
+told("add", add)
+told("begin", begin)
+`,
+    );
+    await wait(1500);
+    await show(ada.page, "say.py");
+    await wait(1500);
+    await run(ada.page);
+    await show(ada.page, "adds.py");
+    await wait(2500);
+    // From before there is the file: her page would have read it as it heard of it.
+    let isBroken = true;
+    const known = new Set((await all.ask("initialize", { outbox: [] })).entries.map(({ id }) => id));
+    let refusals = 0;
+    await ada.context.route(/\/entries\/[^/]+\/content/, async (route) => {
+      if (!isBroken || known.has(route.request().url().match(/\/entries\/([^/]+)\//)[1])) return route.fallback();
+      refusals += 1;
+      await route.fulfill({ status: 500, body: "" });
+    });
+    const data = await all.create("data.txt", BEFORE);
+    await wait(2500);
+    await run(ada.page);
+    const broken = await terminalOf(ada.page, 3000);
+    if (refusals === 0) throw new Error(`nothing is shown by this run: her page never asked what data.txt says; ${broken}`);
+    check(!/loading micropip|_fill_cache/.test(broken), "a program in the same folder can import what it needs", broken.match(/The following error.{0,60}|OSError[^:]*:.{0,60}/g)?.join(" … "));
+    check(/add raises OSError/.test(broken) && !/went on|went well/.test(broken), "a program that adds to a file which can't be read, or asks whether it is there, gets an OSError", broken.slice(-700));
+    check(/data\.txt can't be read/.test(broken), "and the terminal says why", broken.slice(0, 200));
+    await wait(3000);
+    check((await data.stored()) === BEFORE, "the file says what it did", say(await data.stored()));
+    isBroken = false;
+    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
+    await until(ada.page, async () => (await runsOf(ada.page)).filter(([ok]) => ok !== "running").length === 2, 40_000);
+    await wait(3000);
+    check((await data.stored()) === `${BEFORE}9,more\n`, "once it can be read, the same program adds its line", say([await data.stored(), (await runsOf(ada.page)).at(-1)]));
+    if ((await runsOf(ada.page)).at(-1)?.[0] !== "running") return;
+    // How somebody gets out of it.
+    const button = (name) => ada.page.locator('[data-region="file"]:visible').getByRole("button", { name, exact: true }).click({ timeout: 10_000 });
+    await button("Stop").catch((reason) => console.log(`        Stop can't be pressed: ${reason.message.split("\n")[0]}`));
+    await until(ada.page, async () => (await runsOf(ada.page)).at(-1)?.[0] !== "running", 30_000);
+    console.log(`        after Stop: ${say((await runsOf(ada.page)).at(-1))}`);
+    await button("Run").catch((reason) => console.log(`        Run can't be pressed: ${reason.message.split("\n")[0]}`));
+    await until(ada.page, async () => (await runsOf(ada.page)).length === 3 && (await runsOf(ada.page)).at(-1)[0] !== "running", 40_000);
+    console.log(`        and run again: ${say((await runsOf(ada.page)).at(-1))}; the file says ${say(await data.stored())}`);
+  },
+
+  stale: async (browser, name) => {
+    const all = await enter(browser, name, ["ada", "ben"]);
+    const { people: [ada, ben], ask } = all;
+    const data = await all.create("data.txt", BEFORE);
+    await all.create("say.py", 'print("hello")\n');
+    await all.create("reads.py", 'import time\ntext = open("data.txt").read()\nprint("it was read", flush=True)\ntime.sleep(20)\nwith open("data.txt", "w") as file:\n    file.write(text + "8,program\\n")\n');
+    await wait(1500);
+    await show(ada.page, "say.py");
+    await wait(1500);
+    await run(ada.page);
+    await show(ben.page, "data.txt");
+    await show(ada.page, "reads.py");
+    await wait(2500);
+    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
+    if (!(await until(ada.page, async () => /it was read/.test(await terminalOf(ada.page)), 30_000))) throw new Error("the program never read the file");
+    await typeAtEnd(ben.page, "9,hedy\n");
+    if (!(await until(ben.page, async () => (await data.stored()) === `${BEFORE}9,hedy\n`, 12_000))) throw new Error("nothing is shown by this run: ben's line got to the file too late");
+    const [ended, terminal] = await endOf(ada.page);
+    check(ended === "false" && /PermissionError/.test(terminal) && /somebody else had changed it/.test(terminal), "its write is refused, and the terminal says why", say([ended, terminal]));
+    await wait(3000);
+    check((await data.stored()) === `${BEFORE}9,hedy\n`, "the file has ben's line still", say(await data.stored()));
+    const { versions } = await ask(`entries/${data.entry}/history?limit=20`);
+    const texts = [];
+    for (const one of versions) texts.push([one.origin, one.standing, (await ask(`entries/${data.entry}/content?content=${one.transaction}`)).content]);
+    check(texts.some(([, standing, text]) => standing !== "applied" && text === `${BEFORE}8,program\n`), "and what the program wrote is in its History, beside the file", say(texts));
+    await show(ada.page, "data.txt");
+    await wait(2000);
+    check(await areSame([ada, ben], data.stored), "both screens say what the file does", await allSaid([ada, ben], data.stored));
+  },
+
   snapshot: async (browser, name) => {
     const all = await enter(browser, name, ["ada", "ben"]);
     const { ada, ben, data } = await programWrites(all, "busy");
@@ -407,7 +555,11 @@ const scenarios = {
     await wait(3000);
     const last = (await keptOf(all, notes.entry)).versions.at(-1);
     await openHistory(ada.page);
+    // It may show what it knew before, for a moment.
+    const isAtOnce = / typing by /.test((await rowsOf(ada.page))[0]);
+    await until(ada.page, async () => / typing by /.test((await rowsOf(ada.page))[0]), 10_000);
     const rows = await rowsOf(ada.page);
+    if (!isAtOnce) console.log(`        History opened without the last version, and showed it later: ${rows.slice(0, 4).map(say).join(" ")}`);
     check(last.origin === "typing" && / typing by /.test(rows[0]) && rows[0].includes(ada.email), "and is said to be her typing", say([last.origin, rows[0]]));
   },
 

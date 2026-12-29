@@ -12,20 +12,21 @@
  *               host stops counting it
  *
  *   DEV_ID=<id> node e2e/browser/incomplete.mjs
+ *   WAITS=0 node e2e/browser/incomplete.mjs   # without the five minutes until it is owed
  *
  * The host and the backend are stopped as the backup is put back, as
  * `backend/cli/restore.sh` does. Takes about eight minutes, and nothing else may
  * use the stack meanwhile (`backups.mjs`).
  */
-import { APP, launch } from "./agent.mjs";
+import { launch } from "./agent.mjs";
 import { dump, putBack, tidyUp } from "./backups.mjs";
 import { check, finish, until } from "./collab.mjs";
-import { treeShown } from "./lib.mjs";
-import { backendIsBack, classmates, container, docker, editorInFront, health, healthUntil, show, storedDocument, textInFront, wait } from "./people.mjs";
+import { backendIsBack, classmates, container, docker, editorInFront, health, healthUntil, show, storedDocument, textInFront, visit, wait } from "./people.mjs";
 
 const [HOST, BACKEND] = ["hocuspocus", "backend"].map(container);
 /** As `owedMs` in `hocuspocus/src/documents.ts`. */
 const OWED_AFTER_S = 300;
+const isOwedAwaited = process.env.WAITS !== "0";
 const FILES = ["notes.txt", "gone.txt"];
 const say = (value) => JSON.stringify(value);
 
@@ -58,6 +59,7 @@ try {
   await adds("before the dump.");
   if (!(await allSay("top\nbefore the dump.\n"))) throw new Error("the first line never got to both files");
   dump();
+  const address = ada.page.url();
   await adds("lost with the backup.");
   if (!(await allSay("top\nbefore the dump.\nlost with the backup.\n"))) throw new Error("the second line never got to both files");
   // So that her page has heard that it is stored, and sends no more than what comes after it.
@@ -67,7 +69,6 @@ try {
   ada.network.backend(true);
   await adds("only in her outbox.");
   await wait(3000);
-  const address = ada.page.url();
   await ada.page.goto("about:blank");
   await ada.page.close();
   const waits = [...ada.sent].filter(([id, one]) => one.op === "save" && !known.has(id));
@@ -87,10 +88,7 @@ try {
   // The next visit in the same browser sends the outbox. She opens neither file.
   ada.network.service("");
   ada.network.backend(false);
-  const page = (ada.page = await ada.context.newPage());
-  page.on("request", (request) => /\/workspaces\/[^/]+\/initialize$/.test(request.url()) && (ada.authorization = request.headers().authorization ?? ada.authorization));
-  await page.goto(address, { waitUntil: "domcontentloaded", timeout: 90_000 });
-  await treeShown(page);
+  const page = (ada.page = await visit(ada, address));
   const counted = await healthUntil(({ incomplete }) => incomplete === FILES.length, 60_000);
   check(counted.incomplete === FILES.length, "once her outbox is sent the host counts both files as incomplete", `after ${counted.after.toFixed(1)} s: ${say(counted)}`);
   check(counted.ok, "and is well, for now");
@@ -103,8 +101,10 @@ try {
   const { versions } = await ask(`entries/${files["notes.txt"].entry}/history?limit=20`, undefined, ben);
   check(versions.some(({ saved_by }) => saved_by === ben.email), "what a classmate types in it meanwhile is in its History", say(versions.map(({ saved_by, origin, standing }) => [saved_by, origin, standing])));
 
-  const owed = await healthUntil(({ why }) => why === "owed", (OWED_AFTER_S + 40 - counted.oldestIncompleteSeconds) * 1000);
-  check(owed.status === 503 && owed.why === "owed" && owed.oldestIncompleteSeconds >= OWED_AFTER_S && owed.incomplete === FILES.length, `after ${OWED_AFTER_S} s it says 503, owed`, say(owed));
+  if (isOwedAwaited) {
+    const owed = await healthUntil(({ why }) => why === "owed", (OWED_AFTER_S + 40 - counted.oldestIncompleteSeconds) * 1000);
+    check(owed.status === 503 && owed.why === "owed" && owed.oldestIncompleteSeconds >= OWED_AFTER_S && owed.incomplete === FILES.length, `after ${OWED_AFTER_S} s it says 503, owed`, say(owed));
+  }
 
   await show(page, "notes.txt");
   const healed = await healthUntil(({ incomplete }) => incomplete === 1, 60_000);
@@ -114,10 +114,10 @@ try {
   const isIn = await until(page, async () => (await stored()) === all && (await textInFront(page)) === all && (await textInFront(ben.page)) === all, 40_000);
   check(isIn, "the file and both screens have what both typed, once", say([await stored(), await textInFront(page), await textInFront(ben.page)]));
   const said = await health();
-  check(said.why === "owed" && said.incomplete === 1, "the other file is still owed", say(said));
+  check(said.incomplete === 1 && (said.why === "owed") === isOwedAwaited, `the other file is counted still${isOwedAwaited ? ", and owed" : ""}`, say(said));
 
   await page.getByRole("treeitem", { name: "gone.txt", exact: true }).click({ button: "right" });
-  await page.getByRole("button", { name: "Delete", exact: true }).click({ timeout: 10_000 });
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click({ timeout: 10_000 });
   // Two of the host's lists of what waits, which are 30 s apart.
   const well = await healthUntil(({ ok, incomplete }) => ok && incomplete === 0, 120_000);
   check(well.status === 200 && well.ok && well.incomplete === 0, "she deletes it, and the host is well and counts nothing", `after ${well.after.toFixed(1)} s: ${say(well)}`);

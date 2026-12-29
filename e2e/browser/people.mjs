@@ -265,6 +265,28 @@ export const healthUntil = async (is, most) => {
   }
 };
 
+/**
+ * Another tab of somebody's, on the workspace at `address`. No file is opened in it.
+ * Docker changes the machine's network as a container starts, and Chrome then gives
+ * up what it is loading (ERR_NETWORK_CHANGED): so this waits first, and loads again.
+ */
+export const visit = async (person, address) => {
+  const page = await person.context.newPage();
+  page.on("request", (request) => /\/workspaces\/[^/]+\/initialize$/.test(request.url()) && (person.authorization = request.headers().authorization ?? person.authorization));
+  let said = [];
+  page.on("console", (message) => ["error", "warning"].includes(message.type()) && said.push(message.text().slice(0, 200)));
+  page.on("pageerror", (error) => said.push(String(error).slice(0, 200)));
+  await wait(5000);
+  for (let tries = 1; ; tries++) {
+    await page.goto(address, { waitUntil: "domcontentloaded", timeout: 90_000 });
+    const isShown = page.waitForFunction(() => (document.querySelector("file-tree-container")?.shadowRoot?.querySelectorAll("[role=treeitem]").length ?? 0) > 0, undefined, { timeout: 60_000 });
+    if (await isShown.then(() => true, () => false)) return page;
+    const text = await Promise.race([page.evaluate(() => document.body.innerText.replace(/\s+/g, " ").slice(0, 300)), wait(5000)]).catch(String);
+    if (tries === 3 || !said.some((one) => one.includes("ERR_NETWORK_CHANGED"))) throw new Error(`no files are shown at ${page.url()}: ${JSON.stringify(text ?? "no answer")}; ${JSON.stringify(said.slice(-6))}`);
+    said = [];
+  }
+};
+
 /** Whether the backend answers, whatever it says. */
 const isBackendUp = async () => ((await fetch(`${APP}/backend/dev/login`).catch(() => undefined))?.status ?? 500) < 500;
 export const backendIsBack = async () => {
