@@ -544,6 +544,89 @@ test("each store is later than the one before, of an earlier process too", async
   assert.deepEqual(revisions, revisions.toSorted((a, b) => a - b));
 });
 
+// A page is told which version of the file its document has, after the characters of it.
+
+const includes = (version: string) => JSON.stringify({ includes: version });
+
+test("a page that joins is told which version it has, after it has it", async () => {
+  const ada = await open("ada");
+  ada.type(0, "typed ");
+  await until("a version", () => backend.text === "typed one\n");
+  const ben = world.join("ben");
+  let had = "";
+  ben.provider.on("stateless", () => void (had ||= ben.text()));
+  await until("told", () => ben.heard.includes(includes(backend.head)));
+  assert.equal(had, "typed one\n");
+  assert.ok(ben.heard.indexOf("update") < ben.heard.indexOf(includes(backend.head)), ben.heard.join());
+});
+
+test("after a store that made a version, everybody is told of it, after what it says", async () => {
+  const [ada, ben] = [await open("ada"), await open("ben")];
+  const before = backend.head;
+  ben.heard.length = 0;
+  ada.type(0, "typed ");
+  await until("a version", () => backend.text === "typed one\n");
+  await until("told", () => ada.heard.includes(includes(backend.head)) && ben.heard.includes(includes(backend.head)));
+  assert.notEqual(backend.head, before);
+  assert.deepEqual(ben.heard, ["update", includes(backend.head)]);
+});
+
+test("a write is said to be in the document after its characters, and not before it is merged", async () => {
+  const [ada, ben] = [await open("ada"), await open("ben")];
+  await until("told where they are", () => ben.heard.includes(includes(backend.head)));
+  ben.heard.length = 0;
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  ada.type(0, "typed ");
+  await until("stored", () => backend.kept === "typed one\n");
+  await wait(300);
+  // What was typed has come, and no word of a version: the file's is the write, which nobody has.
+  assert.deepEqual([...new Set(ben.heard)], ["update"]);
+  ben.heard.length = 0;
+  let had = "";
+  ben.provider.on("stateless", ({ payload }: { payload: string }) => void (payload === includes(backend.head) && (had ||= ben.text())));
+  backend.merging = "here";
+  await world.service.documents.pull(ROOM);
+  await until("told", () => ben.heard.includes(includes(backend.head)));
+  assert.equal(had, "typed one\ntwo\n");
+  assert.equal(ben.heard[0], "update");
+});
+
+test("told of a save, everybody hears that they have it once what was handed in with it has come, whatever becomes of the store", async () => {
+  const [, ben] = [await open("ada"), await open("ben")];
+  await until("told where they are", () => ben.heard.includes(includes(backend.head)));
+  ben.heard.length = 0;
+  // Somebody saves who could not reach this service: their text is the file's, and what they typed waits.
+  backend.handIn(typedAlone("theirs\n").update);
+  backend.saveOver("one\ntheirs\n");
+  backend.onLoad = () => void (backend.mood = "locked"); // So no store is answered.
+  await world.ask("pull");
+  await until("told", () => ben.heard.includes(includes(backend.head)));
+  assert.deepEqual([ben.heard, ben.text(), backend.stores.length], [["update", includes(backend.head)], "one\ntheirs\n", 0]);
+  backend.onLoad = undefined;
+  backend.mood = "here";
+});
+
+test("a write whose store was not heard to be answered is not said to be in the document, though the backend lists it no more", async () => {
+  const [, ben] = [await open("ada"), await open("ben")];
+  await until("told where they are", () => ben.heard.includes(includes(backend.head)));
+  ben.heard.length = 0;
+  // The store with the write is kept and its answer lost, and the next one waits.
+  backend.lockedFor = "PUT";
+  backend.onKept = ({ wrote }) => (wrote === null ? undefined : ((backend.mood = "locked"), "silent"));
+  backend.write(4, "two\n");
+  void world.ask("pull");
+  await until("kept", () => backend.mood === "locked");
+  await world.service.documents.pull(ROOM).catch(() => undefined);
+  await wait(100);
+  assert.deepEqual([ben.heard, ben.text(), backend.waiting.length], [[], "one\n", 0]);
+  backend.onKept = undefined;
+  backend.mood = "here";
+  await until("told", () => ben.heard.includes(includes(backend.head)));
+  assert.deepEqual([ben.heard[0], ben.text()], ["update", "one\ntwo\n"]);
+});
+
 // What follows holds when the backend's database is put back to an earlier day under this service,
 // which was not started again: ids are given out a second time, and what waited then waits again.
 

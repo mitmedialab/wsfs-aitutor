@@ -95,7 +95,7 @@ test("the tests' backend answers as the backend does", async () => {
   assert.equal(updates.length, 2);
   for (const row of updates) fits("HandedIn", row);
   fits("StoredDocument", backend.document);
-  fits("StoreAnswer", { updates });
+  fits("StoreAnswer", { updates, includes: backend.includes });
   backend.missedMs = 0;
   const waiting = await world.service.documents.sweep().then(() => backend.listed);
   assert.equal(waiting.length, 1);
@@ -106,9 +106,9 @@ test("the tests' backend answers as the backend does", async () => {
 test("no shape here names something the backend's has not", () => {
   // Each of these is read in `src/`: were one gone from the backend's shape, nothing above would say so.
   const read: Record<string, string[]> = {
-    StoredDocument: ["state", "seed", "revision", "updates"],
+    StoredDocument: ["state", "seed", "revision", "updates", "includes"],
     HandedIn: ["key", "kind", "update", "base", "after"],
-    StoreAnswer: ["updates"],
+    StoreAnswer: ["updates", "includes"],
     MergeAnswer: ["edits"],
     Waiting: ["entry", "name", "since"],
   };

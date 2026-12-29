@@ -244,6 +244,19 @@
       }
     },
     "properties": {
+      "includes": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Includes"
+      },
       "updates": {
         "items": {
           "$ref": "#/$defs/HandedIn"
@@ -384,6 +397,19 @@
     },
     "description": "A document as it is stored here.",
     "properties": {
+      "includes": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Includes"
+      },
       "revision": {
         "title": "Revision",
         "type": "integer"

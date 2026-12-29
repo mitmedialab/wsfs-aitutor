@@ -18,7 +18,14 @@ export type Write = { base: string; after: string };
  */
 export type Waiting = { key: string } & ({ kind: "update"; update: string } | ({ kind: "write" } & Write));
 
-export type Stored = { state: string | null; seed: string | null; revision: number; updates: Waiting[] };
+/**
+ * `includes`: the newest version of the file that a document has which has all
+ * that was ever stored of it and every update in `updates`. That is what the
+ * file says, unless a write waits: then it is what the oldest of those replaced.
+ */
+export type Listed = { updates: Waiting[]; includes: string | null };
+
+export type Stored = Listed & { state: string | null; seed: string | null; revision: number };
 
 export type Store = {
   state: string;
@@ -85,7 +92,7 @@ export class Backend {
   }
 
   /** Answers all that still waits once this is stored. */
-  store({ entry, name }: Room, what: Store): Promise<{ updates: Waiting[] }> {
+  store({ entry, name }: Room, what: Store): Promise<Listed> {
     return this.#ask("PUT", `${entry}/${name}`, what);
   }
 

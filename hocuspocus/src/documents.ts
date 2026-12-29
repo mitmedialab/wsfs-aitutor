@@ -22,7 +22,7 @@
 import { Hocuspocus, type Document } from "@hocuspocus/server";
 import * as Y from "yjs";
 
-import { Refusal, readRoom, type Backend, type Edit, type Store, type Waiting, type Write } from "./backend.ts";
+import { Refusal, readRoom, type Backend, type Edit, type Listed, type Store, type Write } from "./backend.ts";
 import { buildSeed, CONTENT } from "./seed.ts";
 import { readToken } from "./token.ts";
 
@@ -91,7 +91,18 @@ type Kept = {
   relisted: Set<string>;
   /** The merging of `writes`, while it goes on: one at a time. */
   merging?: Promise<void>;
+  /**
+   * The version of the file that it is known to have every character of, as
+   * everybody who has it open was last told, and the number of the list that
+   * said so. `lacks`: an update could not be read, so nothing is known any more.
+   */
+  includes?: string;
+  toldOf: number;
+  lacks: boolean;
 };
+
+/** The first message of y-protocols' sync: what somebody has, to be sent what they lack. */
+const SYNC_STEP_1 = 0;
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
@@ -193,6 +204,10 @@ export class LiveDocuments {
         connection.onClose(() => clearTimeout(expiry));
       },
       onLoadDocument: ({ document }) => this.#load(document),
+      // Somebody's document is brought up to this one: once that has been sent, they are told what they have.
+      beforeSync: async ({ type, document, connection }) => {
+        if (type === SYNC_STEP_1) setImmediate(() => this.#tell(document, connection));
+      },
       afterLoadDocument: async ({ document }) => {
         if (this.#isUnstored(document)) this.#storeSoon(document);
         void this.#merge(document).catch(() => undefined);
@@ -361,7 +376,7 @@ export class LiveDocuments {
    */
   async #load(document: Document): Promise<void> {
     const room = readRoom(document.name);
-    const { state, seed, revision, updates } = await this.#backend.load(room);
+    const { state, seed, revision, updates, includes } = await this.#backend.load(room);
     if (this.#stage === "finished") throw new Refusal("away");
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
@@ -374,6 +389,8 @@ export class LiveDocuments {
       failures: 0,
       isOver: false,
       lists: 0,
+      toldOf: 0,
+      lacks: false,
       writes: new Map(),
       made: new Map(),
       relisted: new Set(),
@@ -384,7 +401,27 @@ export class LiveDocuments {
       kept.behindSince ??= Date.now();
       if (isTyping(origin)) kept.typedAt = Date.now();
     });
-    this.#takeIn(document, updates, 0);
+    this.#takeIn(document, { updates, includes }, 0);
+  }
+
+  /**
+   * SAY WHICH VERSION OF THE FILE A DOCUMENT HAS, AFTER THE CHARACTERS OF IT. A
+   * page takes a version as one its document has only on this word, and saves
+   * on top of it: said too early, a save would take out of the file what the
+   * page had not got yet.
+   *
+   * It is said on the socket the document's updates go on, after they were all
+   * put on it (`flush`: Hocuspocus holds updates back for a moment, and a
+   * message like this one not). To everybody as it becomes known, or to one who
+   * has just been brought up to the document.
+   */
+  #tell(document: Document, one?: { sendStateless: (payload: string) => void }): void {
+    const { includes } = this.#kept.get(document) ?? {};
+    if (includes === undefined || document.isDestroyed) return;
+    const said = JSON.stringify({ includes });
+    document.flush();
+    if (one === undefined) document.broadcastStateless(said);
+    else one.sendStateless(said);
   }
 
   /**
@@ -395,12 +432,13 @@ export class LiveDocuments {
    * Each is named to the backend until a store that named it is answered.
    *
    * A write is noted for `#merge`, once, unless it was made here already.
-   * Answers how many updates there were.
+   * Answers how many updates there were. Everybody is told which version the
+   * document has by now, if that is known and news (`#tell`).
    */
-  #takeIn(document: Document, waiting: Waiting[], asked: number): number {
+  #takeIn(document: Document, { updates, includes }: Listed, asked: number): number {
     const kept = this.#keptOf(document);
     let taken = 0;
-    for (const row of waiting) {
+    for (const row of updates) {
       const { key } = row;
       if (row.kind === "write") {
         const madeAt = kept.made.get(key);
@@ -418,10 +456,20 @@ export class LiveDocuments {
       } catch (problem) {
         // The text it goes with is a version of the file: nothing is lost by going on.
         console.error(`${document.name}: update ${key} can't be read, and is left out`, problem);
+        kept.lacks = true;
       }
       kept.applied.add(key);
       taken += 1;
     }
+    // WHAT THE DOCUMENT HAS NOW is what the backend says a document with all of this list has,
+    // unless a write is known here that is not made in it yet, whatever this list says of it.
+    // The newest list's word stands: also when it is of an older version, after the database was put back.
+    const isKnown = includes !== null && !kept.lacks && kept.writes.size === 0 && asked >= kept.toldOf;
+    if (isKnown && (includes !== kept.includes || asked === 0)) {
+      kept.includes = includes;
+      kept.toldOf = asked;
+      this.#tell(document);
+    } else if (isKnown) kept.toldOf = asked;
     return taken;
   }
 
@@ -489,7 +537,7 @@ export class LiveDocuments {
     kept.behindSince ??= Date.now();
     const asked = (kept.lists += 1);
     try {
-      this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates, asked);
+      this.#takeIn(document, await this.#backend.load(readRoom(room)), asked);
     } finally {
       // Also when the backend didn't answer: the store is owed all the same, and is tried until it is made.
       this.#storeSoon(document);
@@ -542,7 +590,8 @@ export class LiveDocuments {
     const startedAt = Date.now();
     const asked = (kept.lists += 1);
     try {
-      const { updates } = await this.#backend.store(readRoom(document.name), what);
+      const listed = await this.#backend.store(readRoom(document.name), what);
+      const { updates } = listed;
       // Behind by what was typed while this was under way, if anything.
       kept.behindSince = kept.changes === changes ? undefined : startedAt;
       // What still waits is listed again, and is taken in and named again.
@@ -561,7 +610,7 @@ export class LiveDocuments {
         Y.applyUpdate(document, Y.encodeStateAsUpdate(making.copy, Y.encodeStateVector(document)), MADE_HERE);
       }
       // With more to take in, the backend made no version of it: somebody's save is newer.
-      const isAll = this.#takeIn(document, updates, asked) === 0;
+      const isAll = this.#takeIn(document, listed, asked) === 0;
       kept.settled = isQuiet && isAll ? { changes } : undefined;
       kept.failures = 0;
       if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0) this.#storeSoon(document, isQuiet);

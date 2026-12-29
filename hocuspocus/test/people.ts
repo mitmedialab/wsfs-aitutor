@@ -29,13 +29,14 @@ export const until = async (what: string, is: () => boolean | Promise<boolean>, 
 
 type Row = Waiting & { id: number; at: number };
 /** All of it at one moment, to put it back to. */
-type Day = Pick<FakeBackend, "state" | "revision" | "text" | "owedSince" | "waiting"> & { last: number };
+type Day = Pick<FakeBackend, "state" | "revision" | "text" | "head" | "owedSince" | "waiting"> & { last: number };
 
 export class FakeBackend {
   state: string | null = null;
   revision = 0;
-  /** What the file says. */
+  /** What the file says, and the version that is. */
   text: string;
+  head: string = randomUUID();
   /** Since when its document is owed a look: something was saved or written, or stored while somebody typed. */
   owedSince: number | null = null;
   readonly seed: string;
@@ -54,6 +55,8 @@ export class FakeBackend {
    * - "deleted": the file is, so what is stored makes no version.
    */
   mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" = "here";
+  /** While "locked": the one kind of question that waits ("PUT"), if not all do. */
+  lockedFor?: string;
   /** How often it was asked anything. */
   asked = 0;
   /** How old what waits is before `waiting` lists its document: the host was told of it, and may be on its way. */
@@ -70,6 +73,8 @@ export class FakeBackend {
   listed: unknown[] = [];
   /** As it has said where a write goes, before that is heard. */
   onMerge?: () => void;
+  /** As it has read what it answers a load, before that is heard. */
+  onLoad?: () => void;
   /** As a store that is newer comes: "stale" has it taken for one that is not. */
   onStore?: (store: Store) => "stale" | void;
   /** As it has kept a store, before that is heard. "silent": it never is. */
@@ -91,7 +96,7 @@ export class FakeBackend {
       if (mood === "away") return request.socket.destroy();
       if (mood === "busy") return say(503);
       if (mood === "silent") return;
-      while (this.mood === "locked") await wait(5);
+      while (this.mood === "locked" && (this.lockedFor ?? request.method) === request.method) await wait(5);
       if (request.url === "/internal/documents/waiting") {
         this.asks.push("waiting");
         this.listed = this.isWaiting ? [{ entry: ENTRY, name: NAME, since: new Date(this.#since).toISOString() }] : [];
@@ -104,11 +109,15 @@ export class FakeBackend {
       if (this.mood === "other") return say(409);
       if (request.url !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
       this.asks.push(request.method as string);
-      if (body === undefined) return say(200, this.document);
+      if (body === undefined) {
+        const { document } = this;
+        this.onLoad?.();
+        return say(200, document);
+      }
       // One that is not newer stores nothing and lets nothing go.
       const isNewer = body.revision > this.revision && this.onStore?.(body) !== "stale";
       if (isNewer && this.#keep(body) === "silent") return request.socket.destroy();
-      return say(200, { updates: this.#rows });
+      return say(200, { updates: this.#rows, includes: this.includes });
     });
   }
 
@@ -151,7 +160,18 @@ export class FakeBackend {
 
   /** What it answers a load. */
   get document(): object {
-    return { state: this.state, seed: this.state === null ? this.seed : null, revision: this.revision, updates: this.#rows };
+    const { state, revision, includes } = this;
+    return { state, seed: state === null ? this.seed : null, revision, updates: this.#rows, includes };
+  }
+
+  /**
+   * The newest version that a document has which has all that was stored and
+   * every update that waits: the one the oldest write that waits replaced, or
+   * else what the file says.
+   */
+  get includes(): string {
+    const [oldest] = this.waiting.filter((row) => row.kind === "write");
+    return oldest === undefined ? this.head : (oldest as unknown as { base: string }).base;
   }
 
   /**
@@ -167,6 +187,7 @@ export class FakeBackend {
     if (!store.quiet) this.owedSince = Date.now();
     else if (this.mood !== "deleted" && this.waiting.length === 0) {
       this.owedSince = null;
+      if (store.text !== this.text) this.head = randomUUID();
       if (store.text !== this.text) this.versions.push((this.text = store.text));
     }
     return this.onKept?.(store);
@@ -187,7 +208,8 @@ export class FakeBackend {
 
   /** Somebody writes the file without having it open: it says that at once, and its document does not yet. */
   write(at: number, insert: string, remove = 0): string {
-    const [key, base, after] = [randomUUID(), randomUUID(), randomUUID()];
+    const [key, base, after] = [randomUUID(), this.head, randomUUID()];
+    this.head = after;
     this.#written.set(after, { at, remove, insert, before: this.text });
     this.text = this.text.slice(0, at) + insert + this.text.slice(at + remove);
     this.waiting.push({ id: (this.#last += 1), key, at: Date.now(), kind: "write", base, after });
@@ -198,6 +220,7 @@ export class FakeBackend {
   /** A save from a screen that lacked something makes the file say `text`: nothing is handed in that its document lacks. */
   saveOver(text: string) {
     this.text = text;
+    this.head = randomUUID();
     this.owedSince ??= Date.now();
   }
 
@@ -207,8 +230,8 @@ export class FakeBackend {
    * that were given out since, to something else.
    */
   get day(): Day {
-    const { state, revision, text, owedSince } = this;
-    return { state, revision, text, owedSince, waiting: [...this.waiting], last: this.#last };
+    const { state, revision, text, head, owedSince } = this;
+    return { state, revision, text, head, owedSince, waiting: [...this.waiting], last: this.#last };
   }
   restore({ last, ...day }: Day) {
     Object.assign(this, day, { waiting: [...day.waiting] });
@@ -254,6 +277,9 @@ export class World {
     const socket = new HocuspocusProviderWebsocket({ url: `ws://localhost:${this.service.port}`, delay: 50, minDelay: 0, maxDelay: 100, jitter: false });
     const refused: string[] = [];
     const closed: string[] = [];
+    // What came from the service, in the order it came: "update" for what goes into the document.
+    const heard: string[] = [];
+    doc.on("update", (_update: Uint8Array, origin: unknown) => void (origin === provider && heard.push("update")));
     const provider = new HocuspocusProvider({
       websocketProvider: socket,
       name: room,
@@ -265,6 +291,7 @@ export class World {
         if (reason === "away") setTimeout(() => void provider.authenticate(), 50);
       },
       onClose: ({ event }) => void closed.push(event.reason),
+      onStateless: ({ payload }) => void heard.push(payload),
     });
     provider.attach();
     const leave = () => {
@@ -273,7 +300,7 @@ export class World {
     };
     this.#leave.push(leave);
     return {
-      doc, provider, refused, closed, leave,
+      doc, provider, refused, closed, heard, leave,
       type: (at: number, what: string) => doc.getText(CONTENT).insert(at, what),
       text: () => textOf(doc),
       isSent: () => provider.synced && !provider.hasUnsyncedChanges,
@@ -296,7 +323,8 @@ export class World {
 
   stop = async () => {
     for (const leave of this.#leave) leave();
-    this.backend.mood = "here";
+    // Whatever a test that failed left it as.
+    Object.assign(this.backend, { mood: "here", onKept: undefined, onStore: undefined, onLoad: undefined, onMerge: undefined });
     await this.service.stop(300);
     this.backend.stop();
   };

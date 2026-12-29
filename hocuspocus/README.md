@@ -108,6 +108,37 @@ hands over the document and what waits as they were at one moment, and lets a
 write go in the step that stores the document that has it, so a write that
 waits is not in the document that was handed over.
 
+## Telling a page which version it has
+
+A page saves on top of the version of the file that its document has. It may
+take a version as one it has only when this service says so: the backend's own
+news of a version can reach a page before the characters do, and a save made
+then would take them out of the file.
+
+The word is a Hocuspocus stateless message on the document's socket, with the
+payload `{"includes":"<version id>"}`. It is put on the socket AFTER every
+update of the document that was waiting to be sent (`#tell` in `documents.ts`
+calls `document.flush()` first: Hocuspocus holds updates back for a moment and
+sends a stateless message at once). So a page that gets it has every character
+of that version. It is sent:
+
+1. to everybody, after a store is answered, with the version the answer names
+   (`includes`): one the store made, the file's after a write was merged, or
+   the file's as it was;
+2. to everybody, after a `pull` has taken in what waited, with the version that
+   answer names;
+3. to one page, each time it has been brought up to the document (after the
+   answer to its first sync message, in the `beforeSync` hook), with the last
+   version known.
+
+The backend names the newest version that a document has which has all that
+was stored and every update in the same answer: what the file says, or what the
+oldest waiting write replaced. It is said only when no write is known here that
+is not made in the document yet, whatever the backend lists, and not after an
+update that could not be read. The same version is not said twice in a row to
+everybody. The newest answer's word stands, also when it names an older version
+because the backend's database was put back.
+
 ## What a save costs
 
 The backend tells this service of every save (`pull`). For a file somebody has
