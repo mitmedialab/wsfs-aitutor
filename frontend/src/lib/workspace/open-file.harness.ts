@@ -26,7 +26,7 @@ export const openWhileTheBackendIsAway = async ({ isTypedIn = false }: { isTyped
   const pages = [await openPage(), await openPage(undefined, { by: "teacher", readonly: true })];
   for (const page of pages) await page.workspace.read("f");
   backendAway(true, pages);
-  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", "a\n", rooms, {}, workspace, readonly);
+  const open = ({ rooms, workspace }: Page, readonly: boolean) => new SharedTextFile("E-f", "f", "a\n", undefined, rooms, {}, workspace, readonly);
   const files = { mine: open(pages[0]!, false), readers: open(pages[1]!, true) };
   const look = (one: SharedTextFile) => ({ says: one.source, readonly: one.file.readonly });
   const lookAtBoth = () => ({ mine: look(files.mine), readers: look(files.readers) });
@@ -52,7 +52,7 @@ export const saveBecauseOf = async (cause: Cause, withNoConnection = false) => {
   const page = await openPage(machine);
   const { workspace, rooms } = page;
   const file = new OpenFile({ id: "E-f", path: "f" } as never, rooms, {}, workspace, false);
-  file.share("a\n");
+  file.share("a\n", server.versionIds("f")[0]!);
   const classmate = cause === "typing at once" ? await openPage(undefined, { by: "classmate" }) : undefined;
   await classmate?.open();
   await pass(2_000);

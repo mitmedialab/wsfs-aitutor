@@ -202,11 +202,13 @@
   onDestroy(() => (isOnScreen = false));
 
   const read = () => {
+    // The one that is read now, whatever the file is at by the time it is here.
+    const version = params.workspace.shown(params.openFile.id)?.version ?? null;
     params.workspace
       .read(params.openFile.path)
       .then((content) => {
         if (!isOnScreen || !content) return;
-        if (content.kind === "text") params.openFile.share(content.text);
+        if (content.kind === "text") params.openFile.share(content.text, version);
         else binary = content;
       })
       /**

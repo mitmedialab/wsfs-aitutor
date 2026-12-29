@@ -50,11 +50,8 @@ export type EntrySnapshot = {
    */
   executions: number;
   /**
-   * The transaction this snapshot submitted for it, if it submitted one.
-   *
-   * Its content version does not exist yet -- the token above is still the
-   * old one -- so this is what names the version the user was actually
-   * looking at.
+   * The transaction this snapshot submitted for it, if it submitted one: what
+   * was on screen was in no version yet, and is in this one.
    */
   storedTransaction?: string;
 };
@@ -108,23 +105,27 @@ export const createSnapshotTaker = ({
   const snapshot = ({ resolveDirty = false, origin }: SnapshotOptions = {}): Snapshot => {
     // One pass, before anything is read, so every entry below is described
     // as of the same moment.
+    const versionsOnScreen = new Map<Id, contract.Version>();
     const storedTransactions = new Map<Id, string>();
-    if (resolveDirty)
-      for (const [entry, open] of openFiles) {
-        const sharedText = open.sharedText;
-        // Somebody who may only read can save nothing: theirs names the version the file is at.
-        if (sharedText === undefined || open.readonly || (!sharedText.dirty && sharedText.isAtItsVersion)) continue;
-        /**
-         * The transaction is known SYNCHRONOUSLY or not at all. A snapshot
-         * describes the moment it was asked for, so waiting on the write
-         * would describe a later one.
-         *
-         * A file that is not text any more names a draft: the server can
-         * rebuild that as well.
-         */
-        const transaction = sharedText.send(origin)?.transaction;
-        if (transaction !== undefined) storedTransactions.set(entry, transaction);
-      }
+    for (const [entry, { sharedText, readonly }] of openFiles) {
+      if (sharedText === undefined) continue;
+      const { version } = sharedText;
+      if (version !== undefined) versionsOnScreen.set(entry, version);
+      // Somebody who may only read can save nothing: theirs names the version the file is at.
+      if (!resolveDirty || readonly || (!sharedText.dirty && version !== undefined)) continue;
+      /**
+       * The transaction is known SYNCHRONOUSLY or not at all. A snapshot
+       * describes the moment it was asked for, so waiting on the write
+       * would describe a later one.
+       *
+       * A file that is not text any more names a draft: the server can
+       * rebuild that as well.
+       */
+      const transaction = sharedText.send(origin)?.transaction;
+      if (transaction === undefined) continue;
+      storedTransactions.set(entry, transaction);
+      versionsOnScreen.set(entry, transaction);
+    }
 
     const index = workspace.index();
     // Copied up front: reading the set is what makes a live view of this
@@ -144,7 +145,7 @@ export const createSnapshotTaker = ({
           name: entry.name_version,
           parent: entry.parent_version,
           deleted: entry.deleted_version,
-          content: workspace.shown(entry.id)?.version ?? null,
+          content: versionsOnScreen.get(entry.id) ?? workspace.shown(entry.id)?.version ?? null,
         },
         open: open !== undefined,
         visible: visibleIds.has(entry.id),
@@ -166,11 +167,11 @@ export const createSnapshotTaker = ({
   return snapshot;
 };
 
-/** Each entry's write a snapshot sent, for `workspace.snapshot` to name. */
-const collectStoredWrites = (snapshot: Snapshot) =>
+/** The version of each open file that says what was on screen, for `workspace.snapshot` to name. */
+const collectVersionsOnScreen = (snapshot: Snapshot) =>
   new Map(
-    snapshot.entries.flatMap((one) =>
-      one.storedTransaction === undefined ? [] : [[one.entry, one.storedTransaction] as const],
+    snapshot.entries.flatMap(({ entry, open, versions }) =>
+      open && versions.content !== null ? [[entry, versions.content] as const] : [],
     ),
   );
 
@@ -180,8 +181,8 @@ const collectStoredWrites = (snapshot: Snapshot) =>
  * `snapshot` describes it, `files` are the entries it names, and `submission` is the
  * transaction naming it on the server. What is on screen and in no version is
  * stored first (`resolveDirty`), so the snapshot names that write, which says that it
- * was made for a run or a question (`origin`). Writes already on
- * their way are named by `workspace.snapshot` itself.
+ * was made for a run or a question (`origin`). Of a file that isn't open,
+ * `workspace.snapshot` itself names the version this client shows.
  */
 export const submitSnapshot = (
   workspace: Pick<Workspace, "snapshot">,
@@ -190,7 +191,7 @@ export const submitSnapshot = (
 ): { snapshot: Snapshot; files: Id[]; submission: Submission } => {
   const snapshot = takeSnapshot({ resolveDirty: true, origin });
   const files = snapshot.entries.map((one) => one.entry);
-  const submission = workspace.snapshot(files, { storedTransactions: collectStoredWrites(snapshot) });
+  const submission = workspace.snapshot(files, { versionsOnScreen: collectVersionsOnScreen(snapshot) });
   return { snapshot, files, submission };
 };
 
@@ -211,7 +212,7 @@ export const describeTabs = (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `snapshot.harness.ts`.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { describeTabsOf, takeASnapshot } from "./snapshot.harness";
+import type { describeTabsOf, takeASnapshot, takeASnapshotOfNoDocument } from "./snapshot.harness";
 
 declare namespace createSnapshotTaker {
   /**
@@ -226,6 +227,20 @@ declare namespace createSnapshotTaker {
       [args: [{ types: true }], expected: { screen: "mine\na\ntheirs\n"; named: "mine\na\ntheirs\n"; saves: 1 }],
       [args: [{ saved: true }], expected: { screen: "a\ntheirs\n"; named: "a\ntheirs\n"; saves: 0 }],
       [args: [{ readonly: true }], expected: { screen: "a\ntheirs\n"; named: "a\n"; saves: 0 }],
+    ]
+  >;
+
+  /**
+   * Also where the screen isn't the file's document: before that is here, and once
+   * the file is no text any more, whether or not something was typed since. What was
+   * kept then is kept once.
+   */
+  export type NamesWhatIsNoDocument = Table<
+    typeof takeASnapshotOfNoDocument,
+    [
+      [args: ["the document hasn't come"], expected: { screen: "a\n"; named: "a\n"; saves: 0 }],
+      [args: ["bytes were written over it"], expected: { screen: "a\nmine\n"; named: "a\nmine\n"; saves: 0 }],
+      [args: ["and then it was typed in"], expected: { screen: "a\nmine\nmore\n"; named: "a\nmine\nmore\n"; saves: 1 }],
     ]
   >;
 }

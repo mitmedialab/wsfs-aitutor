@@ -29,7 +29,7 @@ import { LONGEST_ASK_MS, RoomStore, type Refusal } from "./room-store";
 import { CONTENT } from "./room-text";
 import type { Copy, Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
-import { seedOf } from "./seed";
+import { isAsItBegan, seedOf } from "./seed";
 
 export type { Enter, Persist, Provider, Replacement, Told } from "./room-types";
 
@@ -102,8 +102,8 @@ export class Room {
     opened?: contract.OpenedDocument,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
-    this.doc.on("update", (_: Uint8Array, origin: unknown) => {
-      if (origin !== THE_FILE) this.#roomStore.noteChange();
+    this.doc.on("update", (_: Uint8Array, origin: unknown, __: Y.Doc, { local }: Y.Transaction) => {
+      if (origin !== THE_FILE) this.#roomStore.noteChange(local);
     });
     if (opened === undefined) return;
     this.#takeIn(opened);
@@ -153,6 +153,30 @@ export class Room {
     this.#letIn();
   }
 
+  /**
+   * What this machine has of the documents that the file had before is kept in this
+   * person's history, unless nobody typed there, or the file says the same: what a tab
+   * that is gone had typed and not saved is nowhere else. Called before anybody can type
+   * here: until then this room says what the file does. `former`: what the room before
+   * this one said, and when that is stored.
+   */
+  async #keepFormers(former?: { text: string; isStored: Promise<void> }): Promise<void> {
+    const { persist, readonly } = this.rooms;
+    if (readonly) return;
+    const now = this.text.toString();
+    for (const document of persist.documentsOf(this.entry).filter((one) => one !== this.document)) {
+      const doc = new Y.Doc();
+      const copy = persist.keep(this.entry, document, doc);
+      const isElsewhere = copy.handOver();
+      await copy.whenLoaded;
+      const text = doc.getText(CONTENT).toString();
+      if (text === "" || text === now || isAsItBegan(document, doc)) isElsewhere();
+      else (text === former?.text ? former.isStored : this.#roomStore.keepFormer(text)).then(isElsewhere, () => undefined);
+      await copy.stop();
+      doc.destroy();
+    }
+  }
+
   /** The document has this name: from here on it is kept on this machine, with what is there already. */
   #keepAs(document: string): Promise<void> {
     this.document = document;
@@ -177,6 +201,8 @@ export class Room {
   #letIn(): void {
     if (this.ready || this.isClosing || this.replacement !== undefined || this.document === undefined) return;
     this.ready = true;
+    // One that another room gives way to is told by that what became of its text.
+    if (this.#opening !== undefined) void this.#keepFormers();
     this.#provider = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, {
       over: () => void this.catchUp(),
       includes: (version) => this.#roomStore.include(version),
@@ -185,8 +211,8 @@ export class Room {
   }
 
   /** The server says that the file is at `version`, and has this `document`: until somebody opens it, the one it will begin with. */
-  hear(version: contract.Version, document = version): void {
-    this.#roomStore.hear(version);
+  hear(version: contract.Version, document = version, isAnew = false): void {
+    this.#roomStore.hear(version, isAnew);
     if (document !== this.document) void this.catchUp();
   }
 
@@ -251,9 +277,9 @@ export class Room {
     this.#roomStore.hasStored(all, version);
   }
 
-  /** Whether everything heard of the file is in this document. */
+  /** Whether everything heard of the file is in this document, or nothing more will be, since the file is something else now. */
   get isCaughtUp(): boolean {
-    return this.#asked === this.#missed;
+    return this.#asked === this.#missed || this.replacement !== undefined;
   }
 
   /** The file at `version`, from the workspace's cache where that is what it shows. */
@@ -271,6 +297,11 @@ export class Room {
   /** What the server would not take of what is on screen, if it said so. */
   refusal(): Refusal | undefined {
     return this.#roomStore.refusal();
+  }
+
+  /** Of a file that is no text any more: what was last kept of it that says what is on screen, if anything does. */
+  keptAs(): contract.Version | undefined {
+    return this.#roomStore.keptAs();
   }
 
   /** Since when it has held what isn't in the file, and this person, who may only read, can't save. */
@@ -314,7 +345,7 @@ export class Room {
    */
   standDown(mime: string | null): void {
     if (this.replacement !== undefined) return;
-    this.#roomStore.keepWhatWasShowing();
+    this.#roomStore.keepWhatWasShowing(mime);
     this.replacement = { mime };
     this.#endOpening?.();
   }
@@ -344,7 +375,8 @@ export class Room {
     this.#roomStore.stopLooking();
     if (next === undefined) this.#roomStore.sendWhatIsLeft();
     else {
-      this.#roomStore.keepUnless(next.text.toString());
+      const text = this.text.toString();
+      void next.#keepFormers({ text, isStored: this.#roomStore.keepUnless(next.text.toString()) });
       this.#giveWay(next);
     }
     this.#endOpening?.();
@@ -422,7 +454,7 @@ declare namespace Room {
       [args: [{}], expected: WrittenOnce<true>],
       [args: [{ isAway: true }], expected: WrittenOnce<true>],
       [args: [{ diesAfter: 80 }], expected: WrittenOnce<true>],
-      [args: [{ diesAfter: 200 }], expected: WrittenOnce<false>],
+      [args: [{ diesAfter: 300 }], expected: WrittenOnce<false>],
       [args: [{ diesAfter: 1_000; isUnheard: true }], expected: WrittenOnce<true>],
     ]
   >;
@@ -539,7 +571,7 @@ declare namespace Room {
       [args: [{ gone: "and back" }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
       [
         args: [{ gone: "and back before the backend" }],
-        expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\nand offline\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true },
+        expected: { page: "a\nb\nand offline\n"; file: "a\nb\nand offline\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\nand offline\non\n"; isTheSame: true; isSaved: true },
       ],
       [args: [{ readonly: true; isWritten: true }], expected: { page: "a\nwritten\n"; file: "a\nwritten\n"; history: []; told: 0; isKept: true; then: "a\nwritten\n"; isTheSame: true; isSaved: true }],
     ]

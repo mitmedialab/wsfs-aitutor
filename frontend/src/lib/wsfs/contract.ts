@@ -114,6 +114,9 @@ export const OTHER_DOCUMENT = "the file has another document now";
 /** Why a save is in its author's history as a draft that nobody asked for (`Version.why`): it was kept beside the file. */
 export const NOT_SEEN = "somebody else had changed the file";
 
+/** What a write is answered that was made from an older version of the file than the server has. */
+export const ALREADY_WRITTEN = "content was already updated";
+
 /** What anything is answered that names an entry the server doesn't have, and so has no history of. */
 export const ENTRY_UNKNOWN = "no such entry";
 
@@ -210,7 +213,16 @@ import type {
   Invoke,
   Table,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { entryIs, labelsOf, opChangesNothing } from "./contract.harness";
+import type { entryIs, labelsOf, opChangesNothing, saidByTheServer } from "./contract.harness";
+
+declare namespace OTHER_DOCUMENT {
+  /** The server's own words (`Refusal` in `backend/wsfs/contract.py`), which are compared here: they are changed in both places or in neither. */
+  export type SaidByTheServer = Expect<
+    Invoke<typeof saidByTheServer, []>,
+    "=",
+    { UNSOUND: true; OTHER_DOCUMENT: true; NOT_SEEN: true; ALREADY_WRITTEN: true; ENTRY_UNKNOWN: true; ID_TAKEN: true }
+  >;
+}
 
 declare namespace isRefused {
   export type Cases = Table<

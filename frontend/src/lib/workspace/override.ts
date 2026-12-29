@@ -6,7 +6,8 @@
  * last stored. So a read answers from the room, a write goes into it (and is
  * stored from there). Anything not open falls through to the workspace, and so
  * do bytes: no text can take them, and the room hears of them as it does of
- * anybody's (`Room.hear`).
+ * anybody's (`Room.hear`). So does a file that bytes were written over while it is
+ * open: what its tab still shows is no longer the file.
  * `Workspace.svelte` hands the one it builds to the editor (`provider`) and
  * to both kernels (`kernels.ts`).
  */
@@ -27,13 +28,15 @@ export const openFilesOverride = ({
 }): FileOverride => ({
   get: (path) => {
     const id = mapping.of(path);
-    if (id) return openFiles.get(id)?.sharedText?.source;
+    const sharedText = id ? openFiles.get(id)?.sharedText : undefined;
+    if (sharedText?.room?.replacement === undefined) return sharedText?.source;
   },
   put: (path, value) => {
     const id = mapping.of(path);
     if (!id) return false;
     const file = openFiles.get(id);
     const sharedText = file?.sharedText;
+    if (sharedText?.room?.replacement !== undefined) return false;
     /**
      * The editor writing back what it is already showing.
      *
@@ -75,7 +78,7 @@ export const openFilesOverride = ({
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `override.harness.ts`.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { writeFromAProgram, writeFromAReadersProgram } from "./override.harness";
+import type { writeFromAProgram, writeFromAReadersProgram, writeOverAnOpenFileOfBytes } from "./override.harness";
 
 declare namespace openFilesOverride {
   /**
@@ -87,6 +90,13 @@ declare namespace openFilesOverride {
     Invoke<typeof writeFromAProgram, ["x,y\n", ["x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n", "x,y\r\n1,2\r\n3,4\r\n"]]>,
     "=",
     { readBack: ["x,y\n1,2\n", "x,y\n1,2\n", "x,y\n1,2\n3,4\n"]; stores: 2 }
+  >;
+
+  /** Once bytes were written over a file, a program reads those and writes the file, though its tab still shows the text it had. */
+  export type OverAnOpenFileOfBytes = Expect<
+    Invoke<typeof writeOverAnOpenFileOfBytes, []>,
+    "=",
+    { read: undefined; isTaken: false; says: "x,y\n" }
   >;
 
   /** A program run by somebody who may only read the file changes nothing on screen: its write goes to the server, which refuses it. */

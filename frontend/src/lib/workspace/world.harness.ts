@@ -36,9 +36,9 @@ export const pass = async (ms: number) => {
 
 const copyInto = (to: Y.Doc, from: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
 
-/** What one computer keeps: the outbox, the bytes, a copy of each document, and which of them each file had last. */
+/** What one computer keeps: the outbox, the bytes, a copy of each document, and whether what that has is known to be elsewhere. */
 export const createMachine = () => ({
-  disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, Y.Doc>(), documents: new Map<string, string>(),
+  disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, { entry: string; doc: Y.Doc; isHandedOver: boolean }>(),
 });
 
 export const createWorld = (starters: Record<string, string>) => {
@@ -82,16 +82,29 @@ export const createWorld = (starters: Record<string, string>) => {
       restoredOutbox: machine.disk.restoreOutbox(),
     });
     const persist: Persist = {
-      documentOf: (entry) => machine.documents.get(entry),
+      documentsOf: (entry) => [...machine.copies].filter(([, one]) => one.entry === entry && !one.isHandedOver).map(([document]) => document),
       keep: (entry, document, doc) => {
-        const copy = machine.copies.get(document) ?? new Y.Doc();
+        const copy = machine.copies.get(document) ?? { entry, doc: new Y.Doc(), isHandedOver: false };
         machine.copies.set(document, copy);
-        machine.documents.set(entry, document);
-        copyInto(copy, doc);
-        copyInto(doc, copy);
-        const keep = (update: Uint8Array) => void (page.isAlive && Y.applyUpdate(copy, update));
+        copy.isHandedOver = false;
+        copyInto(copy.doc, doc);
+        copyInto(doc, copy.doc);
+        let changes = 0;
+        copy.doc.on("update", () => (changes += 1));
+        const keep = (update: Uint8Array) => {
+          if (!page.isAlive) return;
+          Y.applyUpdate(copy.doc, update);
+          copy.isHandedOver = false;
+        };
         doc.on("update", keep);
-        return { whenLoaded: Promise.resolve(), stop: async () => doc.off("update", keep) };
+        return {
+          whenLoaded: Promise.resolve(),
+          stop: async () => doc.off("update", keep),
+          handOver: () => {
+            const had = changes;
+            return () => void (page.isAlive && changes === had && (copy.isHandedOver = true));
+          },
+        };
       },
     };
     const inHistory: string[] = [];

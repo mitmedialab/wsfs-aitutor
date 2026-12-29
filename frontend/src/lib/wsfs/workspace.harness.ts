@@ -1069,12 +1069,12 @@ export const waitForAnswers = async () => {
   return { ofAFileWithNone: none, beforeTheAnswer, afterTheAnswer: isAnswered };
 };
 
-/** A write the caller has only just made, named through `storedTransactions`. */
+/** A write the caller has only just made, named through `versionsOnScreen`. */
 export const snapshotOfStored = async () => {
   const { answer, release } = holdWrites();
   const { workspace, requests } = await connectToFake({ answer });
   const draft = workspace.keep("MAIN", "kept as a draft");
-  const submission = workspace.snapshot(["MAIN"], { storedTransactions: new Map([["MAIN", draft.transaction]]) });
+  const submission = workspace.snapshot(["MAIN"], { versionsOnScreen: new Map([["MAIN", draft.transaction]]) });
   await tick();
   const beforeTheAnswer = requests.map((one) => one.op);
   await release();

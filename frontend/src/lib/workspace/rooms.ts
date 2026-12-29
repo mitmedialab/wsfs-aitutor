@@ -16,6 +16,7 @@ import type { Enter, Persist } from "./room-types";
  */
 export class Rooms {
   readonly byEntry = new Map<string, Room>();
+  readonly #heard = new Map<string, Set<contract.Version>>();
 
   readonly #stopHearing: (() => void)[];
 
@@ -29,7 +30,7 @@ export class Rooms {
     readonly wentToHistory: (entry: string) => void = () => {},
   ) {
     this.#stopHearing = [
-      workspace.followDocuments(({ entry, version, document }) => this.byEntry.get(entry)?.hear(version, document)),
+      workspace.followDocuments(({ entry, version, document, isAnew }) => this.byEntry.get(entry)?.hear(version, document, isAnew)),
       workspace.readOpenFiles((entry) => (readonly ? undefined : this.byEntry.get(entry)?.typedText)),
       workspace.watch((changes) => {
         for (const change of changes) this.#tell(change);
@@ -40,6 +41,13 @@ export class Rooms {
   /** A file that is deleted has no text any more. What is written in one comes as its document. */
   #tell(change: Change) {
     if (change.kind === "removal") this.byEntry.get(change.entry)?.standDown(null);
+  }
+
+  /** Every version that this page heard a file was at while it was open, however often it was closed since. One that comes back tells that the server was put back to a backup (`RoomStore.hear`). */
+  heardOf(entry: string): Set<contract.Version> {
+    const heard = this.#heard.get(entry) ?? new Set();
+    this.#heard.set(entry, heard);
+    return heard;
   }
 
   /** The version the workspace believes this entry's content is at. */
@@ -54,14 +62,15 @@ export class Rooms {
   }
 
   /**
-   * Which document this file has, as far as this browser knows: the one it keeps
-   * a copy of, or the one the server told it of. A file that nobody has opened
-   * begins one, which is named after the version it is at (`seed.ts`). It may
-   * turn out to have another by now, which the server says.
+   * Which document this file has, as far as this browser knows: THE ONE THE SERVER
+   * TOLD IT OF, and not the one this machine has a copy of, which may be from before
+   * the file was made again or the server put back to a backup. A file that nobody
+   * has opened begins one, which is named after the version it is at (`seed.ts`). It
+   * may turn out to have another by now, which the server says as it is opened.
    */
   documentOf(entry: string): string | undefined {
     const file = this.workspace.entries().get(entry);
-    return this.persist.documentOf(entry) ?? file?.document ?? file?.content_version ?? undefined;
+    return file?.document ?? file?.content_version ?? undefined;
   }
 
   /**

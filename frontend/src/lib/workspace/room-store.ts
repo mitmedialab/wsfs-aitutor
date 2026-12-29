@@ -35,7 +35,7 @@ import { lineFeeds } from "../line-ends";
 import type { contract, Submission } from "../wsfs";
 import { OTHER_DOCUMENT } from "../wsfs/contract";
 import { NotStored } from "../wsfs/transport";
-import type { Typed } from "../wsfs/types";
+import type { Saving, Typed } from "../wsfs/types";
 import type { Room } from "./room.svelte";
 
 /** How long after a change to look whether what this document has is anywhere else, in ms, and up to as long again at random. */
@@ -61,6 +61,8 @@ type Sent = {
   /** All that the document had, and what of that the server was taken to have. The save brought the rest. */
   had: Y.Snapshot;
   over: Y.Snapshot;
+  /** How much of what was changed on this page is in it: `RoomStore.#ownChanges` as it was sent. */
+  ownChanges: number;
   /** `RoomStore.#proofs` as it was sent. */
   proofs: number;
   answered: Promise<contract.Response>;
@@ -91,12 +93,15 @@ export class RoomStore {
   #proof: contract.Version | undefined;
   /** How often somebody else than this page's own saves proved one. */
   #proofs = 0;
-  /** The version the file is at, if it isn't known to be in this document. */
+  /** The version the file is at, as this page last heard. */
+  #at: contract.Version | undefined;
+  /** The same, if it isn't known to be in this document. */
   #missing: contract.Version | undefined;
+  /** The server has yet to say what it has, whichever version is in this document. */
+  #isToAsk = false;
   /** What Hocuspocus says that this document has, before anybody said that the file is at that. */
   #included: contract.Version | undefined;
-  /** Every version that this page heard the file was at, and those of its own saves that it hasn't yet. */
-  readonly #heard = new Set<contract.Version>();
+  /** Those of this page's own saves that it hasn't heard of yet. */
   readonly #unheard = new Set<contract.Transaction>();
 
   /** When the document last took in what neither the server nor this machine's copy may have; and what only that copy may. */
@@ -107,6 +112,9 @@ export class RoomStore {
   #looks = 0;
   /** Whether Hocuspocus had all of it at the last look, and was left to see to it. */
   #isLeftToIt = false;
+  /** How often something was changed on this page, by whoever sits at it, and how much of that was in the last save the server took. */
+  #ownChanges = 0;
+  #ownSaved = 0;
   #following: ReturnType<typeof setTimeout> | undefined;
   #asks = 0;
 
@@ -116,7 +124,11 @@ export class RoomStore {
   hasStored(update: Uint8Array, version: contract.Version): void {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, update);
-    this.#has = Y.snapshot(doc);
+    const has = Y.snapshot(doc);
+    // As long as each answer brings something, the next question is as soon after.
+    if (!hasAllOf(this.#has, has)) this.#asks = 0;
+    this.#has = has;
+    this.#isToAsk = false;
     this.#prove(version);
     const head = this.room.rooms.token(this.room.entry);
     // Written whole over the file, and not in its document yet; or this page has yet to hear of `version`.
@@ -137,39 +149,61 @@ export class RoomStore {
   #prove(version: contract.Version): void {
     if (version !== this.#proof) this.#proofs += 1;
     this.#proof = version;
-    if (version === this.room.rooms.token(this.room.entry)) this.#heard.add(version);
+    if (version !== this.room.rooms.token(this.room.entry)) return;
+    this.#at = version;
+    this.#heard.add(version);
   }
 
-  /** The file is at `version` now. */
-  hear(version: contract.Version): void {
-    const isOwn = this.#unheard.delete(version);
-    const wasHeard = this.#heard.has(version);
-    this.#heard.add(version);
-    if (version === this.#missing) return;
-    if (version === this.#proof || version === this.#included || isOwn) {
-      if (version === this.#included) this.#prove(version);
-      // Unless something newer is proven already, of which this page has yet to hear.
-      else if (isOwn && this.#proof !== undefined && this.#heard.has(this.#proof)) this.#proof = version;
-      this.#included = undefined;
-      this.#missing = undefined;
-      return this.#follow();
-    }
-    this.#missing = version;
-    this.#asks = 0;
-    // It was at this before, so the server has been put back to a backup.
-    if (wasHeard) this.#has = Y.emptySnapshot;
-    // Hocuspocus says so in a moment, if it is there and sends what it has.
-    if (wasHeard || !this.room.isLive) void this.room.catchUp();
-    else this.#follow();
+  /** Every version that this page heard the file was at. */
+  get #heard(): Set<contract.Version> {
+    return this.room.rooms.heardOf(this.room.entry);
   }
 
   /**
-   * As long as a version is missing, the server is asked for the document again: it
-   * may be one written whole over the file, which only Hocuspocus can put in, and
-   * nobody says when that is done to a page that can't reach it.
+   * The file is at `version` now. `isAnew`: as the server says it of every file after
+   * this page's connection to it was cut.
+   *
+   * THE SERVER MAY HAVE BEEN PUT BACK TO A BACKUP, and what it had said it has it has
+   * no more. It has been if the file is again at what it was at before. It may have
+   * been if the connection was cut and the file is at another version than before. So
+   * it is asked, whoever says meanwhile that this version is in the document: that
+   * may be true, and is no answer to what the server lacks.
+   */
+  hear(version: contract.Version, isAnew = false): void {
+    const isOwn = this.#unheard.delete(version);
+    const isElsewhere = version !== this.#at;
+    const isPutBack = isElsewhere && this.#heard.has(version);
+    this.#at = version;
+    this.#heard.add(version);
+    if (isElsewhere && (isPutBack || isAnew)) this.#isToAsk = true;
+    if (isPutBack) this.#countNothingAsStored();
+    if (version !== this.#missing) {
+      if (version === this.#included) this.#prove(version);
+      // Unless something newer is proven already, of which this page has yet to hear.
+      else if (isOwn && this.#proof !== undefined && this.#heard.has(this.#proof)) this.#proof = version;
+      this.#missing = isOwn || version === this.#proof ? undefined : version;
+    }
+    this.#follow();
+  }
+
+  /** Until the server has said what it has: the page says that it is unsaved, and one that goes meanwhile leaves all of its document behind. */
+  #countNothingAsStored(): void {
+    this.#has = Y.emptySnapshot;
+    this.#ownSaved = 0;
+    // Also of a file that was only opened here: what came from the server then may be nowhere else now.
+    this.#changedAt ??= Date.now();
+  }
+
+  /**
+   * As long as a version is missing, the server is asked for the document again and
+   * again: that is how a page that can't reach Hocuspocus sees what others type, and
+   * the version may be one written whole over the file, which only Hocuspocus can put
+   * in, and nobody says when that is done. ONCE IN SOME SECONDS, HOWEVER MANY ARE
+   * TYPING, since each answer is the whole document. If Hocuspocus is there, it says
+   * that the version is in the document before the first question.
    */
   #follow(): void {
-    if (this.#missing === undefined || this.room.isClosing) {
+    if ((this.#missing === undefined && !this.#isToAsk) || this.room.isClosing) {
       clearTimeout(this.#following);
       this.#following = undefined;
       this.#asks = 0;
@@ -177,7 +211,7 @@ export class RoomStore {
     }
     this.#following ??= setTimeout(() => {
       this.#following = undefined;
-      if (this.#missing === undefined || this.room.isClosing) return;
+      if ((this.#missing === undefined && !this.#isToAsk) || this.room.isClosing) return;
       this.#asks += 1;
       void this.room.catchUp();
     }, this.#waitAfter(this.#asks));
@@ -190,8 +224,9 @@ export class RoomStore {
 
   // ── what is still to be saved ──────────────────────────────────────────────
 
-  /** The document took something in, from anybody but the server. */
-  noteChange(): void {
+  /** The document took something in, from anybody but the server. `isOwn`: it was changed on this page. */
+  noteChange(isOwn: boolean): void {
+    if (isOwn) this.#ownChanges += 1;
     this.#changedAt = Date.now();
     this.#looks = 0;
     this.#isLeftToIt = false;
@@ -223,10 +258,18 @@ export class RoomStore {
    * look leaves it to that. It may be gone before it has, though, or take the file to
    * say it since before the backend was put back to a backup. So this looks on until
    * the file says it, and from the second look sees to it here.
+   *
+   * WHO SAVES IS THE AUTHOR of what they save, and this may be somebody else's typing
+   * alone. So nothing of that is saved here that the file may say already: while its
+   * text isn't known, that is asked for, and only what was typed on this page is saved.
    */
   look(): void {
     const { room } = this;
     if (!room.ready || room.replacement !== undefined || room.isClosing || room.rooms.readonly || !this.#isToBeSaved()) return;
+    if (this.#isInTheFile === undefined) {
+      room.rooms.workspace.warm(room.entry);
+      if (this.#ownChanges === this.#ownSaved) return this.#lookSoon(this.#waitAfter(this.#looks++));
+    }
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
     const isLeftToIt = room.hasAll && !this.#isLeftToIt;
@@ -241,12 +284,21 @@ export class RoomStore {
     return Y.snapshotContainsUpdate(known, update) ? undefined : update;
   }
 
-  /** Whether the file, as far as this browser has it, says what is on screen. */
-  get #isInTheFile(): boolean {
+  /** Whether the file says what is on screen. Undefined while its text isn't here. */
+  get #isInTheFile(): boolean | undefined {
     const { rooms, entry, text } = this.room;
     const head = rooms.token(entry);
     const file = head === null ? undefined : rooms.workspace.cachedAt(entry, head);
-    return file?.kind === "text" && lineFeeds(file.text) === text.toString();
+    return file?.kind === "text" ? lineFeeds(file.text) === text.toString() : undefined;
+  }
+
+  /**
+   * Whether what is left here is this page's to save as it goes, with nobody to look
+   * again: what was changed on it, and of what others typed only what is known to be
+   * neither in the file nor with Hocuspocus.
+   */
+  get #isItsToLeave(): boolean {
+    return this.#ownChanges > this.#ownSaved || (this.#isInTheFile === false && !this.room.hasAll);
   }
 
   /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. */
@@ -315,12 +367,13 @@ export class RoomStore {
   /** What `Room.send` does. */
   send(origin: contract.StatedOrigin = "typing"): Submission {
     const { room } = this;
-    if (room.replacement !== undefined) return this.#keepAsDraft(origin);
+    // One that is deleted takes a save as it is refused: its characters are in the file once that is back.
+    if (room.replacement !== undefined && room.replacement.mime !== null) return this.#keepAsDraft(origin);
     const typed = this.#typed(origin);
     const refusedSince = this.#last?.refusedSince;
     const submission = room.rooms.workspace.save(room.entry, typed);
     const { transaction, answered } = submission;
-    const sent: Sent = { typed, transaction, answered, had: Y.snapshot(room.doc), over: this.#has, proofs: this.#proofs, refusedSince };
+    const sent: Sent = { typed, transaction, answered, had: Y.snapshot(room.doc), over: this.#has, ownChanges: this.#ownChanges, proofs: this.#proofs, refusedSince };
     this.#last = sent;
     this.#unheard.add(transaction);
     const askedAt = Date.now();
@@ -347,20 +400,19 @@ export class RoomStore {
     if (answer.rejected) return void room.catchUp();
     // Not if it turned out since to lack what the save took it to have: then it lacks that still.
     const isAllThere = hasAllOf(this.#has, sent.over);
-    if (isAllThere && (!answer.draft || room.isLive)) this.#has = together(this.#has, sent.had);
+    // Kept beside, since the file is at something else than this page took it to be at. That is known, or Hocuspocus says it in a moment.
+    const isExplained = !answer.draft || room.isLive || this.#missing !== undefined;
+    if (isAllThere && isExplained) {
+      this.#has = together(this.#has, sent.had);
+      this.#ownSaved = Math.max(this.#ownSaved, sent.ownChanges);
+    }
     if (!answer.draft) {
       // A version follows the one it was typed on. So if a newer one than that is proven by now, that is newer than this too.
       if (sent.proofs === this.#proofs) this.#proof = sent.transaction;
       if (!isAllThere) void room.catchUp();
-    } else if (!room.isLive) {
-      /**
-       * Kept beside: the file isn't at what this page took it to be at, and nobody is
-       * here to say why. If the server went back to a backup, it lacks what this
-       * page counts as stored. So nothing counts as that until it has said what it
-       * has: the page says that it is unsaved, and one that goes meanwhile leaves
-       * all of its document behind.
-       */
-      this.#has = Y.emptySnapshot;
+    } else if (!isExplained) {
+      // If the server went back to a backup, it lacks what this page counts as stored.
+      this.#countNothingAsStored();
       void room.catchUp();
     }
     this.#lookSoon();
@@ -369,7 +421,7 @@ export class RoomStore {
   /** The room is being put down: nobody here will look again. */
   sendWhatIsLeft(): void {
     const { replacement, rooms } = this.room;
-    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft) this.send("leaving");
+    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft && this.#isItsToLeave) this.send("leaving");
   }
 
   /**
@@ -383,6 +435,12 @@ export class RoomStore {
     const { document, replacement, rooms, entry } = this.room;
     if (document === undefined || rooms.readonly) return;
     const text = this.room.text.toString();
+    const last = this.#last;
+    if (replacement?.mime === null) {
+      if (last?.typed.text !== text) rooms.workspace.rescue(entry, this.#typed("leaving"));
+      else if (last.answer === undefined) rooms.workspace.rescue(entry, last.typed, last.transaction);
+      return;
+    }
     if (replacement !== undefined) {
       const isKept = text === (this.#kept?.text ?? "");
       if (!isKept) rooms.workspace.rescueBeside(entry, text);
@@ -390,16 +448,15 @@ export class RoomStore {
       return;
     }
     if (this.#changedAt === undefined || this.#refused !== undefined) return;
-    const last = this.#last;
     if (last !== undefined && last.answer === undefined && last.typed.text === text) return rooms.workspace.rescue(entry, last.typed, last.transaction);
     // Also if Hocuspocus has it, which may be gone before it has stored it.
-    if (!this.#isInTheFile && this.#beyond() !== undefined) rooms.workspace.rescue(entry, this.#typed("leaving"));
+    if (!this.#isInTheFile && this.#isItsToLeave && this.#beyond() !== undefined) rooms.workspace.rescue(entry, this.#typed("leaving"));
   }
 
   // ── a file that is this room's text no more ────────────────────────────────
 
   /** What is typed can go nowhere but the file's history. */
-  #keepAsDraft(origin: contract.StatedOrigin = "typing", text = this.room.text.toString()): Submission {
+  #keepAsDraft(origin: contract.StatedOrigin = "typing", text = this.room.text.toString()): Saving {
     const submission = this.room.rooms.workspace.keep(this.room.entry, text, undefined, origin);
     const kept: Kept = { text, transaction: submission.transaction, isAnswered: false };
     this.#kept = kept;
@@ -408,28 +465,48 @@ export class RoomStore {
     return submission;
   }
 
+  /** What was last kept, if that says what is on screen. For somebody who may only read, who keeps nothing: the last version that was here. */
+  keptAs(): contract.Version | undefined {
+    const { rooms, text } = this.room;
+    if (rooms.readonly) return this.#proof;
+    const says = text.toString();
+    if (this.#kept?.text === says) return this.#kept.transaction;
+    return this.#last?.typed.text === says && this.#last.tooLarge === undefined ? this.#last.transaction : undefined;
+  }
+
   /**
    * The file has another document now, and says `file`. What this one says is
    * kept in its author's history if it is something else, WHATEVER THE SERVER HAD
    * OF IT BEFORE: that may be gone with the document, and nobody here can know.
    * Once is enough: a save that says it, refused because of the other document, is
-   * in that history.
+   * in that history. Resolves once it is.
    */
-  keepUnless(file: string): void {
+  async keepUnless(file: string): Promise<void> {
     const { rooms, entry } = this.room;
     const text = this.room.text.toString();
     if (rooms.readonly || text === file) return;
-    const isRefusedForIt = (answer: contract.Response | undefined) => answer?.rejected === true && answer.reason === OTHER_DOCUMENT;
-    const last = this.#last?.typed.text === text ? this.#last : undefined;
-    const keep = () => void this.#keepAsDraft("typing", text);
-    if (last === undefined || last.tooLarge !== undefined || (last.answer !== undefined && !isRefusedForIt(last.answer))) keep();
-    else void last.answered.then((answer) => (isRefusedForIt(answer) ? undefined : keep()), keep);
     rooms.wentToHistory(entry);
+    const last = this.#last?.typed.text === text && this.#last.tooLarge === undefined ? this.#last : undefined;
+    const answer = last === undefined || last.answer ? last?.answer : await last.answered.catch(() => undefined);
+    if (answer?.rejected !== true || answer.reason !== OTHER_DOCUMENT) await this.#keepAsDraft("typing", text).answered;
   }
 
-  /** The file is no text any more: what this room was showing is kept in its author's history, if it was showing any. */
-  keepWhatWasShowing(): void {
-    if (!this.room.rooms.readonly && this.room.ready && this.room.text.length > 0) this.#keepAsDraft();
+  /** This machine has a copy of another document that the file had before, and that says `text`. Resolves once the server has it. */
+  async keepFormer(text: string): Promise<void> {
+    this.room.rooms.wentToHistory(this.room.entry);
+    await this.#keepAsDraft("typing", text).answered;
+  }
+
+  /**
+   * The file is no text any more (`mime`), or deleted: what this room was showing is
+   * kept in its author's history, if it was showing any. Of a deleted one it is saved,
+   * which the server refuses, and it keeps the text and the characters: they are in the
+   * file if that is brought back.
+   */
+  keepWhatWasShowing(mime: string | null): void {
+    if (this.room.rooms.readonly || !this.room.ready || this.room.text.length === 0) return;
+    if (mime === null) this.send().settled.catch(() => undefined);
+    else this.#keepAsDraft();
   }
 }
 
@@ -441,7 +518,12 @@ import type { askWithNoEnd, unsavedThrough } from "./room.harness";
 import type {
   beRefused,
   goAfterAFailedTry,
+  bringBackADeletedFile,
   goBackAroundASave,
+  goBackAsTheServiceSaysSo,
+  lookOn,
+  manyTypeAlone,
+  openOnAnOldCopy,
   goBackToAnOwnSave,
   goBackUnderTheService,
   goBackToAnotherDocument,
@@ -452,6 +534,7 @@ import type {
   outliveTheService,
   saveSoonAfter,
   typeInADeletedFile,
+  typeInATabLeftBehind,
   typeAfterTheServiceSaidSo,
   typeMoreThanASaveCarries,
   typeOnTheNewestKnown,
@@ -499,6 +582,9 @@ declare namespace RoomStore {
   /** Somebody who can't reach the service sees each thing that is written soon after, the last as soon as the first. */
   export type Alone = Expect<Invoke<typeof hearAlone, []>, "=", { isSoon: true }>;
 
+  /** Many at once cost the backend no more for each: a page asks again some seconds after it last did, and not at each save it hears of. */
+  export type ManyAlone = Expect<Invoke<typeof manyTypeAlone, []>, "=", { isOften: false; isSoon: true; isEverywhere: true }>;
+
   /** To hear of one's own save is nothing to ask about, though it comes before the save's answer. */
   export type OfOwnSaves = Expect<Invoke<typeof hearOfOwnSaves, []>, "=", { asked: 0; isEverCatchingUp: false }>;
 
@@ -524,6 +610,22 @@ declare namespace RoomStore {
     "=",
     { file: "a\none\ntwo\n"; toolbars: ["Synced", "Synced"] }
   >;
+  /**
+   * And if the service, started again, says what its document includes: before the
+   * backend says where the file is as well as after, and also to a page that never
+   * heard of the version it is at now. The page sees to it, and doesn't need the service.
+   */
+  export type BackAsTheServiceSaysSo = Table<
+    typeof goBackAsTheServiceSaysSo,
+    [
+      [args: [{ isFirst: true; leaves: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: false; leaves: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: true; isNews: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: false; isNews: true }], expected: BroughtByThePage],
+    ]
+  >;
+  type BroughtByThePage = { alone: "a\none\ntwo\n"; file: "a\none\ntwo\n" };
   /** Nor does a save that was on its way meanwhile, and is a version, bring back that the backend has what it lacks. */
   export type BackAroundASave = Expect<Invoke<typeof goBackAroundASave, []>, "=", { file: "a\none\nthree\n" }>;
 
@@ -568,6 +670,37 @@ declare namespace RoomStore {
     [
       [args: [{}], expected: { screen: "a\nnever saved\n"; toolbar: "Not saved yet"; then: "Synced"; file: "a\nnever saved\n" }],
       [args: [{ readonly: true }], expected: { screen: "a\nnever saved\n"; toolbar: "Not all in the file"; then: "Not all in the file"; file: "a\n" }],
+    ]
+  >;
+
+  /** NOBODY IS THE AUTHOR OF WHAT THEY ONLY LOOKED AT: a page saves for others only what it knows the file to lack, and nobody else to have. */
+  export type LookingOn = Table<
+    typeof lookOn,
+    [
+      [args: ["a fetch fails"], expected: { by: ["classmate"]; kept: 0 }],
+      [args: ["the page goes"], expected: { by: ["classmate"]; kept: 0 }],
+      [args: ["the file is closed"], expected: { by: ["classmate"]; kept: 0 }],
+    ]
+  >;
+
+  /** A page opens the document that the server says the file has, whatever this machine has a copy of. What that copy has and the file doesn't goes to its author's history. */
+  export type OnAnOldCopy = Table<
+    typeof openOnAnOldCopy,
+    [
+      [args: [{}], expected: { file: "a at once later theirs"; isEverywhere: true; history: []; told: 0 }],
+      [args: [{ isUnsaved: true }], expected: { file: "a at once later theirs"; isEverywhere: true; history: ["a\nnever saved\n"]; told: 1 }],
+    ]
+  >;
+
+  /** Nor is what a second tab typed in the old document lost, though another tab of this computer has gone on in the new one long before. It is in the history once. */
+  export type LeftBehind = Expect<Invoke<typeof typeInATabLeftBehind, []>, "=", { file: "a\n"; history: ["a\nnever saved\n"] }>;
+
+  /** What was typed before a file was deleted and not saved, and after, is in it once it is brought back, whether or not the service was there. */
+  export type BroughtBack = Table<
+    typeof bringBackADeletedFile,
+    [
+      [args: [{ isAway: false }], expected: { toolbar: "Synced"; file: "a\nbefore\nsince\n"; page: "a\nbefore\nsince\n" }],
+      [args: [{ isAway: true }], expected: { toolbar: "Saved, not live"; file: "a\nbefore\nsince\n"; page: "a\nbefore\nsince\n" }],
     ]
   >;
 

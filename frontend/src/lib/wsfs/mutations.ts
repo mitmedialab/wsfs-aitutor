@@ -38,9 +38,9 @@ import * as outbox from "./outbox";
 import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
 import { sayIfDropped } from "./snapshots";
-import { NotStored, type Transport } from "./transport";
+import { NotReached, NotStored, type Transport } from "./transport";
 import type { Creation, Options, Saving, Submission, Typed, Workspace } from "./types";
-import type { Answers } from "./waiting";
+import { Withdrawn, type Answers } from "./waiting";
 import * as writes from "./writes";
 import { RETRY, toPayload } from "./writes";
 
@@ -104,7 +104,7 @@ export type Wiring = {
 /** What `mutations` hands back: the operations, and what `connect` itself sends through. */
 export type Mutations = Pick<
   Workspace,
-  "restore" | "write" | "save" | "keep" | "create" | "folder" | "move" | "remove" | "undelete"
+  "restore" | "write" | "save" | "keep" | "create" | "folder" | "move" | "remove" | "undelete" | "outcome" | "withdraw"
 > & {
   /** Queue a transaction, announce what it changes, and send it. Content writes go through `flight` instead. */
   submit: (
@@ -153,6 +153,11 @@ export const mutations = (wiring: Wiring): Mutations => {
     warm,
   } = wiring;
   let isStopped = false;
+  /** What nobody wants any more, which may not have been queued yet (`withdraw`). */
+  const withdrawnTransactions = new Set<Transaction>();
+  const stopIfWithdrawn = (transaction: Transaction) => {
+    if (withdrawnTransactions.has(transaction)) throw new Withdrawn("It was withdrawn.");
+  };
 
   /**
    * The offset is stamped HERE rather than at each mint, so that every
@@ -182,6 +187,7 @@ export const mutations = (wiring: Wiring): Mutations => {
      * work that is gone and says so. Only one of those can be told to a user.
      */
     const digest = payload === undefined ? undefined : await digestOf(payload);
+    stopIfWithdrawn(request.transaction);
     queue.capture(request, digest);
     if (payload !== undefined) await bytes.put(payload, digest);
     if (payload !== undefined)
@@ -200,6 +206,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     if (creates.length > 0) await Promise.all(creates);
     /** A run is kept against its snapshot, which the server has to have first. */
     if (request.op === "execute" && queue.find(request.snapshot) !== undefined) await awaitAnswer(request.snapshot);
+    stopIfWithdrawn(request.transaction);
     const response = await transport.submit(workspace, request);
     recordAnswer(request.transaction, response);
     if (response.rejected && response.reason === ID_TAKEN) await knownToTheServer(request.id);
@@ -255,7 +262,10 @@ export const mutations = (wiring: Wiring): Mutations => {
       return { type: "text", content: payload };
     }
     const hash = await digestOf(payload);
-    await transport.store(workspace, hash, payload, mime);
+    await transport.store(workspace, hash, payload, mime).catch((reason) => {
+      if (reason instanceof NotStored) throw reason;
+      throw new NotReached(reason instanceof Error ? reason.message : String(reason), { cause: reason });
+    });
     return { type: "binary", hash, size: payload.byteLength, mime };
   };
 
@@ -307,6 +317,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       options.onLoss?.(entries);
     },
     findBarrier,
+    stopIfWithdrawn,
   });
 
   const unheardWrites = new Map<Transaction, Id>();
@@ -477,6 +488,28 @@ export const mutations = (wiring: Wiring): Mutations => {
         },
       });
       return { transaction, settled: outcome };
+    },
+
+    outcome: ({ transaction, settled }) => {
+      const outcome = finalAnswer(transaction);
+      // Not in the queue after a failure: it never got there, and never goes.
+      void settled.catch((reason) => {
+        if (queue.find(transaction) === undefined) giveUp(transaction, reason);
+      });
+      return outcome;
+    },
+
+    withdraw: (transaction) => {
+      const request = queue.find(transaction)?.request;
+      const isBuiltOn = (one: outbox.Entry) =>
+        one.after === transaction || (request?.op === "create" && needs(one.request as SubmittedRequest).includes(request.id));
+      if (request === undefined || !queue.entries().some(isBuiltOn)) {
+        withdrawnTransactions.add(transaction);
+        bytes.forget(queue.evict([transaction]));
+        flight.withdraw(transaction, new Withdrawn("It was withdrawn."));
+        recompute();
+      }
+      giveUp(transaction, new Withdrawn("It was withdrawn."));
     },
 
     undelete: (entry) =>

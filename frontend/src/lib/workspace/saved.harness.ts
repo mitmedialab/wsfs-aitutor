@@ -3,20 +3,21 @@ import { describe, type Facts } from "./saved";
 
 const NOW = 1_000_000;
 
-type Waits = Partial<Pick<Facts, "isOpen" | "isCaughtUp" | "replacedBy">> & {
+type Waits = Partial<Pick<Facts, "isOpen" | "isCaughtUp" | "isReadonly" | "replacedBy">> & {
   unansweredFor?: number;
   cutOffFor?: number;
   notInFileFor?: number;
   refusedFor?: number;
 };
 
-/** The label for a file that is open and saved, but for what `waits` says. */
-export const label = ({ unansweredFor, cutOffFor, notInFileFor, refusedFor, ...facts }: Waits) => {
+/** What is said of a file that is open and saved, but for what `waits` says. */
+const say = ({ unansweredFor, cutOffFor, notInFileFor, refusedFor, ...facts }: Waits) => {
   const since = (wait: number | undefined) => (wait === undefined ? undefined : NOW - wait);
   return describe(
     {
       isOpen: true,
       isCaughtUp: true,
+      isReadonly: false,
       replacedBy: undefined,
       ...facts,
       unansweredSince: since(unansweredFor),
@@ -25,5 +26,7 @@ export const label = ({ unansweredFor, cutOffFor, notInFileFor, refusedFor, ...f
       notInFileSince: since(notInFileFor),
     },
     NOW,
-  ).label;
+  );
 };
+export const label = (waits: Waits) => say(waits).label;
+export const speaksOfTheirChanges = (waits: Waits) => /your changes/.test(say(waits).why);

@@ -346,7 +346,7 @@ export const connect = (options: Options): Workspace => {
     bytes.forget(queue.evict(applied, { landed: true }));
     bytes.forget(queue.evict(ruled));
     map.forEach(letGoOfOthers);
-    for (const { id, content_version: version, document } of snapshot.entries) if (version) tellOfDocument({ entry: id, version, document: document ?? undefined });
+    for (const { id, content_version: version, document } of snapshot.entries) if (version) tellOfDocument({ entry: id, version, document: document ?? undefined, isAnew: true });
     recompute();
     // The other door `map` changes by, so anybody waiting to hear that
     // their entry exists has to be let go here as well as in `applyEvent` --
@@ -410,6 +410,7 @@ export const connect = (options: Options): Workspace => {
       const entry = effectiveView.view.get(id);
       return entry && content.peek({ ...entry, content_version: version });
     },
+    warm: (id) => warmEntry(map.get(id)),
     /**
      * Straight to the transport, past the cache. The cache is keyed by the
      * token an entry is CURRENTLY at, which is exactly the version this is
@@ -512,6 +513,8 @@ export const connect = (options: Options): Workspace => {
     move: mutator.move,
     remove: mutator.remove,
     undelete: mutator.undelete,
+    outcome: mutator.outcome,
+    withdraw: mutator.withdraw,
     unsettled: recorder.unsettled,
     unansweredSince: (entry) => {
       // Oldest first, so the first one unanswered is the answer.

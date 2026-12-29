@@ -62,15 +62,39 @@ export const twoPeople = async () => {
   return { ben, ada: await visit("E-1") };
 };
 
-/** A file is typed in, and then opened with another document. Which of them this machine says it had last, each time, and what is in the second. */
+/** A file is typed in, and then opened with another document. Which of them this machine says it has, each time, and what is in the second. */
 export const twoDocuments = async () => {
   disk();
-  const had = [persist.documentOf("E-1")];
+  const had = [persist.documentsOf("E-1")];
   await visit("E-1", "the first's", "D-1");
-  had.push(persist.documentOf("E-1"));
+  had.push(persist.documentsOf("E-1").sort());
   const second = await visit("E-1", "", "D-2");
-  had.push(persist.documentOf("E-1"));
+  had.push(persist.documentsOf("E-1").sort());
   return { had, second };
+};
+
+/** One tab puts elsewhere what the copy has, while another is open on it: which copies are known of as it does, after, and if the other types as it does, or after. */
+export const handOver = async () => {
+  disk();
+  const [other, doc] = [new Y.Doc(), new Y.Doc()];
+  const others = persist.keep("E-1", "D-1", other);
+  const copy = persist.keep("E-1", "D-1", doc);
+  await Promise.all([others.whenLoaded, copy.whenLoaded]);
+  const type = () => other.getText("t").insert(0, "typed ");
+  const known = () => persist.documentsOf("E-1");
+  type();
+  let isDone = copy.handOver();
+  const meanwhile = known();
+  isDone();
+  const then = known();
+  type();
+  const typedLater = known();
+  isDone = copy.handOver();
+  type();
+  isDone();
+  const typedMeanwhile = known();
+  await Promise.all([others.stop(), copy.stop()]);
+  return { meanwhile, then, typedMeanwhile, typedLater };
 };
 
 /**

@@ -47,8 +47,12 @@ export type Enter = (room: string, doc: Y.Doc, told: Told) => Provider;
  * have it, and it is what makes a crash survivable.
  */
 export type Persist = {
-  /** Which document of this file was kept here last, if one was. */
-  documentOf: (entry: string) => string | undefined;
+  /**
+   * Every document of this file that something is kept of here, and isn't known to be
+   * elsewhere: more than one if the file was given another. A tab that hasn't heard of
+   * that goes on in the first.
+   */
+  documentsOf: (entry: string) => string[];
   /** What is kept of that `document` is merged into `doc`, and from then on what changes there is kept. */
   keep: (entry: string, document: string, doc: Y.Doc) => Copy;
 };
@@ -56,6 +60,11 @@ export type Persist = {
 export type Copy = {
   whenLoaded: Promise<void>;
   stop: () => Promise<void>;
+  /**
+   * What is in it now is about to be put elsewhere; call what this answers once it is.
+   * The document is not among `documentsOf` then, unless something was typed in it since.
+   */
+  handOver: () => () => void;
 };
 
 /** What ended a room that was showing text. */

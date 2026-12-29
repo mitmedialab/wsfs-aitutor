@@ -35,11 +35,12 @@ export const workWithNoService = async () => {
   const pages = [await openPage(), await openPage(undefined, { by: "classmate" }), await openPage(undefined, { by: "teacher", readonly: true })];
   for (const page of pages) await page.open();
   pages[0]!.type("mine\n");
-  await pass(1_000);
+  // A page that can't reach the service asks for the others' typing every few seconds.
+  await pass(6_000);
   pages[1]!.type("theirs\n");
-  await pass(1_000);
+  await pass(6_000);
   server.store("f", `${file()}written\n`);
-  await pass(1_000);
+  await pass(6_000);
   const meanwhile = pages.map((page) => page.says());
   const save = vi.spyOn(pages[0]!.workspace, "save");
   const { doc } = pages[0]!.room()!;
@@ -217,7 +218,7 @@ export const restoreAVersion = async () => {
   await page.open();
   const { submit } = page.client.transport;
   page.client.transport.submit = async (...given) => (await new Promise((wake) => setTimeout(wake, 3_000)), submit(...given));
-  void page.workspace.restore("E-f", "V-1-f");
+  void page.workspace.restore("E-f", server.versionIds("f")[0]!);
   await pass(10_000);
   return { file: file(), document: shared(), page: page.says() };
 };
@@ -335,7 +336,7 @@ export const writeWhileTwoType = async ({ isAway = false, diesAfter, isUnheard =
   server.store("f", written);
   pages[0]!.type("mine after\n", { at: 0 });
   // By then it has asked where the write goes, and is about to store it.
-  if (isUnheard) await pass(130);
+  if (isUnheard) await pass(230);
   if (isUnheard) backendAway(true, []);
   await pass(diesAfter ?? 100);
   const wasWaiting = server.writesWaiting("f") > 0;
@@ -357,7 +358,7 @@ export const writeWhileTwoType = async ({ isAway = false, diesAfter, isUnheard =
 export const labelOf = (page: Page) => {
   const room = page.room()!;
   const sinces = [page.workspace.unansweredSince("E-f"), room.unsavedSince()].filter((since) => since !== undefined);
-  const facts = { unansweredSince: sinces.length === 0 ? undefined : Math.min(...sinces), isOpen: room.ready, isCaughtUp: room.isCaughtUp, notInFileSince: room.notInFileSince(), refusal: room.refusal(), replacedBy: undefined };
+  const facts = { unansweredSince: sinces.length === 0 ? undefined : Math.min(...sinces), isOpen: room.ready, isCaughtUp: room.isCaughtUp, notInFileSince: room.notInFileSince(), refusal: room.refusal(), isReadonly: room.rooms.readonly, replacedBy: undefined };
   return describe({ ...facts, cutOffSince: room.isLive ? undefined : 0 }, Date.now()).label;
 };
 
@@ -547,7 +548,7 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
     } else if (step === "a classmate saves it") {
       const update = toBase64(Y.encodeStateAsUpdate(room.doc));
       void server.client("classmate").transport.submit("WS-1", {
-        op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: "V-1-f", content: room.text.toString(), update, offset: 0,
+        op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: server.versionIds("f")[0]!, content: room.text.toString(), update, offset: 0,
       });
     }
     await pass(500);
@@ -759,8 +760,8 @@ const holdTheDisk = (page: Page) => {
     persist: {
       ...persist,
       keep: (...given: Parameters<typeof persist.keep>) => {
-        const { whenLoaded, stop } = persist.keep(...given);
-        return { whenLoaded, stop: async () => (await written, stop()) };
+        const copy = persist.keep(...given);
+        return { ...copy, stop: async () => (await written, copy.stop()) };
       },
     },
   });

@@ -77,11 +77,12 @@ export type Options = {
  */
 export type SnapshotBasis = {
   /**
-   * Per entry, a write the caller has just sent for it -- applied, kept as a
-   * draft, or refused, the server can rebuild any of them. For text that left
-   * the editor this instant, which may not have reached the outbox yet.
+   * Per entry, the version whose text is on the caller's screen: one that the
+   * file was at, or a write or draft the caller has just sent, which may not
+   * have reached the outbox yet. Applied, kept or refused, the server can
+   * rebuild any of them.
    */
-  storedTransactions?: ReadonlyMap<Id, Transaction>;
+  versionsOnScreen?: ReadonlyMap<Id, Version>;
 };
 
 /**
@@ -89,8 +90,8 @@ export type SnapshotBasis = {
  * something did can keep ignoring the argument.
  */
 export type ChangeListener = changes.Watcher;
-/** Told of each version a file is given, and of which of its documents it is, if it has one. */
-export type DocumentListener = (write: { entry: Id; version: Version; document?: Id }) => void;
+/** Told of each version a file is given, and of which of its documents it is, if it has one. `isAnew`: said of every file after a reconnect, whether or not it is news. */
+export type DocumentListener = (write: { entry: Id; version: Version; document?: Id; isAnew?: boolean }) => void;
 
 /** What somebody typing in an open file has on screen, as it is saved. */
 export type Typed = {
@@ -206,6 +207,8 @@ export type Workspace = {
   shown: (entry: Id) => { version: Version | null; payload: Payload | undefined } | undefined;
   /** What a file said at exactly `version`, if that is in hand: never a save that waits, whoever is shown it. */
   cachedAt: (entry: Id, version: Version) => Payload | undefined;
+  /** Have the text of the version that a file is at fetched, if it isn't in hand. One that failed is not fetched again by itself. */
+  warm: (entry: Id) => void;
   /**
    * What one file held at one version.
    *
@@ -335,7 +338,7 @@ export type Workspace = {
    * WHAT IS ON SCREEN, NOT WHAT IS CONFIRMED. A snapshot says which code a run
    * executed, or which code the tutor is shown for a question, and both are
    * the text in front of the user. Each entry's content is therefore named as
-   * what the caller just sent for it (`storedTransactions`), and otherwise as the
+   * what the caller has on screen (`versionsOnScreen`), and otherwise as the
    * version it is shown at (`shown`). The confirmed version alone would link a
    * run to the code before the last few seconds of typing. And the newest write in
    * the outbox may be one that nobody is shown: a draft, or one that somebody
@@ -476,6 +479,21 @@ export type Workspace = {
    * it rejects when the server can't be reached, for whoever asked to say so.
    */
   undelete: (entry: Id) => Promise<Response>;
+
+  /**
+   * What the server says IN THE END of a change just made here, on whichever try
+   * and by whichever way: as `Saving.answered`, for any of them. For somebody who
+   * may not be told that a change failed which is still going to be made, as a
+   * program is. To be asked for in the turn the change is made in. Rejects only
+   * when the change will never be sent.
+   */
+  outcome: (submission: Submission) => Promise<Response>;
+  /**
+   * Nobody wants this change any more: it is never sent again, and its `outcome`
+   * rejects (`Withdrawn`). It can still be made, if a request with it was on its way
+   * already. It is sent all the same if something was made here on top of it.
+   */
+  withdraw: (transaction: Transaction) => void;
 
   /**
    * Which of these transactions this client has not yet heard the server

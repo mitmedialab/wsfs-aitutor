@@ -41,6 +41,8 @@ export type Facts = {
   notInFileSince: number | undefined;
   /** Since when nobody else's typing can arrive; undefined while it can. */
   cutOffSince: number | undefined;
+  /** This person may read the file and not change it. */
+  isReadonly: boolean;
   /** What the file became, when it stopped being the text on screen: its mime, or null for deleted. */
   replacedBy: string | null | undefined;
 };
@@ -113,6 +115,11 @@ const CUT_OFF: State = {
   why: "What is on screen is saved, but the connection that shows people each other's typing is away. Others see your changes late, and you theirs. It reconnects by itself.",
 };
 
+const CUT_OFF_READING: State = {
+  ...CUT_OFF,
+  why: "What is on screen is in the file, but the connection that shows people each other's typing is away. You see what others type late. It reconnects by itself.",
+};
+
 const SYNCED: State = {
   look: "settled",
   label: "Synced",
@@ -128,7 +135,10 @@ export const describe = (facts: Facts, now: number): State => {
   if (isLate(facts.unansweredSince)) return LATE;
   if (facts.unansweredSince !== undefined) return SAVING;
   // Before catching up, which is tried again and again for as long as that lasts.
-  if (isLate(facts.cutOffSince) && !isLate(facts.notInFileSince)) return CUT_OFF;
+  if (isLate(facts.cutOffSince)) {
+    if (facts.notInFileSince !== undefined) return NOT_IN_FILE;
+    return facts.isReadonly ? CUT_OFF_READING : CUT_OFF;
+  }
   if (!facts.isCaughtUp) return CATCHING_UP;
   if (isLate(facts.notInFileSince)) return NOT_IN_FILE;
   // It is about to be saved by somebody who can, as a rule.
@@ -139,7 +149,7 @@ export const describe = (facts: Facts, now: number): State => {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build.
 import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { label } from "./saved.harness";
+import type { label, speaksOfTheirChanges } from "./saved.harness";
 
 declare namespace describe {
   /** Nothing outstanding is Synced; anything outstanding is not, and is Late after five seconds. A file that can't be typed in yet says so first. */
@@ -180,13 +190,23 @@ declare namespace describe {
     ]
   >;
 
-  /** Somebody who may only read is told of text that no save has. Not at once: a classmate may be about to save it. */
+  /** Somebody who may only read is told of text that no save has. Not at once, unless they are cut off: a classmate may be about to save it. */
   export type NotInTheFile = Table<
     typeof label,
     [
       [args: [{ notInFileFor: 4_999 }], result: "Catching up"],
       [args: [{ notInFileFor: 5_000 }], result: "Not all in the file"],
       [args: [{ notInFileFor: 60_000; cutOffFor: 60_000 }], result: "Not all in the file"],
+      [args: [{ notInFileFor: 1_000; cutOffFor: 60_000 }], result: "Not all in the file"],
+    ]
+  >;
+
+  /** Somebody who can't make any is told of no changes of theirs. */
+  export type OfAReader = Table<
+    typeof speaksOfTheirChanges,
+    [
+      [args: [{ cutOffFor: 60_000 }], result: true],
+      [args: [{ cutOffFor: 60_000; isReadonly: true }], result: false],
     ]
   >;
 }

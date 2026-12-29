@@ -13,7 +13,8 @@
  * page that is killed takes one with it, if it was made in that last moment.
  *
  * AND EVERY SNAPSHOT NAMES WHAT WAS ON SCREEN: the text of the version that it
- * names is the one its author was looking at, whether the file was open or not.
+ * names is the one its author was looking at, whether the file was open or not, and
+ * whether its document had come or not.
  *
  * LOOKED AT IN THE MIDDLE TOO, whenever everything has been back for a minute: what
  * goes wrong is often put right by the next thing that anybody does, and nobody may
@@ -21,11 +22,17 @@
  *
  * `isMadeAgain`: and the file gets another document now and then, or the backend is
  * put back to a backup, which has less of the file, or none of it, and then it is
- * made again by whoever has it open. What no page had on screen then is gone. Nothing is
+ * made again by whoever has it open. What no page had on screen then is gone, and so may
+ * be what had gone to its author's history since that backup was made. Nothing is
  * there twice then either. What was in no save by then is in its author's
- * history, or at least on their machine; and a deletion that was in none is undone.
+ * history; and a deletion that was in none is undone. (Words are looked for in histories only:
+ * a page has to give the server what only its machine's copy has.)
  */
 import { vi } from "vitest";
+import { InView } from "./inview.svelte";
+import { OpenFile } from "./open-file.svelte";
+import { RunHistory } from "./runs.svelte";
+import { createSnapshotTaker, submitSnapshot } from "./snapshot";
 import { createMachine, createWorld, pass, type Page } from "./world.harness";
 
 const STEPS = 60;
@@ -47,8 +54,12 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   // Every wait that is drawn at random is the same one again, too.
   vi.spyOn(Math, "random").mockImplementation(random(seed + 0.5));
   const { server, service } = world;
+  // Now and then the server does what it is asked, and its answer is lost, with the word of it to everybody.
+  server.loseAnswers(() => next() < 0.05);
+  service.slowness = () => (next() < 0.2 ? next() * 3_000 : 0);
   const alive = new Set<string>();
   const gone = new Set<string>();
+  const mayBeGone = new Set<string>();
   const did: string[] = [];
   const wrong: string[] = [];
   /** Each snapshot taken, what was on screen then, and whose page it was. */
@@ -68,8 +79,26 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     { machine: mine, by: "me" },
     { machine: theirs, by: "somebody else" },
     { machine: createMachine(), by: "a reader", readonly: true },
-  ].map((place) => ({ readonly: false, ...place, page: undefined as unknown as Page }));
-  const comeBack = async (place: (typeof places)[number]) => {
+  ].map((place) => ({ readonly: false, ...place, page: undefined as unknown as Page, tab: undefined as OpenFile | undefined }));
+  type Place = (typeof places)[number];
+  /** As `FileView.svelte` does: the file's text as this browser has it, or can get it, and then its document. */
+  const openTab = async (place: Place) => {
+    const { page, readonly } = place;
+    const { rooms, workspace } = page;
+    const tab = (place.tab = new OpenFile({ id: "E-f", path: "f" } as never, rooms, {}, workspace, readonly));
+    while (page.isAlive && place.tab === tab && tab.sharedText === undefined) {
+      const version = workspace.shown("E-f")?.version ?? null;
+      const read = workspace.entries().has("E-f") ? await workspace.read("f").catch(() => undefined) : undefined;
+      if (read?.kind === "text" && page.isAlive && place.tab === tab) tab.share(read.text, version);
+      else await new Promise((wake) => setTimeout(wake, 500));
+    }
+  };
+  const closeTab = async (place: Place) => {
+    place.tab?.sharedText?.dispose();
+    place.tab = undefined;
+    await place.page.rooms.close("E-f");
+  };
+  const comeBack = async (place: Place) => {
     place.page = await world.openPage(place.machine, place);
     const { submit } = place.page.client.transport;
     place.page.client.transport.submit = async (...given) => {
@@ -77,7 +106,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (next() < 0.15) throw new Error("answer lost");
       return answer;
     };
-    void place.page.opening();
+    void openTab(place);
     await pass(500);
   };
   const pages = () => places.map(({ page }) => page);
@@ -120,28 +149,28 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (page.room()?.ready && !page.room()!.isClosing) page.room()!.send("run");
       if (next() < 0.5) await rest();
     }],
-    // As `snapshot.ts` does: what is on screen and in no version is saved first.
     [3, "run the file, open or not", () => {
-      const { page, readonly } = pick(places);
-      const room = page.room();
-      const shown = page.workspace.shown("E-f")?.payload;
-      const screen = page.rooms.byEntry.has("E-f") ? room?.typedText : shown?.kind === "text" ? shown.text : undefined;
-      if (screen === undefined || readonly) return;
-      const isShown = shown?.kind === "text" && shown.text === screen;
-      const storedTransactions = new Map(isShown ? [] : [["E-f", room!.send("run").transaction]]);
-      const { transaction, settled } = page.workspace.snapshot(["E-f"], { storedTransactions });
+      const { page, readonly, tab } = pick(places);
+      const { workspace } = page;
+      const shown = workspace.shown("E-f")?.payload;
+      const screen = tab?.sharedText?.source ?? (shown?.kind === "text" ? shown.text : undefined);
+      if (screen === undefined || readonly || !workspace.entries().has("E-f")) return;
+      const openFiles = new Map(tab === undefined ? [] : [["E-f", tab]]);
+      const take = createSnapshotTaker({ workspace, openFiles, inView: new InView(), runs: new RunHistory({ remember: false }) });
+      const { transaction, settled } = submitSnapshot(workspace, take, "run").submission;
       settled.catch(() => undefined);
       snapshots.set(transaction, { screen, at: Date.now(), page });
     }],
     // Of a file that is closed: refused if somebody else's version comes first, and nobody is shown it then.
     [2, "a program on a page writes the file, which is closed", async () => {
-      const { page, readonly } = pick(places);
+      const place = pick(places);
+      const { page, readonly } = place;
       if (readonly || !page.room()?.ready) return;
-      await page.rooms.close("E-f");
+      await closeTab(place);
       const shown = page.workspace.shown("E-f")?.payload;
       if (shown?.kind === "text") page.workspace.write("f", `${shown.text}# written\n`).settled.catch(() => undefined);
       await pass(next() * 1_000);
-      void page.opening();
+      void openTab(place);
     }],
     [1, "a minute's rest", () => rest()],
     [2, "kill a page", async () => {
@@ -155,18 +184,20 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       await comeBack(place);
     }],
     [2, "close the file and open it again", async () => {
-      const { page } = pick(places);
-      if (!page.room()?.ready) return;
-      await page.rooms.close("E-f");
+      const place = pick(places);
+      if (!place.page.room()?.ready) return;
+      await closeTab(place);
       await pass(next() * 3_000);
-      void page.opening();
+      void openTab(place);
     }],
     [6, "wait", () => pass(next() * 8_000)],
   ];
   /** The backend lost what it had, but for this. What is on no page any more went with it. */
   const goBack = (to: () => void) => {
     world.backendAway(true, pages());
+    const inHistories = [...server.refused];
     to();
+    for (const one of wordsIn(inHistories.slice(server.refused.length).join("\n"))) mayBeGone.add(one);
     const said = ready().map((page) => page.says()).join("\n");
     for (const one of alive) if (!said.includes(one)) alive.delete(one);
     world.backendAway(false, pages());
@@ -192,8 +223,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   const findWrong = (): string[] => {
     const file = world.file();
     const found = wordsIn(file);
-    const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));
-    const kept = isMadeAgain ? wordsIn([...server.refused, ...copies].join("\n")) : [];
+    const kept = isMadeAgain ? wordsIn(server.refused.join("\n")) : [];
     /** The page may have been killed before a save of its was in the outbox. */
     const wentWithItsPage = (at: number, killedAt = Infinity) => killedAt - at <= TO_THE_OUTBOX_MS;
     return [
@@ -206,7 +236,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
         const named = server.snapshots.get(transaction)?.get("E-f");
         return named == null || server.everHad.get(named) !== screen;
       }).map(([transaction]) => `a snapshot isn't of what was on screen ${transaction}`),
-      ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
+      ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one) && !mayBeGone.has(one)).map((one) => `lost ${one}`),
       ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
       ...(new Set(found).size === found.length ? [] : ["said twice"]),
       // Of the document that the page has: if the file got another after the last save, nobody has been told yet.

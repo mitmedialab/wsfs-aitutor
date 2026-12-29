@@ -96,6 +96,8 @@ export type Wiring = {
    * worse one.
    */
   findBarrier?: (entry: Id) => Promise<unknown> | undefined;
+  /** Throws for a write that was withdrawn before it was queued. */
+  stopIfWithdrawn?: (transaction: Transaction) => void;
   /**
    * How long a file's chain waits before trying again after a send failed:
    * from `minMs`, doubling to `maxMs`, jittered. See `retryLater`.
@@ -130,6 +132,8 @@ export type Pump = {
    * from here that would be answered.
    */
   settle: (transaction: Transaction, answer: Response) => void;
+  /** A write that has left the queue unanswered is wanted by nobody: its caller is told `reason`. */
+  withdraw: (transaction: Transaction, reason: unknown) => void;
   /** Cancel every retry this is waiting to make. */
   stop: () => void;
 };
@@ -331,6 +335,7 @@ export const pump = (wiring: Wiring): Pump => {
     for (;;) {
       const { body, content, basis } = await stage(entry, payload);
       if (basis !== undefined && queue.find(basis) === undefined) continue;
+      wiring.stopIfWithdrawn?.(request.transaction);
       /**
        * Row first, bytes second, and no `await` between the check and the
        * capture. Bytes with no row are work that is gone unnoticed; a row
@@ -562,6 +567,12 @@ export const pump = (wiring: Wiring): Pump => {
 
   return {
     settle,
+
+    withdraw: (transaction, reason) => {
+      rejecters.get(transaction)?.(reason);
+      rejecters.delete(transaction);
+      resolvers.delete(transaction);
+    },
 
     resume: () => {
       const entries = new Set(

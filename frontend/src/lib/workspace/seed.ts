@@ -12,10 +12,16 @@ import * as Y from "yjs";
 import { lineFeeds } from "../line-ends";
 import { CONTENT } from "./room-text";
 
+const clientOf = (name: string) => parseInt(name.replaceAll("-", "").slice(-8), 16);
+
+/** Whether nobody has changed the document `name` since it began, as far as this copy of it goes. */
+export const isAsItBegan = (name: string, doc: Y.Doc): boolean =>
+  [...doc.store.clients.keys()].every((client) => client === clientOf(name)) && Y.snapshot(doc).ds.clients.size === 0;
+
 /** The document `name` as it begins, as a Yjs update. `text`: what the file said at the version `name`. */
 export const seedOf = (name: string, text: string): Uint8Array => {
   const doc = new Y.Doc();
-  doc.clientID = parseInt(name.replaceAll("-", "").slice(-8), 16);
+  doc.clientID = clientOf(name);
   if (text !== "") doc.getText(CONTENT).insert(0, lineFeeds(text));
   return Y.encodeStateAsUpdate(doc);
 };

@@ -149,6 +149,34 @@ export const typeOnTheNewestKnown = async () => {
   return { twice: twice.map(isVersion), afterALateAnswer: [three, four].map(isVersion) };
 };
 
+/**
+ * With the service away, many people type in one file for half a minute, a word each
+ * every two seconds. Whether any page asked for the whole document more than once in
+ * two seconds, whether everybody has it all within twenty seconds of the last word, and
+ * whether it is everywhere.
+ */
+export const manyTypeAlone = async () => {
+  const { service, file, openPage } = createWorld({ f: "a\n" });
+  const pages = await Promise.all(Array.from({ length: 6 }, (_, n) => openPage(undefined, { by: `s${n}` })));
+  const asked = pages.map(() => 0);
+  for (const [n, page] of pages.entries()) {
+    const { openDocument } = page.client.transport;
+    page.client.transport.openDocument = async (...given) => ((asked[n]! += 1), await wait(150), openDocument(...given));
+    await page.open();
+  }
+  service.away(true);
+  await pass(6_000);
+  asked.fill(0);
+  for (let at = 0; at < 30; at += 2)
+    for (const [n, page] of pages.entries()) {
+      page.type(`${n}.${at} `);
+      await pass(2_000 / pages.length);
+    }
+  const isOften = Math.max(...asked) > 15;
+  await pass(20_000);
+  return { isOften, isSoon: pages.every((page) => page.says() === pages[0]!.says()), isEverywhere: pages.every((page) => page.says() === file()) };
+};
+
 /** A page that can never reach the service has a file open that a program writes six times, a minute apart. The most seconds until the page shows one. */
 export const hearAlone = async () => {
   const { server, file, openPage } = createWorld({ f: "a\n" });
@@ -280,6 +308,50 @@ export const goBackUnderTheService = async () => {
   restart(...pages);
   await pass(60_000);
   return { file: file(), toolbars: pages.map(labelOf) };
+};
+
+/**
+ * Two lines are saved, the backend is put back to when it had the first, and the
+ * service is started again on that. The service tells the page which version its
+ * document includes before the backend tells it where the file is, or after
+ * (`isFirst`). `isNews`: the page was loaded with both lines there, and never heard
+ * of the version with one. The page goes a second later (`leaves`), or stays and
+ * nobody types. The file a minute later, with no service (`alone`), and once that is back.
+ */
+export const goBackAsTheServiceSaysSo = async ({ isFirst, isNews = false, leaves = false }: { isFirst: boolean; isNews?: boolean; leaves?: boolean }) => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const first = await openPage();
+  await first.open();
+  first.type("one\n");
+  await pass(10_000);
+  const putBack = server.backUp("f");
+  const version = server.versionIds("f").at(-1)!;
+  first.type("two\n");
+  await pass(10_000);
+  const page = isNews ? await openPage(undefined, { by: "somebody else" }) : first;
+  const { enter } = page.rooms;
+  let includes: (version: string) => void = () => {};
+  Object.assign(page.rooms, { enter: (...given: Parameters<typeof enter>) => ((includes = given[2].includes), enter(...given)) });
+  await page.rooms.close(ENTRY);
+  await page.open();
+  await pass(10_000);
+  if (isNews) first.kill();
+  service.away(true);
+  service.kill();
+  putBack();
+  if (isFirst) includes(version);
+  const { openDocument } = page.client.transport;
+  if (leaves) page.client.transport.openDocument = async (...given) => (await wait(5_000), openDocument(...given));
+  restart(page);
+  await pass(500);
+  if (!isFirst) includes(version);
+  await pass(500);
+  if (leaves) page.leave();
+  await pass(60_000);
+  const alone = file();
+  service.away(false);
+  await pass(60_000);
+  return { alone, file: file() };
 };
 
 /**
@@ -442,6 +514,99 @@ export const openUnsavedWords = async ({ readonly = false }: { readonly?: boolea
   return { screen, toolbar, then: labelOf(page), file: file() };
 };
 
+/**
+ * A classmate types, and somebody who typed nothing is there. Their page fails to
+ * fetch the file's new text once, or it goes in the moment before the file says what
+ * the classmate typed. By whom the file's versions are a minute later.
+ */
+export const lookOn = async (how: "a fetch fails" | "the page goes" | "the file is closed") => {
+  const { server, openPage } = createWorld({ f: "a\n" });
+  const [page, classmate] = [await openPage(undefined, { by: "looks on" }), await openPage(undefined, { by: "classmate" })];
+  await page.open();
+  await classmate.open();
+  await pass(5_000);
+  const { content } = page.client.transport;
+  let fails = how === "a fetch fails" ? 1 : 0;
+  page.client.transport.content = async (...given) => {
+    if (fails-- > 0) throw new Error("503");
+    return content(...given);
+  };
+  classmate.type("theirs\n", { isSaved: how === "a fetch fails" });
+  await pass(300);
+  if (how === "the page goes") page.leave();
+  if (how === "the file is closed") await page.rooms.close(ENTRY);
+  if (how !== "a fetch fails") classmate.room()!.send();
+  await pass(60_000);
+  return { by: server.authorsOf("f").slice(1), kept: server.keptBy("looks on") };
+};
+
+/**
+ * Somebody's computer has a copy of a file's document. Bytes are written over the file
+ * and then text again, so that it has another, and a classmate types in that. The
+ * first one loads a page and types as soon as they can, while the backend is slow to
+ * give the document. `isUnsaved`: their copy has a line that was never saved. The file,
+ * what is in its history, and how often they are told of that.
+ */
+export const openOnAnOldCopy = async ({ isUnsaved = false }: { isUnsaved?: boolean }) => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const before = await openPage(machine);
+  await before.open();
+  await pass(3_000);
+  if (isUnsaved) {
+    before.client.online(false);
+    service.away(true);
+    before.type("never saved\n", { isSaved: false });
+    await pass(100);
+  }
+  before.kill();
+  service.away(false);
+  server.makeAgain("f");
+  const classmate = await openPage(undefined, { by: "classmate" });
+  await classmate.open();
+  classmate.type("theirs\n");
+  await pass(5_000);
+  const page = await openPage(machine);
+  await page.workspace.read("f");
+  const { openDocument } = page.client.transport;
+  page.client.transport.openDocument = async (...given) => (await wait(3_000), openDocument(...given));
+  void page.opening();
+  await pass(2_000);
+  page.type("at once\n")?.settled.catch(() => undefined);
+  await pass(4_000);
+  page.type("later\n");
+  await pass(30_000);
+  return { file: linesOf(file()), isEverywhere: page.says() === file(), history: server.refused, told: page.inHistory.length };
+};
+
+/**
+ * Two tabs of one computer have a file open that gets another document while neither
+ * can be told. One is opened again, and goes on in that. The other types a word
+ * still, and is killed before that is saved. What the file and its history say once the
+ * file is opened there again, and after one more time.
+ */
+export const typeInATabLeftBehind = async () => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const [first, left] = [await openPage(machine), await openPage(machine)];
+  for (const page of [first, left]) await page.open();
+  await pass(3_000);
+  left.client.online(false);
+  service.away(true);
+  server.makeAgain("f");
+  first.kill();
+  for (const word of ["never saved\n", undefined, undefined]) {
+    const page = await openPage(machine);
+    await page.open();
+    await pass(5_000);
+    if (word !== undefined) left.type(word, { isSaved: false });
+    await pass(100);
+    left.kill();
+    page.kill();
+  }
+  return { file: file(), history: server.refused };
+};
+
 /** A file is deleted while its author types on. The page goes, or is killed, in the same half second as the last word, whether or not that is on its way by then. What is in the file's history once the next page was opened. */
 export const typeInADeletedFile = async ({ isLost = false, isSaved = false }: { isLost?: boolean; isSaved?: boolean }) => {
   const { server, openPage } = createWorld({ f: "a\n" });
@@ -458,6 +623,38 @@ export const typeInADeletedFile = async ({ isLost = false, isSaved = false }: { 
   await openPage();
   await pass(5_000);
   return { isDeleted: became?.mime === null, history: server.refused, notes: listStashed("WS-1").length };
+};
+
+/**
+ * Somebody types, and before that is saved the file is deleted. They type a word more.
+ * Then it is brought back, with the service there or away meanwhile. What the toolbar
+ * said until then, what a page opened after that shows, and the file, once the service
+ * is back.
+ */
+export const bringBackADeletedFile = async ({ isAway }: { isAway: boolean }) => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const page = await openPage();
+  await page.open();
+  await pass(3_000);
+  service.away(isAway);
+  await pass(6_000);
+  page.type("before\n", { isSaved: false });
+  await pass(100);
+  server.remove("f");
+  await pass(1_000);
+  page.type("since\n")?.settled.catch(() => undefined);
+  await pass(5_000);
+  const toolbar = labelOf(page);
+  await page.rooms.close(ENTRY);
+  await pass(1_000);
+  server.putBack("f");
+  await pass(5_000);
+  service.away(false);
+  await pass(60_000);
+  const next = await openPage(undefined, { by: "classmate" });
+  await next.open();
+  await pass(5_000);
+  return { toolbar, file: file(), page: next.says() };
 };
 
 // ── how a document begins ────────────────────────────────────────────────────
@@ -530,7 +727,7 @@ export const openAfterOthersBegan = async ({ isOffline = false }: { isOffline?: 
 export const reopenWithNoDisk = async () => {
   const { service, file, shared, openPage } = createWorld({ f: "a\n" });
   const page = await openPage();
-  Object.assign(page.rooms, { persist: { documentOf: () => undefined, keep: () => ({ whenLoaded: Promise.resolve(), stop: async () => {} }) } });
+  Object.assign(page.rooms, { persist: { documentsOf: () => [], keep: () => ({ whenLoaded: Promise.resolve(), stop: async () => {}, handOver: () => () => {} }) } });
   await page.workspace.read("f");
   service.away(true);
   await page.open();

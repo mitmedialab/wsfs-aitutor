@@ -14,6 +14,9 @@
 import type { Id, Response, Transaction } from "./contract";
 import type { OutboxStore } from "./kept";
 
+/** What is said to whoever waits for a change that was withdrawn (`Workspace.withdraw`). */
+export class Withdrawn extends Error {}
+
 /** What `createAnswers` hands back. */
 export type Answers = {
   /**

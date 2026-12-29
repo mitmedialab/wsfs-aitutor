@@ -59,6 +59,8 @@ type Live = {
 };
 type Connection = {
   room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isSilent: boolean; told: Told;
+  /** When it is told next which version it has all of: never before what it was told of last. */
+  toldAt: number;
   /** How long until the next try, and that try. */
   wait: number; again?: ReturnType<typeof setTimeout>;
 };
@@ -77,7 +79,8 @@ const hasAllOf = (one: Y.Doc, other: Y.Doc) => Y.snapshotContainsUpdate(Y.snapsh
 export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["documents"], isServerAway: () => boolean) => {
   const open = new Map<string, Live>();
   const connections = new Set<Connection>();
-  const service = { isAway: false, joins: 0 };
+  /** `slowness`: how much longer than an update the word takes that goes out after it, in ms. It says so twice when that is more than none. */
+  const service = { isAway: false, joins: 0, slowness: () => 0 };
   let revision = 0;
   const nextRevision = (last: number) => (revision = Math.max(revision, last, Date.now() * 1_000) + 1);
   const membersOf = (room: string) => [...connections].filter((one) => one.room === room);
@@ -117,7 +120,12 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
    */
   const tell = (live: Live, to = membersOf(roomOf(live)).filter(({ isIn }) => isIn)) => {
     const { includes } = live;
-    if (includes !== undefined) for (const one of to) later(one, () => one.told.includes(includes));
+    if (includes === undefined) return;
+    for (const one of to) {
+      const slowness = service.slowness();
+      one.toldAt = Math.max(one.toldAt, Date.now() + LATENCY_MS + slowness);
+      for (const _ of slowness > 0 ? "12" : "1") later(one, () => one.told.includes(includes), one.toldAt - Date.now());
+    }
   };
 
   /** Take in the updates that wait, and note the writes, each once. Answers how many updates there were. See `#takeIn` in `hocuspocus/src/documents.ts`. */
@@ -272,11 +280,11 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
   };
 
   /** Unless the connection has gone by then, or brings nothing. */
-  const later = (one: Connection, then: () => void) => {
+  const later = (one: Connection, then: () => void, ms = LATENCY_MS) => {
     const { visit } = one;
     setTimeout(() => {
       if (one.visit === visit && connections.has(one) && !one.isSilent) then();
-    }, LATENCY_MS);
+    }, ms);
   };
 
   /** It tries by itself, later each time, whether or not it could be let in by now. */
@@ -313,7 +321,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
 
   const enterAs = ({ by, readonly }: { by: string; readonly: boolean }): Enter => (room, doc, told) => {
     service.joins += 1;
-    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isSilent: false, told, wait: AGAIN_MS };
+    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isSilent: false, toldAt: 0, told, wait: AGAIN_MS };
     const send = (update: Uint8Array, origin: unknown) => {
       if (!one.isIn || origin === one || readonly) return;
       one.onItsWay += 1;
@@ -344,20 +352,37 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     };
   };
 
+  const pullNow = async (entry: string, document: string): Promise<void> => {
+    if (service.isAway || isServerAway()) return;
+    const room = `${entry}-${document}`;
+    const isOpen = open.has(room);
+    const live = load(entry, document);
+    if (live === "over") return end(room);
+    if (live === undefined) return;
+    // Stored whether or not anything waits: a save may have made the file say less than the document does.
+    live.changes += 1;
+    const asked = (live.lists += 1);
+    // What waits came with it, if it was only opened for this.
+    const loaded = isOpen ? await ask(live, () => documents.load(entry, document)).catch(() => undefined) : undefined;
+    if (loaded === "over") return end(room);
+    if (!isHere(live)) return;
+    if (loaded !== undefined) takeIn(live, loaded, asked);
+    storeSoon(live, !isOpen);
+    void merge(live);
+  };
+  /** For each document that is pulled: that pull, and whether anybody asked for one meanwhile. One comes after it then, for all of them. */
+  const pulling = new Map<string, { isAskedAgain: boolean }>();
   const host: Host = {
     pull: (entry, document) => {
-      if (service.isAway || isServerAway()) return;
       const room = `${entry}-${document}`;
-      const isOpen = open.has(room);
-      const live = load(entry, document);
-      if (live === "over") return end(room);
-      const loaded = documents.load(entry, document);
-      if (live === undefined || loaded === "over") return;
-      // Stored whether or not anything waits: a save may have made the file say less than the document does.
-      live.changes += 1;
-      takeIn(live, loaded, (live.lists += 1));
-      storeSoon(live, !isOpen);
-      void merge(live);
+      const under = pulling.get(room);
+      if (under !== undefined) return void (under.isAskedAgain = true);
+      const mine = { isAskedAgain: false };
+      pulling.set(room, mine);
+      void pullNow(entry, document).finally(() => {
+        pulling.delete(room);
+        if (mine.isAskedAgain) host.pull(entry, document);
+      });
     },
   };
   const sweeping = setInterval(() => {

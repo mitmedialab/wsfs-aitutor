@@ -9,6 +9,7 @@ export const standInFile = () => {
     get dirty() {
       return dirty;
     },
+    readonly: false,
     room: { ready: true, isLive: true, isCaughtUp: true, notInFileSince: () => undefined, refusal: () => undefined, replacement: undefined } as never,
     unansweredSince: () => since,
     /** Something was typed, `ago` milliseconds back. */
@@ -27,6 +28,7 @@ export const standInFile = () => {
 /** An open file whose document isn't here yet. */
 export const openingFile = () => ({
   dirty: false,
+  readonly: false,
   room: { ready: false, isLive: false, isCaughtUp: false, notInFileSince: () => undefined, refusal: () => undefined, replacement: undefined } as never,
   unansweredSince: () => undefined,
 });

@@ -85,12 +85,14 @@ export class OpenFile {
     this.sharedText?.path(path);
   }
 
-  share(content: string) {
+  /** `content` is what the file said at `version`. */
+  share(content: string, version: contract.Version | null) {
     const { id, path, rooms, editorProps } = this;
     this.sharedText ??= new SharedTextFile(
       id,
       path,
       content,
+      version ?? undefined,
       rooms,
       editorProps,
       this.workspace,
@@ -210,10 +212,13 @@ export class SharedTextFile {
     id: Id,
     path: string,
     content: string,
+    /** The version that `content` is from: on screen until the document is here. */
+    readonly firstVersion: contract.Version | undefined,
     rooms: Rooms,
     props: EditorHooks,
     workspace: Workspace,
-    readonly: boolean,
+    /** Whether this person may only read the file. `file.readonly` is true for anybody until the document is here. */
+    readonly readonly: boolean,
   ) {
     this.id = id;
     this.workspace = workspace;
@@ -232,7 +237,7 @@ export class SharedTextFile {
     this.rooms = rooms;
     void rooms
       .open(id)
-      .then((room) => room && this.#show(room, readonly))
+      .then((room) => room && this.#show(room))
       .catch(() => undefined);
 
     const { onUserEdit, ...editorProps } = props;
@@ -256,12 +261,12 @@ export class SharedTextFile {
    * The document is here: the editor is on it from now on, or until the file is
    * given another. Then what was typed is where the first room put it.
    */
-  #show(room: Room, readonly: boolean) {
+  #show(room: Room) {
     if (this.#disposed) return;
     this.room = room;
     typingDebouncer.clear(this.id);
     this.dirty = false;
-    void room.next.then((next) => this.#show(next, readonly));
+    void room.next.then((next) => this.#show(next));
     this.file.sourceSync = room.text;
     this.file.presence = {
       awareness: room.awareness as Awareness | undefined,
@@ -271,7 +276,7 @@ export class SharedTextFile {
       },
     };
     this.userEdits?.attach(room.text);
-    this.file.readonly = readonly;
+    this.file.readonly = this.readonly;
   }
 
   /**
@@ -339,16 +344,23 @@ export class SharedTextFile {
   }
 
   /**
-   * Whether a version says what is on screen: the one that a snapshot names if
-   * nothing more is saved. Not the same as not being `dirty`, which is about this
-   * person's typing. What a classmate typed a moment ago is on screen as well,
-   * and in no version yet. True where nobody can type, so there is nothing to save.
+   * THE VERSION THAT SAYS WHAT IS ON SCREEN, which is what a snapshot names; undefined
+   * if none does yet, or nobody here knows of one. Not a matter of being `dirty`,
+   * which is about this person's typing: what a classmate typed a moment ago is on
+   * screen as well.
+   *
+   * Asked of what the screen's text came from, and never worked out from what the
+   * file is at. Until the document is here that is the text as the panel first read
+   * it, however far the file has moved on. Once the file is no text any more it is
+   * what was last kept of it.
    */
-  get isAtItsVersion(): boolean {
-    const onScreen = this.room?.typedText;
-    if (onScreen === undefined) return true;
-    const version = this.workspace.shown(this.id)?.payload;
-    return version?.kind === "text" && lineFeeds(version.text) === onScreen;
+  get version(): contract.Version | undefined {
+    const { room } = this;
+    if (room === undefined) return this.firstVersion;
+    if (room.replacement !== undefined) return room.keptAs();
+    const shown = this.workspace.shown(this.id);
+    if (shown?.version == null || shown.payload?.kind !== "text") return undefined;
+    return lineFeeds(shown.payload.text) === room.text.toString() ? shown.version : undefined;
   }
 
   #disposed = false;

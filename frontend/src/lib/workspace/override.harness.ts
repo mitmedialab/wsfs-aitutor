@@ -8,12 +8,12 @@ import * as Y from "yjs";
 import { openFilesOverride } from "./override";
 
 /** A file open in a tab that says `source`, and what a program sees of it. */
-export const openInATab = (source: string, readonly = false) => {
+export const openInATab = (source: string, readonly = false, replacement?: { mime: string }) => {
   const text = new Y.Doc().getText("content");
   text.insert(0, source);
   let stores = 0;
   const sharedText = {
-    room: { text },
+    room: { text, replacement },
     get source() {
       return text.toString();
     },
@@ -41,4 +41,10 @@ export const writeFromAReadersProgram = (source: string, value: string) => {
   const { override, text, countStores } = openInATab(source, true);
   const isTaken = override.put("data.csv", value);
   return { isTaken, says: text.toString(), stores: countStores() };
+};
+
+/** A program reads and writes a file that an image was written over while it was open: what is read and taken here, and what the tab says. */
+export const writeOverAnOpenFileOfBytes = () => {
+  const { override, text } = openInATab("x,y\n", false, { mime: "image/png" });
+  return { read: override.get("data.csv"), isTaken: override.put("data.csv", "1,2\n"), says: text.toString() };
 };

@@ -78,7 +78,7 @@ export const createRecorder = (
     wiring;
 
   return {
-    snapshot: (entries, { storedTransactions = new Map() } = {}) => {
+    snapshot: (entries, { versionsOnScreen = new Map() } = {}) => {
       const transaction = mint();
       const seenVersions = entries
         .map((id) => confirmedView().get(id) ?? view().get(id))
@@ -88,7 +88,7 @@ export const createRecorder = (
           name_version: metadata.name_version,
           parent_version: metadata.parent_version,
           deleted_version: metadata.deleted_version,
-          content_version: storedTransactions.get(metadata.id) ?? shown(metadata.id)?.version ?? null,
+          content_version: versionsOnScreen.get(metadata.id) ?? shown(metadata.id)?.version ?? null,
         }));
       const settled = submit({
         op: "snapshot",

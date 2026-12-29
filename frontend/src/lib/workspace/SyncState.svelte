@@ -51,7 +51,7 @@
 
   type Params = {
     /** The open file, once it has its text. */
-    file: Pick<SharedTextFile, "dirty" | "room" | "unansweredSince"> | undefined;
+    file: Pick<SharedTextFile, "dirty" | "room" | "readonly" | "unansweredSince"> | undefined;
   };
 
   let { file }: Params = $props();
@@ -73,6 +73,7 @@
         notInFileSince: room?.notInFileSince(),
         refusal: room?.refusal(),
         cutOffSince,
+        isReadonly: file?.readonly ?? false,
         replacedBy: room?.replacement === undefined ? undefined : room.replacement.mime,
       },
       now,

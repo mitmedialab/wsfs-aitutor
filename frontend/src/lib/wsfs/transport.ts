@@ -229,6 +229,9 @@ const OLD_PAGE = 412;
 /** Bytes the server refused to keep. Its message is for the person whose they are. */
 export class NotStored extends Error {}
 
+/** Bytes that did not reach the server this time. The write that names them was not made, and may be asked for again. */
+export class NotReached extends Error {}
+
 const json = async <T>(response: Response_) => (await response.json()) as T;
 
 /** The sentence of a refusal (`detail`), when it has one: a proxy's own page has none. */

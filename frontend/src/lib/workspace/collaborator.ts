@@ -20,10 +20,30 @@ export const keepCopiesFor = (who?: string) => {
   person = who ?? "";
 };
 
-/** Where it is written which document of this file is kept here. */
-const pointerTo = (entry: string) => `document:${person}:${entry}`;
+const copiesOf = (entry: string) => `document:${person}:${entry}:`;
 /** The name of this machine's copy of one of a file's documents. Two of them never meet: see `Room.document`. */
-export const copyName = (entry: string, document: string) => `${pointerTo(entry)}:${document}`;
+export const copyName = (entry: string, document: string) => `${copiesOf(entry)}${document}`;
+
+/**
+ * Which copies there are is written in `localStorage`, under the name of each: that it
+ * has something, or that somebody is putting what it had elsewhere.
+ */
+type Note = "kept" | "handed over";
+const readNote = (copy: string) => {
+  try {
+    return localStorage.getItem(copy);
+  } catch {
+    return null;
+  }
+};
+const note = (copy: string, is: Note) => {
+  if (readNote(copy) === is) return;
+  try {
+    localStorage.setItem(copy, is);
+  } catch {
+    // Full, or not to be had: then the copy is found once the backend says which document it is.
+  }
+};
 
 /** How long a room waits for its copy before opening without it. */
 const PATIENCE_MS = 5_000;
@@ -45,11 +65,8 @@ const RETRY_MS = 5_000;
  * throws is let go of here, and a new one begins with all the document says.
  */
 const keep: Persist["keep"] = (entry, document, doc) => {
-  try {
-    localStorage.setItem(pointerTo(entry), document);
-  } catch {
-    // Full, or not to be had: then the copy is found once the backend says which document it is.
-  }
+  const name = copyName(entry, document);
+  note(name, "kept");
   let persistence: IndexeddbPersistence | undefined;
   let refusedAt = -Infinity;
 
@@ -64,7 +81,7 @@ const keep: Persist["keep"] = (entry, document, doc) => {
   const begin = (): Promise<void> =>
     new Promise((resolve) => {
       if (typeof indexedDB === "undefined") return resolve();
-      const opening = new IndexeddbPersistence(copyName(entry, document), doc);
+      const opening = new IndexeddbPersistence(name, doc);
       persistence = opening;
       doc.off("update", opening._storeUpdate);
       opening.once("synced", () => resolve());
@@ -76,6 +93,8 @@ const keep: Persist["keep"] = (entry, document, doc) => {
     });
 
   const store = (update: Uint8Array, origin: unknown) => {
+    // Another tab may have handed over what was there before.
+    if (origin !== persistence) note(name, "kept");
     try {
       persistence?._storeUpdate(update, origin);
     } catch {
@@ -108,16 +127,23 @@ const keep: Persist["keep"] = (entry, document, doc) => {
         /** Already gone, which is where this was trying to get to. */
       }
     },
+    handOver: () => {
+      note(name, "handed over");
+      return () => {
+        if (readNote(name) === "handed over") localStorage.removeItem(name);
+      };
+    },
   };
 };
 
 export const persist: Persist = {
   keep,
-  documentOf: (entry) => {
+  documentsOf: (entry) => {
     try {
-      return localStorage.getItem(pointerTo(entry)) ?? undefined;
+      const names = Object.keys(localStorage).filter((name) => name.startsWith(copiesOf(entry)));
+      return names.map((name) => name.slice(copiesOf(entry).length));
     } catch {
-      return undefined;
+      return [];
     }
   },
 };
@@ -126,7 +152,7 @@ export const persist: Persist = {
 // Types, run by Vitest through suede.nests (see `vite.config.ts`). Erased like
 // every other type: nothing here reaches a build.
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { clearUnderACopy, openWithoutADisk, stopTwice, twoDocuments, twoPeople } from "./collaborator.harness";
+import type { clearUnderACopy, handOver, openWithoutADisk, stopTwice, twoDocuments, twoPeople } from "./collaborator.harness";
 
 declare namespace keepCopiesFor {
   /** One computer, two people: neither is given what the other typed. */
@@ -134,8 +160,15 @@ declare namespace keepCopiesFor {
 }
 
 declare namespace persist {
-  /** Nothing of one document of a file is ever read into another. */
-  export type AnotherDocument = Expect<Invoke<typeof twoDocuments, []>, "=", { had: [undefined, "D-1", "D-2"]; second: "" }>;
+  /** Nothing of one document of a file is ever read into another, and each is known of. */
+  export type AnotherDocument = Expect<Invoke<typeof twoDocuments, []>, "=", { had: [[], ["D-1"], ["D-1", "D-2"]]; second: "" }>;
+
+  /** A copy is known of until what it had is elsewhere, and longer if another tab typed in it meanwhile, or does later. */
+  export type HandedOver = Expect<
+    Invoke<typeof handOver, []>,
+    "=",
+    { meanwhile: ["D-1"]; then: []; typedMeanwhile: ["D-1"]; typedLater: ["D-1"] }
+  >;
 
   /**
    * Putting a copy down twice -- a second teardown, or a browser tearing the
