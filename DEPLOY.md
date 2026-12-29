@@ -695,7 +695,7 @@ database started later than it did.
   are the backend not answering it (`backend-silent`), and `401` there means the
   two were started with different values of `HOCUSPOCUS_SECRET`
   (`backend-refuses`), which `prod.sh` puts right. `owed` is some file that it
-  can't store or merge.
+  can't store or merge, and is said for up to 30 seconds after that is put right.
   With a proxy of your own in front of Caddy, check that it lets websockets
   through to `/collaboration`.
 - **`alert.sh` says the documents' host has not been able to store open
