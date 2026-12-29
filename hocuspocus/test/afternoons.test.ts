@@ -69,6 +69,12 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
       await world.service.stop(pick(2) * 50);
       await wait(pick(60));
       await world.serve(port, 200);
+    } else if (what === 18) {
+      // The backend is slow to say what waits, once: people leave and come meanwhile.
+      let slow = 1;
+      const ms = 100 + pick(400);
+      backend.onLoad = async () => void ((slow -= 1) === 0 && (await wait(ms)));
+      void world.ask("pull").catch(() => undefined);
     }
     await wait(pick(40));
   }
