@@ -36,9 +36,13 @@ await page.evaluate((url) => {
 const print = (options = {}) => page.pdf({ preferCSSPageSize: true, printBackground: true, ...options });
 const pagesIn = (pdf) => pdf.toString("latin1").match(/\/Type\s*\/Page\b/g).length;
 
+// The cover and the contents come first.
+const front = await page.addStyleTag({ content: "@media print{main{display:none!important}}" });
+let next = pagesIn(await print()) + 1;
+await front.evaluate((style) => style.remove());
+
 // Each chapter starts a page, so one printed alone is as long as it is in the whole.
 const alone = await page.addStyleTag({ content: "@media print{header.hero,.contents,footer,main>section:not(.alone){display:none!important}}" });
-let next = 3; // after the cover and the contents
 for (const id of await page.locator("main > section").evaluateAll((all) => all.map((one) => one.id))) {
   await page.evaluate(([id, number]) => {
     for (const one of document.querySelectorAll("main > section")) one.classList.toggle("alone", one.id === id);

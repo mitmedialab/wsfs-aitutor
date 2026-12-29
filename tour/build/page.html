@@ -119,6 +119,8 @@ b code,strong code,h2 code,h3 code{font-weight:700}
 blockquote,tr{break-inside:avoid}
 blockquote{margin:10pt 0;padding:1pt 0 1pt 10pt;border-left:2.5pt solid #000;border-radius:0}
 table{font-size:9pt;margin:8pt 0}
+/* A name in the first column stays in one piece, however much there is to say beside it. */
+td:first-child code{overflow-wrap:break-word}
 th{font-weight:700}
 th,td{padding:4pt 6pt 4pt 0;border-bottom:.5pt solid #000}
 
@@ -134,7 +136,7 @@ header.hero{background:none;padding:0}
 .contents{display:block;break-before:page}
 .contents h1{font:800 21pt/1.1 "Red Hat Display",sans-serif;margin:0 0 8mm}
 .contents ol{margin:0;padding:0 0 0 18pt}
-.contents li{margin:0 0 9pt;padding-left:4pt}
+.contents li{margin:0 0 4.5pt;padding-left:4pt}
 .contents li a{text-decoration:none;font-weight:500}
 .contents li span{float:right;padding-left:8pt;font-weight:700}
 
