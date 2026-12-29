@@ -109,15 +109,22 @@ async def list_waiting(backend: Backend = Depends(backend_dependency)) -> list[W
 
 @router.get("/{entry_id}/{name}")
 async def load(
-    entry_id: UUID, name: UUID, loader: UUID, backend: Backend = Depends(backend_dependency)
+    entry_id: UUID, name: UUID, loader: UUID | None = None, backend: Backend = Depends(backend_dependency)
 ) -> StoredDocument:
     """404 for what is no file of text, 409 when the file has another document.
 
     `loader` (in the query) is an id that the host gives itself for this
-    document, the same each time it asks while it has it open. The one that
-    asked last has the document, and only it may store it: a host that died
-    with a store on its way changes nothing once another has loaded what it
-    had (`documents.claim`)."""
+    document. It says it as it loads the document, and again when a store of
+    its was turned away. The one that said so last has the document, and only
+    it may store it: a host that died with a store on its way changes nothing
+    once another has loaded what it had (`documents.claim`).
+
+    WITHOUT IT, NOTHING IS CLAIMED, and that is how a host asks what waits for
+    a document it has open. It has such a question and a store on their way at
+    once. If the question claimed, one that died could have it arrive after
+    the next host loaded, and its late store would be taken after all. A host
+    never has a claim and a store on their way at once: it stores nothing
+    until its claim is answered."""
     try:
         return await load_document(backend, entry_id, name, loader)
     except NotText:

@@ -62,7 +62,7 @@ async def _updates(entry: UUID) -> list[str]:
 
 
 async def _load(entry: UUID, name: UUID) -> tuple[int, Any]:
-    answer = await STAND_IN.ask("GET", f"{entry}/{name}")
+    answer = await STAND_IN.ask("GET", f"{entry}/{name}", params={"loader": str(STAND_IN.loader)})
     return answer.status_code, answer.json()
 
 
@@ -907,9 +907,27 @@ async def test_a_host_that_has_not_loaded_a_document_stores_nothing_of_it(world:
     assert (await _as(other, world.entry, first, _says("one\nlate\n", 9)))[0] == 412
 
 
-async def test_a_host_says_which_it_is_or_is_not_heard(world: World) -> None:
+async def test_a_host_that_only_asks_what_waits_does_not_take_the_document(world: World) -> None:
+    """A host asks what waits without saying which it is. It has that and a
+    store on their way at once: were asking a claim, one that died could have
+    it arrive after the next host loaded, and its late store would be taken."""
+    world.host.acts = False
     first = await world.create_file("one\n")
-    assert (await STAND_IN.ask("GET", f"/internal/documents/{world.entry}/{first}")).status_code == 422
+    dead, alive = uuid4(), uuid4()
+    assert (await _as(dead, world.entry, first))[0] == 200
+    assert (await _as(alive, world.entry, first))[0] == 200
+    _ = await world.write("one\ntwo\n")
+    [key] = await _updates(world.entry)
+    asked = await STAND_IN.ask("GET", f"{world.entry}/{first}")
+    assert asked.status_code == 200 and [one["key"] for one in asked.json()["updates"]] == [key]
+    before = await _all_of(world)
+    assert (await _as(dead, world.entry, first, _says("one\ntwo\n", 5, wrote=key)))[0] == 412
+    assert await _all_of(world) == before
+    assert (await _as(alive, world.entry, first, _says("one\ntwo\n", 5, wrote=key)))[0] == 200
+
+
+async def test_a_host_says_which_it_is_as_it_stores_or_is_not_heard(world: World) -> None:
+    first = await world.create_file("one\n")
     _, says = (await _load(world.entry, first))[0], _says("one\n", 1)
     answer = await STAND_IN.ask("PUT", f"/internal/documents/{world.entry}/{first}", json=says)
     assert answer.status_code == 422

@@ -1444,7 +1444,8 @@ async def load_document(backend: Backend, entry_id: UUID, name: UUID, loader: UU
     `loader` IS THE HOST THAT LOADS IT, which has the document from now on and
     is the only one that may store it (`documents.claim`). That is written
     before the document is read, in one transaction. None for a page that
-    opens the file without the host: it stores nothing here.
+    opens the file without the host, which stores nothing here, and for a host
+    that only asks what waits for a document it has (`routes.internal_documents.load`).
 
     The workspace is locked only for a document that begins: the host may be
     asked for something by whoever holds it."""

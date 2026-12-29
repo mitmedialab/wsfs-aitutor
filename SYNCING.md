@@ -260,8 +260,10 @@ So a save needs no host, and never waits for one.
     waits. The host takes it in and stores again.
 
     **Only the host that loaded a document last stores it.** A host gives
-    itself an id for each document it loads and says it with every load
-    (`?loader=`) and every store (`loader`). The backend writes down who loaded
+    itself an id for each document it loads. It says it as it loads
+    (`?loader=`) and with every store (`loader`), and not when it only asks
+    what waits: that and a store can be on their way at once, and a dead host's
+    question must not take the document back. The backend writes down who loaded
     last (`documents.claim`, `wsfs_documents.loader`) and answers anybody
     else's store 412, before it looks at anything else, with nothing changed. A
     host that died with a store on its way, which has a write from outside in
@@ -270,8 +272,10 @@ So a save needs no host, and never waits for one.
     document twice. A revision can't tell: the dead host's is the newer. A host
     that is alive and is answered 412 loads again and stores again.
     *Tests:* `test_a_host_that_another_has_loaded_after_stores_nothing`,
-    `test_a_host_that_has_not_loaded_a_document_stores_nothing_of_it`
-    (`documents.py`).
+    `test_a_host_that_has_not_loaded_a_document_stores_nothing_of_it`,
+    `test_a_host_that_only_asks_what_waits_does_not_take_the_document`
+    (`documents.py`), and the histories' `host_dies_with_a_write_on_its_way`
+    (`protocol.py`).
 
     That version has the origin `merge` and no author. Stored again with the
     same text, as when the first answer was lost, it makes nothing, and
@@ -986,12 +990,17 @@ also breaks the backend in eight ways and checks that it notices
     `connect.ownSaves.MoreThanOneRequestCarries` (`workspace.ts`).
 22. **Whatever is in the queue can be read again.** A write is stored as a
     difference only behind one that this page queued. One whose bytes couldn't be
-    stored is taken out. One that is about to lose the write in front of it is
-    stored whole first. A tab that takes a write out keeps the bytes that another
-    tab's is a difference from (`amendOtherTabs` in `indexed.ts`).
+    stored is taken out. One that this tab sends is stored whole first. Another tab may
+    have sent it, and then it can leave while it is a difference still: it hands on what
+    it was made from and its difference (`evict` in `outbox.ts`, `Basis.through`). Tabs
+    of one computer don't hear of each other's queues. So one that takes a write out
+    does the same for what another tab wrote behind it (`amendOtherTabs` in
+    `indexed.ts`), and one that writes behind a write that is gone by then puts that
+    back (`putBackOwn`). It is sent once more, and answered as it was (rule 18).
     *Tests:* `pump.AdoptedTailIsNotChained`, `pump.StoreRefuses` and
     `pump.DiskFullOnTheWayOut` (`writes.ts`), `bytesWhileStoring.BehindAnotherTabs`
-    (`indexed.ts`).
+    and `bytesWhileStoring.BehindOneThatIsGone` (`indexed.ts`), and
+    `textOf.LeavingAsDeltas` (`outbox.ts`).
 23. **`Rooms` knows the room an editor is bound to,** and never one that is being
     put down. Nobody would tell it of versions otherwise. When a file gets another
     document, its editors go to the new room at the same moment (`Room.next`).
@@ -1045,15 +1054,11 @@ also breaks the backend in eight ways and checks that it notices
   in the file's history alone.
 - **Two characters can't be stored** (rule 1): U+0000 and half of a surrogate
   pair are `�` in a stored save. The screen and the save differ by that.
-- **A host killed in the middle of a store.** Its `PUT` may still be on its way as
-  the next process starts and loads the older bytes. The next process then stores
-  over it, without what only the first had: what pages had sent it by the websocket
-  since the store before. A page that is still open brings its part back, and so does
-  a save. What neither has is gone from the document. If the late `PUT` became a
-  version, it is in the file's history.
-  If the late `PUT` had a write from outside in it, and the next process had loaded the
-  file before, that makes the write too. A page that was given the first one's
-  characters brings them, and the write's words are in the file twice.
+- **A host killed in the middle of a store.** If the next process has loaded the
+  document before that store lands, it is refused (412, above). What pages had sent the
+  first by the websocket since the store before is with those pages alone then. A page
+  that is still open brings its part back, and so does a save. What neither has is gone
+  from the document.
 - **A line that somebody is typing in as a program writes the same line** may be
   there twice, once as each has it (rule 8).
 - **A program that writes a file again and again without reading it** gets a

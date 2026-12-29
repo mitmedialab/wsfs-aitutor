@@ -141,6 +141,10 @@ class StandInHost:
     dies_before_showing: bool = False
     """It is killed once, after it stored a write and before anybody in the room
     got it: what it had in memory is gone."""
+    dies_with_a_write_on_its_way: bool = False
+    """It is killed once, as it sends the store that has a write in it. That
+    store is `on_its_way`, for a test to have it arrive when it likes."""
+    on_its_way: tuple[str, dict[str, Any]] | None = None
     meanwhile: Callable[[], None] | None = None
     """What happens, once, while the backend works out what a write changes."""
     merges: bool = True
@@ -193,14 +197,11 @@ class StandInHost:
 
     async def ask(self, method: str, path: str, *, secret: str | None = None, **carrying: Any) -> httpx.Response:
         """`path` is under `/internal/documents/`, or from the root with a "/".
-        It says which host it is wherever one must, unless the caller does."""
+        It says which host it is with what it stores, unless the caller does."""
         from main import app
 
-        if not path.startswith("/") and path != "waiting":
-            if method == "GET":
-                carrying["params"] = {"loader": str(self.loader)} | carrying.get("params", {})
-            elif "json" in carrying:
-                carrying["json"] = {"loader": str(self.loader)} | carrying["json"]
+        if not path.startswith("/") and path != "waiting" and "json" in carrying:
+            carrying["json"] = {"loader": str(self.loader)} | carrying["json"]
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://backend") as client:  # pyright: ignore[reportArgumentType]
             said = f"Bearer {read_secret() if secret is None else secret}"
@@ -212,7 +213,8 @@ class StandInHost:
         killed on the way (`dies_before_showing`)."""
         if room not in self.rooms:
             entry, name = read_room(room)
-            answer = await self.ask("GET", f"{entry}/{name}")
+            # It says which host it is as it loads, and has the document from then on.
+            answer = await self.ask("GET", f"{entry}/{name}", params={"loader": str(self.loader)})
             if answer.status_code in (404, 409):
                 return None
             assert answer.status_code == 200, answer.text
@@ -221,13 +223,18 @@ class StandInHost:
             _ = await self._take_in(room, document.updates)
         return self.rooms.get(room)
 
-    async def come(self, room: str) -> _Room | None:
+    async def come(self, room: str, *, claims: bool = False) -> _Room | None:
         """Ask for what waits, of a document it has open too: it was told to,
-        and what it remembers says nothing of what came since."""
+        and what it remembers says nothing of what came since.
+
+        WITHOUT SAYING WHICH HOST IT IS, unless it `claims` the document again
+        after a store was turned away. A host has this and a store on their
+        way at once. Were this a claim, one that died could have it arrive
+        after the next host loaded, and its late store would be taken."""
         if room not in self.rooms:
             return await self.load(room)
         entry, name = read_room(room)
-        answer = await self.ask("GET", f"{entry}/{name}")
+        answer = await self.ask("GET", f"{entry}/{name}", params={"loader": str(self.loader)} if claims else {})
         if answer.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
             return None
@@ -245,7 +252,7 @@ class StandInHost:
             return answer.status_code
         if answer.status_code == 412 and again:
             # Another host loaded it meanwhile. One that is alive says that it has it, and stores again.
-            _ = await self.come(room)
+            _ = await self.come(room, claims=True)
             return await self.store(room, quiet=quiet, again=False) if room in self.rooms else 412
         assert answer.status_code == 200, f"the host's store was answered {answer.status_code}: {answer.text}"
         updates = [HandedIn.model_validate(one) for one in answer.json()["updates"]]
@@ -261,6 +268,7 @@ class StandInHost:
         live, (entry, name) = self.rooms[room], read_room(room)
         self._make_storable(live.doc)
         return f"{entry}/{name}", {
+            "loader": str(self.loader),  # of the host that says it, whenever it arrives
             "state": encode(live.doc.get_update()),
             "text": text_of(live.doc),
             "revision": self._next(live),
@@ -349,18 +357,20 @@ class StandInHost:
         # lacks nothing `absorbed` says it has.
         copy.apply_update(live.doc.get_update(copy.get_state()))
         self._make_storable(copy)
-        stored = await self.ask(
-            "PUT",
-            f"{entry}/{name}",
-            json={
-                "state": encode(copy.get_update()),
-                "text": text_of(copy),
-                "revision": self._next(live),
-                "quiet": False,
-                "absorbed": [str(key) for key in sorted(live.absorbed)],
-                "wrote": str(write.key),
-            },
-        )
+        says = {
+            "loader": str(self.loader),
+            "state": encode(copy.get_update()),
+            "text": text_of(copy),
+            "revision": self._next(live),
+            "quiet": False,
+            "absorbed": [str(key) for key in sorted(live.absorbed)],
+            "wrote": str(write.key),
+        }
+        if self.dies_with_a_write_on_its_way:
+            self.dies_with_a_write_on_its_way, self.on_its_way = False, (f"{entry}/{name}", says)
+            self.restart()
+            return False
+        stored = await self.ask("PUT", f"{entry}/{name}", json=says)
         if stored.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
             return False
