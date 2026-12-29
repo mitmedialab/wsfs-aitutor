@@ -7,7 +7,12 @@
  * the merged typing.
  *
  *   up     the documents' host is there
+ *   late   a classmate's save is taken while the restore is on its way: it is
+ *          refused, the dialog says so and stays, and pressed again it is made
  *   away   the host is stopped before the restore, and started 20 s after
+ *
+ * What `late` does on purpose can happen in the other two by chance, since two
+ * people type. So the button is pressed again there too.
  *
  *   node e2e/browser/restore-while-typing.mjs
  *   ONLY=away DEV_ID=<id> node e2e/browser/restore-while-typing.mjs   # stops that stack's host
@@ -23,6 +28,25 @@ import { classmates, container, docker, screen, storedDocument, typeOn, wait } f
 const HOST = container("hocuspocus");
 const OLD = "# title: the first\n# more of the first\n\n# ada starts\n\n# ben starts\n";
 const NEW = OLD.replace("# title: the first\n# more of the first", "# title: another");
+/** Why a write is refused whose file has a newer version than the one it was made from (`Refusal.ALREADY_WRITTEN`). */
+const OUT_OF_DATE = "content was already updated";
+const isRestore = (request) => request.method() === "POST" && request.url().endsWith("/transactions") && request.postDataJSON()?.origin === "restore";
+/** Press Restore, and again each time a classmate was quicker, as the dialog leaves it to its reader. Answers the write that was taken. */
+const putBack = async (page, version) => {
+  for (let tries = 1; ; tries++) {
+    const [answer] = await Promise.all([
+      page.waitForResponse((response) => isRestore(response.request()), { timeout: 40_000 }),
+      page.locator(`[data-region="version-pane"][data-transaction="${version}"] [data-region="restore"]`).click(),
+    ]);
+    const { rejected, reason } = await answer.json();
+    if (rejected === false) return { ...answer.request().postDataJSON(), tries };
+    if (reason !== OUT_OF_DATE || tries === 5) throw new Error(`the restore was refused, try ${tries}: ${answer.status()} ${reason}`);
+    const said = page.locator('[data-region="history-failed"]');
+    const isSaid = await until(page, async () => (await said.innerText({ timeout: 1000 })).includes(OUT_OF_DATE), 5000);
+    check(isSaid, "a classmate's save was quicker than the restore, and the dialog says that it was not made");
+    await wait(500);
+  }
+};
 
 const play = async (name) => {
   console.log(`\n${name}`);
@@ -73,10 +97,20 @@ const play = async (name) => {
         isDown = true;
         await wait(4000);
       }
-      const before = new Set(cyd.sent.keys());
-      await cyd.page.locator(`[data-region="version-pane"][data-transaction="${old}"] [data-region="restore"]`).click();
-      await until(cyd.page, async () => (restore = [...cyd.sent.values()].find((one) => !before.has(one.transaction) && one.op === "write")) !== undefined, 20_000);
-      if (restore === undefined) throw new Error("no write was sent");
+      if (name === "late") {
+        const head = async () => (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry).content_version;
+        let isHeld = false;
+        await cyd.context.route(/\/transactions$/, async (route) => {
+          if (!isHeld && isRestore(route.request())) {
+            isHeld = true;
+            const { content_version } = route.request().postDataJSON();
+            await until(cyd.page, async () => (await head()) !== content_version, 20_000);
+          }
+          await route.continue();
+        });
+      }
+      restore = await putBack(cyd.page, old);
+      if (name === "late") check(restore.tries > 1, "a restore that comes late is refused, and made when it is asked for again", `try ${restore.tries}`);
       base = (await ask(`entries/${entry}/content?content=${restore.content_version}`)).content;
       if (isDown) {
         await wait(20_000);
@@ -150,5 +184,5 @@ const play = async (name) => {
   }
 };
 
-for (const name of process.env.ONLY?.split(",").filter(Boolean) ?? ["up", "away"]) await play(name);
+for (const name of process.env.ONLY?.split(",").filter(Boolean) ?? ["up", "late", "away"]) await play(name);
 process.exit(finish());

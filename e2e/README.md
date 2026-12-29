@@ -297,8 +297,11 @@ ONLY=two-tabs FAULT=behind DEV_ID=<id> node e2e/browser/left-behind.mjs
 ```
 
 `browser/restore-while-typing.mjs` puts an older version back, from History, while
-two others type in the file: with the documents' host there (`up`), and with it
-stopped before the restore and started 20 s after (`away`). The restored text is
+two others type in the file: with the documents' host there (`up`), with a
+classmate's save taken while the restore is on its way (`late`), and with the host
+stopped before the restore and started 20 s after (`away`). A restore that comes late
+is refused like any write that is out of date: the dialog says so, and pressed again
+it is made. The restored text is
 in the file once, so is every line typed since, all screens and the stored
 document agree, also after a reload, and History shows the restore and the merged
 typing.
