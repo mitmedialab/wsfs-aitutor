@@ -65,13 +65,11 @@ export const kernelPoolFor = (
      */
     create: () => {
       const slot: { kernel?: Kernel } = {};
-      const files = filesystem(workspace, (wait) => holding.begin(slot.kernel, wait), override);
       slot.kernel = new Kernel({
-        fs: fs.readWrite({ ...files, root: ROOT }),
+        fs: fs.readWrite({ ...filesystem(workspace, (wait) => holding.begin(slot.kernel, wait), override), root: ROOT }),
         input: (prompt) => questions.ask(slot.kernel, prompt),
         // A server out of reach, or a person thinking about an answer, is waited for until Stop.
         patience: { interval: 250, limit: Infinity },
-        onStart: files.beginRun,
         onStop: () => holding.withdraw(slot.kernel),
       });
       return slot.kernel;
@@ -161,8 +159,8 @@ export const runOutOfSight = async (
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `kernels.harness.ts`.
-import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { endWhileTheBackendIsAway } from "./kernels.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { endBesideAClassmate, endWhileTheBackendIsAway } from "./kernels.harness";
 
 declare namespace cppRunnerFor {
   /**
@@ -188,5 +186,23 @@ declare namespace cppRunnerFor {
         },
       ],
     ]
+  >;
+
+  /** Each file goes back with what the program was given of it as it started, or with there having been none. */
+  export type EndsBesideAClassmate = Expect<
+    Invoke<typeof endBesideAClassmate, []>,
+    "=",
+    {
+      printed: [
+        "Could not save made: made was not saved: there is a file of that name, which the program hasn't read. What was written is in the file's History.",
+        "Could not save closed: closed was not saved: somebody else had changed it. What was written is in the file's History.",
+        "Could not save main.cpp: main.cpp was not saved: somebody else had changed it. What was written is in the file's History.",
+      ];
+      source: "int main() {}\n// CLASSMATE\n";
+      closed: "a\nCLASSMATE\n";
+      open: "a\nCLASSMATE\nrow\n";
+      made: "CLASSMATE\n";
+      inHistory: ["row\n", "a\nrow\n", "int main() {}\nrow\n"];
+    }
   >;
 }

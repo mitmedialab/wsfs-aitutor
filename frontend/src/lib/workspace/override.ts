@@ -82,7 +82,7 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 import type { writeBesideAClassmate, writeFromAProgram, writeFromAReadersProgram, writeOverAnOpenFileOfBytes } from "./override.harness";
 
 type ChangedSince = "f was not saved: somebody else had changed it. What was written is in the file's History.";
-type NotRead = "f was not saved: the program hasn't read what it says. What was written is in the file's History.";
+type NotSeen = "f was not saved: there is a file of that name, which the program hasn't read. What was written is in the file's History.";
 
 declare namespace openFilesOverride {
   /**
@@ -131,18 +131,26 @@ declare namespace openFilesOverride {
       [args: ["open", "changes a line"], expected: { read: "a\none\n"; told: ["done"]; says: "a\nONE\nCLASSMATE\n"; inHistory: [] }],
       [args: ["open", "writes it back"], expected: { read: "a\none\n"; told: ["done"]; says: "a\none\nCLASSMATE\n"; inHistory: [] }],
       [args: ["open", "adds two lines, one by one"], expected: { read: "a\none\n"; told: ["done", "done"]; says: "a\none\nCLASSMATE\nrow 1\nrow 2\n"; inHistory: [] }],
-      /** to ask for its size again is not to read it again */
-      [args: ["closed", "looks again, and adds a line"], expected: { read: "a\none\n"; told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["a\none\nrow\n"] }],
-      [args: ["open", "looks again, and adds a line"], expected: { read: "a\none\n"; told: ["done"]; says: "a\none\nCLASSMATE\nrow\n"; inHistory: [] }],
-      /** one that never read it has seen what it was at when it first looked, once it had begun */
-      [args: ["closed", "writes over it"], expected: { told: [NotRead]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
-      [args: ["closed", "looks, and writes over it"], expected: { told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
-      [args: ["open", "looks, and writes over it"], expected: { told: ["done"]; says: "over\nCLASSMATE\n"; inHistory: [] }],
-      [args: ["closed", "begins, looks, and writes over it twice"], expected: { told: ["done", "done"]; says: "over again\n"; inHistory: [] }],
+      /** what it had open says nothing of what it read since, in another reading of the same file */
+      [args: ["closed", "holds it open, reads it again, and adds a line"], expected: { read: "a\none\n"; told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["a\none\nrow\n"] }],
+      [args: ["open", "holds it open, reads it again, and adds a line"], expected: { read: "a\none\n"; told: ["done"]; says: "a\none\nCLASSMATE\nrow\n"; inHistory: [] }],
+      [args: ["closed", "holds it open, asks for its size, and adds a line"], expected: { read: "a\none\n"; told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["a\none\nrow\n"] }],
+      [args: ["open", "holds it open, asks for its size, and adds a line"], expected: { read: "a\none\n"; told: ["done"]; says: "a\none\nCLASSMATE\nrow\n"; inHistory: [] }],
+      /** nor is its own write somebody else's: what it holds goes on from there */
+      [args: ["typed in, and closed since", "adds two lines to what it holds"], expected: { read: "a\none\nown\n"; told: ["done", "done"]; says: "a\none\nown\nrow 1\nrow 2\n"; inHistory: [] }],
+      [args: ["open", "adds two lines to what it holds"], expected: { read: "a\none\n"; told: ["done", "done"]; says: "a\none\nCLASSMATE\nrow 1\nrow 2\n"; inHistory: [] }],
+      [args: ["closed since", "makes a picture of it, and another of that"], expected: { read: "a\none\n"; told: [ChangedSince, ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["", ""] }],
+      [args: ["typed in, and closed since", "makes a picture of it, and another of that"], expected: { read: "a\none\nown\n"; told: ["done", "done"]; says: ""; inHistory: [] }],
+      /** one that goes by there being no such file writes over none, and one that empties a file empties what it was at then */
+      [args: ["closed", "never saw it, and writes over it"], expected: { told: [NotSeen]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
+      [args: ["open", "never saw it, and writes over it"], expected: { told: [NotSeen]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
+      [args: ["closed", "opens it empty, and writes over it"], expected: { told: [ChangedSince]; says: "a\none\nCLASSMATE\n"; inHistory: ["over\n"] }],
+      [args: ["open", "opens it empty, and writes over it"], expected: { told: ["done"]; says: "over\nCLASSMATE\n"; inHistory: [] }],
+      [args: ["closed", "looks long before, and writes over it twice"], expected: { told: ["done", "done"]; says: "over again\n"; inHistory: [] }],
       /** in a tab whose document isn't here yet, which shows less than the file says */
       [args: ["opening", "adds a line"], expected: { read: "a\none\ntwo\nCLASSMATE\n"; told: ["done"]; says: "a\none\ntwo\nCLASSMATE\nrow\n"; inHistory: [] }],
-      [args: ["opening", "looks, and writes over it"], expected: { told: ["done"]; says: "over\n"; inHistory: [] }],
-      [args: ["opening", "looks, and writes what its tab shows"], expected: { told: ["done"]; says: "a\none\ntwo\n"; inHistory: [] }],
+      [args: ["opening", "opens it empty, and writes over it"], expected: { told: ["done"]; says: "over\n"; inHistory: [] }],
+      [args: ["opening", "opens it empty, and writes what its tab shows"], expected: { told: ["done"]; says: "a\none\ntwo\n"; inHistory: [] }],
     ]
   >;
 }

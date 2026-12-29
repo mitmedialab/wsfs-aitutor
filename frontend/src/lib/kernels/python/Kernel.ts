@@ -39,11 +39,6 @@ export type Environment = {
    */
   patience?: Patience;
   /**
-   * A run begins. What this kernel asked of the page until now, it asked for itself:
-   * it looks through the files as it is made, which may be long before.
-   */
-  onStart: () => void;
-  /**
    * The run is being stopped, or was and is over now. A call of its that the page
    * hasn't answered yet is of no use to anybody: a write that waits for the server
    * must not be made any more. Required, so that nobody who has files forgets it.
@@ -435,7 +430,6 @@ export default class PythonKernel {
         if (this.dead) throw new Error("This kernel has been shut down");
 
         this.clearInterrupt();
-        this.environment.onStart();
         on?.start?.();
 
         const loadEnd = this.signal("loadEnd");
@@ -558,10 +552,9 @@ export default class PythonKernel {
   static readonly Environment = ({
     fs = PythonKernel.EmptyFileSystem(),
     input = PythonKernel.DefaultInput,
-    onStart = () => undefined,
     onStop = () => undefined,
     ...rest
-  }: Partial<Environment> = {}): Environment => ({ input, fs, onStart, onStop, ...rest });
+  }: Partial<Environment> = {}): Environment => ({ input, fs, onStop, ...rest });
 
   /** Construct a kernel with the default environment configuration. */
   static readonly Default = () => new PythonKernel(PythonKernel.Environment());

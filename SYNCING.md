@@ -325,31 +325,44 @@ A program, the tutor and *Restore* have a text, and the version they read it at.
 - **Bytes over a text** end the document and all that waited for it
   (`documents.end`), and everybody is put out of its room.
 
-**A program that runs on a person's page** has files of its own for each run
+**A program that runs on a person's page** has the workspace's files
 (`filesystem` in [`adapters/kernel.ts`](frontend/src/lib/wsfs/adapters/kernel.ts)),
 in every language. What it reads is what the page shows: a file's document, if the
 file is open in a tab there and its document is here, and otherwise the version in
 `Workspace.shown`.
 
-**A write of its takes out only what the program had read.** A read answers a text
-together with the version that says it, and the run notes that for each file. Its own
-write is what it has read from then on. Then:
+**A write of its takes out only what the program had read.** The text that it had read
+comes with each write (`madeFrom` of `FileSystem.Put` in
+[`fs.ts`](frontend/src/lib/kernels/python/fs.ts)). **That is kept with what was made
+from it, and not for each file:** a program may have a file open, and read it once more
+after somebody typed in it.
+
+- **Python** ([`emscripten-fs.ts`](frontend/src/lib/kernels/python/worker/emscripten-fs.ts))
+  reads a whole file as it opens it, also with `open(path, "w")`, and holds what it read
+  until it closes the file (`Held`). Two that have opened the same version hold one text,
+  as on a disk. What it wrote is what it holds the file to have said from then on.
+- **C, C++ and Go** are given all files as the program starts, and what each was read as
+  goes back with what the program wrote over it.
+- **A file that wasn't there as the program made it** has nothing to hand back, and says
+  so.
+
+Then:
 
 - **The file is open in a tab there:** what the program changed of the text it read is
   changed in the document (`override.ts`), as typing is, and is done at once. It is
   worked out by whole lines (`mergeLines` in
   [`delta.ts`](frontend/src/lib/wsfs/delta.ts)). What was typed since stays. A line
   that both changed is there twice, as each has it (rule 8).
-- **It isn't open there:** the write is a `Write`, and names the version the program
-  read. If somebody has changed the file since, the backend refuses it (rule 17), and
-  the next write as well, until the program reads the file again. A newer version that
-  says the same counts as read.
-- **The program has not read it.** To ask how large a file is, or to open it with
-  `open(path, "w")`, counts as having seen the version it was at then. A file that the
-  program hasn't seen even so isn't written: a C++ program ran without it, say, since
-  it is too large, or it couldn't be read when the program looked. What a Python
-  program wrote is kept as a draft. For the others the terminal says why, and nothing
-  is kept.
+- **It isn't open there:** the write is a `Write`. If the file still says what the
+  program read, it names the version that says so, and the backend refuses it if there is
+  a newer one, which this page hasn't heard of (rule 17). If the file says something else
+  by now, what the program wrote is kept as a draft, and it gets an error. So it goes
+  with the next write as well, until the program reads the file again.
+- **The program goes by there being none,** and there is one by now. That isn't written
+  over: what the program wrote is kept as a draft, and it gets an error. A file that
+  can't be read can't be opened either, not even to empty it. A C++ program that ran
+  without a file, say, since it is too large, writes nothing over it: the terminal says
+  why, and nothing is kept.
 
 **"It can't be read now" is never said as "there is no such file".** A program that
 hears that begins the file anew. Whether there is a file, and whether it is a folder, is
@@ -370,7 +383,8 @@ For a `Write`, the program waits for what the backend says of it **in the end**
   goes on when the write lands. After most of a second the terminal says what it
   waits for (`holding.ts`).
 - **The backend refuses:** the program gets a `PermissionError`, and the terminal
-  says why. What it wrote is in the file's History.
+  says why. What it wrote is in the file's History. If it was making the file, there is
+  none, and no History: the terminal says that it was not made.
 - **Stop** gives up on the write (`Workspace.withdraw`), and on a read. Whoever makes a
   file system for a program has to say how its waits are ended (`Hold`, and `onStop` of
   both kernels), and the types require it. A C, C++ or Go program's files are written
@@ -918,8 +932,8 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
 
 17. **A write is judged by what it was made from.** It names the version its
     writer read, and is refused unless the file is still at it (`_cas` in
-    `service.py`). A program names the one it had read, however long ago
-    (`madeFrom` of `Workspace.write`), never the one that the file is at as it writes. A merge that came after is a newer version like any other. One
+    `service.py`). A program names one that says what it had read, however long ago
+    (`madeFrom` of `Workspace.write`), and writes none if the file says something else. A merge that came after is a newer version like any other. One
     made on top of a save that was kept beside is out of date too, and says which version
     that save was typed on.
     *Tests:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
@@ -927,7 +941,8 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
     (`outside_writes.py`), `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
     (`saves.py`), `connect.ownSaves.AfterASaveBeside` and
     `connect.ownSaves.BesideAWaitingSave` (`workspace.ts`),
-    `openFilesOverride.BesideAClassmate` (`override.ts`),
+    `openFilesOverride.BesideAClassmate` (`override.ts`), `EMFS.OnOneFile`
+    (`emscripten-fs.ts`), `cppRunnerFor.EndsBesideAClassmate` (`kernels.ts`),
     `filesystem.Unreadable` (`adapters/kernel.ts`), `mergeLines.LosesNothing`
     (`delta.ts`).
 18. **Each is applied once, however often it is sent.** `adjudicate` in

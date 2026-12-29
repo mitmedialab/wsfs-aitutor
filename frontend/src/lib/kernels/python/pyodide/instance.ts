@@ -357,10 +357,10 @@ export class PyodideInstance {
       result.type === "KeyboardInterrupt";
 
     // Not after Stop, which has a second to be done: what such a file holds is not saved.
-    const unsavedFiles = this.files?.unsavedFiles() ?? [];
-    if (unsavedFiles.length > 0 && !stopped) {
+    const leftOpen = this.files?.openToWrite() ?? [];
+    if (leftOpen.length > 0 && !stopped) {
       try {
-        closeFiles(this.pyodide, unsavedFiles);
+        closeFiles(this.pyodide, leftOpen);
       } catch (error) {
         console.warn("could not close the files a program left open", error);
       }

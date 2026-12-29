@@ -4,12 +4,16 @@
  * `lib/`). Imported by `files.ts` and `kernel.ts` as types only.
  */
 import { onTestFinished } from "vitest";
+import type { Contents } from "../../kernels/python";
 import { ID_TAKEN } from "../contract";
 import { http, Refusal } from "../transport";
 import { connectToFake } from "../workspace.harness";
 import { provider } from "./files";
 import { filesystem } from "./kernel";
 import type { FileOverride, Hold } from ".";
+
+/** What a program reads as it opens a file, and hands back when it writes that. */
+export const readFrom = async (fs: ReturnType<typeof filesystem>, path = "main.py") => (await fs.get(path)) as string;
 
 /** An optional method of the kernel's filesystem that this one must have. */
 const requireMethod = <T>(method: T | undefined, name: string): T => {
@@ -66,12 +70,12 @@ export const kernel = async () => {
     statFile: await requireMethod(fs.stat, "stat")("main.py"),
     statOpen: await requireMethod(overriddenFs.stat, "stat")("main.py"),
   };
-  await fs.put("lib/sub", null);
-  await overriddenFs.put("main.py", "through the door");
+  await fs.put("lib/sub", null, null);
+  await overriddenFs.put("main.py", "through the door", await readFrom(overriddenFs));
   return { ...result, requestOps: requests.map((one) => one.op), takenPaths };
 };
 
-type Ruling = "taken" | "refused" | "the id is taken" | "turned away";
+type Ruling = "taken" | "refused" | "read-only" | "the id is taken" | "turned away";
 type Change = "write" | "bytes" | "create" | "folder" | "move" | "delete";
 
 /**
@@ -94,6 +98,7 @@ export const changeFromAProgram = async (
       const ruling = isBack ? "taken" : rulings[Math.min(tries++, rulings.length - 1)];
       if (ruling === "turned away") throw new Error("busy");
       if (ruling === "the id is taken") return { rejected: true, reason: ID_TAKEN };
+      if (ruling === "read-only") return { rejected: true, reason: "this workspace is read-only for you" };
       return ruling === "refused" ? { rejected: true, reason: "content was already updated", version: "V-9" } : { rejected: false };
     },
   });
@@ -112,15 +117,14 @@ export const changeFromAProgram = async (
     withdraw = wait.withdraw;
     return () => void waits.push("over");
   });
-  // As Python does before it opens one.
-  await requireMethod(fs.stat, "stat")("main.py");
+  const read = await readFrom(fs);
   holdFrom.isTold = true;
   let told: string | undefined;
   const changing = {
-    write: () => fs.put("main.py", "written"),
-    bytes: () => fs.put("main.py", new Uint8Array([0, 255])),
-    create: () => fs.put("new.py", "written"),
-    folder: () => fs.put("made", null),
+    write: () => fs.put("main.py", "written", read),
+    bytes: () => fs.put("main.py", new Uint8Array([0, 255]), read),
+    create: () => fs.put("new.py", "written", null),
+    folder: () => fs.put("made", null, null),
     move: () => requireMethod(fs.move, "move")({ from: "main.py", to: "moved.py" }),
     delete: () => requireMethod(fs.delete, "delete")("main.py"),
   }[change]();
@@ -187,8 +191,8 @@ export const stopBetweenTries = async (
     if (wait.doing !== "read") withdraw = wait.withdraw;
     return () => undefined;
   });
-  await requireMethod(fs.stat, "stat")("main.py");
-  const told = Promise.resolve(fs.put(change === "write" ? "main.py" : "new.py", "written")).then(
+  const read = await readFrom(fs);
+  const told = Promise.resolve(change === "write" ? fs.put("main.py", "written", read) : fs.put("new.py", "written", null)).then(
     () => "done",
     (reason: Error) => reason.message,
   );
@@ -218,13 +222,13 @@ export const refuseTheEditor = async () => {
  * until the program had read it, and a classmate has saved since. Also what its waits
  * were, and which requests the server was sent.
  */
-export const readWhatCantBeRead = async (how: "busy" | "stays busy" | "can't" | "moved on, and stays busy", steps: ("stat" | "get" | "put")[]) => {
+export const readWhatCantBeRead = async (how: "busy" | "stays busy" | "can't" | "moved on, and stays busy" | "moved on, and can't", steps: ("stat" | "get" | "put")[]) => {
   const { workspace, requests, transport, push } = await connectToFake();
   const { content } = transport;
   await tick();
-  let failures = { busy: 3, "stays busy": Infinity, "can't": 1, "moved on, and stays busy": 0 }[how];
+  let failures = { busy: 3, "stays busy": Infinity, "can't": 1, "moved on, and stays busy": 0, "moved on, and can't": 0 }[how];
   transport.content = async (...given) => {
-    if (failures-- > 0) throw how === "can't" ? new Refusal("GET main.py: 500", { isFinal: true }) : new Error("busy");
+    if (failures-- > 0) throw how.endsWith("can't") ? new Refusal("GET main.py: 500", { isFinal: true }) : new Error("busy");
     return content(...given);
   };
   const waits: string[] = [];
@@ -237,15 +241,20 @@ export const readWhatCantBeRead = async (how: "busy" | "stays busy" | "can't" | 
   // What was warmed as the page opened says nothing here: this is of a version that wasn't.
   push({ type: "write", id: "MAIN", transaction: "V-2", value: "V-2" });
   const told: unknown[] = [];
+  let read: Contents | null = null;
   for (const step of steps) {
-    const doing = { stat: () => fs.stat!("main.py"), get: () => fs.get("main.py"), put: () => fs.put("main.py", "written") }[step];
+    const doing = {
+      stat: () => fs.stat!("main.py"),
+      get: async () => (read = await readFrom(fs)),
+      put: async () => void (await fs.put("main.py", "written", read)),
+    }[step];
     const over = Promise.resolve(doing()).then((answer) => told.push(answer ?? "done"), (reason: Error) => told.push(reason.message));
     if (how.endsWith("stays busy") && withdraw !== undefined) {
       await tick();
       withdraw();
     }
     await over;
-    if (how === "moved on, and stays busy" && step === "get") {
+    if (how.startsWith("moved on") && step === "get") {
       failures = Infinity;
       withdraw = undefined;
       push({ type: "write", id: "MAIN", transaction: "V-3", value: "V-3" });

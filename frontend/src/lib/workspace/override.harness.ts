@@ -5,6 +5,8 @@
  */
 import * as Y from "yjs";
 
+import type { Contents } from "../kernels/python";
+import { readFrom } from "../wsfs/adapters/adapters.harness";
 import { filesystem } from "../wsfs/adapters/kernel";
 import { OpenFile } from "./open-file.svelte";
 import { openFilesOverride } from "./override";
@@ -56,12 +58,25 @@ export const writeOverAnOpenFileOfBytes = () => {
 /** Where the file is on the page whose program it is: in no tab, or in one, also since only after the program read it or until then; `typed in`: by this person just before that, and no classmate types; `opening`: in one whose document takes long to come. */
 type Tab = "closed" | "open" | "opened since" | "closed since" | "typed in, and closed since" | "opening";
 /**
- * What the program does: it reads the file and writes that with a line more, or as it was,
- * or it writes it without having read it. `looks`: it asks for its size before, as Python
- * does when a program opens a file. `begins`: only then does it begin, on a kernel that
- * had looked at the file long before.
+ * What the program does, as Python and a C++ program do it: it reads the file as it opens
+ * it, and hands that back with what it writes. `opens it empty`: it says nothing of what
+ * it read. `holds it open`: it opens it to add to it, and reads it a second time before it
+ * does. `never saw`: it goes by there being no such file. `long before`: the kernel had
+ * looked at the file before the program began, and only that.
  */
-type Program = "adds a line" | "looks again, and adds a line" | "begins, looks, and writes over it twice" | "changes a line" | "writes it back" | "writes over it" | "looks, and writes over it" | "looks, and writes what its tab shows" | "adds two lines, one by one";
+type Program =
+  | "adds a line"
+  | "holds it open, reads it again, and adds a line"
+  | "holds it open, asks for its size, and adds a line"
+  | "opens it empty, and writes over it"
+  | "opens it empty, and writes what its tab shows"
+  | "looks long before, and writes over it twice"
+  | "never saw it, and writes over it"
+  | "changes a line"
+  | "writes it back"
+  | "adds two lines, one by one"
+  | "adds two lines to what it holds"
+  | "makes a picture of it, and another of that";
 
 /**
  * A program on one page writes a file that says "a\none\n", in which a classmate typed
@@ -98,9 +113,9 @@ export const writeBesideAClassmate = async (tab: Tab, does: Program, types = "CL
     const { text } = openFiles.get("E-f")!.sharedText!.room!;
     text.insert(text.length, "own\n");
   }
-  let read: unknown;
-  if (does.startsWith("begins") || does.startsWith("looks, ")) await files.stat!("f");
-  else if (does !== "writes over it") read = await files.get("f");
+  const openIt = () => readFrom(files, "f");
+  if (does.includes("long before")) await files.stat!("f");
+  const read = does.includes("never saw") || does.includes("long before") ? null : await openIt();
   if (tab !== "opening" && tab !== "typed in, and closed since") await typeBeside();
   if (tab === "opened since") await open();
   if (tab.endsWith("closed since")) {
@@ -109,22 +124,30 @@ export const writeBesideAClassmate = async (tab: Tab, does: Program, types = "CL
     await pass(3_000);
   }
   const told: string[] = [];
-  const write = async (text: string) => {
-    const writing = Promise.resolve(files.put("f", text)).then(() => told.push("done"), (reason: Error) => told.push(reason.message));
+  const write = async <Value extends Contents>(value: Value, madeFrom: Contents | null) => {
+    const writing = Promise.resolve(files.put("f", value, madeFrom)).then(() => told.push("done"), (reason: Error) => told.push(reason.message));
     await pass(5_000);
     await writing;
+    return value;
   };
-  if (does.startsWith("begins")) files.beginRun();
-  if (does.startsWith("begins") || does.startsWith("looks again")) await files.stat!("f");
-  if (does.endsWith("adds a line")) await write(`${read}row\n`);
-  else if (does === "changes a line") await write(String(read).replace("one", "ONE"));
-  else if (does === "writes it back") await write(String(read));
-  else if (does === "looks, and writes what its tab shows") await write(openFiles.get("E-f")!.sharedText!.source);
-  else if (does === "adds two lines, one by one") {
-    await write(`${read}row 1\n`);
-    await write(`${await files.get("f")}row 2\n`);
-  } else await write("over\n");
-  if (does.endsWith("twice")) await write("over again\n");
+  if (does.includes("reads it again")) await openIt();
+  if (does.includes("asks for its size")) await files.stat!("f");
+  if (does.endsWith("adds a line")) await write(`${read}row\n`, read);
+  else if (does === "changes a line") await write(String(read).replace("one", "ONE"), read);
+  else if (does === "writes it back") await write(String(read), read);
+  else if (does.endsWith("what its tab shows")) await write(openFiles.get("E-f")!.sharedText!.source, read);
+  else if (does.startsWith("makes a picture")) {
+    await write(new Uint8Array([0, 1]), read);
+    await write(new Uint8Array([0, 2]), new Uint8Array([0, 1]));
+  } else if (does === "adds two lines, one by one") {
+    await write(`${read}row 1\n`, read);
+    const again = await openIt();
+    await write(`${again}row 2\n`, again);
+  } else if (does === "adds two lines to what it holds") {
+    const held = await write(`${read}row 1\n`, read);
+    await write(`${held}row 2\n`, held);
+  } else if (does.endsWith("twice")) await write("over again\n", await write("over\n", await openIt()));
+  else await write("over\n", read);
   await pass(60_000);
-  return { ...(read === undefined ? {} : { read }), told, says: server.text("f"), inHistory: [...server.refused] };
+  return { ...(does.startsWith("opens it empty") || read === null ? {} : { read }), told, says: server.text("f"), inHistory: [...server.refused] };
 };

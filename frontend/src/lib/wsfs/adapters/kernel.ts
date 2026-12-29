@@ -10,8 +10,9 @@ import type {
   FileSystem,
   Contents,
 } from "../../kernels/python";
+import { contents } from "../../kernels/python/contents";
 import { lineFeeds } from "../../line-ends";
-import type { Id, Metadata, Version } from "../contract";
+import type { Metadata, Version } from "../contract";
 import type { Path } from "../paths";
 import { Withdrawn } from "../waiting";
 import type { Submission, Workspace } from "../workspace";
@@ -24,21 +25,12 @@ const measureSize = (contents: Contents) =>
     ? new TextEncoder().encode(contents).byteLength
     : contents.byteLength;
 
-/**
- * What a program was told that a file says, and the version that says it. Both come
- * from one answer. `version`: none, if what it was told is in no version yet, as what
- * people are typing. `isLost`: the server has the file and not its bytes.
- */
-type Seen = { contents: Contents; version: Version | undefined; isLost?: boolean };
-
-/** Whether a file that says `one` says what a program saw. An open file has line feeds, whatever its versions have. */
-const isTheSame = (one: Contents, seen: Contents) =>
-  one === seen || (typeof one === "string" && typeof seen === "string" && lineFeeds(one) === lineFeeds(seen));
+/** Whether a file that says `one` says what a program read. An open file has line feeds, whatever its versions have. */
+const isTheSame = (one: Contents, read: Contents) =>
+  typeof one === "string" && typeof read === "string" ? lineFeeds(one) === lineFeeds(read) : contents.equal(one, read);
 
 /**
- * The filesystem of one program over `workspace`, by path. `beginRun` is to be called as
- * a program starts, on a kernel that was there before: what the kernel itself looked at
- * as it was made says nothing of what this program has seen.
+ * The filesystem of the programs that run on one kernel over `workspace`, by path.
  *
  * Reads prefer `fileOverride` (an open document) to stored content. Writes go through
  * `fileOverride` first, as they do for the editor. Every change waits for what the
@@ -46,17 +38,17 @@ const isTheSame = (one: Contents, seen: Contents) =>
  * yet. `hold` is told of each wait, and has to be able to end it: without that, a
  * program that nobody runs any more would write its file whenever the server is back.
  *
- * WHAT THE PROGRAM HAS SEEN OF EACH FILE IS WRITTEN DOWN HERE, and a write is made on
- * that, never on what the file is at by then. A program that read a file, and writes
- * it once a classmate has saved it, would take out what they wrote in the name of
- * somebody who never saw it.
+ * A WRITE IS MADE ON WHAT THE PROGRAM HAD READ, never on what the file is at by then.
+ * A program that read a file, and writes it once a classmate has saved it, would take
+ * out what they wrote in the name of somebody who never saw it. WHAT THAT WAS COMES
+ * WITH THE WRITE, as the text it was, and nothing of it is kept here: a program may have a file
+ * open and read it again, so one note for each file would be of the wrong reading.
  *
- * - A read answers a text together with its version, and that is what was seen.
- * - `stat` says how large a file is, not what it says. It counts for a file that the
- *   program has not seen at all, since `open(path, "w")` looks no closer.
- * - The program's own write is what it has seen from then on.
- * - A file that it hasn't seen, or that couldn't be read when it looked, it can't
- *   write. What it wrote is kept in the file's History.
+ * - If the file still says that, the write names the version that says so. Whoever made
+ *   that version, the program has read what it would take out.
+ * - If it doesn't, the write is refused, or merged (`fileOverride`).
+ * - `null`: the program goes by there being no such file. If there is one, it isn't
+ *   written over: what the program wrote is kept in its History.
  *
  * WHETHER THERE IS A FILE IS KNOWN FROM THE TREE ALONE. "It can't be read now" is
  * never said as "there is none": a program that hears that makes the file anew.
@@ -65,17 +57,14 @@ export const filesystem = (
   workspace: Workspace,
   hold: Hold,
   fileOverride?: FileOverride,
-): FileSystem.CreateReadWrite & { beginRun: () => void } => {
-  /** By entry, since a file may be renamed while the program runs. `undefined`: it was looked at and couldn't be read. */
-  const seenFiles = new Map<Id, Seen | undefined>();
-
+): FileSystem.CreateReadWrite => {
   const make = <Made extends Submission>(doing: Exclude<Wait["doing"], "read">, path: Path, change: () => Made) => makeChange(workspace, { doing, path, change, hold });
 
   const entryAt = (path: Path): Metadata | undefined =>
     workspace.index().at(path);
 
-  /** What the file says to a program that reads it now. */
-  const look = async (path: Path, { id }: Metadata): Promise<Seen> => {
+  /** What the file says to a program that reads it now. `isLost`: the server has the file and not its bytes. */
+  const look = async (path: Path, { id }: Metadata): Promise<{ contents: Contents; version: Version | undefined; isLost?: boolean }> => {
     const open = fileOverride?.get(path);
     if (open !== undefined) return { contents: open.text, version: open.version };
     const inHand = workspace.shown(id);
@@ -85,52 +74,33 @@ export const filesystem = (
       ? { contents: payload.text, version: version ?? undefined }
       : { contents: payload.bytes, version: version ?? undefined, isLost: payload.missing };
   };
-  const lookFor = async (path: Path, entry: Metadata): Promise<Seen> => {
-    try {
-      return await look(path, entry);
-    } catch (reason) {
-      if (!seenFiles.has(entry.id)) seenFiles.set(entry.id, undefined);
-      throw reason;
-    }
+
+  /** What the program wrote can't be the file's, and is kept beside it. */
+  const keepBeside = async (path: Path, entry: Metadata, value: Contents, why: string): Promise<never> => {
+    if (value.length > 0) await make("save", path, () => workspace.keep(entry.id, value));
+    throw new Error(`${path} was not saved: ${why}.${value.length > 0 ? " What was written is in the file's History." : ""}`);
   };
 
-  /** The version that a write of the program's is made on: one that says what it has seen. */
-  const madeOn = async (path: Path, entry: Metadata): Promise<Version | undefined> => {
-    const seen = seenFiles.get(entry.id);
-    if (seen === undefined || workspace.shown(entry.id)?.version === seen.version) return seen?.version;
-    // A newer one that says the same was seen as well. So was the save that a tab made of its text as it was closed.
+  const save = async (path: Path, entry: Metadata, value: Contents, read: Contents | null): Promise<void> => {
+    if (read === null) return keepBeside(path, entry, value, "there is a file of that name, which the program hasn't read");
+    if (typeof value === "string" && typeof read === "string" && fileOverride?.put(path, value, read)) return;
+    // One that can't be read has moved on: what the program read could be.
     const now = await look(path, entry).catch((reason) => {
       if (reason instanceof Withdrawn) throw reason;
     });
-    return now && isTheSame(now.contents, seen.contents) ? now.version : seen.version;
-  };
-
-  const save = async (path: Path, entry: Metadata, value: Contents) => {
-    const seen = seenFiles.get(entry.id);
-    if (typeof value === "string" && typeof seen?.contents === "string" && fileOverride?.put(path, value, seen.contents)) {
-      seenFiles.set(entry.id, { contents: value, version: undefined });
-      return;
-    }
-    const madeFrom = await madeOn(path, entry);
-    if (madeFrom === undefined) {
-      if (value.length > 0) await make("save", path, () => workspace.keep(entry.id, value));
-      throw new Error(`${path} was not saved: the program hasn't read what it says.${value.length > 0 ? " What was written is in the file's History." : ""}`);
-    }
-    const { transaction } = await make("save", path, () => workspace.write(path, value, undefined, madeFrom));
-    seenFiles.set(entry.id, { contents: value, version: transaction });
+    const madeFrom = now && isTheSame(now.contents, read) ? now.version : undefined;
+    if (madeFrom === undefined) return keepBeside(path, entry, value, "somebody else had changed it");
+    await make("save", path, () => workspace.write(path, value, undefined, madeFrom));
   };
 
   return {
-    beginRun: () => seenFiles.clear(),
-
     get: async (path) => {
       const entry = entryAt(path);
       if (entry === undefined) return undefined;
       if (entry.type === "folder") return DIRECTORY;
-      const seen = await lookFor(path, entry);
-      seenFiles.set(entry.id, seen);
-      if (seen.isLost) throw new Error(`${path} can't be read: the server no longer has what was in it.`);
-      return seen.contents;
+      const now = await look(path, entry);
+      if (now.isLost) throw new Error(`${path} can't be read: the server no longer has what was in it.`);
+      return now.contents;
     },
 
     listDirectory: async (path) => {
@@ -156,17 +126,15 @@ export const filesystem = (
       const entry = entryAt(path);
       if (entry === undefined) return undefined;
       if (entry.type === "folder") return { size: 0, directory: true };
-      const seen = await lookFor(path, entry);
-      if (!seenFiles.has(entry.id)) seenFiles.set(entry.id, seen);
-      return { size: measureSize(seen.contents), directory: false };
+      return { size: measureSize((await look(path, entry)).contents), directory: false };
     },
 
-    put: async (path, value) => {
+    put: async (path, value, read) => {
       if (value === null) return void (await make("make", path, () => workspace.folder(path)));
       const entry = entryAt(path);
-      if (entry !== undefined) return save(path, entry, value);
-      const { entry: made, transaction } = await make("save", path, () => workspace.create(path, value));
-      seenFiles.set(made, { contents: value, version: transaction });
+      if (entry !== undefined) return save(path, entry, value, read);
+      // "make": if that is refused, there is no file, and no History that anything could be in.
+      await make("make", path, () => workspace.create(path, value));
     },
 
     move: async ({ from, to }) => void (await make("move", from, () => workspace.move(from, to))),
@@ -183,7 +151,7 @@ import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.m
 import type { kernel, readWhatCantBeRead } from "./adapters.harness";
 
 type CantRead = "main.py can't be read (GET main.py: 500).";
-type NotRead = "main.py was not saved: the program hasn't read what it says. What was written is in the file's History.";
+type NotSeen = "main.py was not saved: there is a file of that name, which the program hasn't read. What was written is in the file's History.";
 
 declare namespace filesystem {
   /**
@@ -210,26 +178,33 @@ declare namespace filesystem {
 
   /**
    * A FILE THAT CAN'T BE READ NOW IS NEVER SAID NOT TO BE THERE. A server that is busy
-   * is waited for, until the program is stopped. If it says that it can't, that raises,
-   * and the program can't write the file before it has read it: what it wrote is in
-   * the History.
+   * is waited for, until the program is stopped. If it says that it can't, that raises.
+   * A program that goes by there being none all the same writes over nothing: what it
+   * wrote is in the History.
    */
   export type Unreadable = Table<
     typeof readWhatCantBeRead,
     [
-      [args: ["busy", ["stat", "put"]], expected: { told: [{ size: 13; directory: false }, "done"]; waits: ["read main.py", "over", "save main.py", "over"]; sent: ["write"] }],
+      [args: ["busy", ["stat"]], expected: { told: [{ size: 13; directory: false }]; waits: ["read main.py", "over"]; sent: [] }],
       [args: ["busy", ["get", "put"]], expected: { told: ["server's MAIN", "done"]; waits: ["read main.py", "over", "save main.py", "over"]; sent: ["write"] }],
       [args: ["stays busy", ["stat"]], expected: { told: ["main.py was not read: the program was stopped."]; waits: ["read main.py", "over"]; sent: [] }],
       [
-        args: ["can't", ["stat", "stat", "put", "get", "put"]],
+        args: ["can't", ["get", "put", "get", "put"]],
         expected: {
-          told: [CantRead, { size: 13; directory: false }, NotRead, "server's MAIN", "done"];
-          waits: ["read main.py", "over", "read main.py", "over", "save main.py", "over", "save main.py", "over"];
+          told: [CantRead, NotSeen, "server's MAIN", "done"];
+          waits: ["read main.py", "over", "save main.py", "over", "read main.py", "over", "save main.py", "over"];
           sent: ["write beside", "write"];
         },
       ],
-      [args: ["can't", ["get", "put"]], expected: { told: [CantRead, NotRead]; waits: ["read main.py", "over", "save main.py", "over"]; sent: ["write beside"] }],
       [args: ["moved on, and stays busy", ["get", "put"]], expected: { told: ["server's MAIN", "main.py was not read: the program was stopped."]; waits: ["read main.py", "over", "read main.py", "over"]; sent: [] }],
+      [
+        args: ["moved on, and can't", ["get", "put"]],
+        expected: {
+          told: ["server's MAIN", "main.py was not saved: somebody else had changed it. What was written is in the file's History."];
+          waits: ["read main.py", "over", "read main.py", "over", "save main.py", "over"];
+          sent: ["write beside"];
+        },
+      ],
     ]
   >;
 }

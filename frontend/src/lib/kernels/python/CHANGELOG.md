@@ -21,10 +21,22 @@ changes are listed here rather than signaled by a version bump.
 - **`open(path, "w")` is one `put`, when the file is closed.** The host used to
   be told of an empty file first. It could take that and refuse the text, or answer
   it late, and then had an empty file. A file opened so and not written to is still
-  put, empty. `os.truncate` still puts at once.
+  put, empty. `os.truncate` still puts at once, unless the program is writing the file.
+- **`FileSystem.Put` is handed what the program had read** of the file as it opened it, or
+  put there last (`madeFrom`), or `null` if there was no such file. So a host whose files
+  others change too can tell what a write was made from.
+- **A file that is open twice is one file.** Each open file had a copy of its own, so of
+  two that added to it the second undid the first, and what was flushed was not there to
+  be read. A program that has it open and reads it after the host's has changed still
+  writes on what it had read.
+- **What was deleted, or replaced, while the program had it open stays so.** Closing it
+  made it anew.
+- **`os.replace` (and `os.rename`) over a file** puts the contents there and deletes the
+  source. The host was asked to move one file over another.
+- **`os.fsync` puts.**
 - **A file that a program leaves open is written when the program ends,** as by
   Python itself (`close_files.py`). It never was, since the kernel's Python goes
-  on. Not after Stop.
+  on. Not after Stop. That goes for what Python still holds unflushed too.
 - **A refused `put`, `move` or `delete` says why.** Python is told by a number that
   has no room for a reason, so the message of the host's error is printed to
   `stderr` as well. So does a file that can't be read.
@@ -37,8 +49,8 @@ changes are listed here rather than signaled by a version bump.
   itself can't be loaded. `ready` rejects, and a run ends with a
   `KernelError`. It used to wait for ever. A run that is stopped before Python has
   started ends at once, and `dispose` calls `onStop`.
-- **`Environment.onStop` and `onStart` are required.** `Kernel.Environment()` fills
-  them in. `onStop` is called once more as a stopped run ends.
+- **`Environment.onStop` is required.** `Kernel.Environment()` fills it in. It is
+  called once more as a stopped run ends.
 
 ### Added
 
@@ -48,11 +60,14 @@ changes are listed here rather than signaled by a version bump.
   should answer it from what it knows without reading.
 - **`isBroken`,** whether a kernel is known never to run anything more.
 - **`Environment.onStop`,** called when a run is stopped, for a host whose answer to
-  a blocked call isn't wanted any more. **`Environment.onStart`,** called as one
-  begins, for a host that remembers what a program has asked for.
+  a blocked call isn't wanted any more.
 
 ### Fixed
 
+- **`file.truncate()` cuts the file that is being written.** It cut what the host had,
+  put that at once, and left the open file as long as it was: `f.seek(0)`, a shorter
+  text and `f.truncate()` left the old end behind the new text. It is put with the rest
+  as the file is closed.
 - **A run writes no `__init__.py`.** Putting a folder on `sys.path` wrote an
   empty `__init__.py` into it: the top of the filesystem, and every folder
   from the run file's up. The filesystem is the host's, so in an app it was

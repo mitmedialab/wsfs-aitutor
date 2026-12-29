@@ -18,7 +18,9 @@ rather than this compiler, in the same worker: see `../go/README.md`.
   creates or changes (`report.txt`) are written back to the workspace when it
   ends, one after another. It is a snapshot taken at Run time (capped at 500 files /
   32 MB). A file that was left out, or couldn't be read, is not written over: the
-  terminal says why. Stop also ends the writing back.
+  terminal says why. Each file goes back with what the program had been given of it
+  (`madeFrom` of `put`), so that a host can tell if it was changed since. Stop also ends
+  the writing back.
 - **A run always ends.** With an error, if the compiler or what runs the program
   can't be loaded, and the next run asks for it again. Stop ends one that waits for
   either (`CppKernel.WithNoCompiler`).

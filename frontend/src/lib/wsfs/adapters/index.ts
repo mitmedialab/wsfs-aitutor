@@ -157,13 +157,17 @@ declare namespace makeChange {
       [args: ["write", ["taken"]], expected: { told: "done"; sent: 1; waits: ["save main.py", "over"]; left: false }],
       [args: ["write", ["turned away", "turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["save main.py", "over"]; left: false }],
       [args: ["bytes", ["turned away", "turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["save main.py", "over"]; left: false }],
-      [args: ["create", ["turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["save new.py", "over"]; left: false }],
+      [args: ["create", ["turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["make new.py", "over"]; left: false }],
       [args: ["folder", ["turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["make made", "over"]; left: false }],
       [args: ["move", ["turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["move main.py", "over"]; left: false }],
       [args: ["delete", ["turned away", "taken"]], expected: { waited: true; told: "done"; sent: 1; waits: ["delete main.py", "over"]; left: false }],
       [
         args: ["write", ["refused"]],
         expected: { told: `main.py was not saved: somebody else had changed it. ${Kept}`; sent: 1; waits: ["save main.py", "over"]; left: false },
+      ],
+      [
+        args: ["create", ["read-only"]],
+        expected: { told: "new.py was not made: this workspace is read-only for you."; sent: 1; waits: ["make new.py", "over"]; left: false },
       ],
       [
         args: ["write", ["the id is taken"]],
@@ -194,7 +198,7 @@ declare namespace makeChange {
       ],
       [
         args: ["create", ["turned away"], { stopped: true }],
-        expected: { waited: true; told: "The program was stopped before the server had answered, so new.py may not have been saved."; sent: 0; waits: ["save new.py", "over"]; left: false },
+        expected: { waited: true; told: "The program was stopped before the server had answered, so new.py may not have been made."; sent: 0; waits: ["make new.py", "over"]; left: false },
       ],
       [
         args: ["delete", ["turned away"], { stopped: true }],
@@ -217,7 +221,7 @@ declare namespace makeChange {
     typeof stopBetweenTries,
     [
       [args: ["write", "turned away"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
-      [args: ["create", "turned away"], expected: { told: "The program was stopped before the server had answered, so new.py may not have been saved."; after: 0; left: false }],
+      [args: ["create", "turned away"], expected: { told: "The program was stopped before the server had answered, so new.py may not have been made."; after: 0; left: false }],
       [args: ["write", "token refused"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
       [args: ["write", "Initialize's token refused"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
       [args: ["write", "on its way, then turned away"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],

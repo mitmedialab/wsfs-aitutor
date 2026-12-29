@@ -24,9 +24,9 @@ export type Entry = {
  * An open file is held whole in the worker and written back with a single
  * `put` when it is closed, so `get` and `put` are called once per open file
  * rather than once per read or write. That goes for the emptying in
- * `open(path, "w")` too: the host is not told of an empty file that the program
- * is about to fill. Python's `flush()` does not reach the
- * host, and a run that is terminated mid-write never gets to `put` at all.
+ * `open(path, "w")` too, and for `truncate`: the host is not told of a file that the
+ * program is about to fill. Python's `flush()` does not reach the
+ * host (`os.fsync` does), and a run that is terminated mid-write never gets to `put` at all.
  */
 export interface SyncFileSystem {
   /**
@@ -51,8 +51,9 @@ export interface SyncFileSystem {
   /**
    * Creates or replaces a file or directory at a given path.
    * @param opts.value The contents of the file. `null` corresponds to a directory
+   * @param opts.madeFrom What `get` had answered, or what was put last, and `value` was made from: `null` if there was no file
    */
-  put(opts: { path: string; value: Contents | null }): SyncResult<undefined>;
+  put(opts: { path: string; value: Contents | null; madeFrom: Contents | null }): SyncResult<undefined>;
 
   /**
    * Deletes a file or directory at a given path
@@ -178,10 +179,23 @@ type AdvancedEmscriptenFS = {
     mode: number,
     dev?: number,
   ): FS.FSNode;
+  lookupNode(parent: FS.FSNode, name: string): FS.FSNode;
+  hashRemoveNode(node: FS.FSNode): void;
+};
+
+/** What Emscripten calls as well, and its types leave out. */
+type MoreStreamOps = {
+  /** What `getattr` and `setattr` of `NodeOps` are, by a descriptor: `os.fstat`, `file.truncate()`. */
+  getattr(stream: FS.FSStream): FS.Stats;
+  setattr(stream: FS.FSStream, attr: Partial<FS.Stats>): void;
+  /** `stream` was made as a second descriptor of one that is open. */
+  dup(stream: FS.FSStream): void;
+  fsync(stream: FS.FSStream): number;
 };
 
 const DIR_MODE = 16895; // 040777
 const FILE_MODE = 33206; // 100666
+const O_CREAT = 64;
 const SEEK_CUR = 1;
 const SEEK_END = 2;
 
@@ -206,20 +220,66 @@ const methods = (
     if (log) console.log(`[emscripten-fs] ${name}`, args);
   };
 
-  const readBytes = (path: string) => {
-    const value = answered(custom.get({ path }));
-    return value === null ? new Uint8Array() : contents.toBytes(value);
-  };
-
-  const writeBytes = (path: string, bytes: Uint8Array) =>
-    changed(custom.put({ path, value: bytes }));
-
   type CustomNode = FS.FSNode & {
     timestamp?: number;
-    /** Set while a stream holds contents the host has not been told about. */
-    pendingSize?: number;
-    /** The open stream that emptied this file, which the host hears of when it closes. */
-    emptiedBy?: FS.FSStream;
+    /** Deleted, or another file has its name by now. Whoever has it open still may go on, and the host hears nothing of it. */
+    isGone?: boolean;
+  };
+
+  /**
+   * WHAT THE PROGRAM HOLDS OF A FILE THAT IT HAS OPEN: all of it, as bytes. Reads, writes
+   * and `truncate` are of this and never touch the host, which only opening it and
+   * closing it do. `madeFrom` is what the host said the file was, and goes back with
+   * what is put (`null`: there was none). Only here is it known: read once more, the
+   * file may say something else, and that was not what these bytes were made from.
+   *
+   * SHARED BY ALL WHO OPENED THE SAME, as one file is on a disk: two that add to it
+   * don't undo each other, and a file that is read while it is written says what was
+   * written. Whoever opened it after somebody else had changed it has another, unless
+   * the program has written in this one: then it sees its own file.
+   */
+  type Held = { bytes: Uint8Array; madeFrom: Contents | null; isDirty: boolean };
+  type CustomStream = FS.FSStream & { held?: Held };
+
+  const openStreams = new Set<CustomStream>();
+
+  const heldOf = (stream: FS.FSStream): Held => {
+    const { held } = stream as CustomStream;
+    if (held === undefined) throw new FS.ErrnoError(ERRNO_CODES["EPERM"]);
+    return held;
+  };
+
+  /** What the program holds of `node`, or what it holds from now on. `isMaking`: there needn't be such a file. */
+  const hold = (node: FS.FSNode, isMaking = false): Held => {
+    const held = heldNow(node);
+    const unsaved = held.findLast((one) => one.isDirty);
+    if (unsaved !== undefined) return unsaved;
+    const result = custom.get({ path: realPath(node) });
+    if (!result.ok && result.status === NOT_FOUND && isMaking) return { bytes: new Uint8Array(), madeFrom: null, isDirty: true };
+    const madeFrom = answered(result);
+    if (madeFrom === null) throw new FS.ErrnoError(ERRNO_CODES["EISDIR"]);
+    // A copy, since bytes are written in place.
+    return held.find((one) => one.madeFrom !== null && contents.equal(one.madeFrom, madeFrom)) ?? { bytes: contents.toBytes(madeFrom).slice(), madeFrom, isDirty: false };
+  };
+  const heldNow = (node: FS.FSNode) => [...openStreams].flatMap((one) => (one.object === node && one.held ? one.held : []));
+
+  const resize = (held: Held, size: number) => {
+    if (size === held.bytes.length) return;
+    held.bytes = resizeBytes(held.bytes, size);
+    held.isDirty = true;
+  };
+
+  /**
+   * Have the host store what is held, if it hasn't. What it refuses it is not asked
+   * again: the program hears of it, and whoever has the file open still goes on.
+   */
+  const save = (node: CustomNode, held: Held) => {
+    if (!held.isDirty) return;
+    held.isDirty = false;
+    if (node.isGone) return;
+    const value = held.bytes.slice();
+    changed(custom.put({ path: realPath(node), value, madeFrom: held.madeFrom }));
+    held.madeFrom = value;
   };
 
   /**
@@ -245,46 +305,58 @@ const methods = (
   const modeOf = (entry: Pick<Entry, "directory">) => (entry.directory ? DIR_MODE : FILE_MODE);
 
   /**
-   * An open file is only written back when it is closed, so what a stream holds
+   * An open file is only written back when it is closed, so what the program holds
    * is more current than what the host would report. `os.path.exists` asks for the size
    * as well, so one that can't be had is no error.
    */
   const sizeOf = (node: FS.FSNode) => {
-    const { pendingSize } = node as CustomNode;
-    if (pendingSize !== undefined) return pendingSize;
+    const unsaved = heldNow(node).findLast((one) => one.isDirty);
+    if (unsaved !== undefined) return unsaved.bytes.length;
     const result = custom.stat({ path: realPath(node) });
     const isUnknown = !result.ok && result.status !== NOT_FOUND && !(result.error instanceof InterruptedError);
     return isUnknown ? UNKNOWN_SIZE : answered(result).size;
   };
 
+  const describe = (node: FS.FSNode, size: number): FS.Stats => {
+    const { id: ino, mode, rdev } = node;
+    const time = new Date(isCustomNode(node) ? node.timestamp! : Date.now());
+    return {
+      dev,
+      rdev,
+      ino,
+      mode,
+      nlink: 1,
+      uid: 0,
+      gid: 0,
+      size,
+      atime: time,
+      mtime: time,
+      ctime: time,
+      blksize: 4096,
+      blocks: 0,
+    };
+  };
+
+  /** `os.truncate(path, size)`. If the program is writing the file, it is part of that, and is stored with it. */
   const truncate = (node: FS.FSNode, size: number) => {
     if (!FS.isFile(node.mode)) throw new FS.ErrnoError(ERRNO_CODES["EINVAL"]);
-    const path = realPath(node);
-    writeBytes(path, resizeBytes(readBytes(path), size));
-    (node as CustomNode).pendingSize = undefined;
+    const held = hold(node);
+    const isBeingWritten = held.isDirty;
+    resize(held, size);
+    if (!isBeingWritten) save(node, held);
+  };
+
+  /** The file at a path, if the host has one there. */
+  const fileAt = (parent: FS.FSNode, name: string): CustomNode | undefined => {
+    const looked = custom.look({ path: realPath(parent, name) });
+    if (!looked.ok && looked.status === NOT_FOUND) return undefined;
+    return answered(looked).directory ? undefined : FS.lookupNode(parent, name);
   };
 
   const nodeOps: FS.NodeOps = {
     getattr: (node) => {
       logCall("nodeOps.getattr", { node: node.name, id: node.id });
-      const { id: ino, mode, rdev } = node;
-      const size = FS.isFile(mode) ? sizeOf(node) : 0;
-      const time = new Date(isCustomNode(node) ? node.timestamp! : Date.now());
-      return {
-        dev,
-        rdev,
-        ino,
-        mode,
-        nlink: 1,
-        uid: 0,
-        gid: 0,
-        size,
-        atime: time,
-        mtime: time,
-        ctime: time,
-        blksize: 4096,
-        blocks: 0,
-      };
+      return describe(node, FS.isFile(node.mode) ? sizeOf(node) : 0);
     },
 
     setattr: (node, attr) => {
@@ -312,6 +384,7 @@ const methods = (
         custom.put({
           path,
           value: FS.isDir(node.mode) ? null : new Uint8Array(),
+          madeFrom: null,
         }),
       );
       return node;
@@ -325,14 +398,28 @@ const methods = (
       });
       const path = realPath(oldNode);
       const newPath = realPath(newDir, newName);
-      changed(custom.move({ path, newPath }));
+      const replaced = FS.isFile(oldNode.mode) ? fileAt(newDir, newName) : undefined;
+      if (replaced === undefined) changed(custom.move({ path, newPath }));
+      else {
+        // The host moves nothing over a file. The one there has a history, which goes on: it says what this one did.
+        const held = hold(oldNode);
+        const { madeFrom } = hold(replaced);
+        const value = held.bytes.slice();
+        changed(custom.put({ path: newPath, value, madeFrom }));
+        replaced.isGone = true;
+        FS.hashRemoveNode(replaced);
+        Object.assign(held, { madeFrom: value, isDirty: false });
+        changed(custom.delete({ path }));
+      }
       oldNode.name = newName;
     },
 
     unlink: (parent, name) => {
       logCall("nodeOps.unlink", { parent: parent.name, name });
       const path = realPath(parent, name);
+      const node: CustomNode = FS.lookupNode(parent, name);
       changed(custom.delete({ path }));
+      node.isGone = true;
     },
 
     rmdir: (parent, name) => {
@@ -361,88 +448,61 @@ const methods = (
     },
   };
 
-  /**
-   * Open files hold their whole contents as bytes: reads and writes never touch
-   * the host, only `open` and `close` do.
-   */
-  type CustomStream = FS.FSStream & {
-    fileData?: Uint8Array;
-    dirty?: boolean;
-  };
-
-  const bytesOf = (stream: FS.FSStream) => {
-    const { fileData } = stream as CustomStream;
-    if (fileData === undefined) throw new FS.ErrnoError(ERRNO_CODES["EPERM"]);
-    return fileData;
-  };
-
-  /** Open, and holding what the host has not been told. */
-  const unsavedStreams = new Set<FS.FSStream>();
-
-  const grow = (stream: CustomStream, size: number) => {
-    if (size > bytesOf(stream).length)
-      stream.fileData = resizeBytes(stream.fileData!, size);
-    return stream.fileData!;
-  };
-
-  const streamOps: FS.StreamOps = {
+  const streamOps: FS.StreamOps & MoreStreamOps = {
     open: (stream) => {
-      const path = realPath(stream.object);
-      logCall("streamOps.open", { path, flags: stream.flags });
-      if (!FS.isFile(stream.object.mode)) return;
-      const node = stream.object as CustomNode;
-      const isEmptying = emptied === node;
-      if (isEmptying) {
-        // The host is told that the program looked at it now: Emscripten may know the file from long before, and asks nothing.
-        const looked = custom.stat({ path });
-        if (!looked.ok && looked.status !== NOT_FOUND) answered(looked);
-        node.pendingSize = 0;
-        node.emptiedBy = stream;
-        unsavedStreams.add(stream);
-      }
-      Object.assign(stream as CustomStream, {
-        fileData: node.emptiedBy === undefined ? readBytes(path) : new Uint8Array(),
-        dirty: isEmptying,
-      });
+      const node: CustomNode = stream.object;
+      logCall("streamOps.open", { path: realPath(node), flags: stream.flags });
+      if (!FS.isFile(node.mode)) return;
+      // Emptying it, too, is a change of what it said: one that can't be read can't be emptied.
+      const held = hold(node, (stream.flags & O_CREAT) !== 0);
+      if (emptied === node) resize(held, 0);
+      openStreams.add(Object.assign(stream as CustomStream, { held }));
     },
 
+    dup: (stream) => void openStreams.add(stream),
+
     close: (stream) => {
-      const path = realPath(stream.object);
-      logCall("streamOps.close", { path });
-      const { fileData, dirty } = stream as CustomStream;
-      Object.assign(stream as CustomStream, {
-        fileData: undefined,
-        dirty: false,
-      });
-      const node = stream.object as CustomNode;
-      if (node.emptiedBy === stream) node.emptiedBy = undefined;
-      unsavedStreams.delete(stream);
-      // Unless it is open a second time, and that one holds something still.
-      if (![...unsavedStreams].some((one) => one.object === node)) node.pendingSize = undefined;
-      if (dirty && fileData !== undefined) writeBytes(path, fileData);
+      const node: CustomNode = stream.object;
+      logCall("streamOps.close", { path: realPath(node) });
+      const { held } = stream as CustomStream;
+      openStreams.delete(stream);
+      (stream as CustomStream).held = undefined;
+      if (held !== undefined && stream.isWrite) save(node, held);
+    },
+
+    fsync: (stream) => {
+      logCall("streamOps.fsync", { path: realPath(stream.object) });
+      if (FS.isFile(stream.object.mode) && stream.isWrite) save(stream.object, heldOf(stream));
+      return 0;
+    },
+
+    getattr: (stream) => describe(stream.object, FS.isFile(stream.object.mode) ? heldOf(stream).bytes.length : 0),
+
+    setattr: (stream, attr) => {
+      logCall("streamOps.setattr", { attr });
+      const { size, ...others } = attr;
+      if (size !== undefined) resize(heldOf(stream), size);
+      nodeOps.setattr(stream.object, others as FS.Stats);
     },
 
     read: (stream, buffer, offset, length, position) => {
       logCall("streamOps.read", { offset, length, position });
       if (length <= 0) return 0;
-      const fileData = bytesOf(stream);
-      const size = Math.min(fileData.length - position, length);
+      const { bytes } = heldOf(stream);
+      const size = Math.min(bytes.length - position, length);
       if (size <= 0) return 0;
-      buffer.set(fileData.subarray(position, position + size), offset);
+      buffer.set(bytes.subarray(position, position + size), offset);
       return size;
     },
 
     write: (stream, buffer, offset, length, position) => {
       logCall("streamOps.write", { offset, length, position });
       if (length <= 0) return 0;
-      const fileData = grow(stream as CustomStream, position + length);
-      fileData.set(buffer.subarray(offset, offset + length), position);
-      Object.assign(stream.object as CustomNode, {
-        timestamp: Date.now(),
-        pendingSize: fileData.length,
-      });
-      (stream as CustomStream).dirty = true;
-      unsavedStreams.add(stream);
+      const held = heldOf(stream);
+      if (position + length > held.bytes.length) resize(held, position + length);
+      held.bytes.set(buffer.subarray(offset, offset + length), position);
+      held.isDirty = true;
+      (stream.object as CustomNode).timestamp = Date.now();
       return length;
     },
 
@@ -457,7 +517,7 @@ const methods = (
   const seekOrigin = (stream: FS.FSStream, whence: number) => {
     if (whence === SEEK_CUR) return stream.position;
     if (whence === SEEK_END && FS.isFile(stream.object.mode))
-      return bytesOf(stream).length;
+      return heldOf(stream).bytes.length;
     return 0;
   };
 
@@ -486,7 +546,7 @@ const methods = (
     nodeOps,
     streamOps,
     createNode,
-    unsavedFiles: () => [...unsavedStreams].flatMap(({ fd }) => fd ?? []),
+    openToWrite: () => [...openStreams].flatMap((one) => (one.isWrite ? (one.fd ?? []) : [])),
   };
 };
 
@@ -507,9 +567,9 @@ export class EMFS implements Emscripten.FileSystemType {
     );
   }
 
-  /** The descriptors of open files holding what the host has not been told. */
-  unsavedFiles(): number[] {
-    return this.methods.unsavedFiles();
+  /** The descriptors of files that are open to be written. Python may hold more of them than has come here. */
+  openToWrite(): number[] {
+    return this.methods.openToWrite();
   }
 
   mount(_: FS.Mount) {
@@ -559,7 +619,7 @@ declare namespace EMFS {
       [args: [['os.truncate("data.txt", 0)']], expected: { puts: ['data.txt: ""']; says: ['data.txt: ""'] }],
       [args: [['with open("data.txt", "w") as f: f.write("one")', 'print(open("data.txt").read())']], expected: { puts: ['data.txt: "one"']; printed: ["one"]; says: ['data.txt: "one"'] }],
       [args: [['print(open("data.txt").read())']], expected: { puts: []; printed: ["old", ""]; says: ['data.txt: "old\\n"'] }],
-      /** The host hears that a program looks at a file that it is about to empty, though Python had seen it long before. */
+      /** The host is handed what the file said to a program that empties it, though Python had seen it long before. */
       [args: [['with open("data.txt", "w") as f: f.write("n")'], { isKnown: true }], expected: { puts: ['data.txt: "n"']; says: ['data.txt: "n"'] }],
       [args: [['with open("new.txt", "w") as f: f.write("n")']], expected: { puts: ['new.txt: ""', 'new.txt: "n"']; says: ['data.txt: "old\\n"', 'new.txt: "n"'] }],
     ]
@@ -592,6 +652,63 @@ declare namespace EMFS {
         expected: { puts: []; printed: ["colorsys"]; says: ['data.txt: "old\\n"'] },
       ],
       [args: [['open("none.txt")'], { cantRead: "data.txt can't be read" }], expected: { raised: "FileNotFoundError"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
+    ]
+  >;
+
+  /**
+   * WHAT AN OPEN FILE IS TO PYTHON, IT IS HERE: one file, however often it is open, that
+   * the host hears of when it is closed. The host judges what is put by what the
+   * program had read as it opened THAT, whatever it read since.
+   */
+  export type OnOneFile = Table<
+    typeof runInFiles,
+    [
+      /** a classmate saves it while it is open: to read it again changes nothing of what is held */
+      [args: [['log = open("data.txt", "a")', 'classmate("old\\nCLASSMATE\\n")', 'print(open("data.txt").read())', 'log.write("row\\n")', 'log.close()']], expected: { raised: "PermissionError"; puts: ['data.txt: "old\\nrow\\n"']; printed: ["old", "CLASSMATE", ""]; told: ["somebody else had changed it"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['log = open("data.txt", "w")', 'classmate("old\\nCLASSMATE\\n")', 'print(os.path.getsize("data.txt"))', 'log.write("row\\n")', 'log.close()']], expected: { raised: "PermissionError"; puts: ['data.txt: "row\\n"']; printed: ["0"]; told: ["somebody else had changed it"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['log = open("data.txt", "a"); log.write("row\\n"); log.flush()', 'classmate("old\\nCLASSMATE\\n")', 'print(open("data.txt").read())', 'log.close()']], expected: { raised: "PermissionError"; puts: ['data.txt: "old\\nrow\\n"']; printed: ["old", "row", ""]; told: ["somebody else had changed it"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['f = open("data.txt", "r+"); f.read()', 'classmate("old\\nCLASSMATE\\n")', 'f.truncate(0); f.close()']], expected: { raised: "PermissionError"; puts: ['data.txt: ""']; told: ["somebody else had changed it"]; says: ['data.txt: "old\\nCLASSMATE\\n"'] }],
+      [args: [['log = open("data.txt", "a")', 'classmate("old\\nCLASSMATE\\n")', 'with open("data.txt", "a") as f: f.write("row\\n")', 'log.close()']], expected: { puts: ['data.txt: "old\\nCLASSMATE\\nrow\\n"']; says: ['data.txt: "old\\nCLASSMATE\\nrow\\n"'] }],
+      [args: [['log = open("data.txt", "a")', 'classmate(None)', 'log.write("row\\n")', 'log.close()']], expected: { puts: ['data.txt: "old\\nrow\\n"']; says: ['data.txt: "old\\nrow\\n"'] }],
+      [args: [['open("data.txt").close(); classmate(None)', 'with open("data.txt", "a") as f: f.write("row\\n")']], expected: { puts: ['data.txt: "row\\n"']; says: ['data.txt: "row\\n"'] }],
+      [args: [['open("data.txt").close(); classmate(None)', 'with open("data.txt", "w") as f: f.write("row\\n")']], expected: { puts: ['data.txt: "row\\n"']; says: ['data.txt: "row\\n"'] }],
+      /** two that have it open, and what is written and flushed is there to be read */
+      [args: [['a = open("data.txt", "a"); b = open("data.txt", "a")', 'a.write("a\\n"); a.close()', 'b.write("b\\n"); b.close()']], expected: { puts: ['data.txt: "old\\na\\n"', 'data.txt: "old\\na\\nb\\n"']; says: ['data.txt: "old\\na\\nb\\n"'] }],
+      [args: [['f = open("data.txt", "a"); f.write("row 1\\n"); f.flush()', 'print(open("data.txt").read(), os.path.getsize("data.txt"))', 'f.write("row 2\\n"); f.close()']], expected: { puts: ['data.txt: "old\\nrow 1\\nrow 2\\n"']; printed: ["old", "row 1", " 10"]; says: ['data.txt: "old\\nrow 1\\nrow 2\\n"'] }],
+      [args: [['f = open("data.txt", "a"); n = os.dup(f.fileno())', 'os.write(n, b"by dup\\n"); f.write("by f\\n"); f.close()', 'os.write(n, b"again\\n"); print(open("data.txt").read()); os.close(n)']], expected: { printed: ["old", "by dup", "by f", "again", ""]; puts: ['data.txt: "old\\nby dup\\nby f\\n"', 'data.txt: "old\\nby dup\\nby f\\nagain\\n"']; says: ['data.txt: "old\\nby dup\\nby f\\nagain\\n"'] }],
+      /** to cut it is to write it */
+      [args: [['f = open("data.txt", "r+")', 'f.read(); f.seek(0); f.write("1\\n"); f.truncate()', 'f.close()']], expected: { puts: ['data.txt: "1\\n"']; says: ['data.txt: "1\\n"'] }],
+      [args: [['open("data.txt", "w").write("[1, 2, 3]")', 'import json', 'with open("data.txt", "r+") as f: rows = json.load(f); f.seek(0); json.dump(rows[:1], f); f.truncate()']], expected: { puts: ['data.txt: "[1, 2, 3]"', 'data.txt: "[1]"']; says: ['data.txt: "[1]"'] }],
+      [args: [['f = open("data.txt", "r+"); f.truncate(1)', 'print(os.fstat(f.fileno()).st_size, os.path.getsize("data.txt"), f.seek(0, 2))', 'f.close()']], expected: { puts: ['data.txt: "o"']; printed: ["1 1 1"]; says: ['data.txt: "o"'] }],
+      [args: [['with open("data.txt", "r+") as f: f.truncate(6)']], expected: { puts: ["data.txt: 6 bytes"]; says: ["data.txt: 6 bytes"] }],
+      [args: [['open("data.txt").truncate(1)']], expected: { raised: "UnsupportedOperation"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
+      [args: [['os.truncate("data.txt", 2)']], expected: { puts: ['data.txt: "ol"']; says: ['data.txt: "ol"'] }],
+      [args: [['f = open("data.txt", "a"); f.write("more\\n"); f.flush()', 'os.truncate("data.txt", 2)', 'f.write("x"); f.close()']], expected: { puts: ['data.txt: "olx"']; says: ['data.txt: "olx"'] }],
+      /** every mode, and every way of writing */
+      [args: [['with open("data.txt", "a+") as f: f.seek(0); print(f.read()); f.write("x\\n"); f.seek(0); print(f.read())']], expected: { puts: ['data.txt: "old\\nx\\n"']; printed: ["old", "", "old", "x", ""]; says: ['data.txt: "old\\nx\\n"'] }],
+      [args: [['with open("data.txt", "w+") as f: f.write("new\\n"); f.seek(0); print(f.read())']], expected: { puts: ['data.txt: "new\\n"']; printed: ["new", ""]; says: ['data.txt: "new\\n"'] }],
+      [args: [['with open("data.txt", "r+") as f: f.seek(1); f.write("X"); print(f.read())']], expected: { puts: ['data.txt: "oXd\\n"']; printed: ["d", ""]; says: ['data.txt: "oXd\\n"'] }],
+      [args: [['with open("data.txt", "r+b") as f: f.seek(6); f.write(b"x")']], expected: { puts: ["data.txt: 7 bytes"]; says: ["data.txt: 7 bytes"] }],
+      [args: [['n = os.open("data.txt", os.O_RDWR)', 'print(os.pread(n, 2, 1), os.pwrite(n, b"X", 1)); os.close(n)']], expected: { puts: ['data.txt: "oXd\\n"']; printed: ["b'ld' 1"]; says: ['data.txt: "oXd\\n"'] }],
+      [args: [['open("data.txt", "x")']], expected: { raised: "FileExistsError"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
+      [args: [['with open("new.txt", "x") as f: f.write("n")']], expected: { puts: ['new.txt: ""', 'new.txt: "n"']; says: ['data.txt: "old\\n"', 'new.txt: "n"'] }],
+      [args: [['f = open("data.txt", "a"); f.write("row\\n"); f.flush(); os.fsync(f.fileno())', 'f.write("row 2\\n"); f.close()']], expected: { puts: ['data.txt: "old\\nrow\\n"', 'data.txt: "old\\nrow\\nrow 2\\n"']; says: ['data.txt: "old\\nrow\\nrow 2\\n"'] }],
+      [args: [['f = open("data.txt", "r+b", buffering=0); f.write(b"1"); os.fsync(f.fileno())', 'f.seek(0); f.write(b"2"); f.close()']], expected: { puts: ['data.txt: "1ld\\n"', 'data.txt: "2ld\\n"']; says: ['data.txt: "2ld\\n"'] }],
+      [args: [['import mmap', 'with open("data.txt", "r+b") as f: mmap.mmap(f.fileno(), 0)']], expected: { raised: "OSError"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
+      /** one that is left open is closed as the program ends, with what Python had yet to hand over */
+      [args: [['f = open("data.txt", "a")', 'f.write("left open\\n")']], expected: { puts: []; atTheEnd: ['data.txt: "old\\nleft open\\n"']; says: ['data.txt: "old\\nleft open\\n"'] }],
+      [args: [['n = os.open("data.txt", os.O_WRONLY | os.O_APPEND)', 'os.write(n, b"left open\\n")']], expected: { puts: []; atTheEnd: ['data.txt: "old\\nleft open\\n"']; says: ['data.txt: "old\\nleft open\\n"'] }],
+      /** renamed, deleted and replaced while it is open */
+      [args: [['f = open("data.txt", "a"); f.write("row\\n")', 'os.rename("data.txt", "b.txt")', 'f.close()']], expected: { puts: ["move data.txt to b.txt", 'b.txt: "old\\nrow\\n"']; says: ['b.txt: "old\\nrow\\n"'] }],
+      [args: [['f = open("data.txt", "a"); f.write("row\\n"); f.flush()', 'os.remove("data.txt")', 'print(os.path.exists("data.txt"), os.fstat(f.fileno()).st_size)', 'f.close()']], expected: { puts: ["delete data.txt"]; printed: ["False 8"]; says: [] }],
+      [args: [['f = open("data.txt", "a"); f.write("row\\n")', 'os.remove("data.txt")', 'with open("data.txt", "w") as g: g.write("again\\n")', 'f.close()']], expected: { puts: ["delete data.txt", 'data.txt: ""', 'data.txt: "again\\n"']; says: ['data.txt: "again\\n"'] }],
+      [args: [['old = open("data.txt", "a"); old.write("gone\\n")', 'with open("tmp.txt", "w") as f: f.write("new\\n")', 'os.replace("tmp.txt", "data.txt"); old.close()', 'print(os.listdir(), open("data.txt").read())']], expected: { puts: ['tmp.txt: ""', 'tmp.txt: "new\\n"', 'data.txt: "new\\n"', "delete tmp.txt"]; printed: ["['data.txt'] new", ""]; says: ['data.txt: "new\\n"'] }],
+      [args: [['with open("tmp.txt", "w") as f: f.write("new\\n")', 'open("data.txt").close(); os.replace("tmp.txt", "data.txt"); os.remove("data.txt")', 'print(os.path.exists("data.txt"))', 'with open("data.txt", "w") as f: f.write("again\\n")']], expected: { puts: ['tmp.txt: ""', 'tmp.txt: "new\\n"', 'data.txt: "new\\n"', "delete tmp.txt", "delete data.txt", 'data.txt: ""', 'data.txt: "again\\n"']; printed: ["False"]; says: ['data.txt: "again\\n"'] }],
+      [args: [['f = open("data.txt")', 'os.remove("data.txt")', 'print(os.fstat(f.fileno()).st_size, f.read())']], expected: { puts: ["delete data.txt"]; printed: ["4 old", ""]; says: [] }],
+      /** what Python's own modules do with them */
+      [args: [['import fileinput', 'for line in fileinput.input("data.txt", inplace=True): print(line.upper(), end="")']], expected: { puts: ["move data.txt to data.txt.bak", 'data.txt: ""', 'data.txt: "OLD\\n"', "delete data.txt.bak"]; says: ['data.txt: "OLD\\n"'] }],
+      [args: [['import shutil', 'shutil.copy("data.txt", "c.txt"); shutil.move("c.txt", "d.txt")']], expected: { puts: ['c.txt: ""', 'c.txt: "old\\n"', "move c.txt to d.txt"]; says: ['data.txt: "old\\n"', 'd.txt: "old\\n"'] }],
+      [args: [['import zipfile', 'for name in "ab":', '  with zipfile.ZipFile("z.zip", "a") as z: z.writestr(name, name)', 'print(zipfile.ZipFile("z.zip").testzip(), zipfile.ZipFile("z.zip").namelist())']], expected: { puts: ['z.zip: ""', "z.zip: 101 bytes", "z.zip: 180 bytes"]; printed: ["None ['a', 'b']"]; says: ['data.txt: "old\\n"', "z.zip: 180 bytes"] }],
     ]
   >;
 }

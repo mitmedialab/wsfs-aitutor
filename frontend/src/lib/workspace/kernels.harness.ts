@@ -15,6 +15,8 @@ import { createWorld, pass } from "./world.harness";
 
 /** What the next program writes, given the files it was started with. */
 let program: (files: Record<string, Uint8Array>) => Record<string, string> = () => ({});
+/** What happens as it runs. */
+let meanwhile: () => Promise<void> = async () => undefined;
 
 /** The compiler's worker, and those that run a program: a program ends at once. */
 class FakeWorker {
@@ -24,12 +26,13 @@ class FakeWorker {
     if (type === "message") this.#tell = listener;
   }
   postMessage(request: CompileRequest | RunRequest) {
-    const answer = () => {
+    const answer = async () => {
       if ("sources" in request) return { type: "result", id: request.id, log: "", wasm: new Uint8Array() } satisfies CompileResponse;
+      await meanwhile();
       const writtenFiles = Object.entries(program(request.files)).map(([path, text]) => ({ path, bytes: new TextEncoder().encode(text) }));
       return { type: "exit", code: 0, writtenFiles } satisfies RunResponse;
     };
-    setTimeout(() => this.#tell({ data: answer() }), 10);
+    setTimeout(async () => this.#tell({ data: await answer() }), 10);
   }
 }
 
@@ -76,4 +79,38 @@ export const endWhileTheBackendIsAway = async (isStopped: boolean) => {
   await pass(60_000);
   await run;
   return { waited, stillWaits: waitsFor !== undefined, printed, one: server.text("one"), two: server.text("two") };
+};
+
+/**
+ * A C++ program adds a line to `closed` and to `open`, which is open in a tab, and makes
+ * `made`. As it runs, a classmate types in the first two, and makes a file of that name
+ * too. It also adds a line to its own source, in which they had typed since Run was pressed. What the terminal said, what the files say in the end, and what was kept in the
+ * history of whoever ran it.
+ */
+export const endBesideAClassmate = async () => {
+  vi.stubGlobal("Worker", FakeWorker);
+  const { server, openPage } = createWorld({ closed: "a\n", open: "a\n", "main.cpp": "int main() {}\n// CLASSMATE\n" });
+  const classmate = await openPage(undefined, { by: "classmate" });
+  const page = await openPage();
+  for (const name of ["closed", "open", "main.cpp"]) await page.workspace.read(name);
+  const file = new OpenFile({ id: "E-open", path: "open" } as never, page.rooms, {}, page.workspace, false);
+  file.share("a\n", server.versionIds("open")[0]!);
+  await pass(3_000);
+  const override = openFilesOverride({ mapping: { of: (path: string) => `E-${path}` } as never, openFiles: new Map([["E-open", file]]) });
+
+  program = (files) => ({ made: "row\n", ...Object.fromEntries(["closed", "main.cpp", "open"].map((name) => [name, `${new TextDecoder().decode(files[name])}row\n`])) });
+  meanwhile = async () => {
+    meanwhile = async () => undefined;
+    for (const name of ["closed", "open"]) {
+      await classmate.open(name);
+      classmate.type("CLASSMATE\n", { name });
+    }
+    classmate.workspace.create("made", "CLASSMATE\n");
+    await pass(3_000);
+  };
+  const printed: string[] = [];
+  const run = cppRunnerFor(page.workspace, override).use(async (kernel) => void printed.push(...(await kernel.run({ code: "int main() {}\n", path: "main.cpp" }).result).map(lastLine)));
+  await pass(60_000);
+  await run;
+  return { printed, source: server.text("main.cpp"), closed: server.text("closed"), open: server.text("open"), made: server.text("made"), inHistory: [...server.refused] };
 };

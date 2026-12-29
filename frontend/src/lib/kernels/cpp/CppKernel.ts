@@ -19,7 +19,7 @@ import { compile, warm as warmCompiler } from "./compiler";
 import * as go from "../go/interpreter";
 import * as rust from "../rust/compiler";
 import { hasTestsBesideMain, isTestCrate } from "../rust/tests";
-import { contents } from "../python/contents";
+import { contents, type Contents } from "../python/contents";
 import { make, type Output } from "../python/output";
 import type {
   Awaitable,
@@ -92,12 +92,14 @@ const bytesOf = (contents: string | Uint8Array) =>
 
 /**
  * Every file in the workspace, as bytes: what the program finds when it opens
- * a file by name, and what the compiler finds when it `#include`s one. And why it
+ * a file by name, and what the compiler finds when it `#include`s one. Each as it was
+ * read, which goes back with what the program writes over it (`CppKernel.keep`). And why it
  * is without each of the others, by path: it will take those for files that aren't
  * there, and may not put its own in their place (`CppKernel.keep`).
  */
 const collect = async (fs: Environment["fs"], wasStopped: () => boolean) => {
   const files: Record<string, Uint8Array> = {};
+  const read = new Map<string, Contents>();
   const leftOut = new Map<string, string>();
   let total = 0;
   const walk = async (directory: string) => {
@@ -124,11 +126,14 @@ const collect = async (fs: Environment["fs"], wasStopped: () => boolean) => {
       }
       total += bytes.byteLength;
       files[path] = bytes;
+      read.set(path, entry);
     }
   };
   await walk("");
-  return { files, leftOut };
+  return { files, read, leftOut };
 };
+
+type World = Awaited<ReturnType<typeof collect>>;
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -194,9 +199,12 @@ export default class CppKernel {
 
     const work = async () => {
       try {
-        const { files, leftOut } = await collect(this.environment.fs, () => stopped);
+        const world = await collect(this.environment.fs, () => stopped);
+        const { files } = world;
         if (stopped || this.disposed) return;
         files[path] = bytesOf(code);
+        // The text that it was given of itself, which the file may be past by now.
+        world.read.set(path.replace(/^\/+/, ""), code);
 
         if (rust.RUST.test(path)) {
           await this.runRust(code, path, files, tests, emit, (s) => (stop = s), () => stopped);
@@ -213,7 +221,7 @@ export default class CppKernel {
           if (!go.isLoaded()) text("out", "Loading Go (only needed once)…\n");
           const interpreter = await go.interpreter();
           if (stopped || this.disposed) return;
-          await this.execute(interpreter, go.invocation(relative), { files, leftOut }, emit, (s) => (stop = s), () => stopped);
+          await this.execute(interpreter, go.invocation(relative), world, emit, (s) => (stop = s), () => stopped);
           return;
         }
 
@@ -258,7 +266,7 @@ export default class CppKernel {
           return;
         }
         const program = { args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"] };
-        await this.execute(compilation.wasm, program, { files, leftOut }, emit, (s) => (stop = s), () => stopped);
+        await this.execute(compilation.wasm, program, world, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
         if (!stopped)
           emitError(
@@ -289,7 +297,7 @@ export default class CppKernel {
   private execute(
     wasm: Uint8Array | WebAssembly.Module,
     invocation: Invocation,
-    { files, leftOut }: Awaited<ReturnType<typeof collect>>,
+    world: World,
     emit: (output: Output.Specific) => void,
     onStop: (stop: () => boolean | void) => void,
     wasStopped: () => boolean,
@@ -329,7 +337,7 @@ export default class CppKernel {
       });
       const end = async (writtenFiles: WrittenFile[], error?: { ename: string; evalue: string }) => {
         isKeeping = true;
-        await this.keep(writtenFiles, leftOut, emit, wasStopped);
+        await this.keep(writtenFiles, world, emit, wasStopped);
         if (wasStopped()) sayStopped();
         else if (error) emit(make("error", { ...error, traceback: [] }));
         finish();
@@ -374,7 +382,7 @@ export default class CppKernel {
           ...invocation,
           control,
           data,
-          files,
+          files: world.files,
         } satisfies RunRequest,
       );
     });
@@ -473,7 +481,7 @@ export default class CppKernel {
    */
   private async keep(
     writtenFiles: WrittenFile[],
-    leftOut: ReadonlyMap<string, string>,
+    { read, leftOut }: Pick<World, "read" | "leftOut">,
     emit: (output: Output.Specific) => void,
     wasStopped: () => boolean,
   ) {
@@ -486,7 +494,7 @@ export default class CppKernel {
       else if (whyLeftOut !== undefined) say(path, `there is a file of that name, which the program ran without (${whyLeftOut}).`);
       else
         try {
-          await put(path, contents.fromBytes(bytes));
+          await put(path, contents.fromBytes(bytes), read.get(path) ?? null);
         } catch (reason) {
           say(path, reason);
         }

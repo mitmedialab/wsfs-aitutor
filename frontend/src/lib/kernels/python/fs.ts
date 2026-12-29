@@ -41,7 +41,16 @@ export namespace FileSystem {
     path: string,
   ) => Awaitable<Contents | undefined | null | { directory: true }>;
 
-  export type Put = (path: string, value: Contents | null) => Awaitable<void>;
+  /**
+   * `madeFrom`: what `get` had answered as the program opened the file, or what it put
+   * there last, and so what it made `value` from. `null`: there was no such file. By now
+   * the file may say something else, if others change it too, which the program never saw.
+   */
+  export type Put = (
+    path: string,
+    value: Contents | null,
+    madeFrom: Contents | null,
+  ) => Awaitable<void>;
 
   export type ListDirectory = (
     path: string,
@@ -262,7 +271,7 @@ export const writeOnly = (
           )
       : fallback.move,
     delete: remove ? (opts) => answerOk(remove(at(opts))) : fallback.delete,
-    put: (opts) => answerOk(put(at(opts), normalizeWrite(opts.value))),
+    put: (opts) => answerOk(put(at(opts), normalizeWrite(opts.value), normalizeWrite(opts.madeFrom))),
   };
 };
 
@@ -309,3 +318,22 @@ export default {
   readWrite,
   inferMimeType,
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`, and
+// `suede.nests/README.md`). Erased like every other type.
+import type { Expect, Invoke } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { passOver } from "./fs.harness";
+
+declare namespace readWrite {
+  /** What a file was made from goes with it, as text again: what had been read, what was put last, or that there was none. */
+  export type HandsBack = Expect<
+    Invoke<typeof passOver, []>,
+    "=",
+    [
+      ["data.txt", "1\n", "old\n"],
+      ["data.txt", "2\n", "1\n"],
+      ["new.txt", "n", null],
+    ]
+  >;
+}

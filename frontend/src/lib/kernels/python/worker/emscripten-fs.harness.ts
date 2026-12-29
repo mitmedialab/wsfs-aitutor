@@ -3,80 +3,89 @@
  * Node, over a host that is a map of files. Imported as types only.
  */
 import { loadPyodide, type PyodideAPI } from "pyodide";
-import { contents } from "../contents";
+import { contents, type Contents } from "../contents";
 import { closeFiles } from "../pyodide/modules";
 import { EMFS, sayFailures, type SyncFileSystem } from "./emscripten-fs";
 
 let loading: Promise<PyodideAPI> | undefined;
 let mounts = 0;
+/** The last line of a traceback, up to what was raised. */
+const RAISED = /^(?:\w+\.)*(\w*(?:Error|Operation))\b/;
 
 const notFound = { ok: false, status: 404, error: new Error("Not found") } as const;
 
 /**
  * Run `lines` in a folder that holds `data.txt`, which says "old\n". What the host
- * is asked to put, in order; what the program printed, what it raised and what it
- * was told; and what the files say at the end. `refuses` is what the host answers
- * a put with, and `cantRead` what it answers the program when it asks what `data.txt` says, or how large it is. `isKnown`:
- * something else in Python had looked at that before the program began, and the host
- * refuses to have it written by one that hasn't looked itself.
+ * is asked to put, move and delete, in order; what the program printed, what it raised
+ * and what it was told; and what the files say at the end. The host refuses to have a
+ * file written by whoever made that from something else than it says, or from none. The program can have a
+ * classmate save `data.txt` meanwhile, or delete it: `classmate("text")`, `classmate(None)`. `refuses` is what the host
+ * answers a put with, and `cantRead` what it answers the program when it asks what
+ * `data.txt` says, or how large it is. `isKnown`: something else in Python had looked at
+ * that before the program began.
  */
 export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown = false }: { refuses?: string; cantRead?: string; isKnown?: boolean } = {}) => {
   const pyodide = await (loading ??= loadPyodide());
   const root = `/work${++mounts}`;
-  const files = new Map([["/data.txt", "old\n"]]);
+  const show = (said: Contents) => (typeof said === "string" ? JSON.stringify(said) : `${said.length} bytes`);
+  const files = new Map<string, Contents>([["/data.txt", "old\n"]]);
   const puts: string[] = [];
   const told: string[] = [];
   const nameOf = (path: string) => path.slice(1);
-  const looked = new Set<string>();
   let hasBegun = false;
-  const unread = (path: string) =>
-    (looked.add(path), hasBegun && cantRead !== undefined && path === "/data.txt" ? ({ ok: false, status: 500, error: new Error(cantRead) } as const) : undefined);
+  const fail = (reason: string) => ({ ok: false, status: 500, error: new Error(reason) }) as const;
+  const unread = (path: string) => (hasBegun && cantRead !== undefined && path === "/data.txt" ? fail(cantRead) : undefined);
+  const isRoot = (path: string) => path === "" || path === "/";
   const host: SyncFileSystem = {
-    look: ({ path }) => (path === "" || path === "/" ? { ok: true, data: { directory: true } } : files.has(path) ? { ok: true, data: { directory: false } } : notFound),
+    look: ({ path }) => (isRoot(path) ? { ok: true, data: { directory: true } } : files.has(path) ? { ok: true, data: { directory: false } } : notFound),
     get: ({ path }) => unread(path) ?? (files.has(path) ? { ok: true, data: files.get(path)! } : notFound),
     stat: ({ path }) =>
       unread(path) ??
-      (path === "" || path === "/"
-        ? { ok: true, data: { size: 0, directory: true } }
-        : files.has(path)
-          ? { ok: true, data: { size: files.get(path)!.length, directory: false } }
-          : notFound),
-    put: ({ path, value }) => {
-      const text = String(contents.fromBytes(value as Uint8Array));
-      puts.push(`${nameOf(path)}: ${JSON.stringify(text)}`);
-      if (isKnown && !looked.has(path)) return { ok: false, status: 500, error: new Error("not looked at") };
-      if (refuses !== undefined) return { ok: false, status: 500, error: new Error(refuses) };
-      files.set(path, text);
+      (isRoot(path) ? { ok: true, data: { size: 0, directory: true } } : files.has(path) ? { ok: true, data: { size: contents.byteLength(files.get(path)!), directory: false } } : notFound),
+    put: ({ path, value, madeFrom }) => {
+      const said = contents.fromBytes(value as Uint8Array);
+      puts.push(`${nameOf(path)}: ${show(said)}`);
+      if (refuses !== undefined) return fail(refuses);
+      if (files.has(path) && (madeFrom === null || !contents.equal(files.get(path)!, madeFrom))) return fail("somebody else had changed it");
+      files.set(path, said);
       return { ok: true, data: undefined };
     },
-    delete: ({ path }) => (files.delete(path), { ok: true, data: undefined }),
-    move: () => notFound,
+    delete: ({ path }) => (puts.push(`delete ${nameOf(path)}`), files.delete(path), { ok: true, data: undefined }),
+    move: ({ path, newPath }) => {
+      puts.push(`move ${nameOf(path)} to ${nameOf(newPath)}`);
+      if (files.has(newPath)) return fail("that name is taken");
+      files.set(newPath, files.get(path)!);
+      files.delete(path);
+      return { ok: true, data: undefined };
+    },
     listDirectory: () => ({ ok: true, data: [...files.keys()].map(nameOf) }),
   };
   const mounted = new EMFS(pyodide, sayFailures(host, (reason) => told.push(reason)));
   pyodide.FS.mkdirTree(root);
   pyodide.FS.mount(mounted, {}, root);
   if (isKnown) pyodide.FS.stat(`${root}/data.txt`);
-  looked.clear();
   hasBegun = true;
   const printed: string[] = [];
   pyodide.setStdout({ batched: (line) => printed.push(line) });
   const globals = pyodide.globals.get("dict")();
+  globals.set("classmate", (text?: string) => void (text === undefined ? files.delete("/data.txt") : files.set("/data.txt", text)));
   let raised: string | undefined;
   try {
     pyodide.runPython([`import os; os.chdir("${root}")`, ...lines].join("\n"), { globals });
   } catch (reason) {
-    raised = /^(\w+Error)/m.exec((reason as Error).message.split("\n").findLast((line) => /^\w+Error/.test(line)) ?? "")?.[1];
+    raised = (reason as Error).message.split("\n").findLast((line) => RAISED.test(line))?.match(RAISED)?.[1];
   }
   const whileRunning = [...puts];
-  const unsaved = mounted.unsavedFiles();
-  if (unsaved.length > 0) closeFiles(pyodide, unsaved);
-  globals.destroy();
-  return {
+  const leftOpen = mounted.openToWrite();
+  if (leftOpen.length > 0) closeFiles(pyodide, leftOpen);
+  const said = {
     puts: whileRunning,
     ...(puts.length > whileRunning.length ? { atTheEnd: puts.slice(whileRunning.length) } : {}),
-    ...(printed.length > 0 ? { printed } : {}),
-    ...(raised === undefined ? {} : { raised, told }),
-    says: [...files].map(([path, text]) => `${nameOf(path)}: ${JSON.stringify(text)}`),
+    ...(printed.length > 0 ? { printed: [...printed] } : {}),
+    ...(raised === undefined ? {} : { raised, told: [...told] }),
+    says: [...files].map(([path, said]) => `${nameOf(path)}: ${show(said)}`),
   };
+  // Python goes on after a program, and so do its globals: what only their end would close is not saved.
+  globals.destroy();
+  return said;
 };

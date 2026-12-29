@@ -1,5 +1,6 @@
 import gc
 import io
+import os
 import sys
 
 
@@ -21,3 +22,9 @@ def close_files(descriptors):
                 file.close()
         except (OSError, ValueError) as reason:
             print(f"Exception ignored while closing {getattr(file, 'name', 'a file')}: {reason!r}", file=sys.stderr)
+    # What `os.open` and `os.dup` answered is a number, and no file object has it.
+    for descriptor in descriptors:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass  # closed with its file object, or refused, which the host has said
