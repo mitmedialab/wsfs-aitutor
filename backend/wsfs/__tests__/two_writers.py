@@ -107,12 +107,16 @@ async def test_a_unique_position_per_entry_is_the_databases_rule(
         await test_client.post(f"/wsfs/workspaces/{workspace.id}/transactions", headers=alices, json=create)
     ).status_code == 200
     test_session.add(
-        wsfs.TextContent(id=mint(), entry_id=entry, user_id=alice.id, size=1, delta=[], position=1)
+        wsfs.TextContent(
+            id=mint(), entry_id=entry, user_id=alice.id, size=1, delta=[], position=1, origin=wsfs.Origin.WRITE
+        )
     )
     try:
         await test_session.commit()
         raise AssertionError("a second text row at position 1 was accepted")
-    except IntegrityError:
+    except IntegrityError as refused:
+        # For its position, and for nothing else that the row lacks.
+        assert "ix_wsfs_text_content_entry_position" in str(refused), refused
         await test_session.rollback()
 
 
