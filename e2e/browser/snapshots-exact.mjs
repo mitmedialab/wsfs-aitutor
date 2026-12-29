@@ -76,9 +76,11 @@ const difference = (got, expected) => {
 
 const browser = await launch();
 let code = 1;
+let everybody = [];
 try {
-  const { people, ask, entry, stored } = await classmates(browser, `exact${SEED}`, ["ada", "ben", "cyd"], { isRecorded: true });
+  const { people, ask, entry, stored } = await classmates(browser, `exact${SEED}`, ["ada", "ben", "cyd"].slice(0, Number(process.env.PEOPLE ?? 3)), { isRecorded: true });
   const [ada] = people;
+  everybody = people;
   // All in one string, so that the file runs whatever is typed in it, and the editor suggests nothing.
   const start = ['"""', ...Array.from({ length: ROWS }, () => "- "), '"""'].join("\n");
   await ada.page.locator('[data-region="file"] .monaco-editor').first().click();
@@ -226,7 +228,13 @@ try {
   check(count(/^save/) > 20 && count(/wrong|not kept/) === 0, `each of ${count(/^save/)} saves and ${count(/^snapshot/)} snapshots of runs is what its author's screen said`, firstWrong);
   check(people.every(({ errors }) => errors.length === 0), "no page errors", people.flatMap(({ errors }) => errors).slice(0, 3).join(" | "));
 } catch (reason) {
-  check(false, "it ran to its end", String(reason?.stack ?? reason).split("\n").slice(0, 3).join(" "));
+  // What each page was at: a page that is slow, one that crashed and one that shows an error all end in the same timeout.
+  for (const { page, name, errors } of everybody) {
+    const shown = page.evaluate(() => `${document.querySelectorAll('[data-region="file"] .monaco-editor').length} editors; in front of the first: ${[...document.querySelectorAll('[data-region="file"] .monaco-editor')].slice(0, 1).map((one) => { const { x, y, width, height } = one.getBoundingClientRect(); const over = document.elementFromPoint(x + width / 2, y + height / 2); return `${Math.round(width)} by ${Math.round(height)}, ${over?.tagName}.${over?.className}`; })}; ${document.body.innerText.replace(/\s+/g, " ").slice(0, 300)}`);
+    const silent = new Promise((resolve) => setTimeout(resolve, 10_000, "no answer in 10 s"));
+    console.log(`        ${name}'s page: ${await Promise.race([shown, silent]).catch(String)}${errors.length ? `; errors: ${errors.slice(0, 3).join(" | ")}` : ""}`);
+  }
+  check(false, "it ran to its end", String(reason?.stack ?? reason).split("\n").slice(0, 25).join(" "));
 } finally {
   await browser.close();
   code = finish();
