@@ -105,7 +105,7 @@ from: async def bound_the_hold(
 to: )
 ```
 
-Then the request is judged. Read the checks in order: is it a snapshot or a run (they change no file); is the id somebody else's; was it answered before (then the same answer again); was it kept beside the file before; may this person write; would it be refused. Only then is it applied:
+Then the request is judged. Read the checks in order: is it a snapshot or a run (they change no file); was the id used for somebody else's; was it answered before (then the same answer again); was it kept beside the file before; may this person write; would it be refused. Only then is it applied:
 
 ```snippet
 file: backend/wsfs/service.py
@@ -126,7 +126,7 @@ mark: Refusal.READ_ONLY
 
 A `write` made on a version that is no longer the newest is refused (`ALREADY_WRITTEN`), and its sender reads the file and tries again. A `save` never is: its author saw what they saw. [A save](#a-save) follows one through its function.
 
-**When is a save refused, then?** When the file is deleted, isn't text any more, never existed or has begun anew as another document. When the person may not write there. When its characters can't be read, or are more than about 12 MB in one save. When the file's newest version is damaged. And when its id is somebody else's. Each refusal is stored with the text that came with it, so its author can still read it in History, as "not accepted". Only the last case is the exception: of a request under somebody else's id, nothing but the fact that it was sent is kept ([Whose id is whose](#history)).
+**When is a save refused, then?** When the file is deleted, isn't text any more, never existed or has begun anew as another document. When the person may not write there. When its characters can't be read, or are more than about 12 MB in one save. When the file's newest version is damaged. And when its id has been used for something else. Each refusal is stored with the text that came with it, under its id and its sender, so its author can still read it in History, as "not accepted" ([Whose id is whose](#history)).
 
 ### Text the database can't hold
 

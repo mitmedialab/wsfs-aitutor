@@ -180,6 +180,6 @@ A token lasts ten minutes. Then the host closes that person's connection, and th
 
 ## One process
 
-There is **one host, and it must stay one** ([hocuspocus/README.md](hocuspocus/README.md)). Two of them would each hold a copy of the same document. People on one would not see what people on the other type. Worse, each would take the document back from the other as it stores ([the `loader`](#outside-writes)), and a host that takes one back takes in what waits and not the other's state. So a store by one could replace a state that has more, until some page brought the difference back. A deploy stops the old host before it starts the new one, for this reason.
+There is **one host, and it must stay one** ([hocuspocus/README.md](hocuspocus/README.md)). Two of them would each hold a document of the same file. People on one would not see what people on the other type until both had stored it, and each would have to take the document back from the other before it could store at all ([the `loader`](#outside-writes)). So a deploy stops the old host before it starts the new one.
 
 wsfs has no such rule. Its changes to a workspace are made one at a time by a lock in Postgres ([Saving](#saving)), so two backend processes are safe.
