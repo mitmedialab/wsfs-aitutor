@@ -736,7 +736,8 @@ also breaks the backend in eight ways and checks that it notices
     (`RoomStore.look`). While the page is connected and the host has all it has, that
     is the host's to do, and the first look leaves it to the host. If the file still
     doesn't say it at the next, 5 to 10 seconds later, the page saves it: nobody
-    tells the host that the backend was put back to a backup. To save what others
+    tells the host that the backend was put back to a backup, and the host makes no
+    version of a document in which something is missing. To save what others
     typed, a page has to know what the file says. While it doesn't, it asks for that,
     and saves only what was typed on it. Otherwise a page that only looked on would
     become the author of a text the file has. What the backend refuses is not sent
@@ -745,7 +746,8 @@ also breaks the backend in eight ways and checks that it notices
     `RoomStore.OutlivesTheService`, `RoomStore.OfOwnSaves`,
     `RoomStore.BackAtAnOwnSave`, `RoomStore.BackAroundASave`,
     `RoomStore.BackAsTheServiceSaysSo`, `RoomStore.LookingOn`, `RoomStore.BroughtBack`,
-    `RoomStore.BackUnderTheService`,
+    `RoomStore.BackUnderTheService`, `RoomStore.BackBeforeAWrite`,
+    `RoomStore.WhereSomethingIsMissing`,
     `RoomStore.AfterAFailedTry`, `RoomStore.Refused`, `RoomStore.Alone` and
     `RoomStore.WordsOfThisMachine` (`room-store.ts`), `describe.NotInTheFile`
     (`saved.ts`), `Room.LeftInTheMiddle`,

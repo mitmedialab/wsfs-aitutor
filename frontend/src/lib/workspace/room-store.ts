@@ -541,6 +541,7 @@ import type {
   bringBackADeletedFile,
   goBackAroundASave,
   goBackAsTheServiceSaysSo,
+  goBackBeforeAWrite,
   keepWhatOthersTyped,
   lookOn,
   manyTypeAlone,
@@ -559,6 +560,7 @@ import type {
   typeAfterTheServiceSaidSo,
   typeMoreThanASaveCarries,
   typeOnTheNewestKnown,
+  typeWhereSomethingIsMissing,
 } from "./room-store.harness";
 
 declare namespace RoomStore {
@@ -659,6 +661,23 @@ declare namespace RoomStore {
   type BroughtByThePage = { alone: "a\none\ntwo\n"; file: "a\none\ntwo\n" };
   /** Nor does a save that was on its way meanwhile, and is a version, bring back that the backend has what it lacks. */
   export type BackAroundASave = Expect<Invoke<typeof goBackAroundASave, []>, "=", { file: "a\none\nthree\n" }>;
+
+  /**
+   * A document that holds an update whose earlier characters are missing is no version
+   * by the service: what is typed in it is saved by the page of whoever types. Once
+   * what is missing is brought, the file has all of it.
+   */
+  export type WhereSomethingIsMissing = Expect<
+    Invoke<typeof typeWhereSomethingIsMissing, []>,
+    "=",
+    { lacking: { file: "a\none\ntheirs\n"; toolbar: "Synced"; by: "classmate" }; undone: 0; lines: "a one theirs three two"; toolbar: "Synced" }
+  >;
+  /** A write that went with the backup is waited for by nobody: the service makes versions again. */
+  export type BackBeforeAWrite = Expect<
+    Invoke<typeof goBackBeforeAWrite, []>,
+    "=",
+    { file: "a\none\ntwo\n"; by: "nobody"; toolbar: "Synced" }
+  >;
 
   /** A backup can take the document and every save with it. What was on screen is in the history then, once, as its author is told. */
   export type BackAtAnotherDocument = Table<

@@ -7,6 +7,9 @@
  *
  * What it asks the server takes as long to get there as anything else, and so does
  * the answer: people type meanwhile, and either of the two can go away or die.
+ *
+ * Not here: how it says it is doing (`say`), what it takes out of a document that no
+ * file's text has (`#tidy`), and that it remembers only the newest writes it made.
  */
 import * as Y from "yjs";
 import { applyIfReadable, documentFrom, makeEdits, type Host, type judgingServer, type Listed } from "../wsfs/judging-server.harness";
@@ -30,9 +33,9 @@ const TOKEN_MS = 600_000;
  * updates in it that the server was not heard to have let go, by their keys.
  * `dueSince`: since when it is to be stored. `writes`: those that wait to be made in
  * it. `making`: the oldest of them, made in a copy that the server has yet to say it
- * stored. `made`: those that were, and how many lists had been asked for by then.
- * `relisted`: those of them that the server has waiting again. `storing`: one store
- * at a time. `includes`: the version that it is known to have all of.
+ * stored. `made`: those that were. `relisted`: those of them that a list has again.
+ * `owes`: one was forgotten since the last store began. `storing`: one store at a
+ * time. `includes`: the version that it is known to have all of.
  */
 type Live = {
   entry: string;
@@ -47,16 +50,19 @@ type Live = {
   timer?: ReturnType<typeof setTimeout>;
   isTryingAgain: boolean;
   lists: number;
-  writes: Map<string, { base: string; after: string }>;
-  made: Map<string, number>;
+  writes: Map<string, Noted>;
+  made: Set<string>;
   relisted: Set<string>;
   making?: { key: string; copy: Y.Doc };
   includes?: string;
   toldOf: number;
   lacks: boolean;
+  owes: boolean;
   isMerging: boolean;
   storing: Promise<void>;
 };
+/** As `Noted` there: the newest list that had the write and the newest that didn't, and whether the server has no such versions. */
+type Noted = { base: string; after: string; seenAt: number; missedAt: number; isUnknown: boolean };
 type Connection = {
   room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isSilent: boolean; told: Told;
   /** When it is told next which version it has all of: never before what it was told of last. */
@@ -65,6 +71,8 @@ type Connection = {
   wait: number; again?: ReturnType<typeof setTimeout>;
 };
 
+/** As `isWhole` there: nothing in it rests on characters that are missing. */
+const isWhole = ({ store }: Y.Doc) => store.pendingStructs === null && store.pendingDs === null;
 const encodedStateOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc);
 /** Which file and document a room is of. An entry's id has one hyphen here (`E-f`), or is a UUID. */
 const split = (room: string) => {
@@ -133,22 +141,37 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     let taken = 0;
     for (const one of updates) {
       if (one.kind === "write") {
-        const madeAt = live.made.get(one.key);
-        if (madeAt !== undefined) {
-          if (asked > madeAt) live.relisted.add(one.key);
-        } else live.writes.set(one.key, one);
+        const noted = live.writes.get(one.key);
+        if (live.made.has(one.key)) live.relisted.add(one.key);
+        else if (noted !== undefined) noted.seenAt = Math.max(noted.seenAt, asked);
+        else live.writes.set(one.key, { base: one.base, after: one.after, seenAt: asked, missedAt: -1, isUnknown: false });
         continue;
       }
       if (!applyIfReadable(live.doc, one.update)) live.lacks = true;
       live.applied.add(one.key);
       taken += 1;
     }
-    if (includes !== null && !live.lacks && live.writes.size === 0 && asked >= live.toldOf) {
+    for (const [key, noted] of live.writes) {
+      if (key === live.making?.key || updates.some((one) => one.key === key)) continue;
+      noted.missedAt = Math.max(noted.missedAt, asked);
+      forget(live, key);
+    }
+    if (includes !== null && !live.lacks && isWhole(live.doc) && live.writes.size === 0 && asked >= live.toldOf) {
       const isNews = includes !== live.includes || asked === 0;
       Object.assign(live, { includes, toldOf: asked });
       if (isNews) tell(live);
     }
     return taken;
+  };
+
+  /** A write that the newest list lacks and whose versions the server doesn't have: a backup from before it was put back. See `#forget` there. */
+  const forget = (live: Live, key: string): boolean => {
+    const noted = live.writes.get(key);
+    if (noted === undefined || !noted.isUnknown || noted.missedAt <= noted.seenAt) return false;
+    live.writes.delete(key);
+    live.owes = true;
+    live.changes += 1;
+    return true;
   };
 
   /** Make the writes that wait in it, if that isn't going on already. One that fails waits for the next pull, sweep or store. */
@@ -168,9 +191,16 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
         const text = textOf(live.doc);
         const copy = new Y.Doc();
         Y.applyUpdate(copy, encodedStateOf(live.doc));
-        const edits = await ask(live, () => documents.merge(live.entry, { ...write, text }));
+        const edits = await ask(live, () => documents.merge(live.entry, { base: write.base, after: write.after, text })).catch((reason) => {
+          write.isUnknown = false;
+          throw reason;
+        });
         if (edits === undefined) return;
-        if (edits === "over") throw new Error("no such versions");
+        write.isUnknown = edits === "over";
+        if (edits === "over") {
+          if (forget(live, key)) continue;
+          throw new Error("no such versions");
+        }
         // One that can't be read is let go of, with nothing made of it.
         if (edits !== "unreadable") makeEdits(copy, edits);
         live.making = { key, copy };
@@ -199,8 +229,9 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     live.revision = nextRevision(live.revision);
     const { changes, revision } = live;
     const absorbed = [...live.applied];
+    live.owes = false;
     const wrote = making?.key ?? [...live.relisted][0] ?? null;
-    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0, wrote };
+    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0 && isWhole(live.doc), wrote };
     let left: Listed | "over" | undefined;
     const asked = (live.lists += 1);
     try {
@@ -221,14 +252,14 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     if (making !== undefined && isLetGo) {
       live.making = undefined;
       live.writes.delete(making.key);
-      live.made.set(making.key, (live.lists += 1));
+      live.made.add(making.key);
       // What it says now is owed a version, whether or not this changes it.
       live.changes += 1;
       Y.applyUpdate(live.doc, encodedStateOf(making.copy));
     }
     const isAll = takeIn(live, left, asked) === 0;
     live.settled = isQuiet && isAll ? { changes } : undefined;
-    if (!isQuiet || !isAll || isLetGo || live.relisted.size > 0) storeSoon(live, isQuiet);
+    if (!isQuiet || !isAll || isLetGo || live.relisted.size > 0 || live.owes) storeSoon(live, isQuiet);
     void merge(live);
   };
 
@@ -263,7 +294,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, changes: 0, typedAt: 0, isTryingAgain: false,
       // Whoever stored it may have ended before it was a version of the file.
       settled: loaded.isUntouched ? { changes: 0 } : undefined,
-      applied: new Set(), lists: 0, writes: new Map(), made: new Map(), relisted: new Set(), toldOf: 0, lacks: false, isMerging: false, storing: Promise.resolve(),
+      applied: new Set(), lists: 0, writes: new Map(), made: new Set(), relisted: new Set(), toldOf: 0, lacks: false, owes: false, isMerging: false, storing: Promise.resolve(),
     };
     open.set(room, live);
     live.doc.on("update", (update: Uint8Array, origin: unknown) => {

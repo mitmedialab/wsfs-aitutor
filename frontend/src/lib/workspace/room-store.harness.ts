@@ -405,6 +405,75 @@ export const goBackAroundASave = async () => {
 };
 
 /**
+ * The backend is put back to before a page's second line, and is then given its third,
+ * which was still in that page's outbox: the characters that one comes after are
+ * nowhere but on that machine. A classmate opens the file and types. The file a minute
+ * later, the classmate's toolbar, who made the version it is at, and which versions
+ * lack a line of one before; and the lines of the file once it is opened on the first
+ * machine again, in no order: where the classmate's is among them is Yjs's to say.
+ */
+export const typeWhereSomethingIsMissing = async () => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const page = await openPage(machine);
+  await page.open();
+  await pass(3_000);
+  service.away(true);
+  page.type("one\n");
+  await pass(5_000);
+  const putBack = server.backUp("f");
+  page.type("two\n");
+  await pass(5_000);
+  page.client.way.takesSaves = false;
+  page.type("three\n")!.settled.catch(() => undefined);
+  await pass(300);
+  page.kill();
+  putBack();
+  const again = await openPage(machine);
+  await pass(5_000);
+  service.away(false);
+  const classmate = await openPage(undefined, { by: "classmate" });
+  await classmate.open();
+  await pass(3_000);
+  classmate.type("theirs\n", { isSaved: false });
+  await pass(60_000);
+  const lacking = { file: file(), toolbar: labelOf(classmate), by: server.savedBy("f") };
+  await again.open();
+  await pass(60_000);
+  const versions = server.versions("f").map((text) => text.split("\n"));
+  const undone = versions.filter((lines, at) => versions.slice(0, at).flat().some((line) => !lines.includes(line))).length;
+  return { lacking, undone, lines: linesOf(file()), toolbar: labelOf(again) };
+};
+
+/**
+ * The tutor writes the file, and before the service has made that in the document the
+ * backend is put back to before it: the service waits for a write that is nowhere any
+ * more. Then somebody types. The file a minute later, who made that version, and
+ * their toolbar.
+ */
+export const goBackBeforeAWrite = async () => {
+  const { server, file, openPage } = createWorld({ f: "a\n" });
+  const page = await openPage();
+  await page.open();
+  page.type("one\n");
+  await pass(10_000);
+  const putBack = server.backUp("f");
+  const { merge } = server.documents;
+  server.documents.merge = () => {
+    throw new Error("busy");
+  };
+  server.store("f", `${file()}tutor\n`);
+  await pass(3_000);
+  putBack();
+  server.documents.merge = merge;
+  restart(page);
+  await pass(3_000);
+  page.type("two\n", { isSaved: false });
+  await pass(60_000);
+  return { file: file(), by: server.savedBy("f"), toolbar: labelOf(page) };
+};
+
+/**
  * A morning's work is saved, and the backend is put back to a backup of the night,
  * which knows of no document yet. So the file has another one, and this page's
  * saves are nowhere. What the page shows then, whether its person is told that
