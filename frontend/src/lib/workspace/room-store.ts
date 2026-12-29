@@ -169,7 +169,6 @@ export class RoomStore {
       since: this.#since ?? room.document!,
       update: this.#beyond() ?? NOTHING,
       origin,
-      isLive: room.hasAll,
     };
   }
 

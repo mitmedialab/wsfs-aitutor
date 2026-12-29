@@ -444,7 +444,7 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
     else if (step === "a classmate saves it") {
       const update = toBase64(Y.encodeStateAsUpdate(room.doc));
       void server.client("classmate").transport.submit("WS-1", {
-        op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: "V-1-f", content: room.text.toString(), update, live: false, offset: 0,
+        op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: "V-1-f", content: room.text.toString(), update, offset: 0,
       });
     }
     await pass(500);

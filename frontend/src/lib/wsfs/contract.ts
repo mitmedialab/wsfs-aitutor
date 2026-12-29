@@ -42,7 +42,8 @@ export type Rename = Schemas["Rename"];
 export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
 export type Write = Schemas["Write"];
-export type Save = Schemas["Save"];
+/** Without `live`, which the server takes and reads nowhere. */
+export type Save = Omit<Schemas["Save"], "live">;
 export type SnapshotRequest = Schemas["Snapshot"];
 export type ExecutionRequest = Schemas["Execute"];
 export type SeenEntry = Schemas["SeenEntry"];

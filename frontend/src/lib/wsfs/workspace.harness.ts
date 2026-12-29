@@ -622,7 +622,7 @@ export const saveBehindASave = async (until: "the connection is back" | "the pag
   const [memory, bytes] = [createInMemoryStorage(), inMemory()];
   const page = await connectToFake({ bytes, outboxStore: memory.outboxStore });
   page.offline(true);
-  const saves = [page.workspace.save("MAIN", typed(texts[0]!, { origin: "run" })), page.workspace.save("MAIN", typed(texts[1]!, { since: "V-7", origin: "question", isLive: true }))];
+  const saves = [page.workspace.save("MAIN", typed(texts[0]!, { origin: "run" })), page.workspace.save("MAIN", typed(texts[1]!, { since: "V-7", origin: "question" }))];
   for (const { settled } of saves) settled.catch(() => undefined);
   while (memory.restoreOutbox().entries.length < 2) await tick();
   const nameOf = (transaction: string) => ["first", "second"][saves.findIndex((one) => one.transaction === transaction)];
@@ -650,11 +650,10 @@ export const saveBehindASave = async (until: "the connection is back" | "the pag
   for (let n = 0; n < 100 && sent().length < 2; n += 1) await tick();
   return {
     waiting,
-    sent: sent().map(({ transaction, content_version, origin, live, content }) => ({
+    sent: sent().map(({ transaction, content_version, origin, content }) => ({
       transaction: nameOf(transaction),
       against: content_version,
       origin,
-      live,
       isExact: content === textFor(transaction),
     })),
   };

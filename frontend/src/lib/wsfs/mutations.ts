@@ -61,8 +61,8 @@ const isTooLong = (text: string) =>
   (text.length > MOST_TEXT / 6 && sizeInJson(text) > MOST_TEXT);
 
 /** A save, as the server is asked for it. */
-export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, origin, isLive }: Typed): Save => ({
-  op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), origin, live: isLive,
+export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, origin }: Typed): Save => ({
+  op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), origin,
 });
 
 /** What the operations read and send through, lent by `connect`. */
@@ -718,7 +718,6 @@ declare namespace connect.write {
           content: "from the room";
           update: "Bwg=";
           origin: "typing";
-          live: false;
           offset: "filled";
         },
       ];
@@ -747,8 +746,8 @@ declare namespace connect.save {
       { transaction: "second"; content: null; isWhole: false; readsBack: true },
     ];
     sent: [
-      { transaction: "first"; against: "V-1"; origin: "run"; live: false; isExact: true },
-      { transaction: "second"; against: "V-7"; origin: "question"; live: true; isExact: true },
+      { transaction: "first"; against: "V-1"; origin: "run"; isExact: true },
+      { transaction: "second"; against: "V-7"; origin: "question"; isExact: true },
     ];
   };
 

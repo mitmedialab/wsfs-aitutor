@@ -114,7 +114,6 @@ declare namespace listStashed {
         content: "typed\r\n\t\u{1F642}";
         update: "Bwg=";
         origin: "typing";
-        live: false;
       };
       theirs: 1;
       afterForget: ["E-2 page 2", "E-1 page 1"];

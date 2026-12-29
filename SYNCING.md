@@ -174,7 +174,6 @@ Meanwhile, in the browser that was typed in:
    | `content_version` | the newest version of the file that this document is known to have |
    | `update` | the characters the backend isn't known to have (`#beyond`), whoever typed them |
    | `origin` | what the save was made for |
-   | `live` | whether the host has all of this document already. Nothing reads it |
 
    `origin` is said by whoever causes the save: `typing` for a pause, `run` and
    `question` for the save a run or a question to the tutor makes of what is in no

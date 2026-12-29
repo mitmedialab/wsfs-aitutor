@@ -104,8 +104,6 @@ export type Typed = {
   update: Uint8Array;
   /** Why it is saved now. It says so wherever it waits, and in the file's history. */
   origin: StatedOrigin;
-  /** Hocuspocus has all of that already. */
-  isLive: boolean;
 };
 
 /**
