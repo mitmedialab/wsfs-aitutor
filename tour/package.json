@@ -4,7 +4,8 @@
   "type": "module",
   "description": "The contributor's tour: recordings of the app in use, and the guide built around them (see README.md).",
   "scripts": {
-    "build": "node build/build.mjs"
+    "build": "node build/build.mjs",
+    "check": "node build/build.mjs --check"
   },
   "devDependencies": {
     "shiki": "3.23.0"

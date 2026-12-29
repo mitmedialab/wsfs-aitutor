@@ -41,6 +41,11 @@
  *
  * A snippet whose file or text is gone FAILS THE BUILD, naming the chapter:
  * the guide quotes the code as it is, or does not build.
+ *
+ *   (cd tour && npm run check)          only that: every snippet is there. It writes
+ *                                       nothing, and needs no recording, no ffmpeg,
+ *                                       and none of the branches and commits that
+ *                                       the diffs are of, which it leaves out.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -54,6 +59,7 @@ const ROOT = path.resolve(TOUR, "..");
 const GUIDE = path.join(TOUR, "guide");
 const VIDEOS = path.join(TOUR, "videos");
 const DIST = path.join(TOUR, "dist");
+const CHECKS_ONLY = process.argv.includes("--check");
 /**
  * Where a quoted file is on GitHub: this checkout's `origin`, read at build
  * time (so the published page links to whichever repository it was built
@@ -89,10 +95,9 @@ const LANGS = {
   ".css": "css",
   Caddyfile: "nginx",
 };
-const highlighter = await createHighlighter({
-  themes: ["night-owl"],
-  langs: [...new Set(Object.values(LANGS)), "diff", "text"],
-});
+const highlighter = CHECKS_ONLY
+  ? { codeToHtml: () => "" }
+  : await createHighlighter({ themes: ["night-owl"], langs: [...new Set(Object.values(LANGS)), "diff", "text"] });
 
 const escape = (text) =>
   String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -134,10 +139,12 @@ const COPY = `<button class="copy" type="button" aria-label="Copy">Copy</button>
 
 let chapter = "";
 const failures = [];
+let snippets = 0;
 /** Each recording the guide shows, and the second of it that stands for it before it plays. */
 const usedVideos = new Map();
 
 const snippet = (spec) => {
+  snippets += 1;
   const { file, from, to, lang, lines: count } = fields(spec);
   const marks = list(fields(spec).mark);
   const where = path.join(ROOT, file ?? "");
@@ -234,6 +241,7 @@ const marked = new Marked({
       if (lang === "snippet") return snippet(text);
       if (lang === "run") return run(text);
       if (lang === "video") return video(text);
+      if (CHECKS_ONLY && (lang === "branch-diff" || lang === "commit-diff")) return "";
       if (lang === "branch-diff") return branchDiff(text);
       if (lang === "commit-diff") return commitDiff(text);
       return `<figure class="code${long(text)}">${highlight(text, lang || "text")}</figure>`;
@@ -274,6 +282,10 @@ const chapters = fs
 if (failures.length) {
   console.error(`The guide quotes code that is not there:\n  ${failures.join("\n  ")}`);
   process.exit(1);
+}
+if (CHECKS_ONLY) {
+  console.log(`${chapters.length} chapters: each of their ${snippets} snippets is in the code`);
+  process.exit(0);
 }
 
 // ---- The recordings: one file each; people recorded together, side by side. ----

@@ -25,7 +25,7 @@ tour/demo.sh down
 | `states/` | one script per place to drop into: a fresh student, one with tutor notes and their teacher, the teacher, the admin |
 | `record/` | one Playwright script per video, on `stage.mjs` (a drawn pointer, captions, moves slow enough to follow) |
 | `guide/` | the chapters: Markdown with `snippet`, `run`, `video` and `branch-diff` blocks (`build/build.mjs` says what each takes) |
-| `build/` | the build: Shiki highlighting, snippets read from the repository at build time; how it prints is `@media print` in `page.html`, and `pdf.mjs` prints it |
+| `build/` | the build: Shiki highlighting, snippets read from the repository at build time; how it prints is `@media print` in `page.html`, and `pdf.mjs` prints it. `npm run check` only says whether every snippet is still in the code, and needs no recording |
 
 The worked example in the "Add a feature" chapter is the branch
 `example/find-definition`.
