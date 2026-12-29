@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import * as Y from "yjs";
 
+import { readToken, type Pass } from "../src/token.ts";
 import { ROOM, until, World, type FakeBackend } from "./people.ts";
 
 type Schema = {
@@ -26,6 +27,9 @@ type Schema = {
   items?: Schema;
 };
 const SHAPES = JSON.parse(readFileSync(new URL("backend-shapes.json", import.meta.url), "utf8")) as Record<string, Schema>;
+/** What the backend's own code made: a token it signed with `secret`, and what it posts to this service. */
+type Examples = { secret: string; token: string; pass: Pass; pull: unknown; close: { user: string | null }[] };
+const EXAMPLES = (SHAPES as { examples?: Examples }).examples;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** What is wrong with `value` as `schema` has it, as much of JSON Schema as pydantic writes. Nothing: it fits. */
@@ -119,4 +123,29 @@ test("no shape here names something the backend's has not", () => {
   };
   for (const [name, fields] of Object.entries(read))
     assert.deepEqual(fields.filter((field) => !(field in (SHAPES[name]?.properties ?? {}))), [], name);
+});
+
+test("a token the backend signed is read here, every word of it", () => {
+  assert.ok(EXAMPLES !== undefined, "backend-shapes.json has no examples");
+  const { secret, token, pass } = EXAMPLES;
+  assert.deepEqual(Object.keys(pass).sort(), ["exp", "room", "user", "write"]);
+  assert.deepEqual(readToken(secret, token, pass.room), pass);
+  assert.equal(readToken(`${secret}.`, token, pass.room), undefined);
+});
+
+test("what the backend posts to tell this service of a document is taken", async () => {
+  assert.ok(EXAMPLES !== undefined, "backend-shapes.json has no examples");
+  const { pull, close } = EXAMPLES;
+  assert.deepEqual((await world.ask("pull", pull)).status, 200);
+  const [everybody, one] = [close.find(({ user }) => user === null), close.find(({ user }) => user !== null)];
+  assert.ok(everybody !== undefined && one !== undefined && one.user !== null);
+  for (const body of close) assert.deepEqual(Object.keys(body), ["user"]);
+  // Somebody the backend's example names, and somebody else.
+  const [named, other] = [world.join(one.user), world.join("ada")];
+  await until("open", () => named.isSent() && other.isSent());
+  assert.equal((await world.ask("close", one)).status, 200);
+  await until("the one is told", () => named.closed.includes("access-changed"));
+  assert.deepEqual(other.closed, []);
+  assert.equal((await world.ask("close", everybody)).status, 200);
+  await until("everybody is told", () => other.closed.includes("document-over"));
 });
