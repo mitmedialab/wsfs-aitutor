@@ -42,11 +42,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from sqlalchemy import select as select_columns
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from .contract import Execute, SeenEntry, Snapshot, Versions
 from .models import Entry, Execution, SnapshotDifference, WorkspaceSnapshot
+from .spent import Reader
 from .tree import Node, Tree, held_paths
 
 
@@ -120,34 +122,26 @@ async def refuses_execution(
     return None
 
 
-async def is_recorded(
-    session: AsyncSession, request: Snapshot | Execute
-) -> bool:
-    """Whether this transaction is already here.
+async def find_recorded(session: AsyncSession, request: Snapshot | Execute) -> tuple[UUID, UUID] | None:
+    """Whose this transaction is, and which workspace's, if it is already here.
 
     Dedup, and the same rule as everywhere else: a client whose connection
     dropped re-sends what it sent, and the second copy must be answered rather
     than recorded twice. Asked of the table this request would write, which is
     enough because these ids are never spent on anything else -- neither op
     can name an entry property, so there is no other table to collide in.
+
+    WHOSE, because the id is everybody's to send: a snapshot's is read by all
+    of its workspace, and a run names it. Only the one who recorded it is
+    answered that it is recorded (`service._record`).
     """
-    if isinstance(request, Snapshot):
-        existing = (
-            await session.exec(
-                select(WorkspaceSnapshot.id)
-                .where(col(WorkspaceSnapshot.id) == request.transaction)
-                .limit(1)
-            )
-        ).first()
-        return existing is not None
-    existing = (
-        await session.exec(
-            select(Execution.id)
-            .where(col(Execution.id) == request.transaction)
-            .limit(1)
+    table = WorkspaceSnapshot if isinstance(request, Snapshot) else Execution
+    found = (
+        await session.execute(
+            select_columns(col(table.user_id), col(table.workspace_id)).where(col(table.id) == request.transaction).limit(1)
         )
     ).first()
-    return existing is not None
+    return None if found is None else (found[0], found[1])
 
 
 def snapshot_row(
@@ -198,10 +192,18 @@ class PastWorkspace:
 
     user_id: UUID
     """Whose screen it was: a draft it names is theirs alone."""
+    position: int
+    """Where the workspace stood when the snapshot got here."""
     nodes: list[Node]
     """The whole tree as the server held it then, folders and tombstones too."""
     differences: dict[UUID, Versions]
     """The files that were otherwise on that screen, by entry."""
+
+    @property
+    def reader(self) -> Reader:
+        """Who reads the versions it names, and of what moment: its taker's
+        own work, and what the workspace had by then (`spent.Reader`)."""
+        return Reader(user=self.user_id, before=self.position)
 
     def files(self) -> dict[UUID, Versions]:
         """Every file the snapshot named, at the versions it named."""
@@ -222,6 +224,7 @@ async def workspace_at(
     )
     return PastWorkspace(
         user_id=taken.user_id,
+        position=taken.position,
         nodes=await tree.nodes_at(session, workspace_id, taken.position),
         differences={one.entry_id: _versions(one.entry_id, one) for one in differences},
     )

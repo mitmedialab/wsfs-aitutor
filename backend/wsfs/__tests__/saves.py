@@ -642,10 +642,12 @@ async def test_somebody_alone_whom_the_host_overtook_has_their_name_on_what_they
     assert isinstance(answer, Acknowledgment) and answer.draft and (await world.read())[0] == written
 
 
-async def test_an_id_that_somebody_else_spent_is_nobodys_to_use(world: World, test_session: TestSession):
+async def test_a_save_kept_beside_reads_back_to_its_author_whoever_else_saves_under_its_id(
+    world: World, test_session: TestSession
+):
     """A save kept beside the file is read back by its id, and a snapshot names
-    it by that. A classmate who sends a save under the same id is refused, and
-    what they sent is not what the id says."""
+    it by that. A classmate's save under the same id is their save, and the
+    file's if it is right. It is not what the id says to the first."""
     from database.models.user import User
 
     classmate = (await User(email=f"classmate-{mint().hex}@example.edu").create(test_session)).id
@@ -662,15 +664,10 @@ async def test_an_id_that_somebody_else_spent_is_nobodys_to_use(world: World, te
     await world.host.settle(await world.room())  # no write waits, and a save that names the newest is the file's
     for _ in range(2):
         answer = await world.submit(forged, user=classmate)
-        assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+        assert isinstance(answer, Acknowledgment) and not answer.draft, answer
         assert await world.read_version(mine.transaction) == "mine\n"
-    assert (await world.read())[0] == second
-    draft = Write(
-        transaction=mine.transaction, id=world.entry, content_version=second, content=TextBody(content="theirs\n"), draft=True
-    )
-    answer = await world.submit(draft, user=classmate)
+        assert await world.read_version(mine.transaction, user=classmate) == "theirs\n"
+    # The first one's own, sent again, can't be the file's under that id now. It is kept, as it was.
+    answer = await world.submit(mine)
     assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
     assert await world.read_version(mine.transaction) == "mine\n"
-    # Their own, sent again, is answered as it was.
-    answer = await world.submit(mine)
-    assert isinstance(answer, Acknowledgment) and answer.draft

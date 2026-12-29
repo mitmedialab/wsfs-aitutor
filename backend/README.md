@@ -178,8 +178,9 @@ wsfs-aitutor_ai_tutor_db`, or `wsfs-aitutor-<id>_ai_tutor_db` for a stack with
 an id (`cli/instance.sh`). The next `./dev.sh` makes the tables and seeds the
 people again.
 
-**So has one whose `0001_documents` ran before 2026-12-28:** that migration was
-written again since (`origin`, and what a row of `wsfs_document_updates` is). It
+**So has one whose `0001_documents` ran before 2026-12-29:** that migration was
+written again since (`origin`, what a row of `wsfs_document_updates` is,
+`wsfs_documents.loader`, and no indexes on `wsfs_snapshot_differences`). It
 starts too, and answers 500 with `column ... does not exist`.
 
 ## How big the database gets

@@ -20,10 +20,6 @@ that none goes without is `NOT VALID` for their sake: it holds every row written
 from now on. A version of text may have no author (`user_id`), which only a
 merge has.
 
-A snapshot's rows are looked up by each version they name, which is how a
-version that a snapshot names before it arrives is its author's and nobody
-else's (`wsfs/spent.py`).
-
 The tables of rooms go at once and with no copy of them, which rules 5 and 7 of
 MIGRATIONS.md forbid once anything is deployed: nothing is yet. The text of each
 file is in its versions, and the documents begin with that as files are opened.
@@ -54,8 +50,6 @@ _CONTENT = ('wsfs_text_content', 'wsfs_blob_content', 'wsfs_refused_text_content
 
 _ORIGINS = ('typing', 'run', 'question', 'leaving', 'rescue', 'write', 'restore', 'tutor', 'program', 'merge')
 
-
-_NAMED = ('name_version', 'parent_version', 'deleted_version', 'content_version')
 
 _REFUSED = (
     'wsfs_refused_blob_content', 'wsfs_refused_deletions', 'wsfs_refused_names', 'wsfs_refused_parentage',
@@ -109,11 +103,6 @@ def upgrade() -> None:
     sa.UniqueConstraint('key', name=op.f('wsfs_document_updates_key_key'))
     )
     op.create_index('ix_wsfs_document_updates_whose', 'wsfs_document_updates', ['entry_id', 'id'], unique=False)
-    for named in _NAMED:
-        op.create_index(
-            f'ix_wsfs_snapshot_differences_{named}', 'wsfs_snapshot_differences', [named], unique=False,
-            postgresql_where=sa.text(f'{named} IS NOT NULL'),
-        )
     for table in _REFUSED:
         op.drop_column(table, 'cleared')
     op.drop_table('wsfs_local_rooms')
@@ -124,11 +113,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
-    for named in _NAMED:
-        op.drop_index(
-            f'ix_wsfs_snapshot_differences_{named}', table_name='wsfs_snapshot_differences',
-            postgresql_where=sa.text(f'{named} IS NOT NULL'),
-        )
     op.create_table('wsfs_rooms_generation',
     sa.Column('id', sa.Integer(), nullable=False),
     sa.Column('generation', sqlmodel.sql.sqltypes.AutoString(), nullable=False),

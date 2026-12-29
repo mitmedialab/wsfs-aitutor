@@ -126,6 +126,7 @@ from .stream import CommittedEvent, Positions
 from .text import DamagedText
 from . import limits
 from .resolve import resolve_content
+from .spent import Reader
 
 _log = logging.getLogger(__name__)
 
@@ -1164,13 +1165,17 @@ async def read_content(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     content: UUID | None = None,
-    _: UUID = Depends(authorize_workspace_access),
+    user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
-    """Omitting `content` asks for the entry's newest."""
+    """Omitting `content` asks for the entry's newest.
+
+    A `content` that was not applied reads back only what the caller sent
+    under it themselves (`resolve_content`): somebody else's draft is not
+    read by its id, as it is not listed in the file's history."""
     async with backend.database.session() as session:
         content_row = await resolve_content(
-            backend.schema, session, workspace_id, entry_id, content
+            backend.schema, session, workspace_id, entry_id, content, user
         )
         if isinstance(content_row, (TextContent, RefusedText)):
             return await content_response(backend, session, content_row)
@@ -1290,13 +1295,18 @@ async def read_snapshot(
 async def reconstruct_entries(
     workspace_id: Annotated[UUID, APIPath()],
     body: ReconstructionRequest,
-    _: UUID = Depends(authorize_workspace_access),
+    user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> ReconstructionResponse:
-    """What a client was looking at, from the transactions it wrote down.
+    """What the caller was looking at, from the transactions they wrote down.
 
     A POST because the question is a list, and a long one -- a snapshot of
     a whole workspace names four tokens per entry. Nothing is mutated.
+
+    READ AS THE CALLER (`spent.Reader`): a token names what the workspace
+    applied, or what the caller themselves had refused or kept beside. What
+    somebody else had kept under a token is not read here, whoever asks: it
+    reached nobody, and nothing in the app shows one person another's.
 
     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
     process can call directly. An assistant assembling the files a user
@@ -1310,6 +1320,7 @@ async def reconstruct_entries(
                 backend.schema.text,
                 workspace_id,
                 body.entries,
+                Reader(user=user),
             )
         )
 

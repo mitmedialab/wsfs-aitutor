@@ -1499,14 +1499,9 @@ async def decline(
     submission: Submission, request: SubmittedRequest, reason: str
 ) -> Outcome:
     """Every refusal leaves this way, so none of them can leave without being
-    recorded. What was asked is kept whether or not it was granted -- see
-    `refusals`.
-
-    BUT FOR AN ID THAT IS SOMEBODY ELSE'S, whatever the caller refused it for
-    and whether or not it looked: that is `ID_TAKEN`, and only that it was
-    sent is kept (`refusals.record`)."""
-    if not await refusals.record(submission, request, reason, *_writes(request)):
-        reason = Refusal.ID_TAKEN
+    recorded. What was asked is kept whether or not it was granted, under its
+    id and its sender, whatever the id -- see `refusals`."""
+    await refusals.record(submission, request, reason, *_writes(request))
     return Outcome(
         Rejection(reason=reason, version=await _conflicting_version(submission, request))
     )
@@ -1526,23 +1521,35 @@ async def keep_draft(submission: Submission, request: Write) -> Outcome:
 
 
 async def _keep_beside(submission: Submission, request: Write | Save, why: str) -> Outcome:
-    if not await refusals.record(submission, request, why, *_writes(request)):
-        return Outcome(Rejection(reason=Refusal.ID_TAKEN))  # which `adjudicate` has seen to already
+    await refusals.record(submission, request, why, *_writes(request))
     return Outcome(Acknowledgment(draft=True))
 
 
 async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
+    """What an id has been used for comes first (`spent`), and whatever the
+    answer, what was sent is either applied or kept under its id and sender.
+
+    APPLIED FOR SOMEBODY ELSE: `ID_TAKEN`, to a reader as to a writer, and to
+    the very request that was applied: an answer that told them it had been
+    would tell them what a classmate sent. APPLIED FOR THE SENDER: the answer
+    it had, if this is that request, and `ID_TAKEN` if it is another.
+
+    APPLIED FOR NOBODY: then what anybody else sent or named under the id is
+    nothing to this request. Only what its sender had kept under it is: what
+    was kept first is what the id says to them, so a request that says
+    something else is `ID_TAKEN` and kept after it, and a save or a draft that
+    was kept beside the file stays there."""
     if isinstance(request, (Snapshot, Execute)):
         return await _record(submission, request)
     spending = (await spent.find(submission.session, [request.transaction])).get(request.transaction)
     if spending is not None and spending.by != submission.user:
         return await decline(submission, request, Refusal.ID_TAKEN)
     replay = await _find_earlier_outcome(submission, request, spending.applied if spending else {})
+    if replay is None and not await refusals.says_what_was_kept(submission, request):
+        return await decline(submission, request, Refusal.ID_TAKEN)
     if replay is None and (isinstance(request, Save) or _asks_to_be_kept(request)):
         if await _is_kept_already(submission, cast("Save | Write", request)):
             return Outcome(Acknowledgment(draft=True), is_replay=True)
-    if replay is None and spending is not None and not await refusals.says_what_was_kept(submission, request):
-        return await decline(submission, request, Refusal.ID_TAKEN)
     if _asks_to_be_kept(request):
         return await keep_draft(submission, cast(Write, request))
     if replay is not None:
@@ -1574,13 +1581,20 @@ async def _record(
     Refused for one thing only -- whether the claim refers to anything. A
     snapshot of no file here, or an execution against a snapshot nobody took,
     is a sentence with no subject. A version named that isn't here is none: it
-    may be a save on its way (`records`).
+    may be a save on its way (`records`). And for an id that somebody else
+    recorded a snapshot or a run under (`ID_TAKEN`).
     """
     session = submission.session
     workspace_id = submission.workspace
 
-    if await records.is_recorded(session, request):
+    recorded = await records.find_recorded(session, request)
+    if recorded == (submission.user, workspace_id):
         return Outcome(Acknowledgment())  # a replay after a dropped response
+    if recorded is not None:
+        # Somebody else's, or another workspace's: not theirs to be told it is
+        # recorded, when nothing of what they sent is. Their page sends it
+        # under an id of its own.
+        return Outcome(Rejection(reason=Refusal.ID_TAKEN, version=None))
 
     tree = submission.schema.tree
     if isinstance(request, Snapshot):

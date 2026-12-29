@@ -1,11 +1,10 @@
-"""Whose an id is, once it is spent.
+"""What an id is spent on, and what it reads back as, to whom (`wsfs.spent`).
 
-Whoever spent it first has it, whether what they sent became what the file
-says or was kept beside it. Everybody in a workspace hears the ids of what was
-applied, and a snapshot names the ones that were kept, so a classmate can send
-anything under either. They are refused, and nothing they sent is kept under
-it: the id reads back as what its owner sent, and its owner's own request,
-sent again, is answered as it was.
+Everybody in a workspace hears the ids of what was applied, and a snapshot
+names the ones that were kept, so a classmate can send anything under either.
+Whatever they send is theirs: applied, if nothing was under the id, or kept
+under the id and them. It is never what the id reads back as to anybody else,
+and nothing anybody sent is dropped for it.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from database.models.user import User
 from database.root import db
 from database.models.course import Course
 from database.models.workspace import Workspace
+from wsfs import records
 from wsfs.contract import (
     Acknowledgment,
     BinaryBody,
@@ -37,10 +37,11 @@ from wsfs.contract import (
     Versions,
     Write,
 )
-from wsfs.main import initialize_within
+from wsfs.main import initialize_within, is_blob_referenced
 from wsfs.minted import mint
 from wsfs.models import REFUSED_LOGS, LooseBlob, RefusedText, TakenId, Type
 from wsfs.reconstruct import reconstruct_filesystem
+from wsfs.spent import Reader
 
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
@@ -59,13 +60,50 @@ async def _another_file(world: World) -> UUID:
     return entry
 
 
-async def _seen(world: World, **versions: UUID) -> tuple[Any, ...]:
-    """What a snapshot naming these versions of the file reads back as."""
+async def _seen(world: World, reader: Reader | UUID | None = None, **versions: UUID) -> tuple[Any, ...]:
+    """What these versions of the file read back as: to the file's author
+    unless somebody else is named, or as a snapshot is read."""
+    if not isinstance(reader, Reader):
+        reader = Reader(user=reader or world.user)
     async with db.session() as session:
         [found] = await reconstruct_filesystem(
-            session, world.backend.schema.text, world.workspace, [Versions(id=world.entry, **versions)]
+            session, world.backend.schema.text, world.workspace, [Versions(id=world.entry, **versions)], reader
         )
     return found.name, getattr(found.content, "content", None), found.unresolved_versions
+
+
+async def _on_screen(world: World, content_version: UUID) -> SeenEntry:
+    async with db.session() as session:
+        node = await world.backend.schema.tree.node(session, world.workspace, world.entry)
+        assert node is not None
+    return SeenEntry(
+        id=world.entry,
+        name_version=node.name_version,
+        parent_version=node.parent_version,
+        deleted_version=node.deleted_version,
+        content_version=content_version,
+    )
+
+
+async def _take_snapshot(world: World, content_version: UUID, *, user: UUID | None = None) -> UUID:
+    """A snapshot that has the file at this version of its text, which may not
+    be here yet."""
+    taken = mint()
+    seen = await _on_screen(world, content_version)
+    answer = await world.submit(Snapshot(transaction=taken, id=taken, entries=[seen]), user=user)
+    assert isinstance(answer, Acknowledgment), answer
+    return taken
+
+
+async def _seen_in(world: World, snapshot: UUID) -> tuple[str | None, list[str]]:
+    """The file's text as a snapshot has it, and what of it isn't here."""
+    async with db.session() as session:
+        past = await records.workspace_at(session, world.backend.schema.tree, world.workspace, snapshot)
+        assert past is not None
+        [found] = await reconstruct_filesystem(
+            session, world.backend.schema.text, world.workspace, [past.files()[world.entry]], past.reader
+        )
+    return getattr(found.content, "content", None), found.unresolved_versions
 
 
 async def _kept_under(transaction: UUID) -> dict[str, set[UUID]]:
@@ -92,11 +130,14 @@ async def _save_kept_beside(world: World) -> Save:
 
 
 @pytest.mark.parametrize("may_write", [True, False], ids=["a writer", "a reader"])
-@pytest.mark.parametrize("sends", ["a save", "a draft", "a save of another file", "a write of another file"])
+@pytest.mark.parametrize(
+    "sends", ["a save", "a draft", "a save of another file", "a write of another file", "a write that is right"]
+)
 async def test_a_snapshot_says_what_its_author_saw_whatever_a_classmate_sends_under_its_ids(
     world: World, classmate: UUID, sends: str, may_write: bool
 ):
     mine = await _save_kept_beside(world)
+    snapshot = await _take_snapshot(world, mine.transaction)
     before = await _seen(world, content_version=mine.transaction)
     assert before == (None, "mine\n", [])
 
@@ -111,6 +152,13 @@ async def test_a_snapshot_says_what_its_author_saw_whatever_a_classmate_sends_un
             content=TextBody(content="forged\n"),
             draft=True,
         )
+    elif sends == "a write that is right":
+        forged = Write(
+            transaction=mine.transaction,
+            id=world.entry,
+            content_version=(await world.read())[0],
+            content=TextBody(content="forged\n"),
+        )
     else:
         other = await _another_file(world)
         forged = (
@@ -118,18 +166,35 @@ async def test_a_snapshot_says_what_its_author_saw_whatever_a_classmate_sends_un
             if sends == "a save of another file"
             else Write(transaction=mine.transaction, id=other, content_version=mint(), content=TextBody(content="forged\n"))
         )
+    is_applied = sends == "a write that is right" and may_write
     for _ in range(2):
         answer = await world.submit(forged, user=classmate, writable=may_write)
-        assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+        assert isinstance(answer, Acknowledgment) or answer.reason != Refusal.ID_TAKEN, answer
         assert await _seen(world, content_version=mine.transaction) == before
+        assert await _seen_in(world, snapshot) == ("mine\n", [])
         assert await world.read_version(mine.transaction) == "mine\n"
 
-    # That they tried is written down. What they sent is nowhere under the id.
-    assert await _kept_under(mine.transaction) == {"RefusedText": {world.user}, "TakenId": {classmate}}
+    # What they sent is theirs, under the id and them: nothing is dropped.
+    kept = await _kept_under(mine.transaction)
+    assert kept == {"RefusedText": {world.user} if is_applied else {world.user, classmate}}, kept
+    if "another file" not in sends:
+        assert await world.read_version(mine.transaction, user=classmate) == "forged\n"
+    assert (await world.text() == "forged\n") is is_applied
+
+    # And the author's own, sent again, is answered as it can be: kept, as it was.
+    again = await world.submit(mine)
+    if is_applied:
+        assert isinstance(again, Rejection) and again.reason == Refusal.ID_TAKEN, again
+    else:
+        assert isinstance(again, Acknowledgment) and again.draft, again
+    assert await _seen_in(world, snapshot) == ("mine\n", [])
+    assert await world.read_version(mine.transaction) == "mine\n"
 
 
 async def test_a_name_that_was_refused_reads_back_as_its_author_asked_for_it(world: World, classmate: UUID):
-    """Not only text. A snapshot names a rename that was refused, too."""
+    """Not only text. A snapshot names a rename that was refused, too. A
+    classmate who may rename the file can do it under that id, and it is
+    their rename."""
     first = await world.create_file("one\n")
     renamed = Rename(transaction=mint(), id=world.entry, name="second.py", name_version=first)
     assert isinstance(await world.submit(renamed), Acknowledgment)
@@ -140,11 +205,14 @@ async def test_a_name_that_was_refused_reads_back_as_its_author_asked_for_it(wor
 
     forged = late.model_copy(update={"name": "forged.py", "name_version": renamed.transaction})
     answer = await world.submit(forged, user=classmate)
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    assert isinstance(answer, Acknowledgment), answer
     assert await _seen(world, name_version=late.transaction) == before
-    assert await _kept_under(late.transaction) == {"RefusedName": {world.user}, "TakenId": {classmate}}
-    async with db.session() as session:
-        assert (await world.backend.schema.tree.node(session, world.workspace, world.entry)).name == "second.py"  # pyright: ignore[reportOptionalMemberAccess]
+    assert await _seen(world, classmate, name_version=late.transaction) == ("forged.py", None, [])
+    assert await _kept_under(late.transaction) == {"RefusedName": {world.user}}
+
+    again = await world.submit(late)
+    assert isinstance(again, Rejection) and again.reason == Refusal.ID_TAKEN, again
+    assert await _seen(world, name_version=late.transaction) == before
 
 
 @pytest.mark.parametrize(
@@ -153,7 +221,8 @@ async def test_a_name_that_was_refused_reads_back_as_its_author_asked_for_it(wor
 async def test_a_save_that_was_applied_is_answered_so_again_whatever_a_classmate_sent_under_its_id(
     world: World, classmate: UUID, sends: str
 ):
-    """The answer was lost, and everybody in the workspace heard the id."""
+    """The answer was lost, and everybody in the workspace heard the id. What
+    a classmate sends under it is refused, and kept for them."""
     _ = await world.create_file("one\n")
     ada = await Browser(world).open()
     ada.type("mine\n")
@@ -176,13 +245,17 @@ async def test_a_save_that_was_applied_is_answered_so_again_whatever_a_classmate
     else:
         other = await _another_file(world)
         forged = (
-            save.model_copy(update={"id": other})
+            save.model_copy(update={"id": other, "content": "forged\n"})
             if sends == "a save of another file"
             else Write(transaction=save.transaction, id=other, content_version=mint(), content=TextBody(content="forged\n"))
         )
-    answer = await world.submit(forged, user=classmate, writable="only read" not in sends)
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
-    assert await _kept_under(save.transaction) == {"TakenId": {classmate}}
+    for _ in range(2):
+        answer = await world.submit(forged, user=classmate, writable="only read" not in sends)
+        assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    assert await _kept_under(save.transaction) == {"TakenId": {classmate}, "RefusedText": {classmate}}
+    if "another file" not in sends:
+        assert await world.read_version(save.transaction, user=classmate) == "forged\n"
+    assert await world.read_version(save.transaction) == save.content
 
     again = await world.submit(save)
     assert isinstance(again, Acknowledgment) and not again.draft, again
@@ -202,7 +275,9 @@ async def test_a_file_that_was_made_is_answered_so_again_whatever_a_classmate_se
     for sender in (classmate, None):
         again = await world.submit(create, user=sender)
         assert isinstance(again, Acknowledgment if sender is None else Rejection), (sender, again)
-    assert await _kept_under(create.transaction) == {"TakenId": {classmate}}
+    kept = await _kept_under(create.transaction)
+    assert kept.pop("TakenId") == {classmate}
+    assert kept and all(senders == {classmate} for senders in kept.values()), kept
 
 
 async def test_an_id_its_owner_spends_again_on_another_file_still_reads_back_for_the_first(world: World):
@@ -214,7 +289,7 @@ async def test_an_id_its_owner_spends_again_on_another_file_still_reads_back_for
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
 
 
-# -- by every way in, and before the id is spent --
+# -- by every way in, and before anything is under the id --
 
 
 async def _initialize(world: World, user: UUID, outbox: list[SubmittedRequest], writable: bool) -> Any:
@@ -225,22 +300,23 @@ async def _initialize(world: World, user: UUID, outbox: list[SubmittedRequest], 
 
 
 @pytest.mark.parametrize("may_write", [True, False], ids=["a writer", "a reader"])
-async def test_nothing_is_kept_under_somebody_else_s_id_for_a_request_that_is_never_judged(
+async def test_a_request_that_is_never_judged_is_kept_under_its_sender_whoever_s_snapshot_names_its_id(
     world: World, classmate: UUID, may_write: bool
 ):
     """An outbox whose create is refused has all that names its file refused
-    unjudged, and kept. Not under an id that is somebody else's."""
+    unjudged, and kept: for whoever sent it, and read back to them alone."""
     mine = await _save_kept_beside(world)
     bait = Create(transaction=mint(), id=world.entry, type=Type.FILE, name="x.py", content=TextBody(content="x"))
     forged = mine.model_copy(update={"content": "forged\n"})
     answer = await _initialize(world, classmate, [bait, forged], may_write)
-    assert {one.transaction: one.reason for one in answer.rejected_transactions}[mine.transaction] == Refusal.ID_TAKEN
+    assert mine.transaction in {one.transaction for one in answer.rejected_transactions}
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
     assert await world.read_version(mine.transaction) == "mine\n"
-    assert await _kept_under(mine.transaction) == {"RefusedText": {world.user}, "TakenId": {classmate}}
+    assert await world.read_version(mine.transaction, user=classmate) == "forged\n"
+    assert (await _kept_under(mine.transaction))["RefusedText"] == {world.user, classmate}
 
 
-async def test_nothing_is_kept_under_somebody_else_s_id_for_bytes_that_are_another_workspace_s(
+async def test_bytes_that_are_another_workspace_s_are_not_had_by_naming_them_under_any_id(
     world: World, classmate: UUID, test_session: TestSession
 ):
     mine = await _save_kept_beside(world)
@@ -250,49 +326,106 @@ async def test_nothing_is_kept_under_somebody_else_s_id_for_bytes_that_are_anoth
     async with db.session() as session:
         session.add(LooseBlob(workspace_id=other.id, user_id=classmate, hash=digest, purpose="file", size=3, mime=""))
         await session.commit()
-    forged = Write(
-        transaction=mine.transaction,
-        id=world.entry,
-        content_version=mint(),
-        content=BinaryBody(hash=digest, size=3, mime="image/png"),
-    )
-    answer = await world.submit(forged, user=classmate, writable=False)
-    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    for transaction in (mine.transaction, mint()):
+        for may_write in (False, True):
+            forged = Write(
+                transaction=transaction,
+                id=world.entry,
+                content_version=mint(),
+                content=BinaryBody(hash=digest, size=3, mime="image/png"),
+            )
+            answer = await world.submit(forged, user=classmate, writable=may_write)
+            assert isinstance(answer, Rejection), answer
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
-    assert await _kept_under(mine.transaction) == {"RefusedText": {world.user}, "TakenId": {classmate}}
+    async with db.session() as session:
+        assert not await is_blob_referenced(session, world.workspace, digest)
 
 
 @pytest.mark.parametrize("may_write", [True, False], ids=["a writer", "a reader"])
-async def test_an_id_is_its_author_s_from_the_snapshot_that_names_it(world: World, classmate: UUID, may_write: bool):
+async def test_a_version_that_a_snapshot_names_before_it_arrives_is_never_a_classmate_s(
+    world: World, classmate: UUID, may_write: bool
+):
     """A snapshot may reach the server before the save it names. Everybody who
-    can read it has the id then, and nobody has spent it."""
+    can read it has the id then, and nothing is under it. Whatever a classmate
+    has applied or kept under it meanwhile, the snapshot does not say so, and
+    the save is applied or kept when it comes."""
+    _ = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("mine\n")
+    save = ada.capture()
+    snapshot = await _take_snapshot(world, save.transaction)
+    assert await _seen_in(world, snapshot) == (None, ["content_version"])
+
+    kept = Write(
+        transaction=save.transaction, id=world.entry, content_version=mint(), content=TextBody(content="forged\n"), draft=True
+    )
+    applied = kept.model_copy(update={"draft": False, "content_version": (await world.read())[0]})
+    for request in (kept, kept.model_copy(update={"id": await _another_file(world)}), applied):
+        _ = await world.submit(request, user=classmate, writable=may_write)
+        assert await _seen_in(world, snapshot) == (None, ["content_version"])
+
+    answer = await world.submit(save)
+    if may_write:
+        assert await world.text() == "forged\n"
+        assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    else:
+        assert isinstance(answer, Acknowledgment), answer
+    assert await _seen_in(world, snapshot) == (save.content, [])
+    assert await world.read_version(save.transaction) == save.content
+    assert world.user in (await _kept_under(save.transaction)).get("RefusedText", set()) or await world.text() == save.content
+
+
+async def test_a_save_whose_id_a_classmate_s_snapshot_named_first_is_its_author_s_all_the_same(
+    world: World, classmate: UUID
+):
+    """Naming an id reserves nothing. A save was applied, and went with a
+    backup that was restored. A classmate who had seen it sends a snapshot that
+    names it. Then its author's page sends it again."""
+    _ = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("mine\n")
+    save = ada.capture()
+    theirs = await _take_snapshot(world, save.transaction, user=classmate)
+
+    answer = await world.submit(save)
+    assert isinstance(answer, Acknowledgment) and not answer.draft, answer
+    assert await world.text() == save.content
+    assert await world.read_version(save.transaction) == save.content
+    assert await _kept_under(save.transaction) == {}
+    # Their snapshot got here before the version did: it is not said to have seen it.
+    assert await _seen_in(world, theirs) == (None, ["content_version"])
+
+
+async def test_a_save_under_an_id_that_was_applied_for_a_classmate_is_kept_for_its_author(
+    world: World, classmate: UUID
+):
+    """However the two came to have one id. The author's text is kept under
+    the id and them, and reads back to them by it."""
     first = await world.create_file("one\n")
     ada = await Browser(world).open()
     ada.type("mine\n")
     save = ada.capture()
-    taken = mint()
-    seen = SeenEntry(
-        id=world.entry, name_version=first, parent_version=first, deleted_version=first, content_version=save.transaction
-    )
-    assert isinstance(await world.submit(Snapshot(transaction=taken, id=taken, entries=[seen])), Acknowledgment)
+    theirs = Write(transaction=save.transaction, id=world.entry, content_version=first, content=TextBody(content="theirs\n"))
+    assert isinstance(await world.submit(theirs, user=classmate), Acknowledgment)
 
-    forged = Write(
-        transaction=save.transaction, id=world.entry, content_version=first, content=TextBody(content="forged\n"), draft=True
-    )
-    for request in (forged, forged.model_copy(update={"id": await _another_file(world)})):
-        answer = await world.submit(request, user=classmate, writable=may_write)
+    for _ in range(2):
+        answer = await world.submit(save)
         assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
-    assert await _kept_under(save.transaction) == {"TakenId": {classmate}}
-
-    answer = await world.submit(save)
-    assert isinstance(answer, Acknowledgment) and not answer.draft, answer
+    assert await world.text() == "theirs\n"
+    assert await world.read_version(save.transaction) == save.content
+    assert await world.read_version(save.transaction, user=classmate) == "theirs\n"
     assert await _seen(world, content_version=save.transaction) == (None, save.content, [])
-    assert await world.text() == save.content
+    assert await _seen(world, classmate, content_version=save.transaction) == (None, "theirs\n", [])
+    assert await _seen(world, Reader(), content_version=save.transaction) == (None, "theirs\n", [])
+    assert await _kept_under(save.transaction) == {"RefusedText": {world.user}, "TakenId": {world.user}}
+    async with db.session() as session:
+        rows = (await session.exec(select(RefusedText).where(col(RefusedText.transaction) == save.transaction))).all()
+    assert len(rows) == 1, "the same text, sent again, is kept once"
 
 
 async def test_what_was_kept_under_an_id_is_what_it_says_whatever_its_author_sends_under_it_later(world: World):
     """A snapshot says what was on screen then. Its author can't have it say
-    something else afterwards either."""
+    something else afterwards either, and what they send is kept all the same."""
     mine = await _save_kept_beside(world)
     draft = Write(
         transaction=mine.transaction,
@@ -302,24 +435,44 @@ async def test_what_was_kept_under_an_id_is_what_it_says_whatever_its_author_sen
         draft=True,
     )
     answer = await world.submit(draft)
-    assert isinstance(answer, Acknowledgment) and answer.draft, answer
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
     assert await world.read_version(mine.transaction) == "mine\n"
-    # Refused for another reason, it is kept as every refusal is, and still not what the id says.
+    assert (Refusal.ID_TAKEN, "rewritten\n") in await world.beside()
     refused = draft.model_copy(update={"draft": False, "content_version": mint()})
     assert isinstance(await world.submit(refused), Rejection)
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
 
 
-async def test_a_row_under_an_id_that_is_not_its_owner_s_is_read_back_by_nothing(world: World, classmate: UUID):
-    """Whatever way such a row came to be there."""
+async def test_a_row_that_somebody_else_has_under_an_id_is_read_back_to_them_alone(world: World, classmate: UUID):
+    """Whatever way such a row came to be there, and though it is the older."""
     mine = await _save_kept_beside(world)
     async with db.session() as session:
         [row] = (await session.exec(select(RefusedText).where(col(RefusedText.transaction) == mine.transaction))).all()
         stray = RefusedText.model_validate(
-            row.model_dump(exclude={"id", "timestamp"}) | {"user_id": classmate, "delta": [{"insert": "forged\n"}], "basis": None}
+            row.model_dump(exclude={"id"})
+            | {"user_id": classmate, "delta": [{"insert": "forged\n"}], "basis": None, "size": 7}
         )
+        stray.timestamp = row.timestamp.replace(year=row.timestamp.year - 1)
         session.add(stray)
         await session.commit()
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
     assert await world.read_version(mine.transaction) == "mine\n"
+    assert await _seen(world, Reader(), content_version=mine.transaction) == (None, None, ["content_version"])
+
+
+async def test_a_snapshot_s_own_id_is_whoever_recorded_it_s(world: World, classmate: UUID):
+    """A snapshot's id is read by everybody in its workspace. A classmate who
+    sends one under it is not told that theirs is recorded, and the first says
+    what it said."""
+    mine = await _save_kept_beside(world)
+    snapshot = await _take_snapshot(world, mine.transaction)
+    theirs = Snapshot(transaction=snapshot, id=snapshot, entries=[await _on_screen(world, (await world.read())[0])])
+    answer = await world.submit(theirs, user=classmate)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    assert await _seen_in(world, snapshot) == ("mine\n", [])
+    async with db.session() as session:
+        past = await records.workspace_at(session, world.backend.schema.tree, world.workspace, snapshot)
+    assert past is not None and past.user_id == world.user
+    again = Snapshot(transaction=snapshot, id=snapshot, entries=[await _on_screen(world, mine.transaction)])
+    assert isinstance(await world.submit(again), Acknowledgment)

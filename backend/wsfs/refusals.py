@@ -18,23 +18,25 @@ has no entry to attribute anything to, and `ID_TAKEN` is a client minting badly
 rather than a user losing a race -- both are worth being able to count on their
 own. What was asked is kept beside them all the same, as for every refusal.
 
-BUT NOTHING UNDER SOMEBODY ELSE'S ID. An id is whoever named it first's
-(`spent`), and what is kept is read back by it (`find_kept`): a snapshot of
-theirs names it. A second person who sends it leaves a row that says so
-(`wsfs_taken_ids`) and nothing else. That is seen to in `record`, which every
-row that is kept comes through, and asked again by `find_kept`.
+ALWAYS, AND UNDER WHOEVER SENT IT (`spent`). Every row here is by its id and
+its sender, and is read back to that sender alone (`find_kept`): a snapshot of
+theirs names it. So `record` keeps what it is given whatever else the id has
+been used for and by whomever: two people's rows under one id are two
+people's work, and neither reads as the other's. That somebody sent an id
+which was applied for another person is counted too (`wsfs_taken_ids`).
 
-AND WHAT AN ID SAYS, IT GOES ON SAYING. The first thing kept under it is what
-it reads back as. Its owner may send it again and have it applied, if it says
-what was kept (`says_what_was_kept`).
+AND WHAT AN ID SAYS TO SOMEBODY, IT GOES ON SAYING. The first thing they had
+kept under it is what it reads back as, to them. They may send it again and
+have it applied, if it says what was kept (`says_what_was_kept`). What they
+send under it that says something else is kept as well, in a later row, and
+answered `ID_TAKEN`.
 
 WHAT THIS MUST NOT TOUCH. These rows carry no position, which is what keeps
 them out of the event stream and out of the delta chain a read folds. Not by
 filtering -- by being in tables neither ever looks at. Recording a refusal
 cannot change what was accepted: by the time anything here runs, the answer is
-given. Nor does it spend the id on a change: its owner may send it again and
-have it applied. `spent.find` reads these tables for one thing only, whose
-the id is.
+given. Nor does it spend the id on a change, for its sender or anybody else:
+whoever sends it next may have it applied.
 """
 
 from __future__ import annotations
@@ -62,7 +64,6 @@ from .contract import (
     Undelete,
     Write,
 )
-from . import spent
 from .diff import apply_deltas, diff_to_delta
 from .models import (
     CONTENT,
@@ -435,17 +436,22 @@ def _property_row(
 
 
 async def find_kept(
-    session: AsyncSession, table: type[RefusedRow], workspace_id: UUID, transactions: Collection[UUID]
+    session: AsyncSession,
+    table: type[RefusedRow],
+    workspace_id: UUID,
+    transactions: Collection[UUID],
+    user: UUID | None,
 ) -> dict[tuple[UUID, UUID], Any]:
-    """What was refused or kept beside under these ids, by id and entry: what
-    each reads back as, for everything that reads one back.
+    """What `user` had refused or kept beside under these ids, by id and
+    entry: what each reads back as to them, for everything that reads one
+    back (`spent.Reader`). Nothing, for nobody.
 
     Scoped by the row's own workspace, because a refused create left no entry
     to reach one through.
 
-    ONLY WHAT ITS OWNER SENT (`spent.find`). `record` keeps nothing else under
-    an id, and this is asked again here all the same: a row that got there some
-    other way is read back by nobody.
+    ONLY WHAT THEY SENT THEMSELVES. Anybody may have a row under any id, and
+    each is read back to its sender alone: what a classmate sent under an id
+    is never what somebody's snapshot says, nor what they read by it.
 
     THE OLDEST OF EACH, so that what an id says never changes once something
     reads it. A request sent again after a dropped connection may be refused
@@ -453,23 +459,23 @@ async def find_kept(
     else under the same id is kept as every refusal is, and is not what a
     snapshot that named the id saw.
 
-    BY ENTRY TOO. An owner who spends an id again on another file is refused
+    BY ENTRY TOO. Somebody who spends an id again on another file is refused
     and kept there, and that is nothing the first file ever said.
     """
-    if not transactions:
+    if not transactions or user is None:
         return {}
-    rows = (
-        await session.exec(
-            select(table)
-            .where(col(table.workspace_id) == workspace_id, col(table.transaction).in_(transactions))
-            .order_by(col(table.timestamp), col(table.id))
+    rows = await session.exec(
+        select(table)
+        .where(
+            col(table.workspace_id) == workspace_id,
+            col(table.transaction).in_(transactions),
+            col(table.user_id) == user,
         )
-    ).all()
-    owners = await spent.find(session, {row.transaction for row in rows})
+        .order_by(col(table.timestamp), col(table.id))
+    )
     oldest: dict[tuple[UUID, UUID], Any] = {}
     for row in rows:
-        if row.user_id == owners[row.transaction].by:
-            oldest.setdefault((row.transaction, row.entry_id), row)
+        oldest.setdefault((row.transaction, row.entry_id), row)
     return oldest
 
 
@@ -481,7 +487,8 @@ async def says_what_was_kept(submission: Any, request: SubmittedRequest) -> bool
     A request that was refused is sent again as it was, and may be applied
     then: a write that arrived before the create it needed. One that says
     something else under the id would change what a snapshot that named the id
-    reads back as, since what is applied is read first (`reconstruct`)."""
+    reads back as, since what its taker had applied is read first
+    (`spent.Reader.reads`)."""
     body, _ = _read_wanted_body(request)
     wanted = {
         RefusedName: _read_wanted_name(request),
@@ -520,36 +527,23 @@ async def says_what_was_kept(submission: Any, request: SubmittedRequest) -> bool
     return True
 
 
-async def record(submission: Any, request: SubmittedRequest, reason: str, *logs: type) -> bool:
+async def record(submission: Any, request: SubmittedRequest, reason: str, *logs: type) -> None:
     """Keep a declined transaction, in whatever tables applying it would have
     written -- or in one of the two set aside for the refusals that have
     nowhere to be attributed.
 
-    NOT UNDER AN ID THAT IS SOMEBODY ELSE'S (`spent`), and then this answers
-    False. It is asked here, where every row that is kept is made, and not left
-    to whoever calls: a request can be refused before anything has judged it.
-    Only that it was sent is kept then: who, when, and what they asked. Kept
-    under the id, what they sent would be read back as its owner's. And it is
-    nobody's work to lose: ids are random, so a page has another person's only
-    by reading it, or by sending an outbox that the last person at that browser
-    left, whose own sending is what made the id theirs and is kept already.
+    WHATEVER ITS ID, AND WHOEVER ELSE HAS USED IT. Every row is under the id
+    and the sender (`_common`), and is read back to that sender alone
+    (`find_kept`), so nothing kept here can be taken for another person's and
+    there is never a reason to keep less. Not even when the id was applied for
+    somebody else: a save that was applied and then lost with a restored
+    backup is sent again by its author, and may find the id gone to whoever
+    was quicker.
 
     `logs` is what `service._writes` says this operation touches; the refused
     tables are paired to it one for one, so nothing here decides a second time
     which properties an operation is about.
     """
-
-    if await spent.is_somebody_else_s(submission.session, request.transaction, submission.user):
-        _log.warning(
-            "user %s sent %s of %s under transaction %s, which is somebody else's",
-            submission.user,
-            request.op,
-            request.id,
-            request.transaction,
-        )
-        submission.session.add(TakenId(**_common(submission, request, Refusal.ID_TAKEN)))
-        return False
-
     if reason in ELSEWHERE:
         table = UnknownEntry if reason == Refusal.ENTRY_UNKNOWN else TakenId
         submission.session.add(table(**_common(submission, request, reason)))
@@ -568,4 +562,3 @@ async def record(submission: Any, request: SubmittedRequest, reason: str, *logs:
         )
         if row is not None:
             submission.session.add(row)
-    return True

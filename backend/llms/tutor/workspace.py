@@ -41,6 +41,8 @@ from typing import Any, Awaitable, Callable, Iterable, Literal, Mapping, Protoco
 from uuid import UUID
 
 import regex
+from sqlalchemy import literal
+from sqlalchemy import select as select_columns
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -57,6 +59,7 @@ from wsfs.models import (
     TextContent,
 )
 from wsfs.service import Workspaces
+from wsfs.spent import Reader
 
 from . import kept
 from .images import IMAGE_MIMES
@@ -410,6 +413,10 @@ class _File:
     workspace: UUID | None = None
     """The workspace it is in, for a file in one of the tutor's other folders
     (`mounts.py`); None for the student's own."""
+    reader: Reader = Reader()
+    """Who reads its version, and of what moment: the student, of their
+    snapshot, for a file that was on their screen. Else what the workspace
+    holds, and nothing that was kept beside it."""
 
 
 @dataclass(frozen=True)
@@ -581,20 +588,21 @@ class TutorView:
     async def read_texts(self, files: Iterable[_File]) -> None:
         """Read each of these that `text` has not been asked for yet, a
         workspace at a time instead of a file at a time."""
-        by_workspace: dict[UUID, list[_File]] = {}
+        by_workspace: dict[tuple[UUID, Reader], list[_File]] = {}
         for file in files:
             is_text = file.content is not None and file.content.kind == "text"
             if is_text and file.content_version is not None and file.path not in self._texts:
-                by_workspace.setdefault(file.workspace or self.workspace_id, []).append(file)
+                by_workspace.setdefault((file.workspace or self.workspace_id, file.reader), []).append(file)
         if not by_workspace:
             return
         async with self.backend.database.session() as session:
-            for workspace_id, unread in by_workspace.items():
+            for (workspace_id, reader), unread in by_workspace.items():
                 rebuilt = await reconstruct.reconstruct_filesystem(
                     session,
                     self.backend.schema.text,
                     workspace_id,
                     [Versions(id=file.entry, content_version=file.content_version) for file in unread],
+                    reader,
                 )
                 for file, one in zip(unread, rebuilt):
                     self._texts[file.path] = one.content.content if isinstance(one.content, TextBody) else None
@@ -611,6 +619,7 @@ class TutorView:
                 self.backend.schema.text,
                 file.workspace or self.workspace_id,
                 [Versions(id=file.entry, content_version=version)],
+                file.reader,
             )
         return one.content.content if isinstance(one.content, TextBody) else None
 
@@ -764,7 +773,8 @@ class TutorView:
 
     async def texts_of(self, entry: UUID, versions: Sequence[UUID]) -> dict[UUID, str]:
         """A file's text at each of `versions`, whichever workspace it is in
-        and whatever has become of it since."""
+        and whatever has become of it since. Read as the person asking: a
+        version that was kept beside the file is theirs or is not read."""
         async with self.backend.database.session() as session:
             holder = await session.get(Entry, entry)
             if holder is None:
@@ -774,6 +784,7 @@ class TutorView:
                 self.backend.schema.text,
                 holder.workspace_id,
                 [Versions(id=entry, content_version=version) for version in versions],
+                Reader(user=self.user_id),
             )
         return {
             version: one.content.content
@@ -1053,7 +1064,7 @@ async def _files_at_snapshot(
     differed = [one.model_copy(update={"content_version": None}) for one in named.values() if one.id in past.differences]
     gone: set[UUID] = set()
     if differed:
-        for one in await reconstruct.reconstruct_filesystem(session, schema.text, workspace_id, differed):
+        for one in await reconstruct.reconstruct_filesystem(session, schema.text, workspace_id, differed, past.reader):
             # Where a version named isn't here (`records`), the file is where
             # the server had it then.
             name, parent = placed.get(one.id, (None, None))
@@ -1064,7 +1075,7 @@ async def _files_at_snapshot(
             else:
                 placed[one.id] = (name, parent)
     contents = await _content_infos(
-        session, workspace_id, user_id, {one.content_version for one in named.values() if one.content_version}
+        session, workspace_id, past.reader, {(one.id, one.content_version) for one in named.values() if one.content_version}
     )
     files: dict[str, _File] = {}
     for entry, versions in named.items():
@@ -1076,7 +1087,8 @@ async def _files_at_snapshot(
             path=path,
             entry=entry,
             content_version=version,
-            content=_Content("text", 0, "text/plain") if version is None else contents.get(version),
+            content=_Content("text", 0, "text/plain") if version is None else contents.get((entry, version)),
+            reader=past.reader,
         )
     return _FileSet(files=files, as_of="as it was when the student asked")
 
@@ -1097,6 +1109,7 @@ async def text_at(backend: Backend, workspace_id: UUID, path: str) -> str | None
             backend.schema.text,
             workspace_id,
             [Versions(id=file.entry, content_version=file.content_version)],
+            Reader(),
         )
     return one.content.content if isinstance(one.content, TextBody) else None
 
@@ -1127,8 +1140,8 @@ async def _current_files(
     contents = await _content_infos(
         session,
         workspace_id,
-        None,
-        {node.content_version for node in file_nodes.values() if node.content_version is not None},
+        Reader(),
+        {(node.id, node.content_version) for node in file_nodes.values() if node.content_version is not None},
     )
     reason = (
         "this question was asked without a snapshot of the files"
@@ -1144,7 +1157,7 @@ async def _current_files(
                 content=(
                     _Content("text", 0, "text/plain")
                     if node.content_version is None
-                    else contents.get(node.content_version)
+                    else contents.get((node.id, node.content_version))
                 ),
             )
             for path, node in file_nodes.items()
@@ -1154,56 +1167,54 @@ async def _current_files(
 
 
 async def _content_infos(
-    session: AsyncSession, workspace_id: UUID, user_id: UUID | None, tokens: set[UUID]
-) -> dict[UUID, _Content]:
-    """What each content version is -- text or bytes, and how big -- without
-    reading any of it.
+    session: AsyncSession, workspace_id: UUID, reader: Reader, named: set[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], _Content]:
+    """What each content version of an entry is to `reader` -- text or bytes,
+    and how big -- without reading any of it. `named` and the answer are by
+    entry and version.
 
-    Applied versions by the workspace; versions kept aside (drafts, refused
-    writes) only when `user_id` is given, and only that person's: a draft is
-    work that reached nobody, and the tutor answering one person must not
-    read another's.
+    Which row a version names is `Reader.reads`, as for the text itself
+    (`reconstruct`): what the workspace applied, and of what was kept aside
+    (drafts, refused writes) only the reader's own, the oldest of each
+    (`refusals.find_kept`). A draft is work that reached nobody, and the tutor
+    answering one person must not read another's.
     """
+    tokens = {token for _, token in named}
     if not tokens:
         return {}
-    infos: dict[UUID, _Content] = {}
-    texts = await session.exec(
-        select(TextContent.id, TextContent.size, TextContent.mime)
-        .join(Entry, col(Entry.id) == col(TextContent.entry_id))
-        .where(col(Entry.workspace_id) == workspace_id, col(TextContent.id).in_(tokens))
-    )
-    for token, size, mime in texts:
-        infos.setdefault(token, _Content("text", size, mime))
-    tokens = tokens - infos.keys()
-    if not tokens:
-        return infos
-    blobs = await session.exec(
-        select(BlobContent.id, BlobContent.size, BlobContent.mime, BlobContent.hash)
-        .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
-        .where(col(Entry.workspace_id) == workspace_id, col(BlobContent.id).in_(tokens))
-    )
-    for token, size, mime, digest in blobs:
-        infos.setdefault(token, _Content("binary", size, mime, digest))
-    tokens = tokens - infos.keys()
-    if user_id is not None and tokens:
-        refused_texts = await session.exec(
-            select(RefusedText.transaction, RefusedText.size, RefusedText.mime).where(
-                col(RefusedText.workspace_id) == workspace_id,
-                col(RefusedText.user_id) == user_id,
-                col(RefusedText.transaction).in_(tokens),
+    applied: dict[UUID, Any] = {}
+    for log, digest in ((TextContent, literal(None)), (BlobContent, col(BlobContent.hash))):
+        rows = await session.execute(
+            select_columns(
+                col(log.id), col(log.entry_id), col(log.user_id), col(log.position), col(log.size), col(log.mime),
+                digest.label("hash"),
             )
+            .join(Entry, col(Entry.id) == col(log.entry_id))
+            .where(col(Entry.workspace_id) == workspace_id, col(log.id).in_(tokens))
         )
-        for token, size, mime in refused_texts:
-            infos.setdefault(token, _Content("text", size, mime))
-        refused_blobs = await session.exec(
-            select(RefusedBlob.transaction, RefusedBlob.size, RefusedBlob.mime, RefusedBlob.hash).where(
-                col(RefusedBlob.workspace_id) == workspace_id,
-                col(RefusedBlob.user_id) == user_id,
-                col(RefusedBlob.transaction).in_(tokens),
+        applied |= {row.id: row for row in rows}
+    kept: dict[tuple[UUID, UUID], Any] = {}
+    if reader.user is not None:
+        for table, digest in ((RefusedText, literal(None)), (RefusedBlob, col(RefusedBlob.hash))):
+            rows = await session.execute(
+                select_columns(
+                    col(table.transaction), col(table.entry_id), col(table.size), col(table.mime), digest.label("hash")
+                )
+                .where(
+                    col(table.workspace_id) == workspace_id,
+                    col(table.user_id) == reader.user,
+                    col(table.transaction).in_(tokens),
+                )
+                .order_by(col(table.timestamp), col(table.id))
             )
-        )
-        for token, size, mime, digest in refused_blobs:
-            infos.setdefault(token, _Content("binary", size, mime, digest))
+            for row in rows:
+                kept.setdefault((row.entry_id, row.transaction), row)
+    infos: dict[tuple[UUID, UUID], _Content] = {}
+    for entry, token in named:
+        row = applied.get(token)
+        row = reader.reads(row if row is not None and row.entry_id == entry else None, kept.get((entry, token)))
+        if row is not None:
+            infos[entry, token] = _Content("text" if row.hash is None else "binary", row.size, row.mime, row.hash)
     return infos
 
 

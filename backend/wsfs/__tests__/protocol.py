@@ -13,6 +13,10 @@ and their own disk.
 EACH SAVE READS BACK, by its own id, as exactly what was on its author's screen:
 checked as it is answered, and again at the end.
 
+NOBODY ELSE CHANGES THAT, OR WHAT WAS KEPT FOR SOMEBODY, by sending something
+under their id, and what the other sent is kept too
+(`somebody_sends_under_another_s_id`).
+
 EVERY WORD TYPED IS MARKED, so what became of it can be counted. When all is
 quiet, the file, its document as it is stored, the room and every browser say
 the same, those that were open all along too, which hear of the last saves by
@@ -42,13 +46,14 @@ from sqlalchemy import func
 from sqlmodel import col, delete, select
 
 from conftest import TestSession, TestStudent, TestWorkspace
+from database.models.user import User
 from database.root import db
 from routes import internal_documents
-from wsfs import documents, service, stream
+from wsfs import documents, refusals, service, stream
 from wsfs.contract import Acknowledgment, Delete, Operation, Refusal, Save, SeenVersions, TextBody, Undelete, Write
 from wsfs.merge import Change
 from wsfs.minted import mint
-from wsfs.models import DocumentUpdate, FileDocument, Waiting
+from wsfs.models import DocumentUpdate, FileDocument, RefusedText, TextContent, Waiting
 
 from .open_files import Browser, Disk, Lost, World, make_world
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
@@ -84,6 +89,8 @@ class _History:
         """What the host stored, on its way."""
         self.over: set[UUID] = set()
         """The documents that ended."""
+        self.classmate: UUID | None = None
+        """Somebody else, who sends things under ids that aren't theirs."""
         self.did: list[str] = []
 
     @property
@@ -105,6 +112,7 @@ class _History:
             self.host_is_typed_in_or_not: 1, self.host_fails_to_ask: 1, self.save_nothing_new_unheard: 2,
             self.delete_and_bring_back_unheard: 1, self.save_unheard: 2,
             self.write_before_the_host_can_merge: 1, self.host_dies_with_a_write_on_its_way: 1,
+            self.somebody_sends_under_another_s_id: 2,
         }  # fmt: skip
         for _ in range(STEPS):
             [step] = self.random.choices([*steps], weights=[*steps.values()])
@@ -182,10 +190,14 @@ class _History:
 
     async def kept(self) -> set[str]:
         """What was typed in a document that the file no longer has: in its
-        author's history, or at least on the machine it was typed on."""
+        author's history, or at least on the machine it was typed on. And what
+        was in a save whose id had gone to somebody else by the time it came:
+        in its author's history too."""
+        beside = await self.world.beside()
+        taken = {*WORD.findall("".join(text for why, text in beside if why == Refusal.ID_TAKEN))}
         if not self.begins_again:
-            return set()
-        texts = [text for why, text in await self.world.beside() if why == Refusal.OTHER_DOCUMENT]
+            return taken
+        texts = [text for why, text in beside if why in (Refusal.OTHER_DOCUMENT, Refusal.ID_TAKEN)]
         copies = [
             text_of(open_document(*copy))
             for disk in [*self.disks, *self.left, *(tab.disk for tab in self.others)]
@@ -348,6 +360,81 @@ class _History:
         finally:
             host.merges = True
         await self.world.tell()
+
+    async def somebody_sends_under_another_s_id(self) -> None:
+        """A classmate sends something under the id of somebody's save: one
+        that is the file's, one that was kept beside it, or one that is still
+        on its way, which they know from a snapshot that names it. Whatever is
+        answered, nothing that the id's author has under it reads otherwise,
+        and what the classmate sent is theirs: applied, or kept under them."""
+        world = self.world
+        ids = [*world.sent, *(save.transaction for tab in self.tabs for save in tab.disk.queue)]
+        if not ids:
+            return
+        if self.classmate is None:
+            async with db.session() as session:
+                somebody = User(email=f"classmate-{mint().hex}@example.edu")
+                session.add(somebody)
+                await session.commit()
+                self.classmate = somebody.id
+        version = self.random.choice(ids)
+        before = await self.all_that_is_its_author_s()
+        document, (head, text) = await world.find_document(), await world.read()
+        kinds = ["a draft", "a write that is behind", *(["a save"] if document is not None else [])]
+        if before[0].get(version) is not None and document is not None and not self.host.is_away:
+            kinds.append("a write that is right")  # which changes no word, and may be applied
+        kind = self.random.choice(kinds)
+        said = text if kind == "a write that is right" else f"not theirs {self.number}\n"
+        request: Save | Write
+        if kind == "a save":
+            assert document is not None
+            request = Save(transaction=version, id=world.entry, document=document, content_version=mint(), content=said, update="AAA=")
+        else:
+            request = Write(
+                transaction=version,
+                id=world.entry,
+                content_version=head if kind == "a write that is right" else mint(),
+                content=TextBody(content=said),
+                draft=kind == "a draft",
+            )
+        sent = world.sent.get(version)
+        _ = await world.submit(request, user=self.classmate, writable=self.random.random() < 0.7)
+        if sent is None:
+            _ = world.sent.pop(version, None)  # `submit` notes a save as its author's: this one is not
+        else:
+            world.sent[version] = sent
+        after = await self.all_that_is_its_author_s()
+        assert after[:2] == before[:2], f"{kind} under somebody else's id changed what it reads as to them"
+        assert after[2] == before[2], f"{kind} under somebody else's id changed what the file says"
+        async with db.session() as session:
+            applied = await session.get(TextContent, version)
+            if applied is not None and applied.user_id == self.classmate:
+                return
+            rows = await session.exec(
+                select(RefusedText).where(
+                    col(RefusedText.transaction) == version, col(RefusedText.user_id) == self.classmate
+                )
+            )
+            texts = [await refusals.text_of(session, world.backend.schema.text, row) for row in rows]
+        assert said in texts, f"{kind} under somebody else's id is kept nowhere for whoever sent it"
+
+    async def all_that_is_its_author_s(self) -> tuple[dict[UUID, str | None], list[tuple[UUID, str]], str]:
+        """What each save reads back as to its author, by its id; all that is
+        kept beside the file for them; and what the file says."""
+        world, reads = self.world, dict[UUID, str | None]()
+        for version in world.sent:
+            try:
+                reads[version] = await world.read_version(version)
+            except AssertionError:
+                reads[version] = None  # it isn't here yet
+        async with db.session() as session:
+            rows = await session.exec(
+                select(RefusedText)
+                .where(col(RefusedText.entry_id) == world.entry, col(RefusedText.user_id) == world.user)
+                .order_by(col(RefusedText.timestamp), col(RefusedText.id))
+            )
+            beside = [(row.transaction, await refusals.text_of(session, world.backend.schema.text, row)) for row in rows]
+        return reads, beside, await world.text()
 
     async def all_that_a_store_may_change(self) -> tuple[Any, ...]:
         async with db.session() as session:
@@ -678,6 +765,23 @@ def _take_saves_of_another_document(patch: pytest.MonkeyPatch) -> None:
 NOTICED_WITHIN = int(os.environ.get("PROTOCOL_NOTICES", "40"))
 """How many histories each break gets to be noticed in."""
 
+def _read_back_whatever_anybody_kept_under_an_id(patch: pytest.MonkeyPatch) -> None:
+    """The oldest row under it, whoever sent that."""
+
+    async def of_anybody(session: Any, table: Any, workspace: UUID, transactions: Any, user: UUID | None) -> Any:
+        rows = await session.exec(
+            select(table)
+            .where(col(table.workspace_id) == workspace, col(table.transaction).in_(transactions))
+            .order_by(col(table.timestamp), col(table.id))
+        )
+        oldest: dict[tuple[UUID, UUID], Any] = {}
+        for row in rows:
+            oldest.setdefault((row.transaction, row.entry_id), row)
+        return oldest
+
+    patch.setattr(refusals, "find_kept", of_anybody)
+
+
 def _take_a_store_from_any_host(patch: pytest.MonkeyPatch) -> None:
     """Also from one that died, after another has loaded the document."""
 
@@ -688,6 +792,7 @@ def _take_a_store_from_any_host(patch: pytest.MonkeyPatch) -> None:
 
 
 BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
+    _read_back_whatever_anybody_kept_under_an_id,
     _take_a_store_from_any_host,
     _owe_the_host_nothing,
     _forget_what_was_typed_when_a_program_writes,

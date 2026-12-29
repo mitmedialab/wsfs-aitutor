@@ -10,8 +10,12 @@ question.
 WHETHER A TRANSACTION WAS ACCEPTED IS NOT THE QUESTION. A client shows its own
 queued work immediately, so a snapshot routinely names transactions the server
 has not ruled on and sometimes ones it went on to refuse. Those still described
-the screen. So every token is looked for in the applied logs and, failing that,
-in the refused ones, and the answer does not say which it came from.
+the screen. So every token is looked for in the applied logs and in the refused
+ones, and the answer does not say which it came from.
+
+WHO IS READING IS (`spent.Reader`). What was refused or kept beside is read
+back only to whoever sent it, so the same tokens may read differently to two
+people, and a snapshot is read as its taker (`records.PastWorkspace.reader`).
 
 What the answer DOES say is when a token cannot be found at all, in this
 workspace and of that entry. That is not the same as an entry with no name: it
@@ -34,6 +38,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import refusals
+from .spent import Reader
 from .contract import BinaryBody, Body, ReconstructedEntry, TextBody, Versions
 from .models import (
     BlobContent,
@@ -62,23 +67,18 @@ NAME, PARENT, DELETION, CONTENT = (
 class _PropertyRows:
     """One property's rows, applied and refused, by the token naming them."""
 
+    reader: Reader
     applied_rows: dict[UUID, Any]
     refused_rows: dict[tuple[UUID, UUID], Any]
-    """By the token and the entry (`refusals.find_kept`)."""
+    """The reader's own, by the token and the entry (`refusals.find_kept`)."""
 
     def at(self, token: UUID | None, entry: UUID) -> Any | None:
-        """Applied first.
+        """Which of the two the reader is shown: `Reader.reads`.
 
         A token is in both when a request that was refused was sent again and
-        landed. The two say the same, and what the filesystem HOLDS is the one
-        that landed, so that is the one a reconstruction shows.
-
-        AND ALWAYS ITS OWNER'S. An id is whoever named it first's (`spent`).
-        Nothing anybody else sends under it is applied or kept, and a kept row
-        that is not its owner's is not read (`refusals.find_kept`): a classmate
-        cannot change what a snapshot says. Nor can its owner afterwards: what
-        was kept first is what is read, and is applied later only if it says
-        the same (`refusals.says_what_was_kept`).
+        landed, and the two say the same then. It is in both, and they differ,
+        when one person had it kept and it was applied for another: each of
+        them reads their own.
 
         ONLY A ROW OF THE ENTRY ASKED ABOUT. A snapshot may name any id at all
         (`records.differences_in`), and another file's version is nothing that
@@ -86,10 +86,10 @@ class _PropertyRows:
         """
         if token is None:
             return None
-        row = self.applied_rows.get(token)
-        if row is None:
-            return self.refused_rows.get((token, entry))
-        return row if row.entry_id == entry else None
+        applied = self.applied_rows.get(token)
+        if applied is not None and applied.entry_id != entry:
+            applied = None
+        return self.reader.reads(applied, self.refused_rows.get((token, entry)))
 
 
 async def _find_applied_rows(
@@ -140,8 +140,10 @@ async def reconstruct_filesystem(
     text: Text,
     workspace_id: UUID,
     versions: Sequence[Versions],
+    reader: Reader,
 ) -> list[ReconstructedEntry]:
-    """The filesystem those tokens describe, one answer per entry asked about.
+    """The filesystem those tokens describe to `reader`, one answer per entry
+    asked about.
 
     Rows are gathered a property at a time rather than an entry at a time, so
     a snapshot of five hundred files costs a fixed handful of queries instead
@@ -149,38 +151,41 @@ async def reconstruct_filesystem(
     file, and there is no batching that away.
     """
     names = _PropertyRows(
+        reader=reader,
         applied_rows=await _find_applied_rows(session, Name, workspace_id, _tokens(versions, NAME)),
         refused_rows=await refusals.find_kept(
-            session, RefusedName, workspace_id, _tokens(versions, NAME)
+            session, RefusedName, workspace_id, _tokens(versions, NAME), reader.user
         ),
     )
     parents = _PropertyRows(
+        reader=reader,
         applied_rows=await _find_applied_rows(
             session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
         refused_rows=await refusals.find_kept(
-            session, RefusedParent, workspace_id, _tokens(versions, PARENT)
+            session, RefusedParent, workspace_id, _tokens(versions, PARENT), reader.user
         ),
     )
     deletions = _PropertyRows(
+        reader=reader,
         applied_rows=await _find_applied_rows(
             session, Deletion, workspace_id, _tokens(versions, DELETION)
         ),
         refused_rows=await refusals.find_kept(
-            session, RefusedDeletion, workspace_id, _tokens(versions, DELETION)
+            session, RefusedDeletion, workspace_id, _tokens(versions, DELETION), reader.user
         ),
     )
 
-    unfound = _tokens(versions, CONTENT)
+    named = _tokens(versions, CONTENT)
     applied_rows: dict[UUID, Any] = {}
     for log in (TextContent, BlobContent):
-        applied_rows |= await _find_applied_rows(session, log, workspace_id, unfound)
-        unfound = unfound - applied_rows.keys()
+        applied_rows |= await _find_applied_rows(session, log, workspace_id, named - applied_rows.keys())
     contents = _PropertyRows(
+        reader=reader,
         applied_rows=applied_rows,
         refused_rows={
-            **await refusals.find_kept(session, RefusedText, workspace_id, unfound),
-            **await refusals.find_kept(session, RefusedBlob, workspace_id, unfound),
+            **await refusals.find_kept(session, RefusedText, workspace_id, named, reader.user),
+            **await refusals.find_kept(session, RefusedBlob, workspace_id, named, reader.user),
         },
     )
 

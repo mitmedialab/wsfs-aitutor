@@ -609,7 +609,7 @@ wrong and every word typed numbered, so that each can be counted in the end:
 | [`protocol.py`](backend/wsfs/__tests__/protocol.py) | the backend and its database | `PROTOCOL_SEEDS=0-400` |
 
 What isn't real in one is a small model of what is real in another. `protocol.py`
-also breaks the backend in eight ways and checks that it notices
+also breaks the backend in each of its `BREAKS` and checks that it notices
 (`test_it_notices`).
 
 ### The author's text
@@ -927,27 +927,41 @@ also breaks the backend in eight ways and checks that it notices
     `service.py` looks for its transaction first, among the versions and among the
     saves kept beside.
     *Test:* `test_a_save_sent_again_is_done_once` (`saves.py`).
-    **An id is whoever named it first's, and nobody else puts anything under
-    it.** A version is read back by its id, and so is what was refused or kept
-    beside: a snapshot names either. Everybody in a workspace hears the ids of
-    versions, and can read the ids that a snapshot names. `find` in
-    [`spent.py`](backend/wsfs/spent.py) is the one answer to whose an id is:
-    whoever first sent a request under it that was applied, refused or kept
-    beside, or took a snapshot that names it as a version the workspace didn't
-    have yet (a snapshot may arrive before the save it names). It is read from
-    those rows, and there is no table of owners.
-    - **Written:** somebody else who sends the id is refused (`ID_TAKEN`), and
-      only that they tried is stored (`wsfs_taken_ids`), nothing they sent.
-      `refusals.record` sees to that, which every row that is kept comes
-      through, whoever refused the request and whether or not it was judged.
-    - **Read:** `refusals.find_kept`, for the reconstruction and for a version
-      read by its id, gives only a row that the id's owner sent.
-    - **What an id says, it goes on saying.** The first thing kept under it is
-      what it reads back as. A save or a draft that was kept beside, sent
-      again, is answered as it was and nothing more is kept. A request that
-      was refused may be sent again and applied, if it says what was kept
-      (`refusals.says_what_was_kept`); otherwise it is `ID_TAKEN`.
-    *Tests:* `spent_ids.py`.
+    **Only what was applied under an id is everybody's. All else is kept by
+    the id and who sent it, and read back to them alone.** A version is read
+    back by its id, and so is what was refused or kept beside: a snapshot
+    names either. Everybody in a workspace hears the ids of versions, and can
+    read the ids that a snapshot names, so anybody can send anything under
+    any id ([`spent.py`](backend/wsfs/spent.py)).
+    - **Applied:** an id that became a version, a name, a place or a deletion
+      is that row's for the whole workspace (`spent.find`, over the five
+      logs). The request that made it, sent again by whoever sent it, is
+      answered as it was. Anything else under it is `ID_TAKEN`.
+    - **Not applied:** what was refused or kept beside is stored under its id
+      and its sender, always (`refusals.record`), also when the answer is
+      `ID_TAKEN` because the id was applied for somebody else. Nobody's
+      request writes or changes a row under another person, and nothing that
+      anybody sent is dropped. Naming an id, in a snapshot or anywhere,
+      reserves nothing. (It did once: a save that was applied, and gone with
+      a backup that was put back, was the classmate's whose snapshot had
+      named it meanwhile, and its author's text was kept nowhere.)
+    - **Read:** always for somebody (`spent.Reader.reads`). Their own first:
+      what they sent under the id that was applied, else the first thing they
+      had kept under it (`refusals.find_kept`). Then what anybody had applied.
+      Never what another person had kept. A snapshot is read as its taker, and
+      of somebody else's versions only those that were applied by the time it
+      got here: a page learns of another person's version from the server, so
+      one applied later is not what its taker saw, and reads as not here.
+      So a classmate can neither change nor supply what a snapshot says.
+      The routes that read by id (`/content?content=`, `/reconstruction`)
+      read as the caller.
+    - **What an id says to somebody, it goes on saying.** A save or a draft
+      that was kept beside, sent again, is answered as it was and nothing more
+      is kept. A request that was refused may be sent again and applied, if
+      it says what was kept (`refusals.says_what_was_kept`). One that says
+      something else is `ID_TAKEN`, and is kept in a later row.
+    *Tests:* `spent_ids.py`, and `somebody_sends_under_another_s_id` in the
+    histories of `protocol.py`.
     **Everybody hears of it, though its author got no answer.** A commit can land
     and its answer be lost. When the write is sent again, the streams are given
     the workspace's last change (`_tell_again` in `main.py`), and a stream that
