@@ -491,8 +491,9 @@ Nobody is told anything until you set this up.
 
    The first checks that the site answers over HTTPS, that the backend is ready,
    that the documents' host answers and reaches the backend, and has stored and
-   merged what was typed or written two minutes ago, the space left on each disk, the newest backup's age, and the requests
-   and the tutor's answers that failed in the last ten minutes. The second adds
+   merged what was typed or written two minutes ago, the space left on each disk,
+   the newest backup's age, and the requests and the tutor's answers that failed
+   in the last ten minutes. The second adds
    what reads the whole database: whether every version of every file can still
    be read, and every stored file is there ([Damaged work](#damaged-work)). You
    hear when something goes wrong, every six hours while it stays so, and when
