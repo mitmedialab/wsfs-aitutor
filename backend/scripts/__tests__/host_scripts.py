@@ -204,8 +204,10 @@ def test_a_file_whose_copying_back_was_cut_short_is_copied_by_the_next_restore(h
     assert (host.root / "backend" / "blobs" / digest).read_text() == "a photo"
 
 
-WELL = '"exec wsfs-aitutor-hocuspocus"*) echo 0 0 0 0 well 0 0 0 0 0 ;;'
-"""What `docker` answers with for the documents' host, asked how it is."""
+STARTED = '"inspect -f {{.State.StartedAt}}"*) echo 2026-01-01T00:00:00Z ;;'
+WELL = f'{STARTED} "exec wsfs-aitutor-hocuspocus"*) echo 0 0 0 0 well 0 0 0 0 0 ;;'
+"""What `docker` answers with for the documents' host, asked how it is, and for
+since when anything runs."""
 
 
 def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"status\":\"ok\"}'"):
@@ -298,6 +300,7 @@ def test_only_the_restarts_since_the_update_say_that_the_documents_host_will_not
             "inspect -f {{{{.RestartCount}}}} wsfs-aitutor-hocuspocus")
                 {"echo >> " + str(counted) if restarting else ":"}
                 echo $((7 + $(cat {counted} 2>/dev/null | wc -l))) ;;
+            {STARTED}
             "inspect "*|"ps "*) echo 0 ;;
         esac""",
     )
@@ -332,11 +335,43 @@ def test_an_update_is_good_once_the_backend_answers_the_documents_host(host: _Ho
     _ = _deploy(host, "exit 0")
     host.program(
         "docker",
-        f"""case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo 1 0 1 900 {why} 0 0 0 0 0 ;; "inspect "*|"ps "*) echo 0 ;; esac""",
+        f"""case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo 1 0 1 900 {why} 0 0 0 0 0 ;; {STARTED} "inspect "*|"ps "*) echo 0 ;; esac""",
     )
     done = host.script("prod.sh")
     assert (done.returncode == 0) is is_good, done.stderr
     assert is_good or f"the documents' host is not well: {why}" in done.stderr
+
+
+@pytest.mark.parametrize("is_heard, looks", [(True, 4), (False, 91)])
+def test_an_update_is_not_good_before_the_new_backend_answered_the_new_documents_host(
+    host: _Host, is_heard: bool, looks: int
+):
+    """The host is replaced first, and the backend before this one answers it. It
+    says that it is well for a minute and a half after that one stopped, though
+    the new one may refuse it. The last look of an update that is given up is
+    for the message."""
+    _ = _deploy(host, "exit 0")
+    asked = host.root / "asked"
+    host.program(
+        "docker",
+        f"""case "$*" in
+            "inspect -f {{{{.State.StartedAt}}}} wsfs-aitutor-backend") date -u -d "-40 seconds" +%FT%T.%NZ ;;
+            "exec wsfs-aitutor-hocuspocus"*)
+                echo >> {asked}
+                [ {int(is_heard)} = 1 ] && [ "$(wc -l < {asked})" -ge 4 ] && silent=2 || silent=41
+                echo 1 1 0 0 well 0 0 0 0 $silent ;;
+            {STARTED}
+            "image inspect"*latest*) echo new ;;
+            "image inspect"*) echo old ;;
+            "inspect "*|"ps "*) echo 0 ;;
+        esac""",
+    )
+    (host.root / "docker.calls").unlink()
+    done = host.script("prod.sh")
+    assert done.returncode == (0 if is_heard else 1), done.stderr
+    assert asked.read_text().count("\n") == looks
+    assert ("tag wsfs-aitutor-app:latest wsfs-aitutor-app:serving" in host.calls("docker")) is is_heard
+    assert is_heard or "has not heard from this backend yet" in done.stderr
 
 
 def test_going_back_takes_the_documents_host_along(host: _Host):
@@ -346,10 +381,10 @@ def test_going_back_takes_the_documents_host_along(host: _Host):
         """case "$*" in
             "image inspect"*:previous) echo old ;;
             "image inspect"*|"inspect -f {{.Image}}"*) echo new ;;
-            "inspect "*|"ps "*) echo 0 ;;
             """
         + WELL
         + """
+            "inspect "*|"ps "*) echo 0 ;;
         esac""",
     )
     done = host.script("prod.sh", "--previous")

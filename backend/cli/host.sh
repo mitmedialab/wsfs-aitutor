@@ -96,14 +96,20 @@ documents_say() {
         "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0, said.why ?? 'well', said.unmerged ?? 0, said.oldestUnmergedSeconds ?? 0, said.waiting ?? 0, said.oldestWaitingSeconds ?? 0, said.backendSilentSeconds ?? 0), () => process.exit(1))" 2>/dev/null
 }
 
-# Whether it is up, and the backend answers it. One that is only late with some
-# file ("owed") counts: a file that can't be stored is no reason to go back to
-# the version before. alert.sh tells of it.
+# Whether it is up, and the backend that runs now answers it. It says that it is
+# well for a minute and a half after its last answer, which may be from the
+# backend before this one: so it must have had one since this one started, to the
+# whole second. It asks every half minute. One that is only late with some file
+# ("owed") counts: a file that can't be stored is no reason to go back to the
+# version before. alert.sh tells of it.
 documents_answer() {
-    local said why
+    local started age said why silent
+    # First: what is asked after it can only make the silence longer.
+    started="$(docker inspect -f '{{.State.StartedAt}}' "$AI_TUTOR_BACKEND_CONTAINER" 2>/dev/null)" || return 1
+    age=$(($(date +%s%3N) - $(date -d "$started" +%s%3N))) || return 1
     said="$(documents_say)" || return 1
-    read -r _ _ _ _ why _ <<<"$said"
-    [[ "$why" == well || "$why" == owed ]]
+    read -r _ _ _ _ why _ _ _ _ silent _ <<<"$said"
+    [[ "$why" == well || "$why" == owed ]] && [ $(((${silent:-0} + 1) * 1000)) -le "$age" ]
 }
 
 # Python for the backend's container: print what /readyz answers, whether it

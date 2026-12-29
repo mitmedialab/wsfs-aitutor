@@ -292,6 +292,7 @@ if answers; then
     if said="$(documents_say)"; then
         read -r _ _ _ _ why _ <<<"$said"
         trouble="is not well: $why"
+        [[ "$why" != well && "$why" != owed ]] || trouble="has not heard from this backend yet"
     fi
     echo "The backend answers, but the documents' host $trouble ($(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1)): people see each other's typing late. Its log:" >&2
     docker logs --tail 60 "$AI_TUTOR_HOCUSPOCUS_CONTAINER" >&2 || true
