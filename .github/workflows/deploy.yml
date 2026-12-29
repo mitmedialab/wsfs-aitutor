@@ -44,6 +44,28 @@ jobs:
           curl -fsS --cacert root.crt https://localhost/readyz
           curl -fsS --cacert root.crt -o app.html https://localhost/app/
           grep -q _app/immutable app.html
+      - name: A page's websocket reaches the documents' host by way of Caddy
+        # As a page asks to join a file, with a token that nobody signed. "not-allowed" is the
+        # host's own word (hocuspocus/src/backend.ts): neither Caddy nor the backend says it.
+        # In the host's image, for its Node: it has WebSocket.
+        run: |
+          chmod a+r root.crt
+          docker run --rm -i --network host -v "$PWD/root.crt:/root.crt:ro" -e NODE_EXTRA_CA_CERTS=/root.crt \
+            wsfs-aitutor-hocuspocus node --input-type=module - <<'END'
+          const end = (code, why) => (console.log(why), process.exit(code));
+          setTimeout(() => end(1, "no answer in ten seconds"), 10_000);
+          // Hocuspocus's messages: the room, 2 for "about signing in", 0 a token or 1 a refusal, and its text.
+          const say = (text) => [text.length, ...Buffer.from(text)];
+          const room = say(`${crypto.randomUUID()}-${crypto.randomUUID()}`);
+          const socket = new WebSocket("wss://localhost/collaboration");
+          socket.binaryType = "arraybuffer";
+          socket.onopen = () => socket.send(Uint8Array.from([...room, 2, 0, ...say("made-up")]));
+          socket.onerror = () => end(1, "no websocket: Caddy's log says why");
+          socket.onmessage = ({ data }) => {
+            const isRefusal = Buffer.from(data).equals(Buffer.from([...room, 2, 1, ...say("not-allowed")]));
+            end(isRefusal ? 0 : 1, `the host answers: ${Buffer.from(data).subarray(room.length + 2)}`);
+          };
+          END
       - name: Starting it again replaces nothing
         run: |
           before="$(docker inspect -f '{{.Id}}' wsfs-aitutor-backend)"
@@ -74,4 +96,6 @@ jobs:
         run: |
           docker ps -a
           docker logs --tail 200 wsfs-aitutor-backend || true
+          docker logs --tail 100 wsfs-aitutor-hocuspocus || true
           docker logs --tail 50 wsfs-aitutor-db || true
+          docker logs --tail 50 wsfs-aitutor-caddy-server || true
