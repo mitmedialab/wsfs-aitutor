@@ -56,16 +56,29 @@ const answer = async (documents: LiveDocuments, secret: string, request: Incomin
   }
 };
 
+/**
+ * An error nobody caught that is only somebody's connection ending: nothing of
+ * this service is half done because of it, so it is no reason to end. Anything
+ * else is, and the service is started again (`main.ts`).
+ */
+export const isOnlyAWire = (problem: unknown): boolean =>
+  ["ECONNRESET", "EPIPE", "ECONNABORTED", "ETIMEDOUT", "ERR_STREAM_WRITE_AFTER_END", "ERR_STREAM_DESTROYED"].includes((problem as { code?: unknown } | null)?.code as string);
+
 export const serve = async (settings: Settings): Promise<Service> => {
   const { port, secret, backendUrl, timing = TIMING, sweepMs = SWEEP_MS, awayMs = AWAY_MS, answerMs, remembered } = settings;
   const documents = new LiveDocuments(new Backend(backendUrl, secret, answerMs), secret, timing, remembered);
   const { hocuspocus } = documents;
 
   const http: Server = createServer((request, response) => {
-    void answer(documents, secret, request).then(([status, body]) => {
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(JSON.stringify(body));
-    });
+    void answer(documents, secret, request)
+      .catch((problem: unknown): [number, unknown] => {
+        console.error(`${request.method} ${request.url}:`, problem);
+        return [500, { detail: "it went wrong" }];
+      })
+      .then(([status, body]) => {
+        response.writeHead(status, { "content-type": "application/json" });
+        response.end(JSON.stringify(body));
+      });
   });
   type Joined = ReturnType<typeof hocuspocus.handleConnection>;
   const joined = new WeakMap<object, Joined>();
@@ -84,7 +97,17 @@ export const serve = async (settings: Settings): Promise<Service> => {
       close: (peer, { code = 1000, reason = "" }) => joined.get(peer)?.handleClose({ code, reason }),
     },
   });
-  http.on("upgrade", (request, socket, head) => void sockets.handleUpgrade(request, socket, head));
+  http.on("upgrade", (request, socket, head) => {
+    // Anybody reaches this, signed in or not. They may be gone before they are answered, and
+    // a socket's error that nobody listens for ends the process.
+    socket.on("error", () => undefined);
+    // crossws makes an address of the Host, and throws on one that is none.
+    if (!URL.canParse(`http://${request.headers.host ?? ""}${request.url ?? ""}`)) return void socket.end("HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+    void sockets.handleUpgrade(request, socket, head).catch((problem: unknown) => {
+      console.error("joining:", problem);
+      socket.destroy();
+    });
+  });
   await new Promise<void>((resolve, reject) => http.once("error", reject).listen(port, resolve));
 
   // The sweep is also how this service knows the backend is there: sooner again while it isn't.

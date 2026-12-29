@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { connect } from "node:net";
 import { afterEach, beforeEach, test } from "node:test";
 import * as Y from "yjs";
 
@@ -1141,3 +1142,41 @@ for (const ben of ["is still there", "has gone too"] as const)
     // Not one store of the document that is no more.
     for (const { text } of backend.stores.slice(stores)) assert.equal(text, "BEN ADA one\nx\n");
   });
+
+const upgrade = (host: string) =>
+  `GET /collaboration HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${Buffer.alloc(16, 1).toString("base64")}\r\nSec-WebSocket-Version: 13\r\n\r\n`;
+
+test("somebody who asks to join with a Host that is no address, and is gone before the answer, ends nothing", async () => {
+  const thrown: unknown[] = [];
+  const note = (problem: unknown) => void thrown.push(problem);
+  process.on("uncaughtException", note).on("unhandledRejection", note);
+  try {
+    for (let round = 0; round < 5; round += 1) {
+      for (let n = 0; n < 20; n += 1) {
+        const socket = connect(world.service.port, "127.0.0.1").on("error", () => undefined);
+        socket.write(upgrade("tutor.example.edu:99999"), () => socket.resetAndDestroy());
+      }
+      await wait(100);
+    }
+    assert.deepEqual(thrown, []);
+  } finally {
+    process.off("uncaughtException", note).off("unhandledRejection", note);
+  }
+  assert.equal((await health()).status, 200);
+});
+
+test("a Host that is no address is answered 400", async () => {
+  const socket = connect(world.service.port, "127.0.0.1");
+  let said = "";
+  socket.on("data", (some) => (said += some));
+  socket.write(upgrade("tutor.example.edu:99999"));
+  await until("answered", () => said.includes("\r\n\r\n"));
+  socket.destroy();
+  assert.match(said, /^HTTP\/1\.1 400 /);
+});
+
+test("a connection that ends is no reason for this service to, and anything else nobody caught is", async () => {
+  const { isOnlyAWire } = await import("../src/server.ts");
+  const reset = await new Promise<unknown>((resolve) => connect(1, "127.0.0.1").on("error", resolve));
+  assert.deepEqual([isOnlyAWire(Object.assign(new Error("write ECONNRESET"), { code: "ECONNRESET" })), isOnlyAWire(reset), isOnlyAWire(new TypeError("x is undefined")), isOnlyAWire(null)], [true, false, false, false]);
+});

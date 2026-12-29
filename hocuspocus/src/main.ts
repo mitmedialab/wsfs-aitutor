@@ -1,5 +1,5 @@
 /** `node src/main.ts`. See README.md for what is set. */
-import { serve } from "./server.ts";
+import { isOnlyAWire, serve } from "./server.ts";
 
 const read = (name: string): string => {
   const value = process.env[name];
@@ -16,6 +16,13 @@ console.log(`listening on ${service.port}`);
 
 // One document's trouble is not everybody's.
 process.on("unhandledRejection", (problem) => console.error("not caught:", problem));
+// Anybody can open a connection and drop it: that ends nothing. Whatever else nobody caught
+// does, as Node would have it: what is in memory is not to be trusted with files after it,
+// and all that is lost is what was typed in the seconds since the last store, which the pages bring back.
+process.on("uncaughtException", (problem) => {
+  console.error("not caught:", problem);
+  if (!isOnlyAWire(problem)) process.exit(1);
+});
 
 const stop = async () => {
   const lost = await service.stop();
