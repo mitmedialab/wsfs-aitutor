@@ -24,7 +24,8 @@
  *             program is told so, the file stays, and nothing else in the folder is any
  *             harder to import. A program that waits for a busy server ends at Stop
  *   stale     a program reads a file that is closed, ben saves it, and the program
- *             writes it: that is refused, and what it wrote is in History
+ *             writes it: that is refused, and what it wrote is in History. With the
+ *             file open on ada's page (`stale-open`) it has both lines
  *   idioms    a program cuts a file off after a shorter text, and puts one file in
  *             another's place (`os.replace`)
  *   log       a program holds a file open while ben saves it, reads it once more and
@@ -327,6 +328,45 @@ const program = (does, isTyped, isOnlyWhole) => async (browser, name) => {
   }
 };
 
+/** A program reads a file and is done with it, ben saves it, and the program writes what it made of what it read. */
+const stale = (isOpen) => async (browser, name) => {
+  const all = await enter(browser, name, ["ada", "ben"]);
+  const { people: [ada, ben], ask } = all;
+  const data = await all.create("data.txt", BEFORE);
+  await all.create("say.py", 'print("hello")\n');
+  await all.create("reads.py", 'import time\ntext = open("data.txt").read()\nprint("it was read", flush=True)\ntime.sleep(20)\nwith open("data.txt", "w") as file:\n    file.write(text + "8,program\\n")\n');
+  await wait(1500);
+  await show(ada.page, "say.py");
+  await wait(1500);
+  await run(ada.page);
+  await show(ben.page, "data.txt");
+  if (isOpen) await show(ada.page, "data.txt");
+  await show(ada.page, "reads.py");
+  await wait(2500);
+  await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
+  if (!(await until(ada.page, async () => /it was read/.test(await terminalOf(ada.page)), 30_000))) throw new Error("the program never read the file");
+  await typeAtEnd(ben.page, "9,hedy\n");
+  if (!(await until(ben.page, async () => (await data.stored()) === `${BEFORE}9,hedy\n`, 12_000))) throw new Error("nothing is shown by this run: ben's line got to the file too late");
+  const [ended, terminal] = await endOf(ada.page);
+  if (isOpen) {
+    await wait(3000);
+    const lines = (await data.stored()).split("\n");
+    check(ended === "true" && ["score,name", "1,ada", "9,hedy", "8,program", ""].every((line) => lines.filter((one) => one === line).length === 1), "the file has ben's line and the program's, once each", say([ended, await data.stored(), terminal]));
+    await show(ada.page, "data.txt");
+    await wait(2000);
+    return check(await areSame([ada, ben], data.stored), "both screens say what the file does", await allSaid([ada, ben], data.stored));
+  }
+  check(ended === "false" && /PermissionError/.test(terminal) && /somebody else had changed it/.test(terminal), "its write is refused, and the terminal says why", say([ended, terminal]));
+  await wait(3000);
+  check((await data.stored()) === `${BEFORE}9,hedy\n`, "the file has ben's line still", say(await data.stored()));
+  const { versions } = await ask(`entries/${data.entry}/history?limit=20`);
+  const texts = [];
+  for (const one of versions) texts.push([one.origin, one.standing, (await ask(`entries/${data.entry}/content?content=${one.transaction}`)).content]);
+  check(texts.some(([, standing, text]) => standing !== "applied" && text === `${BEFORE}8,program\n`), "and what the program wrote is in its History, beside the file", say(texts));
+  await show(ada.page, "data.txt");
+  await wait(2000);
+  check(await areSame([ada, ben], data.stored), "both screens say what the file does", await allSaid([ada, ben], data.stored));
+};
 const scenarios = {
   late: late("quick"),
   "late-slow": late("slow"),
@@ -458,35 +498,8 @@ told("begin", begin)
     check(again.isOver && /here at last/.test(again.terminal), "and the next run reads the file", say(again));
   },
 
-  stale: async (browser, name) => {
-    const all = await enter(browser, name, ["ada", "ben"]);
-    const { people: [ada, ben], ask } = all;
-    const data = await all.create("data.txt", BEFORE);
-    await all.create("say.py", 'print("hello")\n');
-    await all.create("reads.py", 'import time\ntext = open("data.txt").read()\nprint("it was read", flush=True)\ntime.sleep(20)\nwith open("data.txt", "w") as file:\n    file.write(text + "8,program\\n")\n');
-    await wait(1500);
-    await show(ada.page, "say.py");
-    await wait(1500);
-    await run(ada.page);
-    await show(ben.page, "data.txt");
-    await show(ada.page, "reads.py");
-    await wait(2500);
-    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
-    if (!(await until(ada.page, async () => /it was read/.test(await terminalOf(ada.page)), 30_000))) throw new Error("the program never read the file");
-    await typeAtEnd(ben.page, "9,hedy\n");
-    if (!(await until(ben.page, async () => (await data.stored()) === `${BEFORE}9,hedy\n`, 12_000))) throw new Error("nothing is shown by this run: ben's line got to the file too late");
-    const [ended, terminal] = await endOf(ada.page);
-    check(ended === "false" && /PermissionError/.test(terminal) && /somebody else had changed it/.test(terminal), "its write is refused, and the terminal says why", say([ended, terminal]));
-    await wait(3000);
-    check((await data.stored()) === `${BEFORE}9,hedy\n`, "the file has ben's line still", say(await data.stored()));
-    const { versions } = await ask(`entries/${data.entry}/history?limit=20`);
-    const texts = [];
-    for (const one of versions) texts.push([one.origin, one.standing, (await ask(`entries/${data.entry}/content?content=${one.transaction}`)).content]);
-    check(texts.some(([, standing, text]) => standing !== "applied" && text === `${BEFORE}8,program\n`), "and what the program wrote is in its History, beside the file", say(texts));
-    await show(ada.page, "data.txt");
-    await wait(2000);
-    check(await areSame([ada, ben], data.stored), "both screens say what the file does", await allSaid([ada, ben], data.stored));
-  },
+  stale: stale(false),
+  "stale-open": stale(true),
 
   idioms: async (browser, name) => {
     const all = await enter(browser, name, ["ada"]);

@@ -247,7 +247,7 @@ ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
 be wrong: a file that others began to type in since the page was loaded (`late`), one
 that a program on this page wrote and nobody has yet (`program`, and with Stop pressed
 as it waits, `program-stopped`, `cpp-stopped`), a program that can't read a file
-(`unreadable`), writes one that a classmate saved meanwhile (`stale`, and `log` with the
+(`unreadable`), writes one that a classmate saved meanwhile (`stale`, `stale-open`, and `log` with the
 file held open), or cuts one short and replaces another (`idioms`), a run pressed before
 there is a kernel (`cold`), what a snapshot
 names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
