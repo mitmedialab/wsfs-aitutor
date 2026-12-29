@@ -49,6 +49,8 @@ export type Wiring = {
   /** What this client shows at the moment of asking: confirmed, with queued work laid over. */
   view: () => effective.View;
   queue: outbox.Queue;
+  /** See `Workspace.shown`. */
+  shown: Workspace["shown"];
   /** See `Answers.answeredTransactions`. */
   recordedTransactions: Answers["answeredTransactions"];
   /** See `Answers.awaitAnswer`. */
@@ -72,7 +74,7 @@ export const sayIfDropped = (request: Pick<SubmittedRequest, "op"> | undefined, 
 export const createRecorder = (
   wiring: Wiring,
 ): Pick<Workspace, "snapshot" | "recordExecution" | "whenAnswered" | "unsettled"> => {
-  const { confirmedView, view, queue, recordedTransactions, waitUntilHeard, submit, submitLeaving } =
+  const { confirmedView, view, queue, shown, recordedTransactions, waitUntilHeard, submit, submitLeaving } =
     wiring;
 
   return {
@@ -86,7 +88,7 @@ export const createRecorder = (
           name_version: metadata.name_version,
           parent_version: metadata.parent_version,
           deleted_version: metadata.deleted_version,
-          content_version: storedTransactions.get(metadata.id) ?? queue.newest(metadata.id) ?? metadata.content_version ?? null,
+          content_version: storedTransactions.get(metadata.id) ?? shown(metadata.id)?.version ?? null,
         }));
       const settled = submit({
         op: "snapshot",
@@ -158,7 +160,7 @@ export const createRecorder = (
 // a build, or a plain-Node import of `workspace.ts` (`e2e/clients/run.mts`).
 // Each goes through a whole client, from `connect`: see `workspace.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { dropWhatIsRefused, snapshotOfANewFile, snapshotWithNoConnection } from "./own-saves.harness";
+import type { dropWhatIsRefused, snapshotOfANewFile, snapshotOfWhatIsShown, snapshotWithNoConnection } from "./own-saves.harness";
 import type {
   runBehindAFailedSnapshot,
   snapshotBehindAWrite,
@@ -169,10 +171,10 @@ import type {
 } from "./workspace.harness";
 
 /**
- * What a snapshot names: the code on screen, which is this client's newest
- * write for each file, not the version the server has confirmed. Runs were
- * linked to, and the tutor was shown, the code before the student's last few
- * saves whenever those saves were still on their way.
+ * What a snapshot names: the version whose text is on screen (`Workspace.shown`).
+ * That is this client's own save while it is on its way, and not the version the
+ * server has confirmed: a run would be linked to, and the tutor shown, the code
+ * before the student's last few saves.
  */
 declare namespace connect.snapshot {
   /**
@@ -189,6 +191,15 @@ declare namespace connect.snapshot {
     Invoke<typeof snapshotBehindAWrite, ["refused"]>,
     "=",
     { beforeTheAnswer: ["write", "snapshot"]; after: ["write", "snapshot"]; namedVersion: "the write"; rejected: false }
+  >;
+
+  /** Never what nobody is shown, though it is this client's own and newer. */
+  export type NothingHidden = Table<
+    typeof snapshotOfWhatIsShown,
+    [
+      [args: ["a write that came too late"], expected: { shown: "start\ntheirs\n"; named: "start\ntheirs\n" }],
+      [args: ["a draft"], expected: { shown: "start\n"; named: "start\n" }],
+    ]
   >;
 
   /** What the caller just sent -- here a draft -- is named, though it isn't in the outbox yet and goes later. */

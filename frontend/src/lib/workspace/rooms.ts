@@ -64,11 +64,16 @@ export class Rooms {
     return this.persist.documentOf(entry) ?? file?.document ?? file?.content_version ?? undefined;
   }
 
-  /** What the file said at the version its `document` is named after, if that is what it says now. */
+  /**
+   * What the file said at exactly the version its `document` is named after, if the
+   * server has it at that still. Whoever begins a document makes the same
+   * characters of that text (`seed.ts`). So never what is shown here instead: a
+   * save or a write that waits has other characters, which would go by the names
+   * of these, and no two pages could ever agree again.
+   */
   seedText(entry: string, document: string): string | undefined {
-    const path = this.path(entry);
-    if (path === undefined || this.token(entry) !== document) return undefined;
-    const file = this.workspace.readCached(path);
+    if (this.token(entry) !== document) return undefined;
+    const file = this.workspace.cachedAt(entry, document);
     return file?.kind === "text" ? file.text : undefined;
   }
 
@@ -160,6 +165,7 @@ export class Rooms {
 // with every other type from a build. What they live in is `world.harness.ts`.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { badAfternoons } from "./bad-afternoons.harness";
+import type { openAfterOthersBegan, openOnAWaitingWrite, reopenWithNoDisk } from "./room-store.harness";
 import type {
   closeWhileOpening,
   closeWithSomethingUnsaved,
@@ -192,6 +198,39 @@ declare namespace Rooms {
       [args: [{ first: 4_001; isMadeAgain: true }], expected: []],
     ]
   >;
+
+  /**
+   * A DOCUMENT THAT BEGINS HERE HAS THE CHARACTERS OF THE VERSION IT IS NAMED FOR,
+   * and never those of a write of this page's own that waits: everybody else makes
+   * the version's, under the same names. So the file is shown from before that
+   * write until the server has it, and then everybody has it, once. If something
+   * that was typed in the file is a version of it before that, it is refused and in
+   * its author's history, as with a closed file.
+   */
+  export type OpenedOnAWaitingWrite = Table<
+    typeof openOnAWaitingWrite,
+    [
+      [args: [{}], expected: Written],
+      [args: [{ isBusy: true }], expected: Written],
+      [args: [{ classmate: "looks" }], expected: Written],
+      [args: [{ isBusy: true; classmate: "looks" }], expected: Written],
+      [args: [{ isBusy: true; types: true }], expected: { opened: "before"; file: "1,ada 9,mine score,name"; isEverywhere: true; isInHistory: true }],
+      [args: [{ classmate: "types" }], expected: { opened: "before"; file: "1,ada 9,hedy score,name"; isEverywhere: true; isInHistory: true }],
+    ]
+  >;
+  type Written = { opened: "before"; file: "7,grace 8,lin score,name"; isEverywhere: true; isInHistory: false };
+
+  /** Whoever opens a file that others began to type in since the page was loaded types in their document, not in one of their own. */
+  export type OpenedAfterOthersBegan = Table<
+    typeof openAfterOthersBegan,
+    [
+      [args: [{}], expected: { isNamed: true; told: 0; file: "a\ntheirs\nmine\n"; page: "a\ntheirs\nmine\n"; history: [] }],
+      [args: [{ isOffline: true }], expected: { isNamed: true; told: 0; file: "a\ntheirs\nmine\n"; page: "a\ntheirs\nmine\n"; history: [] }],
+    ]
+  >;
+
+  /** In a browser that keeps nothing on its disk, a file closed and opened again while its last save waits has each line once, that save's too. */
+  export type ReopenedWithNoDisk = Expect<Invoke<typeof reopenWithNoDisk, []>, "=", { file: "a and on typed"; isEverywhere: true }>;
 
   /**
    * Reopening a file while its last room is still flushing gets a FRESH room,

@@ -26,12 +26,22 @@ const READER_ASKS_MS = 2_000;
 /** What the server says to a page whose file has another document now, or is no text any more (`hocuspocus/`). */
 const OVER = new Set(["other-document", "not-text", "document-over"]);
 
+/** Which version Hocuspocus says that the document has all of, in a message of its own (`{"includes": "<version>"}`). */
+export const readIncluded = (payload: string): string | undefined => {
+  try {
+    const { includes } = JSON.parse(payload) as { includes?: unknown };
+    return typeof includes === "string" ? includes : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export const hocuspocus = ({ url, token }: { url: string; token: (room: string) => Promise<string> }): Enter => {
   let socket: HocuspocusProviderWebsocket | undefined;
   /** How many files are joined through it. */
   let joined = 0;
 
-  return (room, document, isOver) => {
+  return (room, document, told) => {
     socket ??= new HocuspocusProviderWebsocket({ url, messageReconnectTimeout: SILENCE_MS, maxDelay: LONGEST_WAIT_MS });
     joined += 1;
     let wait = 1_000;
@@ -39,7 +49,7 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
 
     /** It isn't let in by itself again on a connection that is up. */
     const askAgain = (reason = "") => {
-      if (OVER.has(reason)) return isOver();
+      if (OVER.has(reason)) return told.over();
       clearTimeout(timer);
       // Nothing went wrong: every token runs out, and the next is there for the asking.
       if (reason === "token-expired") return void provider.authenticate();
@@ -91,6 +101,11 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
       },
       onAuthenticationFailed: ({ reason }) => askAgain(reason),
       onClose: ({ event }) => askAgain(event.reason),
+      // Sent after the updates that bring what it says, on the same connection, which keeps their order.
+      onStateless: ({ payload }) => {
+        const version = readIncluded(payload);
+        if (version !== undefined) told.includes(version);
+      },
     });
     // After the provider's own listener, which counts the update as not acknowledged.
     document.on("update", noteUpdate);
@@ -125,3 +140,21 @@ export const hocuspocus = ({ url, token }: { url: string; token: (room: string) 
     };
   };
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build.
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+
+declare namespace readIncluded {
+  /** The message as `hocuspocus/` sends it, and nothing else that might come that way. */
+  export type AsSent = Table<
+    typeof readIncluded,
+    [
+      [args: ['{"includes":"01900000-0000-7000-8000-000000000001"}'], result: "01900000-0000-7000-8000-000000000001"],
+      [args: ['{"includes":null}'], result: undefined],
+      [args: ["{}"], result: undefined],
+      [args: ["not ours"], result: undefined],
+    ]
+  >;
+}

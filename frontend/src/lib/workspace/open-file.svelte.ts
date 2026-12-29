@@ -347,8 +347,7 @@ export class SharedTextFile {
   get isAtItsVersion(): boolean {
     const onScreen = this.room?.typedText;
     if (onScreen === undefined) return true;
-    const path = this.rooms.path(this.id);
-    const version = path === undefined ? undefined : this.workspace.readCached(path);
+    const version = this.workspace.shown(this.id)?.payload;
     return version?.kind === "text" && lineFeeds(version.text) === onScreen;
   }
 

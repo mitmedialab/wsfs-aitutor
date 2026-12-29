@@ -11,7 +11,7 @@
  * (`workspace.ts`) makes one of each and lets them go as answers and events
  * arrive; they are tested through it (`connect.snapshot`, `connect.openDocument`).
  */
-import type { Id, Transaction } from "./contract";
+import type { Id, Response, Transaction } from "./contract";
 import type { OutboxStore } from "./kept";
 
 /** What `createAnswers` hands back. */
@@ -42,8 +42,17 @@ export type Answers = {
    * answer; being complete is worth more than being small.
    */
   answeredTransactions: Set<Transaction>;
-  /** The server answered `transaction`: write it down, and let go of anybody waiting for it. */
-  recordAnswer: (transaction: Transaction) => void;
+  /** The server answered `transaction`, by whichever way: write it down, and let go of anybody waiting for it. */
+  recordAnswer: (transaction: Transaction, answer: Response) => void;
+  /**
+   * What the server says of `transaction` IN THE END: on whichever try, and by a
+   * response, a reconnect or the stream. To be asked for as it is made. Rejects
+   * once it is clear that it will never be sent (`giveUp`); otherwise it is
+   * pending for as long as there is no answer.
+   */
+  finalAnswer: (transaction: Transaction) => Promise<Response>;
+  /** `transaction` is not in the queue, or not any more, and never went. */
+  giveUp: (transaction: Transaction, reason: unknown) => void;
   /**
    * Settles once the server has answered `transaction`, however it ruled --
    * or once `within` has passed, if it is given. Resolves to whether it was
@@ -63,9 +72,14 @@ export const createAnswers = (store: OutboxStore, transactions: Iterable<Transac
   /** Everybody waiting for the server to answer one of this client's own. */
   const awaitingAnswer = new Map<Transaction, Set<() => void>>();
 
-  const recordAnswer = (transaction: Transaction) => {
+  /** Everybody who wants to know what it was. */
+  const asked = new Map<Transaction, { promise: Promise<Response>; resolve: (answer: Response) => void; reject: (reason: unknown) => void }>();
+
+  const recordAnswer = (transaction: Transaction, answer: Response) => {
     recordedTransactions.add(transaction);
     store.recordAnswers([transaction]);
+    asked.get(transaction)?.resolve(answer);
+    asked.delete(transaction);
     const waiters = awaitingAnswer.get(transaction);
     awaitingAnswer.delete(transaction);
     waiters?.forEach((wake) => wake());
@@ -87,7 +101,22 @@ export const createAnswers = (store: OutboxStore, transactions: Iterable<Transac
       awaitingAnswer.set(transaction, waiters);
     });
 
-  return { answeredTransactions: recordedTransactions, recordAnswer, awaitAnswer };
+  const finalAnswer = (transaction: Transaction): Promise<Response> => {
+    const already = asked.get(transaction);
+    if (already !== undefined) return already.promise;
+    let settle!: { resolve: (answer: Response) => void; reject: (reason: unknown) => void };
+    const promise = new Promise<Response>((resolve, reject) => (settle = { resolve, reject }));
+    asked.set(transaction, { promise, ...settle });
+    // Not everybody who saves something wants to know what became of it.
+    promise.catch(() => undefined);
+    return promise;
+  };
+  const giveUp = (transaction: Transaction, reason: unknown) => {
+    asked.get(transaction)?.reject(reason);
+    asked.delete(transaction);
+  };
+
+  return { answeredTransactions: recordedTransactions, recordAnswer, awaitAnswer, finalAnswer, giveUp };
 };
 
 /** What `createArrivals` hands back. */

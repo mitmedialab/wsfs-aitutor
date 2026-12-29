@@ -72,7 +72,7 @@ export type Wiring = {
   /** Recompute and announce -- the same door every other state change uses. */
   announce: () => void;
   /** The server answered this write, on whichever attempt. Told before its caller is, who may have given up. */
-  answered?: (transaction: Transaction) => void;
+  answered?: (transaction: Transaction, answer: Response) => void;
   /** The confirmed content token for an entry: what the stream last said. */
   token: (entry: Id) => Version | null;
   /** This client's state cannot be reconciled by rebasing; start over. */
@@ -525,7 +525,7 @@ export const pump = (wiring: Wiring): Pump => {
          */
         if (answer.rejected && answer.reason === ENTRY_UNKNOWN && isSave(item.request)) return wiring.unsound();
 
-        wiring.answered?.(transaction);
+        wiring.answered?.(transaction, answer);
         settle(transaction, answer);
 
         if (isKept(answer)) {

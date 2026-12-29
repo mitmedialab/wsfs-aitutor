@@ -2,14 +2,16 @@
  * Whether what is on screen is on the server, and the words for it: what the
  * editor's toolbar says (`SyncState.svelte`).
  *
- * ONE RULE. "Synced" is said only when the server has answered for everything
- * on screen. Until then it is "Saving", quietly, because that is what a
- * healthy save looks like for the moment it takes. Once something has waited
- * longer than a healthy save ever does, it is "Not saved yet", and says what
- * to do about it.
+ * ONE RULE. "Synced" is said only when everything on screen has reached the
+ * server: the backend has answered for it, or Hocuspocus has it, which gives it to
+ * the backend within seconds. Until then it is "Saving", quietly, because that is
+ * what a healthy save looks like for the moment it takes. Once something has
+ * waited longer than a healthy save ever does, it is "Not saved yet", and says
+ * what to do about it. What the server refuses is "Not saved": nothing sends it
+ * again by itself.
  *
- * Hocuspocus has no part in "Synced", which is about this person's own saves:
- * each is kept by the server exactly as it was on screen. Whether other
+ * WHAT A LABEL SAYS IS TRUE WHENEVER IT IS SHOWN, to somebody who may only read
+ * as well, and of what a classmate typed as well as of one's own. Whether other
  * people's typing arrives is said apart ("Saved, not live").
  */
 
@@ -29,6 +31,8 @@ export type Facts = {
    * typed; undefined when it has answered for all of it.
    */
   unansweredSince: number | undefined;
+  /** The server would not take what is on screen, since when, and why if that can be said in a sentence for whoever typed it. */
+  refusal: { since: number; why?: string } | undefined;
   /** The file's document is here, so what is on screen is more than its text as this browser last read it. */
   isOpen: boolean;
   /** The document has all that this browser has heard of. */
@@ -43,7 +47,7 @@ export type Facts = {
 
 export type State = {
   label: string;
-  /** What to do, said beside the label rather than in its title. */
+  /** What to do, said beside the label as far as there is room, and in the title. Only for what may take long: it is the first thing on screen as every file opens otherwise. */
   advice?: string;
   why: string;
   /**
@@ -58,52 +62,61 @@ const describeReplacement = (mime: string | null): State => ({
   label: "Not syncing",
   why:
     mime === null
-      ? "This file was deleted. What is on screen is no longer being saved."
-      : `Something wrote ${mime} over this file. What is on screen is the text it held before, and is no longer being saved.`,
+      ? "This file was deleted. What is on screen is no longer part of it. Anything you type here is kept in its history."
+      : `Something wrote ${mime} over this file. What is on screen is the text it held before. Anything you type here is kept in its history.`,
+});
+
+const describeRefusal = (why: string | undefined): State => ({
+  look: "stuck",
+  label: "Not saved",
+  advice: "copy what you need",
+  why:
+    why === undefined
+      ? "The server did not accept your last changes, so they are not in the file. They are sent again when you type something more."
+      : `${why} So what is on screen can't be saved from here.`,
 });
 
 const LATE: State = {
   look: "late",
   label: "Not saved yet",
   advice: "keep this page open",
-  why: "The server has not answered for your last changes. They are sent again by themselves, at least every half minute, and this says Synced once they are saved. You can keep working.",
+  why: "The server has not said that it has everything on screen. This page goes on trying by itself, at least every half minute, and this changes once it is saved. You can keep working.",
 };
 
 const SAVING: State = {
   look: "saving",
   label: "Saving",
-  why: "Your last changes are on their way to the server.",
+  why: "The last changes are on their way to the server.",
 };
 
 const OPENING: State = {
   look: "working",
   label: "Syncing",
-  advice: "you can type once the file is here",
-  why: "Getting this file from the server. What is on screen is its text as this browser last had it, and it may change in a moment.",
+  why: "Getting this file from the server. You can type once it is here. What is on screen is its text as this browser last had it, and it may change in a moment.",
 };
 
 const CATCHING_UP: State = {
   look: "working",
   label: "Catching up",
-  why: "Your changes are saved. This is getting what others changed while the connection was away.",
+  why: "Asking the server what this page has missed. What is on screen may change in a moment.",
 };
 
 const NOT_IN_FILE: State = {
   look: "cut-off",
   label: "Not all in the file",
-  why: "Some of what is on screen was typed and never saved. You may only read this file, so it can't be saved from here.",
+  why: "Some of what is on screen is not in the file. You may only read this file, so it can't be saved from here.",
 };
 
 const CUT_OFF: State = {
   look: "cut-off",
   label: "Saved, not live",
-  why: "Your changes are saved, but the connection that shows people each other's typing is away. Others see yours late, and you theirs. It reconnects by itself.",
+  why: "What is on screen is saved, but the connection that shows people each other's typing is away. Others see your changes late, and you theirs. It reconnects by itself.",
 };
 
 const SYNCED: State = {
   look: "settled",
   label: "Synced",
-  why: "What is on screen is what the server has.",
+  why: "Everything on screen has reached the server.",
 };
 
 /** What to say of an open file at `now`, the most pressing thing first. */
@@ -111,13 +124,15 @@ export const describe = (facts: Facts, now: number): State => {
   if (facts.replacedBy !== undefined) return describeReplacement(facts.replacedBy);
   const isLate = (since: number | undefined) => since !== undefined && now - since >= LATE_MS;
   if (!facts.isOpen) return OPENING;
+  if (facts.refusal !== undefined) return describeRefusal(facts.refusal.why);
   if (isLate(facts.unansweredSince)) return LATE;
   if (facts.unansweredSince !== undefined) return SAVING;
   // Before catching up, which is tried again and again for as long as that lasts.
   if (isLate(facts.cutOffSince) && !isLate(facts.notInFileSince)) return CUT_OFF;
   if (!facts.isCaughtUp) return CATCHING_UP;
   if (isLate(facts.notInFileSince)) return NOT_IN_FILE;
-  return SYNCED;
+  // It is about to be saved by somebody who can, as a rule.
+  return facts.notInFileSince === undefined ? SYNCED : CATCHING_UP;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────
@@ -141,6 +156,16 @@ declare namespace describe {
     ]
   >;
 
+  /** What the server refuses is said at once, however long it has been, and nothing says that it is sent again by itself. */
+  export type Refused = Table<
+    typeof label,
+    [
+      [args: [{ refusedFor: 0; unansweredFor: 0 }], result: "Not saved"],
+      [args: [{ refusedFor: 60_000; unansweredFor: 60_000; cutOffFor: 60_000 }], result: "Not saved"],
+      [args: [{ refusedFor: 60_000; replacedBy: null }], result: "Not syncing"],
+    ]
+  >;
+
   /** What others type not arriving is said only of a file that is saved, and not for a blip. */
   export type OthersLate = Table<
     typeof label,
@@ -155,12 +180,13 @@ declare namespace describe {
     ]
   >;
 
-  /** Somebody who may only read is told of text that no save has, but not of what a classmate is typing. */
+  /** Somebody who may only read is told of text that no save has. Not at once: a classmate may be about to save it. */
   export type NotInTheFile = Table<
     typeof label,
     [
-      [args: [{ notInFileFor: 4_999 }], result: "Synced"],
+      [args: [{ notInFileFor: 4_999 }], result: "Catching up"],
       [args: [{ notInFileFor: 5_000 }], result: "Not all in the file"],
+      [args: [{ notInFileFor: 60_000; cutOffFor: 60_000 }], result: "Not all in the file"],
     ]
   >;
 }

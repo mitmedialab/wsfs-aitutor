@@ -124,6 +124,14 @@ export type Submission = {
   settled: Promise<Response>;
 };
 
+/**
+ * A save, or a text to be kept beside its file. `settled` is over with the first
+ * try, whose caller may have somebody to tell. `answered` is what the server says
+ * IN THE END, on whichever try and by whichever way. It is pending until then,
+ * and rejects only if this will never be sent.
+ */
+export type Saving = Submission & { answered: Promise<Response> };
+
 /** A create also names the entry it is bringing into existence. */
 export type Creation = Submission & { entry: Id };
 
@@ -188,6 +196,16 @@ export type Workspace = {
    * `path`.
    */
   readCached: (path: paths.Path) => Payload | undefined;
+  /**
+   * WHICH VERSION THIS CLIENT SHOWS a file at, and its text if that is in hand:
+   * its own save from the moment it is made, or a write of its own that still
+   * follows the version the server has, and otherwise that version. What `read`
+   * answers, what a snapshot names and what is compared with an editor are all
+   * this one. Undefined for an entry nobody knows.
+   */
+  shown: (entry: Id) => { version: Version | null; payload: Payload | undefined } | undefined;
+  /** What a file said at exactly `version`, if that is in hand: never a save that waits, whoever is shown it. */
+  cachedAt: (entry: Id, version: Version) => Payload | undefined;
   /**
    * What one file held at one version.
    *
@@ -317,12 +335,11 @@ export type Workspace = {
    * WHAT IS ON SCREEN, NOT WHAT IS CONFIRMED. A snapshot says which code a run
    * executed, or which code the tutor is shown for a question, and both are
    * the text in front of the user. Each entry's content is therefore named as
-   * the newest write this client has made for it -- `storedTransactions`, else the newest
-   * one still in the outbox -- and only failing those as the confirmed
-   * version. Naming the confirmed version linked runs to the code before the
-   * last few seconds of typing, and showed the tutor code the student had
-   * already changed: a write in flight or queued is not dirty any more, but
-   * the server has not confirmed it either.
+   * what the caller just sent for it (`storedTransactions`), and otherwise as the
+   * version it is shown at (`shown`). The confirmed version alone would link a
+   * run to the code before the last few seconds of typing. And the newest write in
+   * the outbox may be one that nobody is shown: a draft, or one that somebody
+   * else's version came before.
    *
    * IT IS IN THE OUTBOX FROM THE MOMENT IT IS TAKEN, and waits for none of the
    * writes it names: the server keeps the name of one it has not had, and reads
@@ -389,7 +406,7 @@ export type Workspace = {
     content: string | Uint8Array,
     mime?: string,
     origin?: StatedOrigin,
-  ) => Submission;
+  ) => Saving;
   /**
    * Save what somebody typing in an open file has on screen. The file shows it
    * here from now on.
@@ -403,7 +420,7 @@ export type Workspace = {
    * the same. BY ENTRY, because the document holds an id and the file may have
    * been renamed under it since.
    */
-  save: (entry: Id, typed: Typed) => Submission;
+  save: (entry: Id, typed: Typed) => Saving;
   /**
    * THE LAST ATTEMPT, made as the page goes: what is on screen and in no answered
    * save. Every step of an ordinary save is an `await`, and a document
@@ -416,11 +433,13 @@ export type Workspace = {
    * way: the server takes it once however often it arrives.
    */
   rescue: (entry: Id, typed: Typed, transaction?: Transaction) => void;
+  /** The same, for what is on screen of a file that is no text any more: kept beside it, as `keep` does. */
+  rescueBeside: (entry: Id, text: string, transaction?: Transaction) => void;
 
   /**
    * Send what pages that are gone had still to save, again until each has an
-   * answer or this workspace is stopped. Answers which files' saves the server
-   * would not take, and kept in their author's history.
+   * answer or this workspace is stopped. Answers which files have something in
+   * their author's history by that, and not in them.
    */
   recover: () => Promise<{ inHistory: Id[] }>;
 

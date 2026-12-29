@@ -7,8 +7,20 @@
  *
  * WHAT THE FILE SAYS is another matter: what its document says, which Hocuspocus
  * merges and gives to the server. A save also says it at once, if it was typed on
- * the version the file is at (`#since`), so nobody waits for Hocuspocus to
- * read what was just typed.
+ * the version the file is at, so nobody waits for Hocuspocus to read what was just
+ * typed.
+ *
+ * TWO THINGS ARE KNOWN HERE, and each only from somebody who can tell:
+ *
+ * - WHICH VERSION IS IN THIS DOCUMENT (`#proof`). Hearing that the file is at a
+ *   version is no proof that its characters are here. The server's answer for the
+ *   document is, Hocuspocus's word that what it sent includes the version is
+ *   (`include`), and so is the answer that one of this page's own saves became
+ *   one. A save names the proven version, however old: on anything newer it would
+ *   take out of the file what this page was never sent.
+ * - WHAT THE SERVER HAS of this document (`#has`): what it last said it has, and
+ *   what it was given since and answered for. Each answer replaces it. If the
+ *   server is put back to a backup, what it had said before is worth nothing.
  *
  * AND EACH SAVE CARRIES THE CHARACTERS that the server isn't known to have
  * (`#beyond`), whoever typed them. The server keeps those for Hocuspocus. So it
@@ -19,13 +31,17 @@
  */
 import * as Y from "yjs";
 
+import { lineFeeds } from "../line-ends";
 import type { contract, Submission } from "../wsfs";
+import { OTHER_DOCUMENT } from "../wsfs/contract";
 import { NotStored } from "../wsfs/transport";
 import type { Typed } from "../wsfs/types";
 import type { Room } from "./room.svelte";
 
 /** How long after a change to look whether what this document has is anywhere else, in ms, and up to as long again at random. */
 const QUIET_MS = 2_000;
+/** The same while Hocuspocus has all of it, and the file doesn't say it yet. */
+const WITH_THE_SERVICE_MS = 5_000;
 /** The most that is left between two such looks, or two questions to the backend about an open file. */
 export const LONGEST_ASK_MS = 15_000;
 const NOTHING = new Uint8Array([0, 0]);
@@ -36,169 +52,261 @@ const together = (one: Y.Snapshot, other: Y.Snapshot): Y.Snapshot => {
   for (const [client, clock] of other.sv) state.set(client, Math.max(clock, state.get(client) ?? 0));
   return Y.createSnapshot(Y.mergeDeleteSets([one.ds, other.ds]), state);
 };
+const hasAllOf = (one: Y.Snapshot, other: Y.Snapshot) => Y.equalSnapshots(together(one, one), together(one, other));
 
-type Sent = { typed: Typed; had: Y.Snapshot; transaction: contract.Transaction };
+/** A save, and what the server said of it in the end. */
+type Sent = {
+  typed: Typed;
+  transaction: contract.Transaction;
+  /** All that the document had, and what of that the server was taken to have. The save brought the rest. */
+  had: Y.Snapshot;
+  over: Y.Snapshot;
+  /** `RoomStore.#proofs` as it was sent. */
+  proofs: number;
+  answered: Promise<contract.Response>;
+  answer?: contract.Response;
+  /** Why this browser never sent it. */
+  tooLarge?: string;
+  /** Since when nothing that was sent has been accepted. */
+  refusedSince?: number;
+};
+
+type Kept = { text: string; transaction: contract.Transaction; isAnswered: boolean };
+
+/** What the server would not take. `why`: in words for whoever typed it, if there are any. */
+export type Refusal = { since: number; why?: string };
 
 /** One room's saving. See `Room.send`. */
 export class RoomStore {
   constructor(readonly room: Room) {}
 
   /** What the server is known to have of the document. */
-  #stored = Y.emptySnapshot;
-  /** The last save, until it is answered. */
-  #sent: Sent | undefined;
-  /** What the last save said that the server has, wherever it has it. */
-  #said: string | undefined;
-  /** Since when the server has refused to have what is on screen, and what that was. */
-  #refused: { text: string; since: number } | undefined;
+  #has = Y.emptySnapshot;
+  /** The last save, answered or not. */
+  #last: Sent | undefined;
+  /** What was last kept beside a file that is no text any more. */
+  #kept: Kept | undefined;
 
-  /** The newest version of the file that is known to be in this document: what a save says that it was typed on. */
-  #since: contract.Version | undefined;
-  readonly #own = new Set<contract.Transaction>();
-  /**
-   * What the last save said that it was typed on, if that save was kept beside the
-   * file and Hocuspocus isn't there to see to it. Saved on the same version once
-   * more, it would only be kept beside once more.
-   */
-  #besideOn: contract.Version | undefined;
+  /** The newest version of the file that is known to be in this document. Until one is, that is the one the document began at. */
+  #proof: contract.Version | undefined;
+  /** How often somebody else than this page's own saves proved one. */
+  #proofs = 0;
+  /** The version the file is at, if it isn't known to be in this document. */
+  #missing: contract.Version | undefined;
+  /** What Hocuspocus says that this document has, before anybody said that the file is at that. */
+  #included: contract.Version | undefined;
+  /** Every version that this page heard the file was at, and those of its own saves that it hasn't yet. */
+  readonly #heard = new Set<contract.Version>();
+  readonly #unheard = new Set<contract.Transaction>();
 
-  /** When the document last took in what neither the server nor this machine's copy may have. */
+  /** When the document last took in what neither the server nor this machine's copy may have; and what only that copy may. */
   #changedAt: number | undefined;
-  #timer: ReturnType<typeof setTimeout> | undefined;
-  #looks = 0;
+  #copiedAt: number | undefined;
 
-  /** The server has `update`, and the file is at `version` with it. */
+  #looking: ReturnType<typeof setTimeout> | undefined;
+  #looks = 0;
+  /** Whether Hocuspocus had all of it at the last look, and was left to see to it. */
+  #isLeftToIt = false;
+  #following: ReturnType<typeof setTimeout> | undefined;
+  #asks = 0;
+
+  // ── which version is in this document ──────────────────────────────────────
+
+  /** The server has `update`, and nothing else of this document. The file is at `version` with it. */
   hasStored(update: Uint8Array, version: contract.Version): void {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, update);
-    this.#stored = Y.snapshot(doc);
-    this.#since = version;
-    this.#lookSoon(this.#isBehind ? this.#nextWait() : undefined);
+    this.#has = Y.snapshot(doc);
+    this.#prove(version);
+    const head = this.room.rooms.token(this.room.entry);
+    // Written whole over the file, and not in its document yet; or this page has yet to hear of `version`.
+    this.#missing = head === null || head === version ? undefined : head;
+    this.#lookSoon();
+    this.#follow();
   }
 
-  /** The version the file is at, as far as anybody here heard. */
-  get #head(): contract.Version | null {
-    return this.room.rooms.token(this.room.entry);
+  /** Hocuspocus says that all it has sent to here includes `version`. That says nothing of any other. */
+  include(version: contract.Version): void {
+    if (version === this.#proof) return;
+    if (version !== this.#missing) return void (this.#included = version);
+    this.#prove(version);
+    this.#missing = undefined;
+    this.#follow();
+  }
+
+  #prove(version: contract.Version): void {
+    if (version !== this.#proof) this.#proofs += 1;
+    this.#proof = version;
+    if (version === this.room.rooms.token(this.room.entry)) this.#heard.add(version);
+  }
+
+  /** The file is at `version` now. */
+  hear(version: contract.Version): void {
+    const isOwn = this.#unheard.delete(version);
+    const wasHeard = this.#heard.has(version);
+    this.#heard.add(version);
+    if (version === this.#missing) return;
+    if (version === this.#proof || version === this.#included || isOwn) {
+      if (version === this.#included) this.#prove(version);
+      // Unless something newer is proven already, of which this page has yet to hear.
+      else if (isOwn && this.#proof !== undefined && this.#heard.has(this.#proof)) this.#proof = version;
+      this.#included = undefined;
+      this.#missing = undefined;
+      return this.#follow();
+    }
+    this.#missing = version;
+    this.#asks = 0;
+    // It was at this before, so the server has been put back to a backup.
+    if (wasHeard) this.#has = Y.emptySnapshot;
+    // Hocuspocus says so in a moment, if it is there and sends what it has.
+    if (wasHeard || !this.room.isLive) void this.room.catchUp();
+    else this.#follow();
   }
 
   /**
-   * The server has a version that is not in what it hands over of the document: one
-   * that was written whole over the file, which only Hocuspocus can put in. It has to
-   * be asked again, for nobody says when that has been done.
+   * As long as a version is missing, the server is asked for the document again: it
+   * may be one written whole over the file, which only Hocuspocus can put in, and
+   * nobody says when that is done to a page that can't reach it.
    */
-  get #isBehind(): boolean {
-    const head = this.#head;
-    return !this.room.isLive && head !== null && head !== this.#since && !this.#own.has(head);
+  #follow(): void {
+    if (this.#missing === undefined || this.room.isClosing) {
+      clearTimeout(this.#following);
+      this.#following = undefined;
+      this.#asks = 0;
+      return;
+    }
+    this.#following ??= setTimeout(() => {
+      this.#following = undefined;
+      if (this.#missing === undefined || this.room.isClosing) return;
+      this.#asks += 1;
+      void this.room.catchUp();
+    }, this.#waitAfter(this.#asks));
   }
 
-  /**
-   * The file is at `version` now. Answers whether this document may lack what
-   * that says, and has to be asked for: whatever Hocuspocus tells this page, it
-   * tells it about as soon as the server does.
-   */
-  hear(version: contract.Version): boolean {
-    if (this.#own.has(version) || version === this.#since) return false;
-    if (!this.room.isLive) return true;
-    this.#since = version;
-    return false;
+  /** Longer each time. */
+  #waitAfter(times: number): number {
+    return Math.min(QUIET_MS * 2 ** times, LONGEST_ASK_MS) * (1 + Math.random());
   }
+
+  // ── what is still to be saved ──────────────────────────────────────────────
 
   /** The document took something in, from anybody but the server. */
   noteChange(): void {
     this.#changedAt = Date.now();
     this.#looks = 0;
+    this.#isLeftToIt = false;
     this.#lookSoon();
   }
 
-  /** This machine's copy was read into the document. It has that still, so nobody need be told that it isn't saved. */
+  /** What the document took in so far was this machine's copy of it, which has that still. */
   noteCopy(): void {
+    this.#copiedAt = this.#changedAt;
     this.#changedAt = undefined;
-  }
-
-  /** What the document has beyond `known`, if it has anything. */
-  #beyond(known = this.#stored): Uint8Array | undefined {
-    const update = Y.encodeStateAsUpdate(this.room.doc, Y.encodeStateVector(known.sv));
-    return Y.snapshotContainsUpdate(known, update) ? undefined : update;
   }
 
   /** For a room on its way out. */
   stopLooking(): void {
-    clearTimeout(this.#timer);
+    clearTimeout(this.#looking);
+    clearTimeout(this.#following);
   }
 
-  #lookSoon(wait = QUIET_MS): void {
-    clearTimeout(this.#timer);
+  #lookSoon(wait = this.#waitAfter(0)): void {
+    clearTimeout(this.#looking);
     if (this.room.isClosing) return;
-    this.#timer = setTimeout(() => this.look(), wait * (1 + Math.random()));
-  }
-
-  /** Longer each time, until something changes. */
-  #nextWait(): number {
-    return Math.min(QUIET_MS * 2 ** this.#looks, LONGEST_ASK_MS);
+    this.#looking = setTimeout(() => this.look(), wait);
   }
 
   /**
-   * WHILE HOCUSPOCUS IS AWAY, see to it that the server has all that this
-   * document has, and that the file says so: what a page that died had typed and
-   * not saved, and what two people typed at once. And that this document has what
-   * the file says. Otherwise that is Hocuspocus's to do, and there is nothing to
-   * look for.
+   * See to it that the server has what this document has, and that the file says so:
+   * what a page that died had typed and not saved, and what two people typed at
+   * once. While Hocuspocus has all of it, that is Hocuspocus's to do, and the first
+   * look leaves it to that. It may be gone before it has, though, or take the file to
+   * say it since before the backend was put back to a backup. So this looks on until
+   * the file says it, and from the second look sees to it here.
    */
   look(): void {
     const { room } = this;
-    if (!room.ready || room.replacement !== undefined || room.isClosing) return;
-    if (room.hasAll) {
-      this.#besideOn = undefined;
-      return;
-    }
-    const isBehind = this.#isBehind && room.isCaughtUp;
-    const isUnsaved = !room.rooms.readonly && this.#saveWhatIsLeft();
-    if (isBehind) void room.catchUp();
-    if (!isUnsaved && !isBehind) return;
-    this.#looks += 1;
-    this.#lookSoon(this.#nextWait());
-  }
-
-  /** Save what the server lacks, or the file, unless a save is on its way. Answers whether there is any such thing, or may be. */
-  #saveWhatIsLeft(): boolean {
-    const { room } = this;
+    if (!room.ready || room.replacement !== undefined || room.isClosing || room.rooms.readonly || !this.#isToBeSaved()) return;
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
-    // Answered, then, though its first try failed and nobody here was told: the server has its text.
-    if (!isOnItsWay && this.#sent !== undefined) {
-      this.#said = this.#sent.typed.text;
-      this.#sent = undefined;
-    }
-    if (isOnItsWay || !room.isCaughtUp) return true;
-    const isNotInFile = this.#besideOn !== undefined && this.#besideOn !== this.#since;
-    if (!isNotInFile && this.#beyond() === undefined) return false;
-    if (this.#refused?.text !== room.text.toString()) this.send();
-    return true;
+    const isLeftToIt = room.hasAll && !this.#isLeftToIt;
+    this.#isLeftToIt = room.hasAll;
+    if (!isLeftToIt && !isOnItsWay && room.isCaughtUp) this.send();
+    this.#lookSoon(isLeftToIt ? WITH_THE_SERVICE_MS * (1 + Math.random()) : this.#waitAfter(this.#looks++));
+  }
+
+  /** What the document has beyond `known`, if it has anything. */
+  #beyond(known = this.#has): Uint8Array | undefined {
+    const update = Y.encodeStateAsUpdate(this.room.doc, Y.encodeStateVector(known.sv));
+    return Y.snapshotContainsUpdate(known, update) ? undefined : update;
+  }
+
+  /** Whether the file, as far as this browser has it, says what is on screen. */
+  get #isInTheFile(): boolean {
+    const { rooms, entry, text } = this.room;
+    const head = rooms.token(entry);
+    const file = head === null ? undefined : rooms.workspace.cachedAt(entry, head);
+    return file?.kind === "text" && lineFeeds(file.text) === text.toString();
+  }
+
+  /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. */
+  get #refused(): Sent | undefined {
+    const last = this.#last;
+    const isRefused = last?.tooLarge !== undefined || last?.answer?.rejected === true;
+    return isRefused && last!.typed.text === this.room.text.toString() ? last : undefined;
+  }
+
+  /** Whether a save would bring the server something, or the file. */
+  #isToBeSaved(): boolean {
+    if (this.#isInTheFile || this.#refused !== undefined) return false;
+    const { answer, typed } = this.#last ?? {};
+    // Kept beside the file, and typed on an older version than what is on screen now. On the same one it would be again.
+    const isWorthAnother = answer?.rejected === false && answer.draft === true && typed!.since !== this.#proof;
+    return isWorthAnother || this.#beyond() !== undefined;
+  }
+
+  /** Whether something is here that nobody else is known to have, and that no save is on its way with. */
+  get #isLeft(): boolean {
+    if (this.room.hasAll || this.#isInTheFile) return false;
+    const last = this.#last;
+    const isOnItsWay = last !== undefined && last.answer === undefined && last.tooLarge === undefined;
+    return this.#beyond(isOnItsWay ? together(this.#has, last.had) : this.#has) !== undefined;
+  }
+
+  /** What the server would not take of what is on screen. */
+  refusal(): Refusal | undefined {
+    const refused = this.room.replacement === undefined ? this.#refused : undefined;
+    // Hocuspocus may have given it to the file all the same.
+    if (refused === undefined || this.#isInTheFile) return undefined;
+    return { since: refused.refusedSince!, why: refused.tooLarge };
   }
 
   /** Since when there has been something here that nobody else is known to have, and no save is on its way with. */
   unsavedSince(): number | undefined {
-    return this.room.rooms.readonly ? undefined : this.#beyondSince();
+    return this.room.rooms.readonly ? undefined : (this.refusal()?.since ?? this.#leftSince());
   }
 
   /** The same, for somebody who may only read, and so can't have it saved. */
   notInFileSince(): number | undefined {
-    return this.room.rooms.readonly ? this.#beyondSince() : undefined;
+    return this.room.rooms.readonly ? this.#leftSince() : undefined;
   }
 
-  #beyondSince(): number | undefined {
-    if (this.room.replacement !== undefined || this.#changedAt === undefined) return undefined;
-    if (this.#refused?.text === this.room.text.toString()) return this.#refused.since;
-    if (this.room.hasAll) return undefined;
-    return this.#beyond(this.#sent && together(this.#stored, this.#sent.had)) && this.#changedAt;
+  #leftSince(): number | undefined {
+    const since = this.#changedAt ?? this.#copiedAt;
+    return since !== undefined && this.room.replacement === undefined && this.#isLeft ? since : undefined;
   }
+
+  // ── saving ─────────────────────────────────────────────────────────────────
 
   #typed(origin: contract.StatedOrigin): Typed {
     const { room } = this;
+    const last = this.#last;
+    // What is typed after a save is typed on that, until its answer says what became of it.
+    const isOnLast = last !== undefined && last.answer === undefined && last.tooLarge === undefined && last.proofs === this.#proofs;
     return {
       text: room.text.toString(),
       document: room.document!,
-      since: this.#since ?? room.document!,
+      since: isOnLast ? last.transaction : (this.#proof ?? room.document!),
       update: this.#beyond() ?? NOTHING,
       origin,
     };
@@ -208,54 +316,60 @@ export class RoomStore {
   send(origin: contract.StatedOrigin = "typing"): Submission {
     const { room } = this;
     if (room.replacement !== undefined) return this.#keepAsDraft(origin);
-    const askedAt = Date.now();
     const typed = this.#typed(origin);
+    const refusedSince = this.#last?.refusedSince;
     const submission = room.rooms.workspace.save(room.entry, typed);
-    const { transaction } = submission;
-    const sent = (this.#sent = { typed, had: Y.snapshot(room.doc), transaction });
-    this.#own.add(transaction);
-    // What is typed next is typed on this.
-    this.#since = transaction;
-    /** Taken note of here rather than by whoever awaits, who may not. */
-    void submission.settled.then(
+    const { transaction, answered } = submission;
+    const sent: Sent = { typed, transaction, answered, had: Y.snapshot(room.doc), over: this.#has, proofs: this.#proofs, refusedSince };
+    this.#last = sent;
+    this.#unheard.add(transaction);
+    const askedAt = Date.now();
+    /** Taken note of here rather than by whoever awaits, who may not, and hears only of the first try. */
+    void answered.then(
       (answer) => {
-        if (this.#sent === sent) this.#sent = undefined;
-        this.#said = typed.text;
-        if (answer.rejected) {
-          this.#refused = { text: typed.text, since: this.#refused?.since ?? askedAt };
-          void room.catchUp();
-          return;
-        }
-        this.#refused = undefined;
-        this.#besideOn = answer.draft ? typed.since : undefined;
-        if (!answer.draft || room.isLive) this.#stored = together(this.#stored, sent.had);
-        if (!answer.draft) return;
-        // Typed on something older than the file: Hocuspocus says what both make, or the next save does, on what the file says now.
-        if (room.isLive) this.#since = this.#head ?? this.#since;
-        else {
-          /**
-           * The file isn't at what this page took it to be at, and nobody is here
-           * to say why. If the server went back to a backup, it lacks what this
-           * page counts as stored. So nothing counts as stored until it has said
-           * what it has: the page says that it is unsaved, and one that goes
-           * meanwhile leaves all of its document behind.
-           */
-          this.#stored = Y.emptySnapshot;
-          void room.catchUp();
-        }
-        this.#lookSoon();
+        sent.answer = answer;
+        sent.refusedSince = answer.rejected ? (sent.refusedSince ?? askedAt) : undefined;
+        this.#hearAnswer(sent, answer);
       },
       (reason) => {
-        if (reason instanceof NotStored && this.#sent === sent) this.#sent = undefined;
+        this.#unheard.delete(transaction);
+        if (reason instanceof NotStored) Object.assign(sent, { tooLarge: reason.message, refusedSince: sent.refusedSince ?? askedAt });
+        else if (this.#last === sent) this.#last = undefined;
         this.#lookSoon();
       },
     );
     return submission;
   }
 
+  /** What the server says of a save in the end. */
+  #hearAnswer(sent: Sent, answer: contract.Response): void {
+    const { room } = this;
+    if (answer.rejected) return void room.catchUp();
+    // Not if it turned out since to lack what the save took it to have: then it lacks that still.
+    const isAllThere = hasAllOf(this.#has, sent.over);
+    if (isAllThere && (!answer.draft || room.isLive)) this.#has = together(this.#has, sent.had);
+    if (!answer.draft) {
+      // A version follows the one it was typed on. So if a newer one than that is proven by now, that is newer than this too.
+      if (sent.proofs === this.#proofs) this.#proof = sent.transaction;
+      if (!isAllThere) void room.catchUp();
+    } else if (!room.isLive) {
+      /**
+       * Kept beside: the file isn't at what this page took it to be at, and nobody is
+       * here to say why. If the server went back to a backup, it lacks what this
+       * page counts as stored. So nothing counts as that until it has said what it
+       * has: the page says that it is unsaved, and one that goes meanwhile leaves
+       * all of its document behind.
+       */
+      this.#has = Y.emptySnapshot;
+      void room.catchUp();
+    }
+    this.#lookSoon();
+  }
+
   /** The room is being put down: nobody here will look again. */
   sendWhatIsLeft(): void {
-    if (this.room.replacement === undefined && this.#sent === undefined && this.unsavedSince() !== undefined) this.send("leaving");
+    const { replacement, rooms } = this.room;
+    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft) this.send("leaving");
   }
 
   /**
@@ -267,32 +381,55 @@ export class RoomStore {
    */
   rescue(): void {
     const { document, replacement, rooms, entry } = this.room;
-    if (document === undefined || replacement !== undefined || rooms.readonly || this.#changedAt === undefined) return;
-    if (this.#sent !== undefined && this.#sent.typed.text === this.room.text.toString())
-      return rooms.workspace.rescue(entry, this.#sent.typed, this.#sent.transaction);
-    if (this.#beyond() !== undefined && this.#refused?.text !== this.room.text.toString()) rooms.workspace.rescue(entry, this.#typed("leaving"));
+    if (document === undefined || rooms.readonly) return;
+    const text = this.room.text.toString();
+    if (replacement !== undefined) {
+      const isKept = text === (this.#kept?.text ?? "");
+      if (!isKept) rooms.workspace.rescueBeside(entry, text);
+      else if (this.#kept?.isAnswered === false) rooms.workspace.rescueBeside(entry, text, this.#kept.transaction);
+      return;
+    }
+    if (this.#changedAt === undefined || this.#refused !== undefined) return;
+    const last = this.#last;
+    if (last !== undefined && last.answer === undefined && last.typed.text === text) return rooms.workspace.rescue(entry, last.typed, last.transaction);
+    // Also if Hocuspocus has it, which may be gone before it has stored it.
+    if (!this.#isInTheFile && this.#beyond() !== undefined) rooms.workspace.rescue(entry, this.#typed("leaving"));
   }
 
-  /** The file is not this room's text any more, so what is typed can go nowhere but its history. */
-  #keepAsDraft(origin: contract.StatedOrigin = "typing"): Submission {
-    return this.room.rooms.workspace.keep(this.room.entry, this.room.text.toString(), undefined, origin);
+  // ── a file that is this room's text no more ────────────────────────────────
+
+  /** What is typed can go nowhere but the file's history. */
+  #keepAsDraft(origin: contract.StatedOrigin = "typing", text = this.room.text.toString()): Submission {
+    const submission = this.room.rooms.workspace.keep(this.room.entry, text, undefined, origin);
+    const kept: Kept = { text, transaction: submission.transaction, isAnswered: false };
+    this.#kept = kept;
+    void submission.answered.then(() => (kept.isAnswered = true), () => undefined);
+    submission.settled.catch(() => undefined);
+    return submission;
   }
 
   /**
    * The file has another document now, and says `file`. What this one says is
-   * kept in its author's history if it is something else: here nobody knows which
-   * of it the file ever had. Not twice, if a save said it.
+   * kept in its author's history if it is something else, WHATEVER THE SERVER HAD
+   * OF IT BEFORE: that may be gone with the document, and nobody here can know.
+   * Once is enough: a save that says it, refused because of the other document, is
+   * in that history.
    */
   keepUnless(file: string): void {
+    const { rooms, entry } = this.room;
     const text = this.room.text.toString();
-    if (this.room.rooms.readonly || text === file) return;
-    if ((this.#sent?.typed.text ?? this.#said) !== text) void this.#keepAsDraft().settled.catch(() => undefined);
-    this.room.rooms.wentToHistory(this.room.entry);
+    if (rooms.readonly || text === file) return;
+    const isRefusedForIt = (answer: contract.Response | undefined) => answer?.rejected === true && answer.reason === OTHER_DOCUMENT;
+    const last = this.#last?.typed.text === text ? this.#last : undefined;
+    const keep = () => void this.#keepAsDraft("typing", text);
+    if (last === undefined || last.tooLarge !== undefined || (last.answer !== undefined && !isRefusedForIt(last.answer))) keep();
+    else void last.answered.then((answer) => (isRefusedForIt(answer) ? undefined : keep()), keep);
+    rooms.wentToHistory(entry);
   }
 
   /** The file is no text any more: what this room was showing is kept in its author's history, if it was showing any. */
   keepWhatWasShowing(): void {
-    if (!this.room.rooms.readonly && this.room.ready && this.room.text.length > 0) void this.#keepAsDraft().settled.catch(() => undefined);
+    if (!this.room.rooms.readonly && this.room.ready && this.room.text.length > 0) this.#keepAsDraft();
   }
 }
 
@@ -301,19 +438,160 @@ export class RoomStore {
 // with every other type from a build.
 import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type { askWithNoEnd, unsavedThrough } from "./room.harness";
+import type {
+  beRefused,
+  goAfterAFailedTry,
+  goBackAroundASave,
+  goBackToAnOwnSave,
+  goBackUnderTheService,
+  goBackToAnotherDocument,
+  hearAlone,
+  hearOfOwnSaves,
+  hearOnASilentConnection,
+  openUnsavedWords,
+  outliveTheService,
+  saveSoonAfter,
+  typeInADeletedFile,
+  typeAfterTheServiceSaidSo,
+  typeMoreThanASaveCarries,
+  typeOnTheNewestKnown,
+} from "./room-store.harness";
 
 declare namespace RoomStore {
   /**
+   * NO SAVE TAKES OUT OF THE FILE WHAT ITS PAGE WAS NEVER SENT, however soon after
+   * somebody else's change it is made: before the page hears of that, or after, and
+   * before or after the change is on screen.
+   */
+  export type SavedSoonAfterSomebodyElse = Table<
+    typeof saveSoonAfter,
+    [
+      [args: ["a program", [0, 10, 25, 50, 75, 100, 150, 200, 240, 300, 500, 900]], expected: NothingUndone],
+      [args: ["a classmate", [0, 10, 25, 50, 75, 100, 150, 200, 240, 300, 500, 900]], expected: NothingUndone],
+    ]
+  >;
+  type NothingUndone = { undone: []; isAllThere: true; isEverywhere: true };
+
+  /** A page that takes itself for connected, and is sent nothing, sees what others type all the same, and doesn't take it out. */
+  export type OnASilentConnection = Table<
+    typeof hearOnASilentConnection,
+    [
+      [args: [{}], expected: SeenAllTheSame],
+      [args: [{ isToldOfAnother: true }], expected: SeenAllTheSame],
+    ]
+  >;
+  type SeenAllTheSame = { isLive: true; shown: "a\ntheirs\n"; file: "a mine theirs"; isSaved: true };
+
+  /** What is typed after a save is typed on that, before its answer too, but not once something newer is here. */
+  export type TypedOnTheNewestKnown = Expect<
+    Invoke<typeof typeOnTheNewestKnown, []>,
+    "=",
+    { twice: [true, true]; afterALateAnswer: [true, true] }
+  >;
+
+  /** Once the service says that a page has the newest version, what is typed there is a version at once, and the backend isn't asked. */
+  export type AfterTheServiceSaidSo = Expect<
+    Invoke<typeof typeAfterTheServiceSaidSo, []>,
+    "=",
+    { asked: 0; isVersion: true; file: "a mine theirs" }
+  >;
+
+  /** Somebody who can't reach the service sees each thing that is written soon after, the last as soon as the first. */
+  export type Alone = Expect<Invoke<typeof hearAlone, []>, "=", { isSoon: true }>;
+
+  /** To hear of one's own save is nothing to ask about, though it comes before the save's answer. */
+  export type OfOwnSaves = Expect<Invoke<typeof hearOfOwnSaves, []>, "=", { asked: 0; isEverCatchingUp: false }>;
+
+  /** What the service had of a dead classmate's and could not store is saved by whoever has the file open. */
+  export type OutlivesTheService = Expect<
+    Invoke<typeof outliveTheService, []>,
+    "=",
+    { file: "a\ntheirs\n"; page: "a\ntheirs\n"; isSaved: true }
+  >;
+
+  /** A backend that is put back to one of this page's own saves is given what it lacks, though nobody types again, and though the page goes. */
+  export type BackAtAnOwnSave = Table<
+    typeof goBackToAnOwnSave,
+    [
+      [args: [{}], expected: { file: "a\none\ntwo\n"; toolbar: "Saved, not live" }],
+      [args: [{ leaves: true }], expected: { file: "a\none\ntwo\n"; toolbar: undefined }],
+      [args: [{ leaves: true; isUntold: true }], expected: { file: "a\none\ntwo\nthree\n"; toolbar: undefined }],
+    ]
+  >;
+  /** Also while the service is there, which has all of it and doesn't know that the backend hasn't. */
+  export type BackUnderTheService = Expect<
+    Invoke<typeof goBackUnderTheService, []>,
+    "=",
+    { file: "a\none\ntwo\n"; toolbars: ["Synced", "Synced"] }
+  >;
+  /** Nor does a save that was on its way meanwhile, and is a version, bring back that the backend has what it lacks. */
+  export type BackAroundASave = Expect<Invoke<typeof goBackAroundASave, []>, "=", { file: "a\none\nthree\n" }>;
+
+  /** A backup can take the document and every save with it. What was on screen is in the history then, once, as its author is told. */
+  export type BackAtAnotherDocument = Table<
+    typeof goBackToAnotherDocument,
+    [
+      [args: [{}], expected: { page: "a\n"; told: 1; history: ["a\nfrom the tutor\nall morning\n"] }],
+      [args: [{ isPending: true }], expected: { page: "a\n"; told: 1; history: ["a\nfrom the tutor\nall morning\nand noon\n"] }],
+    ]
+  >;
+
+  /** A save whose first try failed is over once a later one is answered: as the page goes there is nothing to ask for, and what else is on screen is saved. */
+  export type AfterAFailedTry = Table<
+    typeof goAfterAFailedTry,
+    [
+      [args: [{}], expected: { tries: 2; asked: 0; notes: 0; file: "a mine" }],
+      [args: [{ isClosed: true }], expected: { tries: 2; asked: 1; notes: 0; file: "a mine theirs" }],
+    ]
+  >;
+
+  /** What the server refuses is said to be not saved, on whichever try it says so, and is sent once. The next word is sent with it. */
+  export type Refused = Table<
+    typeof beRefused,
+    [
+      [args: ["the first try"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Saved, not live" }],
+      [args: ["the second try"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Saved, not live" }],
+      [args: ["access is gone"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Not saved" }],
+    ]
+  >;
+
+  /** What the server would refuse for its size is not queued, and the page says why. */
+  export type MoreThanASaveCarries = Expect<
+    Invoke<typeof typeMoreThanASaveCarries, []>,
+    "=",
+    { toolbar: "Not saved"; why: "One save can carry about 12 MB that the server doesn't have yet."; sent: 0 }
+  >;
+
+  /** What this machine alone has is not said to be saved, whoever looks at it. */
+  export type WordsOfThisMachine = Table<
+    typeof openUnsavedWords,
+    [
+      [args: [{}], expected: { screen: "a\nnever saved\n"; toolbar: "Not saved yet"; then: "Synced"; file: "a\nnever saved\n" }],
+      [args: [{ readonly: true }], expected: { screen: "a\nnever saved\n"; toolbar: "Not all in the file"; then: "Not all in the file"; file: "a\n" }],
+    ]
+  >;
+
+  /** The last words typed in a deleted file are in its history like the rest of them, though the page goes at once. */
+  export type LastWordsInADeletedFile = Table<
+    typeof typeInADeletedFile,
+    [
+      [args: [{}], expected: { isDeleted: true; history: ["a\n", "a\ntyped after\n"]; notes: 0 }],
+      [args: [{ isLost: true }], expected: { isDeleted: true; history: ["a\n", "a\ntyped after\n"]; notes: 0 }],
+      [args: [{ isSaved: true }], expected: { isDeleted: true; history: ["a\n", "a\ntyped after\n"]; notes: 0 }],
+    ]
+  >;
+
+  /**
    * What is typed is unsaved until the backend has it, whoever's save that was,
-   * or the service, which gives it to the backend. Refused, it still is, whether
-   * or not the service has it.
+   * or the service, which gives it to the backend. Refused, it still is, though
+   * the service has it, until the file says it.
    */
   export type Unsaved = [
     Expect<Invoke<typeof unsavedThrough, [["type", "save"]]>, "=", [true, false]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "wait"]]>, "=", [true, true, true]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "a classmate saves it"]]>, "=", [true, false]>,
     Expect<Invoke<typeof unsavedThrough, [["type", "the service is back"]]>, "=", [true, false]>,
-    Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "the service is back"]]>, "=", [true, true, true]>,
+    Expect<Invoke<typeof unsavedThrough, [["type", "be refused", "the service is back", "wait a minute"]]>, "=", [true, true, true, false]>,
   ];
 
   /**

@@ -25,13 +25,13 @@ import type { contract, Submission } from "../wsfs";
 import { fromBase64 } from "../wsfs/bytes";
 import { jitter } from "../wsfs/loop";
 import { record } from "./room-record";
-import { LONGEST_ASK_MS, RoomStore } from "./room-store";
+import { LONGEST_ASK_MS, RoomStore, type Refusal } from "./room-store";
 import { CONTENT } from "./room-text";
 import type { Copy, Provider, Replacement } from "./room-types";
 import type { Rooms } from "./rooms";
 import { seedOf } from "./seed";
 
-export type { Enter, Persist, Provider, Replacement } from "./room-types";
+export type { Enter, Persist, Provider, Replacement, Told } from "./room-types";
 
 /**
  * How long to leave between tries at asking for the document, doubling from
@@ -177,13 +177,17 @@ export class Room {
   #letIn(): void {
     if (this.ready || this.isClosing || this.replacement !== undefined || this.document === undefined) return;
     this.ready = true;
-    this.#provider = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, () => void this.catchUp());
+    this.#provider = this.rooms.enter(nameRoom(this.entry, this.document), this.doc, {
+      over: () => void this.catchUp(),
+      includes: (version) => this.#roomStore.include(version),
+    });
     this.#endOpening?.();
   }
 
   /** The server says that the file is at `version`, and has this `document`: until somebody opens it, the one it will begin with. */
   hear(version: contract.Version, document = version): void {
-    if (this.#roomStore.hear(version) || document !== this.document) void this.catchUp();
+    this.#roomStore.hear(version);
+    if (document !== this.document) void this.catchUp();
   }
 
   /**
@@ -262,6 +266,11 @@ export class Room {
   /** Since when this room has held something that isn't saved. See `RoomStore`. */
   unsavedSince(): number | undefined {
     return this.#roomStore.unsavedSince();
+  }
+
+  /** What the server would not take of what is on screen, if it said so. */
+  refusal(): Refusal | undefined {
+    return this.#roomStore.refusal();
   }
 
   /** Since when it has held what isn't in the file, and this person, who may only read, can't save. */
@@ -486,9 +495,9 @@ declare namespace Room {
   >;
 
   /**
-   * A page can hear of a version before its words, and take what it saves then for
-   * the newest. The save is what its author saw, and the file still says what
-   * everybody typed, though nobody types again: the service is told of every save.
+   * A page can hear of a version before its words. What it saves then is what its
+   * author saw, and the file still says what everybody typed, though nobody types
+   * again.
    */
   export type OverAVersionNotSeen = Expect<
     Invoke<typeof saveOverAVersionNotSeen, []>,
@@ -517,14 +526,15 @@ declare namespace Room {
    * THE FILE HAS ANOTHER DOCUMENT, with the same text or an older one: nothing
    * is in it twice, whatever the page and its machine have of the first. The page
    * goes on in the second. What it said that the file doesn't is in its author's
-   * history, once, and they are told: not again, if it was a version already, and
-   * not what somebody who may only read had.
+   * history, once, and they are told: also if it was a version before, which may be
+   * gone with a backup, and nobody here can know. Not what somebody who may only
+   * read had.
    */
   export type AnotherDocument = Table<
     typeof goOnInAnotherDocument,
     [
       [args: [{ types: true }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
-      [args: [{ isWritten: true }], expected: { page: "a\nb\nwritten\n"; file: "a\nb\nwritten\n"; history: []; told: 1; isKept: true; then: "a\nb\nwritten\non\n"; isTheSame: true; isSaved: true }],
+      [args: [{ isWritten: true }], expected: { page: "a\nb\nwritten\n"; file: "a\nb\nwritten\n"; history: ["a\nb\n"]; told: 1; isKept: true; then: "a\nb\nwritten\non\n"; isTheSame: true; isSaved: true }],
       [args: [{ isOlder: true; types: true }], expected: { page: "a\n"; file: "a\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\non\n"; isTheSame: true; isSaved: true }],
       [args: [{ gone: "and back" }], expected: { page: "a\nb\n"; file: "a\nb\n"; history: ["a\nb\ntyped\n"]; told: 1; isKept: true; then: "a\nb\non\n"; isTheSame: true; isSaved: true }],
       [

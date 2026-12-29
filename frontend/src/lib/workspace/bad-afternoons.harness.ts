@@ -12,12 +12,16 @@
  * the letter, whatever became of it, since that is what a snapshot names. Only a
  * page that is killed takes one with it, if it was made in that last moment.
  *
+ * AND EVERY SNAPSHOT NAMES WHAT WAS ON SCREEN: the text of the version that it
+ * names is the one its author was looking at, whether the file was open or not.
+ *
  * LOOKED AT IN THE MIDDLE TOO, whenever everything has been back for a minute: what
  * goes wrong is often put right by the next thing that anybody does, and nobody may
  * do anything next.
  *
- * `isMadeAgain`: and the file gets another document now and then, or is gone
- * from the backend, and is made again by whoever has it open. Nothing is
+ * `isMadeAgain`: and the file gets another document now and then, or the backend is
+ * put back to a backup, which has less of the file, or none of it, and then it is
+ * made again by whoever has it open. What no page had on screen then is gone. Nothing is
  * there twice then either. What was in no save by then is in its author's
  * history, or at least on their machine; and a deletion that was in none is undone.
  */
@@ -47,6 +51,9 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   const gone = new Set<string>();
   const did: string[] = [];
   const wrong: string[] = [];
+  /** Each snapshot taken, what was on screen then, and whose page it was. */
+  const snapshots = new Map<string, { screen: string; at: number; page: Page }>();
+  let putBack: (() => void) | undefined;
   let number = 0;
   const word = () => {
     const made = `<${(number += 1)}>`;
@@ -113,6 +120,29 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (page.room()?.ready && !page.room()!.isClosing) page.room()!.send("run");
       if (next() < 0.5) await rest();
     }],
+    // As `snapshot.ts` does: what is on screen and in no version is saved first.
+    [3, "run the file, open or not", () => {
+      const { page, readonly } = pick(places);
+      const room = page.room();
+      const shown = page.workspace.shown("E-f")?.payload;
+      const screen = page.rooms.byEntry.has("E-f") ? room?.typedText : shown?.kind === "text" ? shown.text : undefined;
+      if (screen === undefined || readonly) return;
+      const isShown = shown?.kind === "text" && shown.text === screen;
+      const storedTransactions = new Map(isShown ? [] : [["E-f", room!.send("run").transaction]]);
+      const { transaction, settled } = page.workspace.snapshot(["E-f"], { storedTransactions });
+      settled.catch(() => undefined);
+      snapshots.set(transaction, { screen, at: Date.now(), page });
+    }],
+    // Of a file that is closed: refused if somebody else's version comes first, and nobody is shown it then.
+    [2, "a program on a page writes the file, which is closed", async () => {
+      const { page, readonly } = pick(places);
+      if (readonly || !page.room()?.ready) return;
+      await page.rooms.close("E-f");
+      const shown = page.workspace.shown("E-f")?.payload;
+      if (shown?.kind === "text") page.workspace.write("f", `${shown.text}# written\n`).settled.catch(() => undefined);
+      await pass(next() * 1_000);
+      void page.opening();
+    }],
     [1, "a minute's rest", () => rest()],
     [2, "kill a page", async () => {
       const place = pick(places);
@@ -133,8 +163,21 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     }],
     [6, "wait", () => pass(next() * 8_000)],
   ];
+  /** The backend lost what it had, but for this. What is on no page any more went with it. */
+  const goBack = (to: () => void) => {
+    world.backendAway(true, pages());
+    to();
+    const said = ready().map((page) => page.says()).join("\n");
+    for (const one of alive) if (!said.includes(one)) alive.delete(one);
+    world.backendAway(false, pages());
+  };
   if (isMadeAgain)
-    steps.push([2, "the file gets another document", () => {
+    steps.push([2, "a backup is made", () => {
+      // Not while a write from outside waits: put back, it would be made in the document a second time ("Known limits" in SYNCING.md).
+      if (server.names().includes("f") && server.writesWaiting("f") === 0) putBack = server.backUp("f");
+    }], [2, "the last backup is put back", () => {
+      if (putBack !== undefined && server.names().includes("f")) goBack(putBack);
+    }], [2, "the file gets another document", () => {
       server.makeAgain("f");
       // The backend was started again to find that out, which cut every stream.
       if (world.isBackendAway()) return;
@@ -142,12 +185,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       world.backendAway(false, pages());
     }], [1, "a backup from before the file was made is put back", async () => {
       if (ready().length === 0) return;
-      world.backendAway(true, pages());
-      server.lose("f");
-      // What was saved, and is on no page any more, went with it.
-      const said = ready().map((page) => page.says()).join("\n");
-      for (const one of alive) if (!said.includes(one)) alive.delete(one);
-      world.backendAway(false, pages());
+      goBack(() => server.lose("f"));
       await pass(15_000);
     }]);
   /** What isn't as it has to be, once everything has been back for a while. */
@@ -161,13 +199,24 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     return [
       ...[...world.saves.values()].filter(({ said, screen }) => said !== screen).map(() => "a save isn't what its author saw"),
       ...[...world.saves].filter(([transaction, { said, at, page }]) => server.everHad.get(transaction) !== said && !wentWithItsPage(at, page.killedAt)).map(([transaction]) => `no such save ${transaction}`),
+      ...[...snapshots].filter(([transaction, { screen, at, page }]) => {
+        if (wentWithItsPage(at, page.killedAt)) return false;
+        // It came while the backend had no such file, after an old backup was put back.
+        if (server.snapshotsOfNothing.has(transaction) && !server.snapshots.has(transaction)) return false;
+        const named = server.snapshots.get(transaction)?.get("E-f");
+        return named == null || server.everHad.get(named) !== screen;
+      }).map(([transaction]) => `a snapshot isn't of what was on screen ${transaction}`),
       ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
       ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
       ...(new Set(found).size === found.length ? [] : ["said twice"]),
       // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
       // And not of somebody who may only read, who may be alone in one and can't bring it up.
       ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.says("E-f", page.room()?.document ?? "") !== file).map(() => "a document says something else"),
-      ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
+      // Or it says so: a reader's page alone may have what a backup that was put back lacks ("Known limits" in SYNCING.md).
+      ...places
+        .filter(({ page }) => page.says() !== file)
+        .filter(({ page, readonly }) => !(isMadeAgain && readonly && page.room()?.notInFileSince() !== undefined))
+        .map(() => "a page says something else"),
       ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
     ];
   };

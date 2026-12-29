@@ -311,7 +311,7 @@ export const watchManyType = async () => {
 // ── what is written whole over an open file ──────────────────────────────────
 
 /** Text by its lines, in the order of the alphabet: people typed in the same place. */
-const linesOf = (text: string) => text.split("\n").sort().join(" ").trim();
+export const linesOf = (text: string) => text.split("\n").sort().join(" ").trim();
 
 /**
  * Two people type, a program writes the file as it is by then, and they type on.
@@ -354,9 +354,10 @@ export const writeWhileTwoType = async ({ isAway = false, diesAfter, isUnheard =
 };
 
 /** What the toolbar says of a page's file (`SyncState.svelte`), if it has been as it is now for long. */
-const labelOf = (page: Page) => {
+export const labelOf = (page: Page) => {
   const room = page.room()!;
-  const facts = { unansweredSince: room.unsavedSince(), isOpen: room.ready, isCaughtUp: room.isCaughtUp, notInFileSince: room.notInFileSince(), replacedBy: undefined };
+  const sinces = [page.workspace.unansweredSince("E-f"), room.unsavedSince()].filter((since) => since !== undefined);
+  const facts = { unansweredSince: sinces.length === 0 ? undefined : Math.min(...sinces), isOpen: room.ready, isCaughtUp: room.isCaughtUp, notInFileSince: room.notInFileSince(), refusal: room.refusal(), replacedBy: undefined };
   return describe({ ...facts, cutOffSince: room.isLive ? undefined : 0 }, Date.now()).label;
 };
 
@@ -527,7 +528,7 @@ export const loseTheFile = async ({ isApart = false, isEmpty = false }: { isApar
 };
 
 /** The service is away. Whether the page says that something is unsaved, after each step. */
-export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a classmate saves it" | "the service is back" | "wait")[]) => {
+export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a classmate saves it" | "the service is back" | "wait" | "wait a minute")[]) => {
   const { openPage, server, service } = createWorld({ f: "a\n" });
   service.away(true);
   const page = await openPage();
@@ -538,8 +539,12 @@ export const unsavedThrough = async (steps: ("type" | "save" | "be refused" | "a
     page.client.transport.submit = async (...given) => (step === "be refused" ? { rejected: true, reason: "read-only" } : submit(...given));
     if (step === "type") page.type("typed\n", { isSaved: false });
     else if (step === "save" || step === "be refused") void room.send();
-    else if (step === "the service is back") service.away(false);
-    else if (step === "a classmate saves it") {
+    else if (step === "wait a minute") await pass(60_000);
+    else if (step === "the service is back") {
+      service.away(false);
+      // The page tries again by itself, some seconds later.
+      for (let n = 0; n < 200 && !room.isLive; n += 1) await pass(100);
+    } else if (step === "a classmate saves it") {
       const update = toBase64(Y.encodeStateAsUpdate(room.doc));
       void server.client("classmate").transport.submit("WS-1", {
         op: "save", transaction: "THEIRS", id: "E-f", document: room.document!, content_version: "V-1-f", content: room.text.toString(), update, offset: 0,
@@ -578,7 +583,7 @@ export const typeAfterTheServerWentBack = async ({ isCut = false, isAlone = fals
   await pass(60_000);
   const said = { file: file(), page: page.says(), unsaved: page.room()!.unsavedSince() !== undefined };
   service.away(false);
-  await pass(5_000);
+  await pass(20_000);
   return { ...said, document: shared() };
 };
 
@@ -970,7 +975,8 @@ export const openPastAnUnreadableUpdate = async () => {
 /**
  * A classmate types and saves while this page's connection to the service brings
  * nothing, which it doesn't notice: it hears of the new version all the same, by
- * its stream. It saves what is on its screen, as a run does, with nothing typed.
+ * its stream. A second later, before it asks for that by itself, it saves what is
+ * on its screen, as a run does, with nothing typed.
  * What everybody has a while after the connection was made again.
  */
 export const saveOverAVersionNotSeen = async () => {
@@ -979,7 +985,7 @@ export const saveOverAVersionNotSeen = async () => {
   for (const page of [mine, classmate]) await page.open();
   service.silence(mine.room()!.doc);
   classmate.type("theirs\n");
-  await pass(3_000);
+  await pass(1_000);
   const screen = mine.says();
   const { transaction } = mine.room()!.send();
   await pass(60_000);

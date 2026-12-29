@@ -150,5 +150,5 @@ export const closeOnManyLoudPrograms = async (workspaces: number) => {
   }
   stash("WS", { entry: "E", save: save("E", "TX", `${"a long file\n".repeat(25_000)}typed last`), at: 0, session: "S" });
   const snapshots = listNotes().map((one) => (JSON.parse(one) as { snapshot: string }).snapshot);
-  return { typing: listStashed("WS").map((one) => one.save.content.slice(-10)), hasTheLastRun: snapshots.includes(`S-${workspaces - 1}`) };
+  return { typing: listStashed("WS").map((one) => String(one.save.content).slice(-10)), hasTheLastRun: snapshots.includes(`S-${workspaces - 1}`) };
 };

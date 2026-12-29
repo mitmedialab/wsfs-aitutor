@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, type Id, type Metadata, type WatchedState } from "./contract";
+import { changesNothing, type Id, type Metadata, type Transaction, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -79,7 +79,7 @@ export const connect = (options: Options): Workspace => {
   let index = paths.index(effectiveView.view);
 
   const answers = createAnswers(store, restoredOutbox.answeredTransactions);
-  const { answeredTransactions, recordAnswer, awaitAnswer } = answers;
+  const { answeredTransactions, recordAnswer, awaitAnswer, giveUp } = answers;
 
   const content: Content = cache((entry, version) => readAt(entry, version));
 
@@ -94,6 +94,12 @@ export const connect = (options: Options): Workspace => {
   const asShown = (entry: Metadata): Metadata => {
     const { version, after } = queue.makingOn(entry.id, entry.content_version ?? null);
     return { ...entry, content_version: after ?? version };
+  };
+  const shown: Workspace["shown"] = (id) => {
+    const entry = effectiveView.view.get(id);
+    if (entry === undefined) return undefined;
+    const at = asShown(entry);
+    return { version: at.content_version ?? null, payload: content.peek(at) };
   };
   /** What nobody is shown any more is let go. */
   const letGoOfOthers = (entry: Metadata | undefined) => {
@@ -151,7 +157,7 @@ export const connect = (options: Options): Workspace => {
     map = confirmed.applyEvent(map, event);
     const own = queue.find(event.transaction)?.request;
     // One of this client's own, whose answer was lost on the way: this is it.
-    if (own !== undefined) recordAnswer(event.transaction);
+    if (own !== undefined) recordAnswer(event.transaction, { rejected: false });
     if (event.type === "write" || event.type === "create") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined });
     // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
     flight.settle(event.transaction, { rejected: false });
@@ -203,6 +209,7 @@ export const connect = (options: Options): Workspace => {
     confirmedView: () => map,
     view: () => effectiveView.view,
     queue,
+    shown,
     recordedTransactions: answeredTransactions,
     waitUntilHeard: awaitAnswer,
     submit,
@@ -274,6 +281,7 @@ export const connect = (options: Options): Workspace => {
       bytes.forget(
         queue.evict(unreadable.map(({ transaction }) => transaction)),
       );
+      for (const { transaction, why } of unreadable) giveUp(transaction, new Error(why));
       options.onLoss?.(unreadable);
     }
     /**
@@ -286,15 +294,25 @@ export const connect = (options: Options): Workspace => {
      * by themselves when the server is back before the stream is: they
      * were answered before this asks, or the snapshot stands at the last
      * of them.
+     *
+     * UNLESS ONE IN FRONT OF THAT HAS NO ANSWER: a tab that died left it, and
+     * the one the snapshot shows is another tab's. Then all of them stay, and
+     * are presented one after another until each has its answer.
      */
     const answeredBefore = queue
       .entries()
       .map(({ request }) => request.transaction)
       .filter((transaction) => answeredTransactions.has(transaction));
     const snapshot = await transport.initialize(workspace, presented);
+    const ruledNow = new Set([...snapshot.applied_transactions, ...snapshot.rejected_transactions.map(({ transaction }) => transaction)]);
+    const hasAnswer = (transaction: Transaction) => ruledNow.has(transaction) || answeredTransactions.has(transaction);
+    let isAnyLeftInFront = false;
     const shown = snapshot.entries.flatMap(({ id, content_version }) => {
       const saves = queue.chain(id).map(({ request }) => request.transaction);
-      return saves.slice(0, saves.findIndex((transaction) => transaction === content_version) + 1);
+      const at = saves.findIndex((transaction) => transaction === content_version);
+      if (saves.slice(0, Math.max(at, 0)).every(hasAnswer)) return saves.slice(0, at + 1);
+      isAnyLeftInFront = true;
+      return [];
     });
     const applied = new Set([...snapshot.applied_transactions, ...answeredBefore, ...shown]);
     /**
@@ -312,9 +330,11 @@ export const connect = (options: Options): Workspace => {
     for (const transaction of applied) {
       const request = queue.find(transaction)?.request;
       const { draft = beside.has(transaction) } = (request ?? {}) as { draft?: boolean };
-      flight.settle(transaction, { rejected: false, draft });
+      const answer = { rejected: false, draft } as const;
+      flight.settle(transaction, answer);
+      recordAnswer(transaction, answer);
     }
-    ruled.forEach(recordAnswer);
+    for (const { transaction, reason, version } of snapshot.rejected_transactions) recordAnswer(transaction, { rejected: true, reason, version });
     const entries = confirmed.snapshot(snapshot.entries);
     const createAll = await createLostAgain(entries);
     map = entries;
@@ -336,7 +356,7 @@ export const connect = (options: Options): Workspace => {
     snapshot.entries.forEach(warmEntry);
     // Asked again only when that took something off the queue, or it would never end.
     const hasMoved = presented.some(({ transaction }) => queue.find(transaction) === undefined);
-    return { token: snapshot.token, isRest: isRest && hasMoved };
+    return { token: snapshot.token, isRest: (isRest || isAnyLeftInFront) && hasMoved };
   };
 
   const sync = loop.run(
@@ -385,6 +405,11 @@ export const connect = (options: Options): Workspace => {
      */
     read: async (path) => content.read(asShown(entryAt(path))),
     readCached: (path) => content.peek(asShown(entryAt(path))),
+    shown,
+    cachedAt: (id, version) => {
+      const entry = effectiveView.view.get(id);
+      return entry && content.peek({ ...entry, content_version: version });
+    },
     /**
      * Straight to the transport, past the cache. The cache is keyed by the
      * token an entry is CURRENTLY at, which is exactly the version this is
@@ -475,6 +500,10 @@ export const connect = (options: Options): Workspace => {
     write: mutator.write,
     save: mutator.save,
     rescue: rescuer.rescue,
+    rescueBeside: (entry, text, transaction) => {
+      const version = effectiveView.view.get(entry)?.content_version;
+      if (version != null) rescuer.rescueBeside(entry, version, text, transaction);
+    },
     recover: rescuer.recover,
 
     keep: mutator.keep,
@@ -506,7 +535,7 @@ export const connect = (options: Options): Workspace => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting, writeAfterASaveBeside } from "./own-saves.harness";
+import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting, takeOverFromADeadTab, writeAfterASaveBeside } from "./own-saves.harness";
 import type {
   saveAfterAnOutage,
   savesTypedWhileAClassmateStored,
@@ -537,6 +566,12 @@ import type {
  * text was made from (`Made` in `outbox.ts`), and a reader is shown the newest.
  */
 declare namespace connect.ownSaves {
+  /** What a dead tab left behind is sent, also what lies before a save that another tab has sent already. */
+  export type OfADeadTab = Expect<
+    Invoke<typeof takeOverFromADeadTab, []>,
+    "=",
+    { kept: ["start\none\n", "start\none\ntwo\n", "start\nthree\n"]; file: "start\nthree\n" }
+  >;
   /**
    * A FILE CLOSED WITH ITS SAVE WAITING AND OPENED AGAIN shows that save. It
    * showed the file from before it, and closing it again took the save's

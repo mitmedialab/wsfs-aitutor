@@ -6,11 +6,11 @@
  *
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
-import { ENTRY_UNKNOWN, type Id } from "./contract";
+import { ENTRY_UNKNOWN, type Id, type Transaction, type Version } from "./contract";
 import { mint, session } from "./identity";
 import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
-import { toSave } from "./mutations";
+import { toKept, toSave } from "./mutations";
 import { sizeInJson } from "./outbox";
 import { forget, listStashed, STALE_MS, stash, type StashedSave } from "./stash";
 import type { Transport } from "./transport";
@@ -36,7 +36,10 @@ export const rescueAndRecovery = ({
   transport: Transport;
   /** How long to wait before a note with no answer is sent again: as the sync loop does. */
   timing?: Timing;
-}): Pick<Workspace, "rescue" | "recover" | "stop"> => {
+}): Pick<Workspace, "rescue" | "recover" | "stop"> & {
+  /** `Workspace.rescueBeside`, of a file that was at `version`. */
+  rescueBeside: (entry: Id, version: Version, text: string, transaction?: Transaction) => void;
+} => {
   const send = ({ save }: StashedSave, options: { keepalive?: boolean } = {}) => transport.submit(workspace, save, options);
 
   let isStopped = false;
@@ -47,13 +50,16 @@ export const rescueAndRecovery = ({
       wake = () => (clearTimeout(timer), resume());
     });
 
+  /** THE NOTE FIRST, THE REQUEST SECOND: the note can't fail, and the request may never be made. */
+  const leave = (entry: Id, save: StashedSave["save"]) => {
+    const note: StashedSave = { entry, save: { ...save, offset: offset() }, at: Date.now(), session };
+    stash(keptUnder, note);
+    void send(note, { keepalive: fitsKeepalive(note) }).catch(() => undefined);
+  };
+
   return {
-    /** THE NOTE FIRST, THE REQUEST SECOND: the note can't fail, and the request may never be made. */
-    rescue: (entry, typed, transaction = mint()) => {
-      const note: StashedSave = { entry, save: { ...toSave(entry, transaction, typed), offset: offset() }, at: Date.now(), session };
-      stash(keptUnder, note);
-      void send(note, { keepalive: fitsKeepalive(note) }).catch(() => undefined);
-    },
+    rescue: (entry, typed, transaction = mint()) => leave(entry, toSave(entry, transaction, typed)),
+    rescueBeside: (entry, version, text, transaction = mint()) => leave(entry, toKept(entry, transaction, version, text, "leaving")),
 
     recover: async () => {
       const inHistory: Id[] = [];
@@ -69,7 +75,7 @@ export const rescueAndRecovery = ({
           // Of a file the server lost there is no history to have it in. It is kept until somebody who has the file open makes it again.
           const isLost = answer.rejected && answer.reason === ENTRY_UNKNOWN;
           if (isLost && Date.now() - note.at < STALE_MS) continue;
-          if (answer.rejected && !isLost) inHistory.push(note.entry);
+          if ((answer.rejected || note.save.op === "write") && !isLost) inHistory.push(note.entry);
           forget(keptUnder, note);
         }
         waiting = unanswered;

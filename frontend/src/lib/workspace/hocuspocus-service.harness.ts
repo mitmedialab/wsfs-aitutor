@@ -9,9 +9,9 @@
  * the answer: people type meanwhile, and either of the two can go away or die.
  */
 import * as Y from "yjs";
-import { documentFrom, makeEdits, type Host, type judgingServer, type Waiting } from "../wsfs/judging-server.harness";
+import { applyIfReadable, documentFrom, makeEdits, type Host, type judgingServer, type Listed } from "../wsfs/judging-server.harness";
 import { CONTENT } from "./room-text";
-import type { Enter } from "./room.svelte";
+import type { Enter, Told } from "./room.svelte";
 
 /** How long anything is on its way, in ms. */
 const LATENCY_MS = 50;
@@ -20,12 +20,19 @@ const LONGEST_MS = 5_000;
 const AGAIN_MS = 2_000;
 /** How long a page takes a connection that says nothing for one that is up (`SILENCE_MS` in `collaboration/hocuspocus.ts`). */
 const SILENCE_MS = 30_000;
+/** The most it leaves between two tries (`LONGEST_WAIT_MS` there), and how long it is let in for at a time (`TOKEN_LIFETIME` in the backend). */
+const LONGEST_WAIT_MS = 15_000;
+const TOKEN_MS = 600_000;
 
 /**
- * `settled`: what it was when the server took it as all there is; it is unstored
- * whenever it is anything else. `dueSince`: since when it is to be stored.
- * `writes`: those that wait to be made in it. `making`: the oldest of them, made in
- * a copy that the server has yet to say it stored. `storing`: one store at a time.
+ * As `Kept` in `hocuspocus/src/documents.ts`. `settled`: what it was when the server
+ * took it as all there is; it is unstored whenever it is anything else. `applied`: the
+ * updates in it that the server was not heard to have let go, by their keys.
+ * `dueSince`: since when it is to be stored. `writes`: those that wait to be made in
+ * it. `making`: the oldest of them, made in a copy that the server has yet to say it
+ * stored. `made`: those that were, and how many lists had been asked for by then.
+ * `relisted`: those of them that the server has waiting again. `storing`: one store
+ * at a time. `includes`: the version that it is known to have all of.
  */
 type Live = {
   entry: string;
@@ -33,19 +40,28 @@ type Live = {
   doc: Y.Doc;
   revision: number;
   changes: number;
-  absorbed: number;
-  settled?: { changes: number; absorbed: number };
+  applied: Set<string>;
+  settled?: { changes: number };
   typedAt: number;
   dueSince?: number;
   timer?: ReturnType<typeof setTimeout>;
   isTryingAgain: boolean;
-  writes: Map<number, { base: string; after: string }>;
-  written: number;
-  making?: { id: number; copy: Y.Doc };
+  lists: number;
+  writes: Map<string, { base: string; after: string }>;
+  made: Map<string, number>;
+  relisted: Set<string>;
+  making?: { key: string; copy: Y.Doc };
+  includes?: string;
+  toldOf: number;
+  lacks: boolean;
   isMerging: boolean;
   storing: Promise<void>;
 };
-type Connection = { room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isSilent: boolean; isOver: () => void };
+type Connection = {
+  room: string; doc: Y.Doc; readonly: boolean; by: string; isIn: boolean; onItsWay: number; visit: number; isSilent: boolean; told: Told;
+  /** How long until the next try, and that try. */
+  wait: number; again?: ReturnType<typeof setTimeout>;
+};
 
 const encodedStateOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc);
 /** Which file and document a room is of. An entry's id has one hyphen here (`E-f`), or is a UUID. */
@@ -53,9 +69,9 @@ const split = (room: string) => {
   const at = room.startsWith("E-") ? room.indexOf("-", 2) : 36;
   return { entry: room.slice(0, at), document: room.slice(at + 1) };
 };
-/** Whether `one` has everything that `other` has. */
 const textOf = (doc: Y.Doc) => doc.getText(CONTENT).toString();
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Whether `one` has everything that `other` has. */
 const hasAllOf = (one: Y.Doc, other: Y.Doc) => Y.snapshotContainsUpdate(Y.snapshot(one), encodedStateOf(other));
 
 export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["documents"], isServerAway: () => boolean) => {
@@ -75,14 +91,14 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     open.delete(room);
     const members = membersOf(room);
     leaveAll(members);
-    for (const one of members) one.isOver();
+    for (const one of members) one.told.over();
   };
 
   const roomOf = ({ entry, document }: Live) => `${entry}-${document}`;
   /** Neither killed nor over since. */
   const isHere = (live: Live) => open.get(roomOf(live)) === live;
   const isUsed = (live: Live) => membersOf(roomOf(live)).some(({ isIn }) => isIn);
-  const isUnstored = ({ changes, absorbed, settled }: Live) => settled?.changes !== changes || settled.absorbed !== absorbed;
+  const isUnstored = ({ changes, applied, relisted, settled }: Live) => settled?.changes !== changes || applied.size > 0 || relisted.size > 0;
 
   /** The server is asked, and answers, unless it is away at either moment. Nothing, if this was killed meanwhile: what was asked is done all the same. */
   const ask = async <T>(live: Live, question: () => T): Promise<T | undefined> => {
@@ -95,18 +111,34 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     return answer;
   };
 
-  /** Take in the updates that wait, and note the writes, each once. Answers how many updates were new. */
-  const takeIn = (live: Live, waiting: Waiting[]): number => {
+  /**
+   * Which version a page has all of by now: on its connection, after the updates that
+   * bring that, which take as long. Everybody who is in, or one who has just come.
+   */
+  const tell = (live: Live, to = membersOf(roomOf(live)).filter(({ isIn }) => isIn)) => {
+    const { includes } = live;
+    if (includes !== undefined) for (const one of to) later(one, () => one.told.includes(includes));
+  };
+
+  /** Take in the updates that wait, and note the writes, each once. Answers how many updates there were. See `#takeIn` in `hocuspocus/src/documents.ts`. */
+  const takeIn = (live: Live, { updates, includes }: Listed, asked: number): number => {
     let taken = 0;
-    for (const one of waiting) {
+    for (const one of updates) {
       if (one.kind === "write") {
-        if (one.id > live.written && !live.writes.has(one.id)) live.writes.set(one.id, one);
+        const madeAt = live.made.get(one.key);
+        if (madeAt !== undefined) {
+          if (asked > madeAt) live.relisted.add(one.key);
+        } else live.writes.set(one.key, one);
         continue;
       }
-      if (one.id <= live.absorbed) continue;
-      Y.applyUpdate(live.doc, one.update);
-      live.absorbed = one.id;
+      if (!applyIfReadable(live.doc, one.update)) live.lacks = true;
+      live.applied.add(one.key);
       taken += 1;
+    }
+    if (includes !== null && !live.lacks && live.writes.size === 0 && asked >= live.toldOf) {
+      const isNews = includes !== live.includes || asked === 0;
+      Object.assign(live, { includes, toldOf: asked });
+      if (isNews) tell(live);
     }
     return taken;
   };
@@ -124,15 +156,16 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
   const mergeAll = async (live: Live): Promise<void> => {
     while (live.writes.size > 0 && isHere(live)) {
       if (live.making === undefined) {
-        const id = Math.min(...live.writes.keys());
+        const [key, write] = [...live.writes][0]!;
         const text = textOf(live.doc);
         const copy = new Y.Doc();
         Y.applyUpdate(copy, encodedStateOf(live.doc));
-        const edits = await ask(live, () => documents.merge(live.entry, { ...live.writes.get(id)!, text }));
+        const edits = await ask(live, () => documents.merge(live.entry, { ...write, text }));
         if (edits === undefined) return;
         if (edits === "over") throw new Error("no such versions");
-        makeEdits(copy, edits);
-        live.making = { id, copy };
+        // One that can't be read is let go of, with nothing made of it.
+        if (edits !== "unreadable") makeEdits(copy, edits);
+        live.making = { key, copy };
       }
       await store(live);
       if (live.making !== undefined) return;
@@ -156,9 +189,12 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     if (making !== undefined) Y.applyUpdate(making.copy, encodedStateOf(live.doc));
     const doc = making?.copy ?? live.doc;
     live.revision = nextRevision(live.revision);
-    const { changes, absorbed, revision } = live;
-    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0, wrote: making?.id ?? null };
-    let left: Waiting[] | "over" | undefined;
+    const { changes, revision } = live;
+    const absorbed = [...live.applied];
+    const wrote = making?.key ?? [...live.relisted][0] ?? null;
+    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0, wrote };
+    let left: Listed | "over" | undefined;
+    const asked = (live.lists += 1);
     try {
       left = await ask(live, () => documents.put(live.entry, live.document, said));
     } catch (reason) {
@@ -171,18 +207,20 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     }
     if (left === undefined) return;
     if (left === "over") return end(roomOf(live));
-    const isWritten = making !== undefined && !left.some(({ id }) => id === making.id);
-    if (making !== undefined && isWritten) {
+    for (const key of absorbed) live.applied.delete(key);
+    const isLetGo = wrote !== null && !left.updates.some(({ key }) => key === wrote);
+    if (isLetGo) live.relisted.delete(wrote);
+    if (making !== undefined && isLetGo) {
       live.making = undefined;
-      live.writes.delete(making.id);
-      live.written = making.id;
+      live.writes.delete(making.key);
+      live.made.set(making.key, (live.lists += 1));
       // What it says now is owed a version, whether or not this changes it.
       live.changes += 1;
       Y.applyUpdate(live.doc, encodedStateOf(making.copy));
     }
-    const isAll = takeIn(live, left) === 0;
-    live.settled = isQuiet && isAll ? { changes, absorbed } : undefined;
-    if (!isQuiet || !isAll || isWritten) storeSoon(live, isQuiet);
+    const isAll = takeIn(live, left, asked) === 0;
+    live.settled = isQuiet && isAll ? { changes } : undefined;
+    if (!isQuiet || !isAll || isLetGo || live.relisted.size > 0) storeSoon(live, isQuiet);
     void merge(live);
   };
 
@@ -214,10 +252,10 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     const loaded = documents.load(entry, document);
     if (loaded === "over") return "over";
     const live: Live = {
-      entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, changes: 0, absorbed: 0, typedAt: 0, isTryingAgain: false,
+      entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, changes: 0, typedAt: 0, isTryingAgain: false,
       // Whoever stored it may have ended before it was a version of the file.
-      settled: loaded.isUntouched ? { changes: 0, absorbed: 0 } : undefined,
-      writes: new Map(), written: 0, isMerging: false, storing: Promise.resolve(),
+      settled: loaded.isUntouched ? { changes: 0 } : undefined,
+      applied: new Set(), lists: 0, writes: new Map(), made: new Map(), relisted: new Set(), toldOf: 0, lacks: false, isMerging: false, storing: Promise.resolve(),
     };
     open.set(room, live);
     live.doc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -227,7 +265,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
         if (one !== origin && one.isIn) later(one, () => Y.applyUpdate(one.doc, update, one));
       storeSoon(live);
     });
-    takeIn(live, loaded.updates);
+    takeIn(live, loaded, 0);
     if (isUnstored(live)) storeSoon(live);
     void merge(live);
     return live;
@@ -241,27 +279,41 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     }, LATENCY_MS);
   };
 
+  /** It tries by itself, later each time, whether or not it could be let in by now. */
+  const joinLater = (one: Connection): void => {
+    clearTimeout(one.again);
+    one.again = setTimeout(() => join(one), one.wait * (0.5 + Math.random() / 2));
+    one.wait = Math.min(one.wait * 2, LONGEST_WAIT_MS);
+  };
   /** Let in once both can be reached: a token is the server's to give. */
   const join = (one: Connection): void => {
     if (!connections.has(one) || one.isIn) return;
-    const again = () => void setTimeout(() => join(one), AGAIN_MS);
+    clearTimeout(one.again);
+    const again = () => joinLater(one);
     if (service.isAway || isServerAway()) return again();
     const { entry, document } = split(one.room);
     const live = load(entry, document);
     if (live === undefined) return again();
-    if (live === "over") return one.isOver();
-    one.visit += 1;
+    if (live === "over") return one.told.over();
+    const visit = (one.visit += 1);
     later(one, () => {
       if (open.get(one.room) !== live || service.isAway) return again();
       Y.applyUpdate(one.doc, encodedStateOf(live.doc), one);
       if (!one.readonly) Y.applyUpdate(live.doc, encodedStateOf(one.doc), one);
-      one.isIn = true;
+      Object.assign(one, { isIn: true, wait: AGAIN_MS });
+      tell(live, [one]);
+      // Its token runs out, and it asks for the next at once.
+      setTimeout(() => {
+        if (one.visit !== visit || !connections.has(one)) return;
+        leaveAll([one]);
+        join(one);
+      }, TOKEN_MS);
     });
   };
 
-  const enterAs = ({ by, readonly }: { by: string; readonly: boolean }): Enter => (room, doc, isOver) => {
+  const enterAs = ({ by, readonly }: { by: string; readonly: boolean }): Enter => (room, doc, told) => {
     service.joins += 1;
-    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isSilent: false, isOver };
+    const one: Connection = { room, doc, readonly, by, isIn: false, onItsWay: 0, visit: 0, isSilent: false, told, wait: AGAIN_MS };
     const send = (update: Uint8Array, origin: unknown) => {
       if (!one.isIn || origin === one || readonly) return;
       one.onItsWay += 1;
@@ -284,6 +336,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       },
       destroy: () => {
         doc.off("update", send);
+        clearTimeout(one.again);
         connections.delete(one);
         const live = open.get(room);
         if (live !== undefined && membersOf(room).length === 0) storeSoon(live, true);
@@ -302,13 +355,13 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
       if (live === undefined || loaded === "over") return;
       // Stored whether or not anything waits: a save may have made the file say less than the document does.
       live.changes += 1;
-      takeIn(live, loaded.updates);
+      takeIn(live, loaded, (live.lists += 1));
       storeSoon(live, !isOpen);
       void merge(live);
     },
   };
   const sweeping = setInterval(() => {
-    if (!service.isAway && !isServerAway()) for (const { entry, document } of documents.waiting()) host.pull(entry, document);
+    if (!service.isAway && !isServerAway()) for (const { entry, name } of documents.waiting()) host.pull(entry, name);
   }, 30_000);
 
   /** All it has not handed over is gone. */
@@ -317,7 +370,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     open.clear();
     const members = [...connections];
     leaveAll(members);
-    for (const one of members) join(one);
+    for (const one of members) joinLater(one);
   };
 
   return Object.assign(service, {
@@ -342,8 +395,9 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     away: (isAway: boolean) => {
       service.isAway = isAway;
       const members = [...connections];
-      if (isAway) leaveAll(members);
-      for (const one of members) join(one);
+      if (!isAway) return;
+      leaveAll(members);
+      for (const one of members) joinLater(one);
     },
     kill,
     /** A page's connection brings nothing more, either way, and the page doesn't notice until it has been silent for long. */

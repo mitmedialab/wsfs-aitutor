@@ -91,6 +91,38 @@ export const cutBetweenSaves = async (what: "the connection" | "the page") => {
 };
 
 /**
+ * Two tabs of one browser have a file open. One dies with two saves that never
+ * went. The other's save lands, and is what the file is at, but its stream says
+ * nothing of that yet. A third tab finds all three waiting on the disk. Which of
+ * them the server has in the end.
+ */
+export const takeOverFromADeadTab = async () => {
+  const server = judgingServer({ f: "start\n" });
+  const [disk, bytes] = [createInMemoryStorage(), inMemory()];
+  const kept = { bytes, outboxStore: disk.outboxStore };
+  const [dying, living] = [server.client(), server.client()];
+  const [first, second] = [await visit(dying.transport, kept), await visit(living.transport, kept)];
+  const { document, version: since } = await first.openDocument("E-f");
+  dying.way.takesSaves = false;
+  living.holdStream();
+  const update = new Uint8Array([0, 0]);
+  const sent: string[] = [];
+  const say = async (workspace: Visit, text: string) => {
+    const { transaction, settled } = workspace.save("E-f", typed(text, { document, since, update }));
+    settled.catch(() => undefined);
+    sent.push(transaction);
+    await tick(30);
+  };
+  await say(first, "start\none\n");
+  await say(first, "start\none\ntwo\n");
+  await say(second, "start\nthree\n");
+  first.stop();
+  await visit(server.client().transport, { ...kept, restoredOutbox: disk.restoreOutbox() });
+  await tick(300);
+  return { kept: sent.map((transaction) => server.everHad.get(transaction)), file: server.text("f") };
+};
+
+/**
  * What somebody typed is saved on the version before a classmate's, which this
  * page has heard of, and a program here adds a line to what the file shows.
  */
@@ -178,6 +210,33 @@ export const snapshotWithNoConnection = async (
     isLost: lost.includes(last.transaction),
     waiting: disk.restoreOutbox().entries.filter(({ request }) => request.op === "snapshot" || request.op === "execute").length,
   };
+};
+
+/**
+ * A snapshot of a file that has something of this client's in the queue that nobody
+ * is shown: a write that a classmate's version came before, or a text to be kept
+ * beside the file. What a reader is shown, and what the version that the snapshot
+ * names says.
+ */
+export const snapshotOfWhatIsShown = async (hidden: "a write that came too late" | "a draft") => {
+  const server = judgingServer({ f: "start\n" });
+  const me = server.client();
+  const workspace = await visit(me.transport);
+  await workspace.read("f");
+  me.way.takesSaves = false;
+  const waiting = hidden === "a draft" ? workspace.keep("E-f", "kept\n") : workspace.write("f", "start\nmine\n");
+  waiting.settled.catch(() => undefined);
+  await tick();
+  if (hidden !== "a draft") server.store("f", "start\ntheirs\n");
+  await tick();
+  const shown = await workspace.read("f");
+  const { transaction, settled } = workspace.snapshot(["E-f"]);
+  settled.catch(() => undefined);
+  me.way.takesSaves = true;
+  await until(() => server.snapshots.has(transaction) && server.everHad.has(waiting.transaction));
+  const named = await workspace.at("E-f", server.snapshots.get(transaction)!.get("E-f")!);
+  const said = [shown, named].map((one) => (one?.kind === "text" ? one.text : ""));
+  return { shown: said[0], named: said[1] };
 };
 
 /**

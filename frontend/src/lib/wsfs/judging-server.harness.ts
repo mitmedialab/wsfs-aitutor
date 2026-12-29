@@ -24,20 +24,22 @@ type Version = { id: string; text: string; by: string; origin: Origin; mime?: st
  * What Hocuspocus has not said it has of a document: what a browser handed in, or
  * that the version `after` was written whole over `base`.
  */
-export type Waiting = { id: number; since: number } & ({ kind: "update"; update: Uint8Array } | { kind: "write"; base: string; after: string });
+export type Waiting = { key: string; since: number } & ({ kind: "update"; update: Uint8Array } | { kind: "write"; base: string; after: string });
 type WaitingWrite = Extract<Waiting, { kind: "write" }>;
-/** `state`: none while it is still as it began. */
-type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: Waiting[] };
-type File = { id: string; name: string; versions: Version[]; row?: Row };
+/** `state`: none while it is still as it began. `owedSince`: since when Hocuspocus is to look at it. */
+type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: Waiting[]; owedSince?: number };
+type File = { id: string; name: string; versions: Version[]; row?: Row; deletedBy?: string };
 type Listening = { listener: StreamListener; isHeld: boolean };
 
+/** `includes`: the newest version that a document has which has all that was ever stored of it and every update listed here. */
+export type Listed = { updates: Waiting[]; includes: string | null };
 /** What Hocuspocus is given of a document that it doesn't have open. `isUntouched`: it is still as it began. */
-export type Loaded = { state: Uint8Array; isUntouched: boolean; revision: number; updates: Waiting[] };
+export type Loaded = Listed & { state: Uint8Array; isUntouched: boolean; revision: number };
 /**
  * What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is
- * to say so. `absorbed`: the last update it has. `wrote`: the one write that it has.
+ * to say so. `absorbed`: the updates it has, by their keys. `wrote`: the one write that it has.
  */
-export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean; wrote: number | null };
+export type Said = { state: Uint8Array; text: string; revision: number; absorbed: string[]; quiet: boolean; wrote: string | null };
 /** Hocuspocus, as the server tells things to it: there is something for it to take in. */
 export type Host = { pull: (entry: string, document: string) => void };
 
@@ -49,6 +51,12 @@ const NOTHING = toBase64(new Uint8Array([0, 0]));
 const NOBODY = "nobody";
 /** How long something waits before Hocuspocus must have missed being told of it, in ms. */
 const MISSED_MS = 5_000;
+/** `LONGEST_UPDATE` in `backend/wsfs/service.py`. */
+const LONGEST_UPDATE = 16 * 2 ** 20;
+/** Its reasons (`Refusal` in `backend/wsfs/contract.py`) that nothing in the app looks for. */
+const READ_ONLY = "this workspace is read-only for you";
+const DELETED = "entry was deleted";
+const NOT_AN_UPDATE = "this save can't be read";
 
 export const makeEdits = (doc: Y.Doc, edits: Edit[]) =>
   doc.transact(() => {
@@ -59,10 +67,19 @@ export const makeEdits = (doc: Y.Doc, edits: Edit[]) =>
   });
 const updatesIn = (waiting: Waiting[]) => waiting.flatMap((one) => (one.kind === "update" ? [one.update] : []));
 /** The document with what browsers handed in, and without what was written whole over the file and waits. */
-export const documentFrom = ({ state, updates }: Loaded): Y.Doc => {
+export const documentFrom = ({ state, updates }: Pick<Loaded, "state" | "updates">): Y.Doc => {
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, Y.mergeUpdates([state, ...updatesIn(updates)]));
+  Y.applyUpdate(doc, state);
+  for (const update of updatesIn(updates)) applyIfReadable(doc, update);
   return doc;
+};
+/** Whether it could be read. */
+export const applyIfReadable = (doc: Y.Doc, update: Uint8Array, origin?: unknown): boolean => {
+  try {
+    return Y.applyUpdate(doc, update, origin), true;
+  } catch {
+    return false;
+  }
 };
 
 /** `next`, which was made from `base`, where it says `says` by now: what differs is put where it was, and nothing else is touched. */
@@ -98,11 +115,19 @@ export const judgingServer = (starters: Record<string, string>) => {
     files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: `V-1-${name}`, text, by: "starter", origin: "program" }] });
   /** The text of every write and save it was given and did not make a file's content, by its transaction. */
   const beside = new Map<string, string>();
+  /** Who sent each first. */
+  const senders = new Map<string, string>();
+  /** Those of them that were refused: sent again, they are judged again. */
+  const declined = new Set<string>();
+  /** Who may only read by now, though their page was opened to write. */
+  const readers = new Set<string>();
+  /** The versions that can't be read back. */
+  const damaged = new Set<string>();
   /** The text of every one it ever had, whatever became of the file. */
-  const everHad = new Map<string, string>();
+  const everHad = new Map([...files.values()].map(({ versions: [first] }) => [first!.id, first!.text]));
   /** Where each came from. */
   const origins = new Map<string, Origin>();
-  /** What an author finds in the file's history and not in the file: drafts, and what was refused. Not a save that is only beside the file. */
+  /** What an author finds in the file's history and not in the file: drafts, and what was refused. Their saves kept beside the file are there too, and not here. */
   const refused: string[] = [];
   const streams = new Set<Listening>();
   /** All that was announced. A token is how much of it the snapshot shows, and its stream begins there. */
@@ -113,12 +138,16 @@ export const judgingServer = (starters: Record<string, string>) => {
   const head = (file: File) => file.versions.at(-1)!;
   const metadata = (file: File) =>
     ({
-      id: file.id, type: "file", name: file.name, parent: null, deleted: false, document: file.row?.name ?? null,
-      name_version: "N", parent_version: "P", deleted_version: file.versions[0]!.id, content_version: head(file).id, modified_at: AT,
+      id: file.id, type: "file", name: file.name, parent: null, deleted: file.deletedBy !== undefined, document: file.row?.name ?? null,
+      name_version: "N", parent_version: "P", deleted_version: file.deletedBy ?? file.versions[0]!.id, content_version: head(file).id, modified_at: AT,
     }) as Metadata;
-  const announce = (file: File, type: "write" | "create") => {
+  const announce = (file: File, type: "write" | "create" | "delete") => {
     const { id } = head(file);
-    const event = { type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT, document: file.row?.name ?? null } as StreamEvent;
+    const event = (
+      type === "delete"
+        ? { type, transaction: file.deletedBy ?? `BACK-${(count += 1)}`, id: file.id, value: file.deletedBy !== undefined, at: AT }
+        : { type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT, document: file.row?.name ?? null }
+    ) as StreamEvent;
     announced.push(event);
     for (const one of streams) if (!one.isHeld) one.listener.event(event);
   };
@@ -136,38 +165,56 @@ export const judgingServer = (starters: Record<string, string>) => {
     return (file.row ??= { name: head(file).id, seed: head(file).text, revision: 0, waiting: [] });
   };
   const oldestWrite = (row: Row) => row.waiting.find((one): one is WaitingWrite => one.kind === "write");
-  const loadedFrom = (row: Row): Loaded => ({ state: row.state ?? seedOf(row.name, row.seed), isUntouched: row.state === undefined, revision: row.revision, updates: [...row.waiting] });
+  /** Never used twice, also not after a backup was put back. */
+  const nextKey = () => `K-${(count += 1)}`;
+  const owe = (row: Row) => void (row.owedSince ??= Date.now());
+  const listedOf = (file: File, row: Row): Listed => ({
+    updates: [...row.waiting],
+    includes: file.deletedBy !== undefined ? null : (oldestWrite(row)?.base ?? head(file).id),
+  });
+  const loadedFrom = (file: File, row: Row): Loaded => ({
+    ...listedOf(file, row), state: row.state ?? seedOf(row.name, row.seed), isUntouched: row.state === undefined, revision: row.revision,
+  });
   /** Hocuspocus, as it asks things of the server (`/internal` in the real one). */
   const documents = {
     load: (entry: string, document: string): Loaded | "over" => {
       const file = files.get(entry);
       const row = file && (file.row !== undefined || head(file).id === document) ? rowOf(file) : undefined;
-      return row?.name === document ? loadedFrom(row) : "over";
+      return row?.name === document ? loadedFrom(file!, row) : "over";
     },
     /** What the write that made `after` of `base` changes in the document, which says `text` now. Nothing is written. */
-    merge: (entry: string, { text, base, after }: { text: string; base: string; after: string }): Edit[] | "over" => {
+    merge: (entry: string, { text, base, after }: { text: string; base: string; after: string }): Edit[] | "over" | "unreadable" => {
+      if (damaged.has(base) || damaged.has(after)) return "unreadable";
       const [before, written] = [base, after].map((id) => files.get(entry)?.versions.find((one) => one.id === id && !one.mime));
       if (before === undefined || written === undefined) return "over";
       return editsFor(deltaBetween(text, merged(text, lineFeeds(before.text), lineFeeds(written.text))));
     },
     /**
-     * Store what it says, and let go of what that has. Nothing of it, if something
-     * newer is stored. Answers what waits: every write, and what browsers handed
-     * in since. No version is made of it while anything waits.
+     * Store what it says, and let go of what that has, by its key. Nothing of it, if
+     * something newer is stored. Answers all that waits after that. No version is made
+     * of it while anything does, nor of a deleted file.
      */
-    put: (entry: string, document: string, { state, text, revision, absorbed, quiet, wrote }: Said): Waiting[] | "over" => {
+    put: (entry: string, document: string, { state, text, revision, absorbed, quiet, wrote }: Said): Listed | "over" => {
       const file = files.get(entry);
       const row = file?.row;
       if (file === undefined || row?.name !== document) return "over";
       if (revision > row.revision) {
         Object.assign(row, { state, revision });
-        row.waiting = row.waiting.filter(({ kind, id }) => (kind === "update" ? id > absorbed : id !== wrote));
-        if (quiet && row.waiting.length === 0 && text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text, by: NOBODY, origin: "merge" });
+        row.waiting = row.waiting.filter(({ kind, key }) => (kind === "update" ? !absorbed.includes(key) : key !== wrote));
+        if (!quiet) row.owedSince = Date.now();
+        else if (row.waiting.length === 0 && file.deletedBy === undefined) {
+          row.owedSince = undefined;
+          if (text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text, by: NOBODY, origin: "merge" });
+        }
       }
-      return row.waiting.filter(({ kind, id }) => kind === "write" || id > absorbed);
+      return listedOf(file, row);
     },
-    /** What it must have missed being told of. */
-    waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.some(({ since }) => Date.now() - since > MISSED_MS) ? [{ entry: id, document: row.name }] : [])),
+    /** What it has owed a look for so long that it must have missed being told, or failed. */
+    waiting: () => [...files.values()].flatMap(({ id, row, deletedBy }) => {
+      const sinces = deletedBy === undefined && row ? [row.owedSince ?? Infinity, ...row.waiting.map(({ since }) => since)] : [];
+      const since = Math.min(...sinces, Infinity);
+      return Date.now() - since > MISSED_MS ? [{ entry: id, name: row!.name, since }] : [];
+    }),
   };
 
   /**
@@ -184,9 +231,9 @@ export const judgingServer = (starters: Record<string, string>) => {
         const doc = documentFrom(loaded);
         const says = () => doc.getText("content").toString();
         const edits = documents.merge(entry, { ...write, text: says() });
-        if (edits !== "over") makeEdits(doc, edits);
-        const absorbed = loaded.updates.findLast(({ kind }) => kind === "update")?.id ?? 0;
-        documents.put(entry, document, { state: Y.encodeStateAsUpdate(doc), text: says(), revision: loaded.revision + 1, absorbed, quiet: true, wrote: write.id });
+        if (typeof edits !== "string") makeEdits(doc, edits);
+        const absorbed = loaded.updates.flatMap(({ kind, key }) => (kind === "update" ? [key] : []));
+        documents.put(entry, document, { state: Y.encodeStateAsUpdate(doc), text: says(), revision: loaded.revision + 1, absorbed, quiet: true, wrote: write.key });
       }
     },
   };
@@ -198,13 +245,16 @@ export const judgingServer = (starters: Record<string, string>) => {
 
   /** Text written whole over the file: a version at once, whoever can be reached. If the file has a document, that has yet to be given it. */
   const writeText = (file: File, id: string, text: string, by: string, origin: Origin): void => {
-    file.row?.waiting.push({ id: (count += 1), since: Date.now(), kind: "write", base: head(file).id, after: id });
+    if (file.row) owe(file.row);
+    file.row?.waiting.push({ key: nextKey(), since: Date.now(), kind: "write", base: head(file).id, after: id });
     append(file, { id, text, by, origin });
     tellHost(file);
   };
 
   /** Each snapshot it has, and which version of each file it names: also one it never got. */
   const snapshots = new Map<string, Map<string, string | null>>();
+  /** Each snapshot refused because it had none of the files that it names. */
+  const snapshotsOfNothing = new Set<string>();
   /** Each run it has, and the snapshot it was made against. */
   const runs = new Map<string, string>();
 
@@ -215,7 +265,10 @@ export const judgingServer = (starters: Record<string, string>) => {
     const { op, transaction, id } = request;
     if (op === "snapshot") {
       const known = (request as SnapshotRequest).entries.filter((one) => files.has(one.id));
-      if (known.length === 0) return { rejected: true, reason: "a snapshot of nothing describes nothing" };
+      if (known.length === 0) {
+        snapshotsOfNothing.add(transaction);
+        return { rejected: true, reason: "none of the entries named are in this workspace" };
+      }
       snapshots.set(transaction, new Map(known.map((one) => [one.id, one.content_version ?? null])));
       return { rejected: false };
     }
@@ -226,25 +279,48 @@ export const judgingServer = (starters: Record<string, string>) => {
       return { rejected: false };
     }
     const file = files.get(id);
-    const keepBeside = (text: string, isInHistory = true) => (beside.set(transaction, text), everHad.set(transaction, text), origins.set(transaction, originOf(request)), isInHistory && refused.push(text));
+    const keepBeside = (text: string, isInHistory = true) => {
+      if (isInHistory && !beside.has(transaction)) refused.push(text);
+      beside.set(transaction, text);
+      senders.set(transaction, by);
+      everHad.set(transaction, text);
+      origins.set(transaction, originOf(request));
+    };
+    /** Kept all the same, and judged again if it is sent again. */
+    const decline = (reason: string, text: string, version?: string): Response => {
+      keepBeside(text);
+      declined.add(transaction);
+      return { rejected: true, reason, version };
+    };
     if (file?.versions.some((one) => one.id === transaction)) return { rejected: false };
-    if (beside.has(transaction)) return { rejected: false, draft: true };
+    if (beside.has(transaction) && senders.get(transaction) !== by) return { rejected: true, reason: ID_TAKEN };
+    if (beside.has(transaction) && !declined.has(transaction)) return { rejected: false, draft: true };
     if (op === "create") {
       const { name, content } = request as unknown as { name: string; content: { content: string } };
       if (file !== undefined) return { rejected: true, reason: ID_TAKEN };
       const made: File = { id, name, versions: [{ id: transaction, text: content.content, by, origin: "write" }] };
       files.set(id, made);
+      everHad.set(transaction, content.content);
       announce(made, "create");
       return { rejected: false };
     }
     if (op === "save") {
       const { content: text, document, update, content_version } = request as Save;
-      if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
+      if (readers.has(by)) return decline(READ_ONLY, text);
+      if (file === undefined) return decline("no such entry", text);
       const row = file.row === undefined && head(file).id !== document ? undefined : rowOf(file);
-      if (row?.name !== document) return keepBeside(text), { rejected: true, reason: OTHER_DOCUMENT };
-      if (update !== NOTHING) row.waiting.push({ id: (count += 1), since: Date.now(), kind: "update", update: fromBase64(update) });
+      const handIn = () => void (update !== NOTHING && row!.waiting.push({ key: nextKey(), since: Date.now(), kind: "update", update: fromBase64(update) }));
+      if (file.deletedBy !== undefined) {
+        // It is in the file once that is back.
+        if (row?.name === document) handIn();
+        return decline(DELETED, text);
+      }
+      if (row?.name !== document) return decline(OTHER_DOCUMENT, text);
+      if (update.length > LONGEST_UPDATE || !/^[A-Za-z0-9+/]*={0,2}$/.test(update)) return decline(NOT_AN_UPDATE, text);
+      handIn();
+      owe(row);
       // While a write waits, whatever it names: its page may have heard of that and not have its words.
-      const isNext = content_version === head(file).id && oldestWrite(row) === undefined;
+      const isNext = oldestWrite(row) === undefined && (content_version === head(file).id || text === head(file).text);
       if (isNext) append(file, { id: transaction, text, by, origin: originOf(request) });
       else keepBeside(text, false);
       // Whatever it says: its page may not have seen all of the version it was made on.
@@ -255,8 +331,10 @@ export const judgingServer = (starters: Record<string, string>) => {
     const { content, content_version, draft } = request as Write;
     const text = content.type === "text" ? content.content : "";
     if (draft) return keepBeside(text), { rejected: false, draft: true };
-    if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
-    if (content_version !== head(file).id) return keepBeside(text), { rejected: true, reason: "content was already updated", version: head(file).id };
+    if (readers.has(by)) return decline(READ_ONLY, text);
+    if (file === undefined) return decline("no such entry", text);
+    if (file.deletedBy !== undefined) return decline(DELETED, text);
+    if (content_version !== head(file).id) return decline("content was already updated", text, head(file).id);
     writeText(file, transaction, text, by, originOf(request));
     return { rejected: false };
   };
@@ -288,6 +366,7 @@ export const judgingServer = (starters: Record<string, string>) => {
       },
       content: async (_: string, id: string, version: string) => {
         await tick(1);
+        if (damaged.has(version)) throw new Error("500");
         const found = files.get(id)?.versions.find((one) => one.id === version) ?? (beside.has(version) ? { text: beside.get(version)! } as Version : undefined);
         if (!found) throw new Error("404");
         if (found.mime) return { kind: "binary", mime: found.mime, bytes: new Uint8Array() };
@@ -335,11 +414,12 @@ export const judgingServer = (starters: Record<string, string>) => {
     everHad,
     origins,
     snapshots,
+    snapshotsOfNothing,
     runs,
     documents,
     useHost: (one: Host) => void (host = one),
     /** What waits for Hocuspocus has an update among it that nobody can read. */
-    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), since: Date.now(), kind: "update", update: new Uint8Array([1, 1]) }),
+    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ key: nextKey(), since: Date.now(), kind: "update", update: new Uint8Array([1, 1]) }),
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),
@@ -348,7 +428,24 @@ export const judgingServer = (starters: Record<string, string>) => {
     /** The name of the file's document, or of the one it would begin. */
     documentName: (name: string) => named(name).row?.name ?? head(named(name)).id,
     /** All it has of that document. */
-    document: (name: string) => documentFrom(loadedFrom(rowOf(named(name))!)),
+    document: (name: string) => documentFrom(loadedFrom(named(name), rowOf(named(name))!)),
+    /** What the file is at can't be read any more. */
+    damage: (name: string) => void damaged.add(head(named(name)).id),
+    /** Somebody else deletes the file, or brings it back. */
+    remove: (name: string) => {
+      const file = named(name);
+      file.deletedBy = `GONE-${(count += 1)}`;
+      announce(file, "delete");
+    },
+    putBack: (name: string) => {
+      const file = named(name);
+      file.deletedBy = undefined;
+      announce(file, "delete");
+      if (file.row) owe(file.row);
+      tellHost(file);
+    },
+    /** Somebody may only read from now on, though their page was opened to write. */
+    makeReader: (by: string) => void readers.add(by),
     /**
      * The file has another document: bytes were written over it, and then text
      * again, or a backup that knew of none is put back. Nobody is told.
@@ -356,13 +453,19 @@ export const judgingServer = (starters: Record<string, string>) => {
     makeAgain: (name: string, text = head(named(name)).text) => {
       const file = named(name);
       file.versions.push({ id: nextId(file), text: "", by: "backup", origin: "program", mime: "image/png" }, { id: nextId(file), text, by: "backup", origin: "program" });
+      everHad.set(head(file).id, text);
       file.row = undefined;
     },
     /** A copy of what it has of the file, to be put back later. Nobody is told then. */
     backUp: (name: string) => {
       const { versions, row } = named(name);
       const kept = { versions: [...versions], row: row && { ...row, waiting: [...row.waiting] } };
-      return () => void Object.assign(named(name), kept);
+      const had = { beside: new Map(beside), refused: refused.length };
+      return () => {
+        Object.assign(named(name), { versions: [...kept.versions], row: kept.row && { ...kept.row, waiting: [...kept.row.waiting] } });
+        for (const one of [...beside.keys()]) if (!had.beside.has(one)) beside.delete(one);
+        refused.length = had.refused;
+      };
     },
     /** A backup is put back from before the file was made, and nobody is told. */
     lose: (name: string) => void files.delete(named(name).id),

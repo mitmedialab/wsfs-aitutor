@@ -71,6 +71,7 @@
         isOpen: room?.ready ?? false,
         isCaughtUp: room === undefined || room.isCaughtUp,
         notInFileSince: room?.notInFileSince(),
+        refusal: room?.refusal(),
         cutOffSince,
         replacedBy: room?.replacement === undefined ? undefined : room.replacement.mime,
       },
@@ -103,13 +104,16 @@
     if (file?.dirty) untrack(look);
   });
 
+  /** The label, and what somebody has to do. */
+  const saying = $derived(shown.label + (shown.advice ? `: ${shown.advice}` : ""));
+
   /**
    * What a screen reader is told as it happens. Not every "Saving" and back,
    * which is each pause in somebody's typing.
    */
   let announcement = $state("");
   $effect(() => {
-    if (shown.look !== "saving") announcement = shown.label + (shown.advice ? `: ${shown.advice}` : "");
+    if (shown.look !== "saving") announcement = saying;
   });
 
   const COLORS = {
@@ -137,13 +141,14 @@
   `title` rather than a tooltip component: this has to be readable by somebody
   who is confused and hunting, including via a screen reader, and it must not
   need a hover to be *present*. What somebody has to DO is not left to the
-  title: it is on screen, beside the label.
+  title: it is on screen, beside the label. In a narrow panel its end gives way,
+  before a button of the row is pushed off the panel, and the title has all of it.
 -->
 <span
-  class="flex shrink-0 items-center gap-1 px-1.5 text-xs whitespace-nowrap {COLORS[shown.look]}"
+  class="flex min-w-0 items-center gap-1 px-1.5 text-xs whitespace-nowrap {COLORS[shown.look]}"
   data-region="sync-state"
   data-sync={shown.label.toLowerCase().replace(/[ ,]+/g, "-")}
-  title="{shown.label}: {shown.why}"
+  title="{saying}. {shown.why}"
 >
   <!-- Spun only while it is catching up, so that a still icon means a still
        file. `motion-reduce` because a permanent spinner is exactly the thing
@@ -151,14 +156,30 @@
   <Icon
     class="size-3.5 shrink-0 {shown.look === 'working' ? 'animate-spin motion-reduce:animate-none' : ''}"
   />
-  <span>{shown.label}{#if shown.advice}: {shown.advice}{/if}</span>
+  <span class="truncate">{saying}</span>
 </span>
 <span class="sr-only" aria-live="polite" data-region="sync-announcement">{announcement}</span>
 
 <!--
+  A file that opens says so in a word, which fits any panel, and in its title that
+  it can't be typed in yet.
   Typing says "Saving" at once and "Synced" when it is answered, and neither
   is announced; a save nobody answers says so, with what to do, and is.
 -->
+{#snippet isShortWhileAFileOpens(
+  SyncState: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel}><SyncState file={h.openingFile()} /></div>
+  {test(async ({ expect }) => {
+    await h.sleep(20);
+    expect(h.said(pocket.panel)).toEqual({ shown: "Syncing", announced: "Syncing" });
+    expect(h.titleOf(pocket.panel)).toContain("You can type once it is here.");
+  })}
+{/snippet}
+
 {#snippet saysWhatTheServerAnswered(
   SyncState: typeof Self,
   pocket: { panel: HTMLElement },

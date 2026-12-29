@@ -144,7 +144,7 @@ export const createSnapshotTaker = ({
           name: entry.name_version,
           parent: entry.parent_version,
           deleted: entry.deleted_version,
-          content: entry.content_version ?? null,
+          content: workspace.shown(entry.id)?.version ?? null,
         },
         open: open !== undefined,
         visible: visibleIds.has(entry.id),

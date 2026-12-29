@@ -24,16 +24,21 @@ export type Provider = {
   awareness?: unknown;
 };
 
+/** What a room is told by whoever joined it to Hocuspocus. */
+export type Told = {
+  /** The file has another document than the one this room is named for, or is no text any more. */
+  over: () => void;
+  /** The document handed in has all of `version`, since what brought it has been taken in. */
+  includes: (version: string) => void;
+};
+
 /**
  * Joining the room of that name.
  *
  * The DOCUMENT IS THE ROOM'S, and is handed in rather than taken from the
  * provider: a file is open, and typed in, whether or not it can be joined.
- *
- * `isOver`: called when it is told that the file has another document than the
- * one this room is named for, or is no text any more.
  */
-export type Enter = (room: string, doc: Y.Doc, isOver: () => void) => Provider;
+export type Enter = (room: string, doc: Y.Doc, told: Told) => Provider;
 
 /**
  * Keeping documents on THIS MACHINE, so a tab closing does not lose them.

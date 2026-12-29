@@ -467,7 +467,7 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, and sends the outbox and whatever is in no save. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Host killed.** | Each browser that has the file open, and the backend, up to the last store, with every save and every write from outside. | The same. | The host starts with what is stored and what waits. Each browser brings what it lacks. |
-| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page hears that the file is at a version it was at before, or that its save was kept beside. It counts nothing as stored until the backend has said what it has, and brings the rest, though nobody types again (`RoomStore.hear`, `RoomStore.#hearAnswer`). |
+| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page hears that the file is at a version it was at before, or that its save was kept beside. It counts nothing as stored until the backend has said what it has, and brings the rest, though nobody types again (`RoomStore.hear`, `RoomStore.#hearAnswer`). Also while the host is there: the host has it all, and doesn't know that the backend hasn't (`RoomStore.look`). |
 | **Backend set back to before the file was made.** | The browsers that have it open. | Refused: there is no such file. | Each of those browsers makes the file again from its text, and one file comes of all that (rule 19). |
 | **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one. If its screen said something else than the file does now, that text is kept in its author's history, whatever the backend had of it before, and the page says so (`Rooms.goOnIn`, `RoomStore.keepUnless`). |
 | **The file was deleted.** | The host and the backend, for as long as somebody types on. What was on screen is a draft too (`Room.standDown`). | Refused, its text kept, and its characters kept for the host. | The person closes the file. If it is brought back, what was typed since is in it (`_apply_undelete`). |
@@ -543,8 +543,9 @@ also breaks the backend in eight ways and checks that it notices
    (`outside_writes.py`),
    `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
    `connect.save.KeptBeside` (`mutations.ts`), `Room.TypedAtOnce`
-   (`room.svelte.ts`), `RoomStore.SavedSoonAfterSomebodyElse` and
-   `RoomStore.OnASilentConnection` (`room-store.ts`).
+   (`room.svelte.ts`), `RoomStore.SavedSoonAfterSomebodyElse`,
+   `RoomStore.OnASilentConnection`, `RoomStore.TypedOnTheNewestKnown` and
+   `RoomStore.AfterTheServiceSaidSo` (`room-store.ts`).
 3. **A snapshot names what was on screen,** a classmate's last word included, and
    nothing else is ever shown for it.
    *Tests:* `createSnapshotTaker.NamesTheScreen` (`snapshot.ts`), and
@@ -685,11 +686,14 @@ also breaks the backend in eight ways and checks that it notices
     looks two to four seconds after the last change, and less and less often after
     that, up to every 15 to 30 seconds, **until the file says what is on screen**
     (`RoomStore.look`). While the page is connected and the host has all it has, that
-    is the host's to do, and the page only looks on: the host may be gone before it
-    has stored it. What the backend refuses is not sent again before something more
+    is the host's to do, and the first look leaves it to the host. If the file still
+    doesn't say it at the next, 5 to 10 seconds later, the page saves it: nobody
+    tells the host that the backend was put back to a backup. What the backend refuses is not sent again before something more
     is typed. A page of somebody who may only read saves nothing.
     *Tests:* `RoomStore.Unsaved`, `RoomStore.AskedWithNoEnd`,
-    `RoomStore.OutlivesTheService`, `RoomStore.BackAtAnOwnSave`,
+    `RoomStore.OutlivesTheService`, `RoomStore.OfOwnSaves`,
+    `RoomStore.BackAtAnOwnSave`, `RoomStore.BackAroundASave`,
+    `RoomStore.BackUnderTheService`,
     `RoomStore.AfterAFailedTry`, `RoomStore.Refused`, `RoomStore.Alone` and
     `RoomStore.WordsOfThisMachine` (`room-store.ts`), `describe.NotInTheFile`
     (`saved.ts`), `Room.LeftInTheMiddle`,
@@ -814,11 +818,16 @@ also breaks the backend in eight ways and checks that it notices
     `drain` and `materialize` in `writes.ts`. The first waits for its file's
     creation. A write follows what its text was made from (`Made` in `outbox.ts`),
     written down the moment it is made, and nothing newer.
+    When the page opens, the backend may stand at a save that is still in the queue.
+    That one and those in front of it have arrived, so they leave the queue
+    (`initialize` in `workspace.ts`). If one in front has no answer, a tab that died
+    left it and another tab's save came after it: then all of them are sent, in order.
     For that to be true, whoever reads the file is shown the newest save made
     here from the moment it is made (`asShown` in `workspace.ts`).
     *Tests:* `pump.ChainOfTwo`, `pump.WaitsForCreate`, `pump.AcrossTheirs`
     (`writes.ts`), `connect.reconnect.TypedWhileAClassmateStored`,
-    `connect.ownSaves.Reopened`, `connect.ownSaves.CutBetween` and
+    `connect.ownSaves.Reopened`, `connect.ownSaves.CutBetween`,
+    `connect.ownSaves.OfADeadTab` and
     `connect.ownSaves.BadAfternoons` (`workspace.ts`).
 21. **What got no answer is sent again until it gets one.** `retryLater`
     in `writes.ts`. When the connection returns, the queue is presented in as
@@ -867,8 +876,9 @@ also breaks the backend in eight ways and checks that it notices
   newer save that has them. While people type on, there is no quiet store.
 - **Somebody who may only read can be left with a line that the file lacks.** A host
   that is killed within a second of receiving something may have passed it on and
-  not stored it. Everybody who may write brings such a line back. If none of them
-  has it, it stays on the reader's screen alone: what a reader's page sends is not
+  not stored it, and a backup that is put back may lack what the reader has.
+  Everybody who may write brings such a line back. If none of them has it, or none
+  has the file open, it stays on the reader's screen: what a reader's page sends is not
   taken in (`has_what_the_host_took_with_it` in `protocol.py`).
 - **A write whose version is damaged isn't made in the document** (410, above). It is
   in the file's history alone.
@@ -903,6 +913,10 @@ also breaks the backend in eight ways and checks that it notices
   says nothing that a page could notice. What saves kept beside the file had brought
   since, and the host hadn't made a version of, is missing there until the host or
   another save brings it, or the file is opened again.
+- **A backup made while a write from outside waits,** put back, has the write waiting
+  again. The host makes it in the document a second time, and a page that is open
+  brings the first, so the file has the write's words twice. A write waits for about
+  a second while the host is there.
 - **Somebody who may write to a file, and makes their own updates,** can use
   another person's client id ahead of them. What that person types next is then
   taken for something the document has, and is in their saves and not in the file.

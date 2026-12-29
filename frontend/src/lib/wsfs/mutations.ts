@@ -39,7 +39,7 @@ import { MOST_TEXT, sizeInJson } from "./outbox";
 import * as paths from "./paths";
 import { sayIfDropped } from "./snapshots";
 import { NotStored, type Transport } from "./transport";
-import type { Creation, Options, Submission, Typed, Workspace } from "./types";
+import type { Creation, Options, Saving, Submission, Typed, Workspace } from "./types";
 import type { Answers } from "./waiting";
 import * as writes from "./writes";
 import { RETRY, toPayload } from "./writes";
@@ -60,9 +60,17 @@ const isTooLong = (text: string) =>
   text.length > MOST_TEXT ||
   (text.length > MOST_TEXT / 6 && sizeInJson(text) > MOST_TEXT);
 
+/** The most characters `Save.update` may have, in base64: `LONGEST_UPDATE` in `backend/wsfs/service.py`. */
+export const MOST_UPDATE = 16 * 2 ** 20;
+
 /** A save, as the server is asked for it. */
 export const toSave = (entry: Id, transaction: Transaction, { text, document, since, update, origin }: Typed): Save => ({
   op: "save", transaction, id: entry, document, content_version: since, content: text, update: toBase64(update), origin,
+});
+
+/** A text to be kept beside its file, in its author's history. `version`: what the file was at. */
+export const toKept = (entry: Id, transaction: Transaction, version: Version, text: string, origin: StatedOrigin): Write => ({
+  op: "write", transaction, id: entry, content_version: version, content: { type: "text", content: text }, draft: true, origin,
 });
 
 /** What the operations read and send through, lent by `connect`. */
@@ -139,7 +147,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     index,
     entryAt,
     recompute,
-    answers: { answeredTransactions, recordAnswer, awaitAnswer },
+    answers: { answeredTransactions, recordAnswer, awaitAnswer, finalAnswer, giveUp },
     knownToTheServer,
     nudge,
     warm,
@@ -193,7 +201,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     /** A run is kept against its snapshot, which the server has to have first. */
     if (request.op === "execute" && queue.find(request.snapshot) !== undefined) await awaitAnswer(request.snapshot);
     const response = await transport.submit(workspace, request);
-    recordAnswer(request.transaction);
+    recordAnswer(request.transaction, response);
     if (response.rejected && response.reason === ID_TAKEN) await knownToTheServer(request.id);
     // Not again, if a reconnect was told the same meanwhile.
     if (response.rejected) sayIfDropped(queue.find(request.transaction)?.request, response.reason);
@@ -294,7 +302,10 @@ export const mutations = (wiring: Wiring): Mutations => {
      * an accident of whether the stream happened to drop, so a consumer that
      * implements one has implemented both.
      */
-    onLoss: options.onLoss,
+    onLoss: (entries) => {
+      for (const { transaction, why } of entries) giveUp(transaction, new Error(why));
+      options.onLoss?.(entries);
+    },
     findBarrier,
   });
 
@@ -315,7 +326,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     draft: boolean,
     request: (transaction: Transaction, made: outbox.Made) => Promise<Write | Save>,
     typedOn?: Version,
-  ): Submission => {
+  ): Saving => {
     const version = entry.content_version;
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
@@ -327,10 +338,14 @@ export const mutations = (wiring: Wiring): Mutations => {
       content.remember(entry.id, transaction, toPayload(payload, mime));
       content.keepOnly(entry.id, [version, transaction]);
     }
+    const answered = finalAnswer(transaction);
     const settled = making.then((one) => flight.write(entry.id, one, payload));
-    // Never queued: its bytes could not be put on the server first.
-    void settled.catch(() => queue.drop(transaction));
-    return { transaction, settled };
+    void settled.catch((reason) => {
+      // Never queued: it is too large, or its bytes could not be put on the server first.
+      queue.drop(transaction);
+      if (queue.find(transaction) === undefined) giveUp(transaction, reason);
+    });
+    return { transaction, settled, answered };
   };
 
   /** Until its answer, a page asked whether an entry's text is all sent says no. */
@@ -345,7 +360,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     payload: string | Uint8Array,
     mime: string,
     { draft = false, origin = "write" }: { draft?: boolean; origin?: StatedOrigin } = {},
-  ): Submission => {
+  ): Saving => {
     const submission = send(entry, payload, mime, draft, async (transaction, made) => {
       return {
         op: "write",
@@ -364,7 +379,8 @@ export const mutations = (wiring: Wiring): Mutations => {
   const save: Workspace["save"] = (entry, typed) => {
     const submission = send(heldEntry(entry), typed.text, TEXT, false, async (transaction) => {
       const request = toSave(entry, transaction, typed);
-      if (isTooLong(typed.text) || request.update.length > MOST_TEXT) throw new NotStored("A text file can be 64 MB at most.");
+      if (isTooLong(typed.text)) throw new NotStored("A text file can be 64 MB at most.");
+      if (request.update.length > MOST_UPDATE) throw new NotStored("One save can carry about 12 MB that the server doesn't have yet.");
       return request;
     }, typed.since);
     awaitHearing(entry, submission);

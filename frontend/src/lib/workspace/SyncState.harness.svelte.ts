@@ -9,7 +9,7 @@ export const standInFile = () => {
     get dirty() {
       return dirty;
     },
-    room: { ready: true, isLive: true, isCaughtUp: true, notInFileSince: () => undefined, replacement: undefined } as never,
+    room: { ready: true, isLive: true, isCaughtUp: true, notInFileSince: () => undefined, refusal: () => undefined, replacement: undefined } as never,
     unansweredSince: () => since,
     /** Something was typed, `ago` milliseconds back. */
     type: (ago = 0) => {
@@ -23,6 +23,15 @@ export const standInFile = () => {
     },
   };
 };
+
+/** An open file whose document isn't here yet. */
+export const openingFile = () => ({
+  dirty: false,
+  room: { ready: false, isLive: false, isCaughtUp: false, notInFileSince: () => undefined, refusal: () => undefined, replacement: undefined } as never,
+  unansweredSince: () => undefined,
+});
+
+export const titleOf = (panel: HTMLElement) => panel.querySelector<HTMLElement>('[data-region="sync-state"]')?.title;
 
 const text = (panel: HTMLElement, region: string) =>
   (panel.querySelector(`[data-region="${region}"]`)?.textContent ?? "").replace(/\s+/g, " ").trim();
