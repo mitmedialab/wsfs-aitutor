@@ -1035,6 +1035,9 @@ also breaks the backend in eight ways and checks that it notices
   since the store before. A page that is still open brings its part back, and so does
   a save. What neither has is gone from the document. If the late `PUT` became a
   version, it is in the file's history.
+  If the late `PUT` had a write from outside in it, and the next process had loaded the
+  file before, that makes the write too. A page that was given the first one's
+  characters brings them, and the write's words are in the file twice.
 - **A line that somebody is typing in as a program writes the same line** may be
   there twice, once as each has it (rule 8).
 - **A program that writes a file again and again without reading it** gets a
@@ -1067,6 +1070,10 @@ also breaks the backend in eight ways and checks that it notices
   again. The host makes it in the document a second time, and a page that is open
   brings the first, so the file has the write's words twice. A write waits for about
   a second while the host is there.
+- **A program's write made from a save that was kept beside the file** names the version
+  that save was typed on (rule 17). If a backup puts the file back at just that version
+  before the write has its answer, the write is taken, and what the save had typed is in
+  the file twice: in the write's text, and as the characters that a page brings.
 - **Somebody who may write to a file, and makes their own updates,** can use
   another person's client id ahead of them. What that person types next is then
   taken for something the document has, and is in their saves and not in the file.

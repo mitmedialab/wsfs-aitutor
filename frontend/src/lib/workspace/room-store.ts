@@ -18,9 +18,12 @@
  *   (`include`), and so is the answer that one of this page's own saves became
  *   one. A save names the proven version, however old: on anything newer it would
  *   take out of the file what this page was never sent.
- * - WHAT THE SERVER HAS of this document (`#has`): what it last said it has, and
- *   what it was given since and answered for. Each answer replaces it. If the
- *   server is put back to a backup, what it had said before is worth nothing.
+ * - WHAT THE SERVER HAS of this document (`#known`): what it last said it has, and
+ *   what it was given since and answered for in the end. Each answer replaces it. As
+ *   soon as the server may have been put back to a backup, what it had said before is
+ *   worth nothing, and NOTHING IS KNOWN until it has said again what it has. Whose
+ *   words are still to be saved, and whether a page that goes has to leave them
+ *   behind, is worked out from this alone, and counted nowhere else.
  *
  * AND EACH SAVE CARRIES THE CHARACTERS that the server isn't known to have
  * (`#beyond`), whoever typed them. The server keeps those for Hocuspocus. So it
@@ -37,6 +40,7 @@ import { OTHER_DOCUMENT } from "../wsfs/contract";
 import { NotStored } from "../wsfs/transport";
 import type { Saving, Typed } from "../wsfs/types";
 import type { Room } from "./room.svelte";
+import { isAsItBegan } from "./seed";
 
 /** How long after a change to look whether what this document has is anywhere else, in ms, and up to as long again at random. */
 const QUIET_MS = 2_000;
@@ -53,16 +57,24 @@ const together = (one: Y.Snapshot, other: Y.Snapshot): Y.Snapshot => {
   return Y.createSnapshot(Y.mergeDeleteSets([one.ds, other.ds]), state);
 };
 const hasAllOf = (one: Y.Snapshot, other: Y.Snapshot) => Y.equalSnapshots(together(one, one), together(one, other));
+/** What one transaction wrote and took out. */
+const changedBy = ({ beforeState, afterState, deleteSet }: Y.Transaction): Y.Snapshot =>
+  Y.createSnapshot(deleteSet, new Map([...afterState].filter(([client, clock]) => clock > (beforeState.get(client) ?? 0))));
+
+/**
+ * What is known of the server. `stored`: what it has of the document. `inFile`: what
+ * of it the file is known to have said: the rest may be kept beside the file, and
+ * wait for Hocuspocus.
+ */
+type Known = { stored: Y.Snapshot; inFile: Y.Snapshot };
 
 /** A save, and what the server said of it in the end. */
 type Sent = {
   typed: Typed;
   transaction: contract.Transaction;
-  /** All that the document had, and what of that the server was taken to have. The save brought the rest. */
+  /** All that the document had, and what of that the server was known to have, if anything was. The save brought the rest. */
   had: Y.Snapshot;
-  over: Y.Snapshot;
-  /** How much of what was changed on this page is in it: `RoomStore.#ownChanges` as it was sent. */
-  ownChanges: number;
+  over: Y.Snapshot | undefined;
   /** `RoomStore.#proofs` as it was sent. */
   proofs: number;
   answered: Promise<contract.Response>;
@@ -82,8 +94,12 @@ export type Refusal = { since: number; why?: string };
 export class RoomStore {
   constructor(readonly room: Room) {}
 
-  /** What the server is known to have of the document. */
-  #has = Y.emptySnapshot;
+  /** What the server is known to have of the document. Nothing while it has yet to say, at first and whenever it may have been put back to a backup: it is asked then, whichever version is in this document. */
+  #known: Known | undefined;
+  /** What it had said that it has when that was last put in doubt. If it lacks any of this now, it was put back to a backup. */
+  #hadSaid = Y.emptySnapshot;
+  /** What was changed on this page, by whoever sits at it. */
+  #own = Y.emptySnapshot;
   /** The last save, answered or not. */
   #last: Sent | undefined;
   /** What was last kept beside a file that is no text any more. */
@@ -97,8 +113,6 @@ export class RoomStore {
   #at: contract.Version | undefined;
   /** The same, if it isn't known to be in this document. */
   #missing: contract.Version | undefined;
-  /** The server has yet to say what it has, whichever version is in this document. */
-  #isToAsk = false;
   /** What Hocuspocus says that this document has, before anybody said that the file is at that. */
   #included: contract.Version | undefined;
   /** Those of this page's own saves that it hasn't heard of yet. */
@@ -112,10 +126,7 @@ export class RoomStore {
   #looks = 0;
   /** Whether Hocuspocus had all of it at the last look, and was left to see to it. */
   #isLeftToIt = false;
-  /** How often something was changed on this page, by whoever sits at it, and how much of that is known to have been in the file. */
-  #ownChanges = 0;
-  #ownInFile = 0;
-  /** What this machine's copy brought, until the server has said what it has. */
+  /** What this machine's copy brought, until the server has said what it has, if anybody had changed that document. */
   #copied: Y.Snapshot | undefined;
   #following: ReturnType<typeof setTimeout> | undefined;
   #asks = 0;
@@ -128,11 +139,12 @@ export class RoomStore {
     Y.applyUpdate(doc, update);
     const has = Y.snapshot(doc);
     // As long as each answer brings something, the next question is as soon after.
-    if (!hasAllOf(this.#has, has)) this.#asks = 0;
-    this.#has = has;
-    this.#isToAsk = false;
+    if (!hasAllOf(this.#stored, has)) this.#asks = 0;
+    // The file says it no more, as far as anybody can tell, if the server doesn't have it.
+    const inFile = this.#known !== undefined && hasAllOf(has, this.#known.inFile) ? this.#known.inFile : Y.emptySnapshot;
+    this.#known = { stored: has, inFile };
     // What this computer alone had was typed here, as far as anybody can tell: on an earlier visit.
-    if (this.#copied !== undefined && !hasAllOf(has, this.#copied)) this.#ownChanges += 1;
+    if (this.#copied !== undefined && !hasAllOf(has, this.#copied)) this.#own = together(this.#own, this.#copied);
     this.#copied = undefined;
     this.#prove(version);
     const head = this.room.rooms.token(this.room.entry);
@@ -180,8 +192,7 @@ export class RoomStore {
     const isPutBack = isElsewhere && this.#heard.has(version);
     this.#at = version;
     this.#heard.add(version);
-    if (isElsewhere && (isPutBack || isAnew)) this.#isToAsk = true;
-    if (isPutBack) this.#countNothingAsStored();
+    if (isElsewhere && (isPutBack || isAnew)) this.#countNothingAsStored();
     if (version !== this.#missing) {
       if (version === this.#included) this.#prove(version);
       // Unless something newer is proven already, of which this page has yet to hear.
@@ -193,8 +204,8 @@ export class RoomStore {
 
   /** Until the server has said what it has: the page says that it is unsaved, and one that goes meanwhile leaves all of its document behind. */
   #countNothingAsStored(): void {
-    this.#has = Y.emptySnapshot;
-    this.#ownInFile = 0;
+    this.#hadSaid = together(this.#hadSaid, this.#stored);
+    this.#known = undefined;
     // Also of a file that was only opened here: what came from the server then may be nowhere else now.
     this.#changedAt ??= Date.now();
   }
@@ -208,7 +219,7 @@ export class RoomStore {
    * that the version is in the document before the first question.
    */
   #follow(): void {
-    if ((this.#missing === undefined && !this.#isToAsk) || this.room.isClosing) {
+    if (!this.#isToAsk || this.room.isClosing) {
       clearTimeout(this.#following);
       this.#following = undefined;
       this.#asks = 0;
@@ -216,10 +227,14 @@ export class RoomStore {
     }
     this.#following ??= setTimeout(() => {
       this.#following = undefined;
-      if ((this.#missing === undefined && !this.#isToAsk) || this.room.isClosing) return;
+      if (!this.#isToAsk || this.room.isClosing) return;
       this.#asks += 1;
       void this.room.catchUp();
     }, this.#waitAfter(this.#asks));
+  }
+
+  get #isToAsk(): boolean {
+    return this.#missing !== undefined || this.#known === undefined;
   }
 
   /** Longer each time. */
@@ -229,9 +244,9 @@ export class RoomStore {
 
   // ── what is still to be saved ──────────────────────────────────────────────
 
-  /** The document took something in, from anybody but the server. `isOwn`: it was changed on this page. */
-  noteChange(isOwn: boolean): void {
-    if (isOwn) this.#ownChanges += 1;
+  /** The document took something in, from anybody but the server. It was changed on this page if that is `local`. */
+  noteChange(transaction: Y.Transaction): void {
+    if (transaction.local) this.#own = together(this.#own, changedBy(transaction));
     this.#changedAt = Date.now();
     this.#looks = 0;
     this.#isLeftToIt = false;
@@ -240,7 +255,8 @@ export class RoomStore {
 
   /** What the document took in so far was this machine's copy of it, which has that still. */
   noteCopy(): void {
-    this.#copied = Y.snapshot(this.room.doc);
+    const { doc, document } = this.room;
+    this.#copied = isAsItBegan(document!, doc) ? undefined : Y.snapshot(doc);
     this.#copiedAt = this.#changedAt;
     this.#changedAt = undefined;
   }
@@ -268,14 +284,16 @@ export class RoomStore {
    * WHO SAVES IS THE AUTHOR of what they save, and this may be somebody else's typing
    * alone. So nothing of that is saved here that the file may say already: while its
    * text isn't known, that is asked for, and only what was typed on this page is saved.
+   * And nothing at all while the server has yet to say what it has: it looks once more then.
    */
   look(): void {
     const { room } = this;
-    if (this.#isInTheFile) this.#ownInFile = this.#ownChanges;
+    if (this.#known === undefined) return;
+    if (this.#isInTheFile) this.#known.inFile = Y.snapshot(room.doc);
     if (!room.ready || room.replacement !== undefined || room.isClosing || room.rooms.readonly || !this.#isToBeSaved()) return;
     if (this.#isInTheFile === undefined) {
       room.rooms.workspace.warm(room.entry);
-      if (!this.#hasOwn) return this.#lookSoon(this.#waitAfter(this.#looks++));
+      if (!this.#hasOwnLeft) return this.#lookSoon(this.#waitAfter(this.#looks++));
     }
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
@@ -285,8 +303,12 @@ export class RoomStore {
     this.#lookSoon(isLeftToIt ? WITH_THE_SERVICE_MS * (1 + Math.random()) : this.#waitAfter(this.#looks++));
   }
 
+  get #stored(): Y.Snapshot {
+    return this.#known?.stored ?? Y.emptySnapshot;
+  }
+
   /** What the document has beyond `known`, if it has anything. */
-  #beyond(known = this.#has): Uint8Array | undefined {
+  #beyond(known = this.#stored): Uint8Array | undefined {
     const update = Y.encodeStateAsUpdate(this.room.doc, Y.encodeStateVector(known.sv));
     return Y.snapshotContainsUpdate(known, update) ? undefined : update;
   }
@@ -299,9 +321,9 @@ export class RoomStore {
     return file?.kind === "text" ? lineFeeds(file.text) === text.toString() : undefined;
   }
 
-  /** Whether something that was typed on this page isn't known to have been in the file. */
-  get #hasOwn(): boolean {
-    return this.#ownChanges > this.#ownInFile;
+  /** Whether something that was typed on this page isn't known to be with the server, nor to have been in the file. */
+  get #hasOwnLeft(): boolean {
+    return !hasAllOf(this.#known === undefined ? Y.emptySnapshot : together(this.#known.stored, this.#known.inFile), this.#own);
   }
 
   /**
@@ -311,16 +333,24 @@ export class RoomStore {
    * else now all of the text is kept, so whatever was typed here counts.
    */
   #madeFor(origin: "typing" | "leaving", { isWhole = false } = {}): contract.StatedOrigin {
-    return this.#hasOwn || (isWhole && this.#ownChanges > 0) ? origin : "rescue";
+    // What this computer alone may have counts too, while the server hasn't said that it has it.
+    if (isWhole && this.#copied !== undefined) return origin;
+    const inFile = isWhole ? Y.emptySnapshot : (this.#known?.inFile ?? Y.emptySnapshot);
+    return hasAllOf(inFile, this.#own) ? "rescue" : origin;
+  }
+
+  /** Whether Hocuspocus has all of it, and will give it to the server. Nobody tells it that the server was put back to a backup: what that had once it takes it to have still. */
+  get #isInGoodHands(): boolean {
+    return this.room.hasAll && this.#known !== undefined && hasAllOf(this.#known.stored, this.#hadSaid);
   }
 
   /**
    * Whether what is left here is this page's to save as it goes, with nobody to look
-   * again: what was changed on it, and of what others typed only what is known to be
-   * neither in the file nor with Hocuspocus.
+   * again: what was changed on it, and of what others typed only what is known not to be
+   * in the file, and that Hocuspocus can't be counted on for.
    */
   get #isItsToLeave(): boolean {
-    return this.#hasOwn || (this.#isInTheFile === false && !this.room.hasAll);
+    return this.#hasOwnLeft || (this.#isInTheFile === false && !this.#isInGoodHands);
   }
 
   /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. */
@@ -339,12 +369,12 @@ export class RoomStore {
     return isWorthAnother || this.#beyond() !== undefined;
   }
 
-  /** Whether something is here that nobody else is known to have, and that no save is on its way with. */
-  get #isLeft(): boolean {
-    if (this.room.hasAll || this.#isInTheFile) return false;
+  /** Whether something is here that nobody else is known to have, and that no save is on its way with. `isInGoodHands`: Hocuspocus has it all. */
+  #isLeft(isInGoodHands = this.room.hasAll): boolean {
+    if (isInGoodHands || this.#isInTheFile) return false;
     const last = this.#last;
     const isOnItsWay = last !== undefined && last.answer === undefined && last.tooLarge === undefined;
-    return this.#beyond(isOnItsWay ? together(this.#has, last.had) : this.#has) !== undefined;
+    return this.#beyond(isOnItsWay ? together(this.#stored, last.had) : this.#stored) !== undefined;
   }
 
   /** What the server would not take of what is on screen. */
@@ -367,7 +397,7 @@ export class RoomStore {
 
   #leftSince(): number | undefined {
     const since = this.#changedAt ?? this.#copiedAt;
-    return since !== undefined && this.room.replacement === undefined && this.#isLeft ? since : undefined;
+    return since !== undefined && this.room.replacement === undefined && this.#isLeft() ? since : undefined;
   }
 
   // ── saving ─────────────────────────────────────────────────────────────────
@@ -395,7 +425,7 @@ export class RoomStore {
     const refusedSince = this.#last?.refusedSince;
     const submission = room.rooms.workspace.save(room.entry, typed);
     const { transaction, answered } = submission;
-    const sent: Sent = { typed, transaction, answered, had: Y.snapshot(room.doc), over: this.#has, ownChanges: this.#ownChanges, proofs: this.#proofs, refusedSince };
+    const sent: Sent = { typed, transaction, answered, had: Y.snapshot(room.doc), over: this.#known?.stored, proofs: this.#proofs, refusedSince };
     this.#last = sent;
     this.#unheard.add(transaction);
     const askedAt = Date.now();
@@ -420,12 +450,16 @@ export class RoomStore {
   #hearAnswer(sent: Sent, answer: contract.Response): void {
     const { room } = this;
     if (answer.rejected) return void room.catchUp();
-    // Not if it turned out since to lack what the save took it to have: then it lacks that still.
-    const isAllThere = hasAllOf(this.#has, sent.over);
+    // Not if it turned out since to lack what the save took it to have: then it lacks that still. One that took it to have nothing brought all of it.
+    const isAllThere = sent.over === undefined || (this.#known !== undefined && hasAllOf(this.#known.stored, sent.over));
     // Kept beside, since the file is at something else than this page took it to be at. That is known, or Hocuspocus says it in a moment.
     const isExplained = !answer.draft || room.isLive || this.#missing !== undefined;
-    if (isAllThere && isExplained) this.#has = together(this.#has, sent.had);
-    if (isAllThere && !answer.draft) this.#ownInFile = Math.max(this.#ownInFile, sent.ownChanges);
+    if (isAllThere && isExplained) {
+      // It may be an answer from before the server was put back to a backup: that is asked all the same.
+      if (this.#known === undefined) void room.catchUp();
+      const inFile = this.#known?.inFile ?? Y.emptySnapshot;
+      this.#known = { stored: together(this.#stored, sent.had), inFile: answer.draft ? inFile : together(inFile, sent.had) };
+    }
     if (!answer.draft) {
       // A version follows the one it was typed on. So if a newer one than that is proven by now, that is newer than this too.
       if (sent.proofs === this.#proofs) this.#proof = sent.transaction;
@@ -441,7 +475,7 @@ export class RoomStore {
   /** The room is being put down: nobody here will look again. */
   sendWhatIsLeft(): void {
     const { replacement, rooms } = this.room;
-    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft && this.#isItsToLeave) this.send(this.#madeFor("leaving"));
+    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft(this.#isInGoodHands) && this.#isItsToLeave) this.send(this.#madeFor("leaving"));
   }
 
   /**
@@ -498,6 +532,8 @@ export class RoomStore {
    * The file has another document now, and says `file`. What this one says is
    * kept in its author's history if it is something else, WHATEVER THE SERVER HAD
    * OF IT BEFORE: that may be gone with the document, and nobody here can know.
+   * Also if nobody typed there: the version it began at may be gone with a backup. They are
+   * told of it if any of it is their typing.
    * Once is enough: a save that says it, refused because of the other document, is
    * in that history. Resolves once it is.
    */
@@ -505,10 +541,11 @@ export class RoomStore {
     const { rooms, entry } = this.room;
     const text = this.room.text.toString();
     if (rooms.readonly || text === file) return;
-    rooms.wentToHistory(entry);
+    const origin = this.#madeFor("typing", { isWhole: true });
+    if (origin !== "rescue") rooms.wentToHistory(entry);
     const last = this.#last?.typed.text === text && this.#last.tooLarge === undefined ? this.#last : undefined;
     const answer = last === undefined || last.answer ? last?.answer : await last.answered.catch(() => undefined);
-    if (answer?.rejected !== true || answer.reason !== OTHER_DOCUMENT) await this.#keepAsDraft(this.#madeFor("typing", { isWhole: true }), text).answered;
+    if (answer?.rejected !== true || answer.reason !== OTHER_DOCUMENT) await this.#keepAsDraft(origin, text).answered;
   }
 
   /** This machine has a copy of another document that the file had before, and that says `text`. Resolves once the server has it. */
@@ -549,6 +586,8 @@ import type {
   goBackToAnOwnSave,
   goBackUnderTheService,
   goBackToAnotherDocument,
+  goBackToWhatNobodyHeardOf,
+  goOnBeforeAnythingIsTyped,
   hearAlone,
   hearOfOwnSaves,
   hearOnASilentConnection,
@@ -653,9 +692,27 @@ declare namespace RoomStore {
     [
       [args: [{ isFirst: true; leaves: true }], expected: BroughtByThePage],
       [args: [{ isFirst: false; leaves: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: true; isNews: true; leaves: true }], expected: BroughtByThePage],
+      [args: [{ isFirst: false; isNews: true; leaves: true }], expected: BroughtByThePage],
       [args: [{ isFirst: true }], expected: BroughtByThePage],
       [args: [{ isFirst: true; isNews: true }], expected: BroughtByThePage],
       [args: [{ isFirst: false; isNews: true }], expected: BroughtByThePage],
+    ]
+  >;
+  /**
+   * And if it is at a version that this page never heard of: a page that goes before the
+   * backend has said what it has, or closes the file, leaves all of it behind, though the
+   * service has it too. Also what others typed, if the file is known to lack it.
+   */
+  export type BackAtWhatNobodyHeardOf = Table<
+    typeof goBackToWhatNobodyHeardOf,
+    [
+      [args: ["the page goes", 1_000, { types: true }], expected: { file: "a\none\ntwo\nmine\n"; madeFor: ["leaving"] }],
+      [args: ["the page goes", 5_000, { types: true }], expected: { file: "a\none\ntwo\nmine\n"; madeFor: ["leaving"] }],
+      [args: ["the file is closed", 1_000, { types: true }], expected: { file: "a\none\ntwo\nmine\n"; madeFor: ["leaving"] }],
+      [args: ["the page goes", 1_000], expected: { file: "a\none\ntwo\n"; madeFor: ["rescue"] }],
+      [args: ["the page goes", 5_000], expected: { file: "a\none\ntwo\n"; madeFor: ["rescue"] }],
+      [args: ["the file is closed", 1_000], expected: { file: "a\none\ntwo\n"; madeFor: ["rescue"] }],
     ]
   >;
   type BroughtByThePage = { alone: "a\none\ntwo\n"; file: "a\none\ntwo\n" };
@@ -723,27 +780,33 @@ declare namespace RoomStore {
     ]
   >;
 
-  /** NOBODY IS THE AUTHOR OF WHAT THEY ONLY LOOKED AT: a page saves for others only what it knows the file to lack, and nobody else to have. */
+  /**
+   * NOBODY IS THE AUTHOR OF WHAT THEY ONLY LOOKED AT: a page saves for others only what
+   * it knows the file to lack, and only where the service can't be counted on to give it
+   * to the file. That is so also once their own words are with the server, though these
+   * were kept beside the file.
+   */
   export type LookingOn = Table<
     typeof lookOn,
     [
       [args: ["a fetch fails"], expected: { by: ["classmate"]; kept: 0 }],
       [args: ["the page goes"], expected: { by: ["classmate"]; kept: 0 }],
       [args: ["their own is saved, and the page goes"], expected: { by: ["looks on", "classmate"]; kept: 0 }],
+      [args: ["their own is kept beside, and the page goes"], expected: { by: ["classmate"]; kept: 1 }],
       [args: ["the file is closed"], expected: { by: ["classmate"]; kept: 0 }],
     ]
   >;
 
-  /** What a page keeps of a file that is something else now is its person's typing only if they typed there. */
+  /** What a page keeps of a file that is something else now is its person's typing only if they typed there, and only then are they told that it is in the history. */
   export type KeptOfOthers = Table<
     typeof keepWhatOthersTyped,
     [
-      [args: ["another document"], expected: ["rescue"]],
-      [args: ["bytes"], expected: ["rescue"]],
-      [args: ["deleted"], expected: ["rescue"]],
-      [args: ["another document", { types: true }], expected: ["typing"]],
-      [args: ["bytes", { types: true }], expected: ["typing"]],
-      [args: ["deleted", { types: true }], expected: ["typing"]],
+      [args: ["another document"], expected: { madeFor: ["rescue"]; told: 0 }],
+      [args: ["bytes"], expected: { madeFor: ["rescue"]; told: 0 }],
+      [args: ["deleted"], expected: { madeFor: ["rescue"]; told: 0 }],
+      [args: ["another document", { types: true }], expected: { madeFor: ["typing"]; told: 1 }],
+      [args: ["bytes", { types: true }], expected: { madeFor: ["typing"]; told: 0 }],
+      [args: ["deleted", { types: true }], expected: { madeFor: ["typing"]; told: 0 }],
     ]
   >;
 
@@ -753,6 +816,16 @@ declare namespace RoomStore {
     [
       [args: [{}], expected: { file: "a at once later theirs"; isEverywhere: true; history: []; told: 0 }],
       [args: [{ isUnsaved: true }], expected: { file: "a at once later theirs"; isEverywhere: true; history: ["a\nnever saved\n"]; told: 1 }],
+    ]
+  >;
+
+  /** Nobody is told that their typing is in the history who typed nothing: a room that turns out to be of the wrong document as soon as it shows it. What it showed is kept all the same, as nobody's typing. */
+  export type OverBeforeAnythingIsTyped = Table<
+    typeof goOnBeforeAnythingIsTyped,
+    [
+      [args: [{}], expected: { page: "changed\ntheirs\n"; told: 0; history: ["a\n"] }],
+      [args: [{ isShown: false }], expected: { page: "changed\ntheirs\n"; told: 0; history: [] }],
+      [args: [{ isUnsaved: true }], expected: { page: "changed\ntheirs\n"; told: 1; history: ["a\nnever saved\n"] }],
     ]
   >;
 

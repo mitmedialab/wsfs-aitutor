@@ -102,8 +102,8 @@ export class Room {
     opened?: contract.OpenedDocument,
   ) {
     if (import.meta.env?.DEV && typeof window !== "undefined" && (window as unknown as { __record?: boolean }).__record) record(entry, this.doc);
-    this.doc.on("update", (_: Uint8Array, origin: unknown, __: Y.Doc, { local }: Y.Transaction) => {
-      if (origin !== THE_FILE) this.#roomStore.noteChange(local);
+    this.doc.on("update", (_: Uint8Array, origin: unknown, __: Y.Doc, transaction: Y.Transaction) => {
+      if (origin !== THE_FILE) this.#roomStore.noteChange(transaction);
     });
     if (opened === undefined) return;
     this.#takeIn(opened);
@@ -375,8 +375,9 @@ export class Room {
     this.#roomStore.stopLooking();
     if (next === undefined) this.#roomStore.sendWhatIsLeft();
     else {
-      const text = this.text.toString();
-      void next.#keepFormers({ text, isStored: this.#roomStore.keepUnless(next.text.toString()) });
+      // One that never showed anything has nothing of its person's: only this machine's copies may.
+      const former = this.ready ? { text: this.text.toString(), isStored: this.#roomStore.keepUnless(next.text.toString()) } : undefined;
+      void next.#keepFormers(former);
       this.#giveWay(next);
     }
     this.#endOpening?.();

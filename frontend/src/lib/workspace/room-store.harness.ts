@@ -133,12 +133,13 @@ export const typeOnTheNewestKnown = async () => {
   const { submit } = transport;
   transport.submit = async (...given) => {
     const answer = await submit(...given);
-    await wait(6_000);
+    await wait(7_000);
     return answer;
   };
   page.client.holdStream();
   const three = page.type("three\n")!;
-  await pass(4_000);
+  // By then the classmate's page has asked for that: it does within four seconds.
+  await pass(5_000);
   classmate.type("theirs\n");
   await pass(500);
   void page.room()!.catchUp();
@@ -405,6 +406,82 @@ export const goBackAroundASave = async () => {
 };
 
 /**
+ * A classmate has saved two lines and gone, and somebody opens the file, who types a
+ * third (`types`) or only looks. Then the backend is put back to when it had one line:
+ * a version that this page never heard of. The service has all of it, and nobody tells
+ * it that the backend hasn't. The page goes so many ms after it hears, or closes the
+ * file. The file two minutes later, and what each save since the backup was made for.
+ */
+export const goBackToWhatNobodyHeardOf = async (how: "the page goes" | "the file is closed", after: number, { types = false }: { types?: boolean } = {}) => {
+  const { server, file, openPage } = createWorld({ f: "a\n" });
+  const classmate = await openPage(undefined, { by: "classmate" });
+  await classmate.open();
+  classmate.type("one\n");
+  await pass(10_000);
+  const putBack = server.backUp("f");
+  classmate.type("two\n");
+  await pass(10_000);
+  classmate.leave();
+  await pass(5_000);
+  const page = await openPage();
+  await page.open();
+  await pass(5_000);
+  if (types) page.type("mine\n");
+  await pass(15_000);
+  const before = new Set(server.origins.keys());
+  putBack();
+  restart(page);
+  await pass(after);
+  if (how === "the page goes") page.leave();
+  else await page.rooms.close(ENTRY);
+  await pass(120_000);
+  const since = [...server.origins].filter(([id, origin]) => !before.has(id) && origin !== "merge");
+  return { file: file(), madeFor: since.map(([, origin]) => origin) };
+};
+
+/**
+ * A file has another document than a page has heard of: a classmate began it, or the
+ * file was made again. The page opens the file, and before anybody can have typed there
+ * the backend names the other. `isUnsaved`: this computer has a copy of the one the
+ * page knew, with a line in it from an earlier visit. `isShown`: the page has the text
+ * that it knows the file to have, and so shows that for a moment; or else nothing. What the page shows, how often its
+ * person is told of the history, and what is in that.
+ */
+export const goOnBeforeAnythingIsTyped = async ({ isUnsaved = false, isShown = true }: { isUnsaved?: boolean; isShown?: boolean }) => {
+  const { server, service, openPage } = createWorld({ f: "a\n" });
+  const machine = createMachine();
+  const classmate = await openPage(undefined, { by: "classmate" });
+  if (isUnsaved) {
+    const before = await openPage(machine);
+    await before.open();
+    await pass(3_000);
+    before.client.online(false);
+    service.away(true);
+    before.type("never saved\n", { isSaved: false });
+    await pass(100);
+    before.kill();
+    service.away(false);
+  }
+  const page = await openPage(machine);
+  const { content } = page.client.transport;
+  page.client.transport.content = async (...given) => (await wait(60_000), content(...given));
+  if (!isShown) {
+    server.store("f", "never fetched\n");
+    await pass(500);
+  }
+  page.client.holdStream();
+  if (isUnsaved) server.makeAgain("f", "a\n");
+  server.store("f", "changed\n");
+  await pass(500);
+  await classmate.open();
+  classmate.type("theirs\n");
+  await pass(3_000);
+  await page.open();
+  await pass(10_000);
+  return { page: page.says(), told: page.inHistory.length, history: server.refused };
+};
+
+/**
  * The backend is put back to before a page's second line, and is then given its third,
  * which was still in that page's outbox: the characters that one comes after are
  * nowhere but on that machine. A classmate opens the file and types. The file a minute
@@ -605,7 +682,7 @@ export const openUnsavedWords = async ({ readonly = false }: { readonly?: boolea
  * fetch the file's new text once, or it goes in the moment before the file says what
  * the classmate typed. By whom the file's versions are a minute later.
  */
-export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own is saved, and the page goes" | "the file is closed") => {
+export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own is saved, and the page goes" | "their own is kept beside, and the page goes" | "the file is closed") => {
   const { server, openPage } = createWorld({ f: "a\n" });
   const [page, classmate] = [await openPage(undefined, { by: "looks on" }), await openPage(undefined, { by: "classmate" })];
   await page.open();
@@ -618,6 +695,15 @@ export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own
     return content(...given);
   };
   if (how === "their own is saved, and the page goes") page.type("mine\n");
+  if (how === "their own is kept beside, and the page goes") {
+    // Both at once: one of them is a version. The service makes one of both, and the classmate types on and on.
+    classmate.type("at once\n", { at: 0 });
+    page.type("mine\n");
+    for (let n = 0; n < 12; n += 1) {
+      await pass(1_000);
+      classmate.type(`${n} `, { at: 0, isSaved: n % 2 === 0 });
+    }
+  }
   await pass(300);
   classmate.type("theirs\n", { isSaved: how === "a fetch fails" });
   await pass(300);
@@ -625,13 +711,15 @@ export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own
   if (how === "the file is closed") await page.rooms.close(ENTRY);
   if (how !== "a fetch fails") classmate.room()!.send();
   await pass(60_000);
-  return { by: server.authorsOf("f").slice(1), kept: server.keptBy("looks on") };
+  const by = server.authorsOf("f").slice(1);
+  return { by: how.includes("beside") ? [...new Set(by)] : by, kept: server.keptBy("looks on") };
 };
 
 /**
  * A classmate types, and somebody else's page shows it, who typed nothing, or
  * something of their own too (`types`), all of which is in the file. Then the file is
- * something else. What each text was made for that the page keeps then.
+ * something else. What each text was made for that the page keeps then, and how often
+ * its person is told that something of theirs is in the history.
  */
 export const keepWhatOthersTyped = async (became: "another document" | "bytes" | "deleted", { types = false }: { types?: boolean } = {}) => {
   const { server, openPage } = createWorld({ f: "a\n" });
@@ -651,7 +739,7 @@ export const keepWhatOthersTyped = async (became: "another document" | "bytes" |
   else server.remove("f");
   await pass(30_000);
   const ofPages = [...server.origins].filter(([id, origin]) => !before.has(id) && origin !== "program" && origin !== "merge");
-  return ofPages.map(([, origin]) => origin);
+  return { madeFor: ofPages.map(([, origin]) => origin), told: page.inHistory.length };
 };
 
 /**
