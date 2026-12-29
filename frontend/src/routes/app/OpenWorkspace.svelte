@@ -193,6 +193,7 @@
       const client = connect({
         workspace: response.raw_workspace_id,
         keptUnder,
+        user: signedInAs(),
         transport,
         bytes: persistence.database.bytes,
         outboxStore: persistence.database.outboxStore,

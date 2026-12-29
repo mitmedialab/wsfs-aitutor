@@ -9,7 +9,7 @@ import { onTestFinished, vi } from "vitest";
 import { inMemory } from "./bytes";
 import type { Change } from "./changes";
 import type { Payload } from "./content";
-import { ENTRY_UNKNOWN, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
+import { ENTRY_UNKNOWN, ID_TAKEN, type Metadata, type Response, type Save, type StreamEvent, type SubmittedRequest, type WatchedState, type Write } from "./contract";
 import { entry, folder, typed } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
@@ -248,7 +248,7 @@ export const moveAndRefuse = async () => {
  * What a shared document held as the page went: what is sent, and noted, and
  * what the next page makes of the note, for a server that answers so.
  */
-export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no such file, weeks later" | "refused" | "no answer")[]) => {
+export const leaveWithASave = async (...answers: ("taken" | "the id is taken" | "no such file" | "no such file, weeks later" | "refused" | "no answer")[]) => {
   noNotes();
   const page = await connectToFake({ answer: () => new Promise(() => {}) });
   const asked: { keepalive?: boolean; notesWhenAsked: number }[] = [];
@@ -266,6 +266,7 @@ export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no
       const answer = answers.length > 1 ? answers.shift() : answers[0];
       if (answer === "no answer") throw new Error("offline");
       if (answer === "taken") return { rejected: false };
+      if (answer === "the id is taken") return { rejected: true, reason: ID_TAKEN };
       return { rejected: true, reason: answer?.startsWith("no such file") ? ENTRY_UNKNOWN : "read-only" };
     },
   });
@@ -279,8 +280,9 @@ export const leaveWithASave = async (...answers: ("taken" | "no such file" | "no
   const again = next.requests;
   return {
     sent: { op: sent.op, transaction: sent.transaction, origin: (sent as Save).origin, ...asked.at(-1), beforeYielding },
-    isSentAgain: again.length > 0 && again.every((one) => JSON.stringify(one) === JSON.stringify(sent)) && (sent as Save).content === "on screen",
+    isSentAgain: again.length > 0 && again.every((one) => JSON.stringify({ ...one, transaction: sent.transaction }) === JSON.stringify(sent)) && (sent as Save).content === "on screen",
     timesSent: again.length > 2 ? "until the page goes" : again.length,
+    idsUsed: new Set(again.map(({ transaction }) => transaction)).size,
     inHistory: inHistory.length,
     notesLeft: listStashed("WS-1").length,
   };

@@ -19,7 +19,7 @@ import { digestOf, inMemory } from "./bytes";
 import * as changes from "./changes";
 import * as confirmed from "./confirmed";
 import { cache, type Content } from "./content";
-import { changesNothing, type Id, type Metadata, type Transaction, type WatchedState } from "./contract";
+import { changesNothing, ID_TAKEN, type Id, type Metadata, type Transaction, type WatchedState } from "./contract";
 import * as effective from "./effective";
 import { mergeHistory, type HistoryVersion } from "./history";
 import { nothing, nowhere } from "./kept";
@@ -65,7 +65,7 @@ export type {
  * workspace.watch(() => render(workspace.index()));
  */
 export const connect = (options: Options): Workspace => {
-  const { workspace, transport, keptUnder = workspace } = options;
+  const { workspace, transport, keptUnder = workspace, user } = options;
   const bytes = options.bytes ?? inMemory();
   const store = options.outboxStore ?? nowhere;
   const restoredOutbox = options.restoredOutbox ?? nothing;
@@ -79,9 +79,18 @@ export const connect = (options: Options): Workspace => {
   let index = paths.index(effectiveView.view);
 
   const answers = createAnswers(store, restoredOutbox.answeredTransactions);
-  const { answeredTransactions, recordAnswer, awaitAnswer, giveUp } = answers;
+  const { answeredTransactions, awaitAnswer, giveUp } = answers;
 
   const content: Content = cache((entry, version) => readAt(entry, version));
+
+  const recordAnswer: typeof answers.recordAnswer = (transaction, answer) => {
+    if (answer.rejected && answer.reason === ID_TAKEN) {
+      // The file may be at somebody else's version of that id, and what was sent from here isn't what that says.
+      content.forget(transaction);
+      map.forEach((entry) => entry.content_version === transaction && warmEntry(entry));
+    }
+    answers.recordAnswer(transaction, answer);
+  };
 
   /**
    * An entry at the version a reader is shown: this client's own newest write,
@@ -155,13 +164,16 @@ export const connect = (options: Options): Workspace => {
 
   const applyEvent = (event: import("./contract").StreamEvent) => {
     map = confirmed.applyEvent(map, event);
-    const own = queue.find(event.transaction)?.request;
+    // Somebody else's, under an id that waits here, is not what waits: that is still to be sent.
+    const isOthers = user !== undefined && typeof event.user === "string" && event.user !== user;
     // One of this client's own, whose answer was lost on the way: this is it.
-    if (own !== undefined) recordAnswer(event.transaction, { rejected: false });
+    if (!isOthers && queue.find(event.transaction) !== undefined) recordAnswer(event.transaction, { rejected: false });
     if (event.type === "write" || event.type === "create") tellOfDocument({ entry: event.id, version: event.transaction, document: event.document ?? undefined });
-    // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
-    flight.settle(event.transaction, { rejected: false });
-    bytes.forget(queue.evict([event.transaction], { landed: true }));
+    if (!isOthers) {
+      // It leaves the queue, and is never sent from here: one that another window sent has no other answer.
+      flight.settle(event.transaction, { rejected: false });
+      bytes.forget(queue.evict([event.transaction], { landed: true }));
+    }
     letGoOfOthers(map.get(event.id));
     recompute();
     arrivals();
@@ -198,7 +210,7 @@ export const connect = (options: Options): Workspace => {
     index: () => index,
     entryAt,
     recompute: recompute,
-    answers,
+    answers: { ...answers, recordAnswer },
     knownToTheServer,
     nudge: () => sync.nudge(),
     warm: (entry) => warmEntry(map.get(entry)),
@@ -308,7 +320,10 @@ export const connect = (options: Options): Workspace => {
     const ruledNow = new Set([...snapshot.applied_transactions, ...snapshot.rejected_transactions.map(({ transaction }) => transaction)]);
     const hasAnswer = (transaction: Transaction) => ruledNow.has(transaction) || answeredTransactions.has(transaction);
     let isAnyLeftInFront = false;
+    const refused = new Set(snapshot.rejected_transactions.map(({ transaction }) => transaction));
     const shown = snapshot.entries.flatMap(({ id, content_version }) => {
+      // Refused, though the file is at that id: somebody else's version has it.
+      if (content_version && refused.has(content_version)) return [];
       const saves = queue.chain(id).map(({ request }) => request.transaction);
       const at = saves.findIndex((transaction) => transaction === content_version);
       if (saves.slice(0, Math.max(at, 0)).every(hasAnswer)) return saves.slice(0, at + 1);

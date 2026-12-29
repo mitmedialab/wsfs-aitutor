@@ -81,6 +81,7 @@ export const createWorld = (starters: Record<string, string>) => {
     };
     const workspace = connect({
       workspace: "WS-1",
+      user: by,
       transport,
       timing: TIMING,
       bytes: {

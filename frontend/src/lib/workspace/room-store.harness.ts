@@ -3,6 +3,7 @@
  * server to have, and which version it takes its document to have, when either is
  * hard to know. Each is an afternoon in `world.harness.ts`. Imported as types only.
  */
+import type { Write } from "../wsfs/contract";
 import { listStashed } from "../wsfs/stash";
 import { labelOf, linesOf } from "./room.harness";
 import { createMachine, createWorld, pass, type Page, type World } from "./world.harness";
@@ -631,6 +632,55 @@ export const beRefused = async (at: "the first try" | "the second try" | "access
   page.type("more\n");
   await pass(10_000);
   return { soon, later, times, then: labelOf(page) };
+};
+
+/**
+ * With the service away, a save waits to be sent, and a classmate has a write applied
+ * under its id. The page hears of that write while its save waits, or only when it is
+ * connected again. Which saves the server answered, what the toolbar says, both before the
+ * service is back, and whether everybody's words are in the file once, when it is.
+ */
+export const haveTheIdTaken = async (heard: "while it waits" | "as it connects") => {
+  const { server, service, file, openPage } = createWorld({ f: "a\n" });
+  const page = await openPage();
+  await page.open();
+  await pass(5_000);
+  service.away(true);
+  await pass(3_000);
+  if (heard === "while it waits") page.client.way.takesSaves = false;
+  else page.client.online(false);
+  const answers: string[] = [];
+  const { submit, initialize } = page.client.transport;
+  page.client.transport.submit = async (...given) => {
+    const answer = await submit(...given);
+    answers.push(answer.rejected ? answer.reason : given[1].transaction === transaction ? "stored" : "stored under another id");
+    return answer;
+  };
+  page.client.transport.initialize = async (...given) => {
+    const snapshot = await initialize(...given);
+    answers.push(...snapshot.rejected_transactions.map(({ reason }) => reason));
+    return snapshot;
+  };
+  const { transaction } = page.type("mine\n")!;
+  await pass(300);
+  const theirs = { op: "write", transaction, id: "E-f", content_version: server.versionIds("f").at(-1), content: { type: "text", content: "a\ntheirs\n" }, draft: false };
+  void server.client("classmate").transport.submit("WS-1", theirs as unknown as Write);
+  await pass(5_000);
+  page.client.online(true);
+  // Its connection answers for it then, and not a request of its own.
+  if (heard === "as it connects") page.client.way.takesSaves = false;
+  await pass(10_000);
+  page.client.way.takesSaves = true;
+  await pass(60_000);
+  const toolbar = labelOf(page);
+  /** What a program on the page reads. */
+  const { read } = page.workspace;
+  const reads = read("f").then((payload) => payload?.kind === "text" && payload.text);
+  await pass(1_000);
+  const isReadRight = (await reads) === file();
+  service.away(false);
+  await pass(60_000);
+  return { answers, isReadRight, toolbar, isAllThere: ["mine", "theirs"].every((word) => file().split(word).length === 2) };
 };
 
 /** Fourteen million characters are typed at once with the service away, which is more than a save can carry. What the toolbar says, and how many saves went out. */

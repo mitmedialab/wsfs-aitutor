@@ -960,8 +960,17 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
       is kept. A request that was refused may be sent again and applied, if
       it says what was kept (`refusals.says_what_was_kept`). One that says
       something else is `ID_TAKEN`, and is kept in a later row.
+    - **In the page:** a version under the id of a save that waits to be sent
+      may be somebody else's. The stream says whose each change is, and
+      `connect` is told whose page it is (`Options.user`), so such a save is
+      not taken for stored: it is sent all the same. Answered `ID_TAKEN`, a
+      save is in its author's history and not in the file, so it is sent again
+      under an id of its own, by the room (`RoomStore`) and by the next visit
+      (`recover` in `rescue.ts`). A snapshot or a run that is refused is not
+      sent again.
     *Tests:* `spent_ids.py`, and `somebody_sends_under_another_s_id` in the
-    histories of `protocol.py`.
+    histories of `protocol.py`. In the page: `RoomStore.IdTaken` and
+    `connect.rescue.Again`.
     **Everybody hears of it, though its author got no answer.** A commit can land
     and its answer be lost. When the write is sent again, the streams are given
     the workspace's last change (`_tell_again` in `main.py`), and a stream that

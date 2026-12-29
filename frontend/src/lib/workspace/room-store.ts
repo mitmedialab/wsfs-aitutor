@@ -36,7 +36,7 @@ import * as Y from "yjs";
 
 import { lineFeeds } from "../line-ends";
 import type { contract, Submission } from "../wsfs";
-import { OTHER_DOCUMENT } from "../wsfs/contract";
+import { ID_TAKEN, OTHER_DOCUMENT } from "../wsfs/contract";
 import { NotStored } from "../wsfs/transport";
 import type { Saving, Typed } from "../wsfs/types";
 import type { Room } from "./room.svelte";
@@ -353,10 +353,10 @@ export class RoomStore {
     return this.#hasOwnLeft || (this.#isInTheFile === false && !this.#isInGoodHands);
   }
 
-  /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. */
+  /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. Not if it was for its id, since it is sent under another. */
   get #refused(): Sent | undefined {
     const last = this.#last;
-    const isRefused = last?.tooLarge !== undefined || last?.answer?.rejected === true;
+    const isRefused = last?.tooLarge !== undefined || (last?.answer?.rejected === true && last.answer.reason !== ID_TAKEN);
     return isRefused && last!.typed.text === this.room.text.toString() ? last : undefined;
   }
 
@@ -446,10 +446,21 @@ export class RoomStore {
     return submission;
   }
 
+  /** The version of that id, if there is one, is somebody else's. If it was heard of already, it was taken for this page's own save, and to be in the document. */
+  #disown(version: contract.Version): void {
+    this.#unheard.delete(version);
+    if (this.#proof === version) this.#proof = undefined;
+    if (this.#at === version) this.#missing = version;
+    this.#lookSoon();
+  }
+
   /** What the server says of a save in the end. */
   #hearAnswer(sent: Sent, answer: contract.Response): void {
     const { room } = this;
-    if (answer.rejected) return void room.catchUp();
+    if (answer.rejected) {
+      if (answer.reason === ID_TAKEN) this.#disown(sent.transaction);
+      return void room.catchUp();
+    }
     // Not if it turned out since to lack what the save took it to have: then it lacks that still. One that took it to have nothing brought all of it.
     const isAllThere = sent.over === undefined || (this.#known !== undefined && hasAllOf(this.#known.stored, sent.over));
     // Kept beside, since the file is at something else than this page took it to be at. That is known, or Hocuspocus says it in a moment.
@@ -588,6 +599,7 @@ import type {
   goBackToAnotherDocument,
   goBackToWhatNobodyHeardOf,
   goOnBeforeAnythingIsTyped,
+  haveTheIdTaken,
   hearAlone,
   hearOfOwnSaves,
   hearOnASilentConnection,
@@ -761,6 +773,15 @@ declare namespace RoomStore {
       [args: ["the first try"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Saved, not live" }],
       [args: ["the second try"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Saved, not live" }],
       [args: ["access is gone"], expected: { soon: "Not saved"; later: "Not saved"; times: 1; then: "Not saved" }],
+    ]
+  >;
+
+  /** Somebody else's write under the id of a save that waits is not that save: it is sent all the same, and again under an id of its own. */
+  export type IdTaken = Table<
+    typeof haveTheIdTaken,
+    [
+      [args: ["while it waits"], expected: { answers: ["that id is already in use", "stored under another id"]; isReadRight: true; toolbar: "Saved, not live"; isAllThere: true }],
+      [args: ["as it connects"], expected: { answers: ["that id is already in use", "stored under another id"]; isReadRight: true; toolbar: "Saved, not live"; isAllThere: true }],
     ]
   >;
 

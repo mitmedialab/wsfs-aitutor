@@ -46,6 +46,13 @@ export type Options = {
    */
   keptUnder?: Id;
   /**
+   * Whose client this is, as the server names people. An id can be used by
+   * somebody else before what waits here under it was sent: with this, that is
+   * not taken for this client's own having arrived (SYNCING.md, rule 18). Left
+   * out, every event under a waiting id is.
+   */
+  user?: Id;
+  /**
    * Where queued payloads are kept, by digest. In memory if left out; pass
    * the store `startPersistence` hands back to keep them across reloads.
    */

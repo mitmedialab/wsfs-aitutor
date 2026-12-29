@@ -6,7 +6,7 @@
  *
  * `connect` (`workspace.ts`) hands both out on the `Workspace` it returns.
  */
-import { ENTRY_UNKNOWN, type Id, type Transaction, type Version } from "./contract";
+import { ENTRY_UNKNOWN, ID_TAKEN, type Id, type Transaction, type Version } from "./contract";
 import { mint, session } from "./identity";
 import { DEFAULTS, jitter, type Timing } from "./loop";
 import { offset } from "./minted";
@@ -66,8 +66,14 @@ export const rescueAndRecovery = ({
       let waiting = listStashed(keptUnder);
       for (let delay = timing.minBackoffMs; ; delay = Math.min(delay * 2, timing.maxBackoffMs)) {
         const unanswered: StashedSave[] = [];
-        for (const note of waiting) {
-          const answer = await send(note).catch(() => undefined);
+        for (let note of waiting) {
+          let answer = await send(note).catch(() => undefined);
+          // Somebody else used its id. It is in the history, and goes to the file under another, once.
+          if (answer?.rejected && answer.reason === ID_TAKEN && note.save.op === "save") {
+            note = { ...note, save: { ...note.save, transaction: mint() } };
+            stash(keptUnder, note);
+            answer = await send(note).catch(() => undefined);
+          }
           if (answer === undefined) {
             unanswered.push(note);
             continue;
@@ -111,12 +117,14 @@ declare namespace connect.rescue {
   export type Again = Table<
     typeof leaveWithASave,
     [
-      [args: ["taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
-      [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 1; notesLeft: 0 }],
-      [args: ["no such file"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 1 }],
-      [args: ["no such file, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; inHistory: 0; notesLeft: 0 }],
-      [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; inHistory: 0; notesLeft: 0 }],
-      [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; inHistory: 0; notesLeft: 1 }],
+      [args: ["taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; idsUsed: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["refused"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; idsUsed: 1; inHistory: 1; notesLeft: 0 }],
+      [args: ["no such file"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; idsUsed: 1; inHistory: 0; notesLeft: 1 }],
+      [args: ["no such file, weeks later"], expected: { sent: Sent; isSentAgain: true; timesSent: 1; idsUsed: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["no answer", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; idsUsed: 1; inHistory: 0; notesLeft: 0 }],
+      [args: ["the id is taken", "taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; idsUsed: 2; inHistory: 0; notesLeft: 0 }],
+      [args: ["the id is taken", "the id is taken"], expected: { sent: Sent; isSentAgain: true; timesSent: 2; idsUsed: 2; inHistory: 1; notesLeft: 0 }],
+      [args: ["no answer"], expected: { sent: Sent; isSentAgain: true; timesSent: "until the page goes"; idsUsed: 1; inHistory: 0; notesLeft: 1 }],
     ]
   >;
   type Sent = { op: "save"; transaction: "T-1"; origin: "leaving"; keepalive: true; notesWhenAsked: 1; beforeYielding: 1 };

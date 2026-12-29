@@ -122,12 +122,13 @@ export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
   for (const [name, text] of Object.entries(starters))
     files.set(`E-${name}`, { id: `E-${name}`, name, versions: [{ id: idOf(name, 1), text, by: "starter", origin: "program" }] });
-  /** The text of every write and save it was given and did not make a file's content, by its transaction. */
-  const beside = new Map<string, string>();
-  /** Who sent each first. */
-  const senders = new Map<string, string>();
-  /** Those of them that were refused: sent again, they are judged again. */
-  const declined = new Set<string>();
+  /**
+   * What it was given and did not make a file's content, by its transaction AND WHO SENT
+   * IT: the first of each, which is what that id reads back as to them, and to nobody else,
+   * unless it was applied (`spent.py`). `isDeclined`: it was refused, so sent again it is judged again.
+   */
+  const beside = new Map<string, { transaction: string; id: string; by: string; text: string; isDeclined: boolean }>();
+  const keptAs = (transaction: string, by: string) => `${transaction} ${by}`;
   /** Who may only read by now, though their page was opened to write. */
   const readers = new Set<string>();
   /** The versions that can't be read back. */
@@ -168,11 +169,11 @@ export const judgingServer = (starters: Record<string, string>) => {
       name_version: "N", parent_version: "P", deleted_version: file.deletedBy ?? file.versions[0]!.id, content_version: head(file).id, modified_at: AT,
     }) as Metadata;
   const announce = (file: File, type: "write" | "create" | "delete") => {
-    const { id } = head(file);
+    const { id, by, origin } = head(file);
     const event = (
       type === "delete"
         ? { type, transaction: file.deletedBy ?? `BACK-${(count += 1)}`, id: file.id, value: file.deletedBy !== undefined, at: AT }
-        : { type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT, document: file.row?.name ?? null }
+        : { type, transaction: id, id: file.id, value: type === "create" ? metadata(file) : id, at: AT, document: file.row?.name ?? null, user: origin === "merge" ? null : by }
     ) as StreamEvent;
     announced.push(event);
     if (!losing.now) tellStreams();
@@ -289,6 +290,8 @@ export const judgingServer = (starters: Record<string, string>) => {
 
   /** Each snapshot it has, and which version of each file it names: also one it never got. */
   const snapshots = new Map<string, Map<string, string | null>>();
+  /** Who took each, and who made each run. */
+  const recordedBy = new Map<string, string>();
   /** Each snapshot refused because it had none of the files that it names. */
   const snapshotsOfNothing = new Set<string>();
   /** Each run it has, and the snapshot it was made against. */
@@ -300,6 +303,7 @@ export const judgingServer = (starters: Record<string, string>) => {
   const judge = (request: SubmittedRequest, by: string): Response => {
     const { op, transaction, id } = request;
     if (op === "snapshot") {
+      if (recordedBy.has(transaction)) return recordedBy.get(transaction) === by ? { rejected: false } : { rejected: true, reason: ID_TAKEN };
       const { entries } = request as SnapshotRequest;
       if (entries.length === 0) return { rejected: true, reason: "a snapshot of nothing describes nothing" };
       const known = entries.filter((one) => files.has(one.id));
@@ -307,36 +311,45 @@ export const judgingServer = (starters: Record<string, string>) => {
         snapshotsOfNothing.add(transaction);
         return { rejected: true, reason: "none of the entries named are in this workspace" };
       }
+      recordedBy.set(transaction, by);
       snapshots.set(transaction, new Map(known.map((one) => [one.id, one.content_version ?? null])));
       return { rejected: false };
     }
     if (op === "execute") {
+      if (recordedBy.has(transaction)) return recordedBy.get(transaction) === by ? { rejected: false } : { rejected: true, reason: ID_TAKEN };
       const { snapshot } = request as ExecutionRequest;
       if (!snapshots.get(snapshot)?.has(id)) return { rejected: true, reason: "no snapshot of that name" };
+      recordedBy.set(transaction, by);
       runs.set(transaction, snapshot);
       return { rejected: false };
     }
-    // An id is its first sender's, whatever it was used for, and nothing anybody else sends under it is kept.
-    if ((senders.get(transaction) ?? by) !== by) return { rejected: true, reason: ID_TAKEN };
-    senders.set(transaction, by);
     const file = files.get(id);
-    const keepBeside = (text: string, isInHistory = true) => {
-      if (isInHistory && !beside.has(transaction)) refused.push(text);
-      beside.set(transaction, text);
+    const { content: sent } = request as Save | Write;
+    const said = typeof sent === "string" ? sent : sent.type === "text" ? sent.content : "";
+    const kept = beside.get(keptAs(transaction, by));
+    const applied = [...files.values()].flatMap((one) => one.versions.filter((version) => version.id === transaction).map((version) => ({ file: one, by: version.by })))[0];
+    const keepBeside = (text: string, isInHistory = true, isDeclined = false) => {
+      if (isInHistory && kept?.text !== text) refused.push(text);
+      beside.set(keptAs(transaction, by), kept ?? { transaction, id, by, text, isDeclined });
+      if (applied !== undefined || kept !== undefined) return;
       everHad.set(transaction, text);
       origins.set(transaction, originOf(request));
     };
     /** Kept all the same, and judged again if it is sent again. */
     const decline = (reason: string, text: string, version?: string): Response => {
-      keepBeside(text);
-      declined.add(transaction);
+      keepBeside(text, true, true);
       return { rejected: true, reason, version };
     };
-    if (file?.versions.some((one) => one.id === transaction)) return losing.now || tellStreams(), { rejected: false };
-    if (beside.has(transaction) && !declined.has(transaction)) return { rejected: false, draft: true };
+    // Only an id that was applied is everybody's.
+    if (applied !== undefined) {
+      if (applied.by !== by || applied.file !== file) return decline(ID_TAKEN, said);
+      return losing.now || tellStreams(), { rejected: false };
+    }
+    if (kept !== undefined && (kept.id !== id || kept.text !== said)) return decline(ID_TAKEN, said);
+    if (kept?.isDeclined === false) return { rejected: false, draft: true };
     if (op === "create") {
       const { name, content } = request as unknown as { name: string; content: { content: string } };
-      if (file !== undefined) return { rejected: true, reason: ID_TAKEN };
+      if (file !== undefined) return decline(ID_TAKEN, content.content);
       const made: File = { id, name, versions: [{ id: transaction, text: content.content, by, origin: "write" }] };
       files.set(id, made);
       everHad.set(transaction, content.content);
@@ -407,7 +420,9 @@ export const judgingServer = (starters: Record<string, string>) => {
       content: async (_: string, id: string, version: string) => {
         await tick(1);
         if (damaged.has(version)) throw new Error("500");
-        const found = files.get(id)?.versions.find((one) => one.id === version) ?? (beside.has(version) ? { text: beside.get(version)! } as Version : undefined);
+        // The file's version to everybody, else what they had kept themselves, and never what another person had.
+        const kept = beside.get(keptAs(version, by));
+        const found = files.get(id)?.versions.find((one) => one.id === version) ?? (kept?.id === id ? ({ text: kept.text } as Version) : undefined);
         if (!found) throw new Error("404");
         if (found.mime) return { kind: "binary", mime: found.mime, bytes: new Uint8Array() };
         return { kind: "text", text: found.text };
@@ -470,7 +485,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     /** Who made each, the oldest first. */
     authorsOf: (name: string) => named(name).versions.map(({ by }) => by),
     /** How many texts of somebody's it was given that are no version. */
-    keptBy: (by: string) => [...beside.keys()].filter((one) => senders.get(one) === by).length,
+    keptBy: (by: string) => [...beside.values()].filter((one) => one.by === by).length,
     /** The name of the file's document, or of the one it would begin. */
     documentName: (name: string) => named(name).row?.name ?? head(named(name)).id,
     /** All it has of that document. */
