@@ -35,10 +35,12 @@ beside it, and that must stay one too: with two, people in the same file might
 not see each other type. It is there for typing together only: files and their
 versions are the backend's. It has no disk of its own. It hands each file's
 document to the backend a second after somebody typed, and all of them as it
-stops. While it is away people type on, and their saves reach the backend; they
-don't see each other type until it is back, nor, in a file they have open, what
-the tutor or a program writes. [`hocuspocus/README.md`](hocuspocus/README.md)
-says what it is made of, and [SYNCING.md](SYNCING.md) how it all fits together.
+stops. While it is away people type on, and their saves reach the backend, which
+shows them each other's typing some seconds late. One thing waits until it is back:
+what the tutor, a program or a restored version writes in a file that somebody has
+open isn't on their screen, and what they type in that file is kept beside it.
+[`hocuspocus/README.md`](hocuspocus/README.md) says what it is made of, and
+[SYNCING.md](SYNCING.md) how it all fits together.
 
 ## What the host needs
 
@@ -634,13 +636,21 @@ somewhere they won't be cleared away. Then, by what it says:
 - **`its history is damaged at <a change>`.** It says whether versions can't be
   read until it is put back, or may be shown wrong. Put back all of that file's
   changes from the last backup made before the damage: the ones that are well
-  stay as they are. Restore it beside the real database, not over it:
+  stay as they are. Restore it beside the real database, not over it. (A version
+  from before versions said where they came from has no `origin`, and the database
+  takes no change to such a row. So that check is off while this runs, for this
+  alone: it is all done, or none of it. On `lock timeout`, a backup was being made:
+  do it all again.)
 
   ```bash
   ./backend/cli/prod-compose.sh exec db createdb -U postgres wsfs_before
   ./backend/cli/prod-compose.sh exec -T db pg_restore -U postgres -d wsfs_before --no-owner < <the dump>
-  ./backend/cli/prod-compose.sh exec -T db psql -U postgres -d wsfs_before -At -c "SELECT format('UPDATE wsfs_text_content SET delta = %L, seed = %L, size = %L WHERE id = %L;', delta, seed, size, id) FROM wsfs_text_content WHERE entry_id = '<the file>'" \
-      | ./backend/cli/prod-compose.sh exec -T db psql -U postgres
+  {
+    echo "SET LOCAL lock_timeout = '5s';"
+    echo "ALTER TABLE wsfs_text_content DROP CONSTRAINT wsfs_text_content_says_where_it_came_from_check;"
+    ./backend/cli/prod-compose.sh exec -T db psql -U postgres -d wsfs_before -At -c "SELECT format('UPDATE wsfs_text_content SET delta = %L, seed = %L, size = %L WHERE id = %L;', delta, seed, size, id) FROM wsfs_text_content WHERE entry_id = '<the file>'"
+    echo "ALTER TABLE wsfs_text_content ADD CONSTRAINT wsfs_text_content_says_where_it_came_from_check CHECK (origin IS NOT NULL) NOT VALID;"
+  } | ./backend/cli/prod-compose.sh exec -T db psql -U postgres -1 -v ON_ERROR_STOP=1 -f -
   ./backend/cli/prod-compose.sh exec db dropdb -U postgres wsfs_before
   ./backend/cli/prod-compose.sh restart app
   ```
@@ -687,8 +697,9 @@ database started later than it did.
   done, and the next start goes on from there; going back undoes them. A bucket
   it can't reach also stops it: check the `BLOB_S3_*` settings and the IAM
   policy.
-- **People in one file don't see each other type,** or `prod.sh` or `alert.sh`
-  says the documents' host doesn't answer or is not well. What they type is saved
+- **People in one file see each other's typing late,** their files say "Saved, not
+  live", or `prod.sh` or `alert.sh` says the documents' host doesn't answer or is
+  not well. What they type is saved
   all the same. In a file that the tutor or a program has written meanwhile, it is
   kept beside the file, which says it once the host is back.
   `./backend/cli/prod-compose.sh logs hocuspocus` says why: `backend: ...` lines
