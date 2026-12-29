@@ -82,14 +82,24 @@ def test_an_alert_that_reached_nobody_is_said_again_at_the_next_run(host: _Host)
     assert told() == 3
 
 
-@pytest.mark.parametrize("says, told", [("3 2 0 0", False), ("3 2 1 119", False), ("3 2 2 400", True), ("3 2", False)])
-def test_somebody_is_told_of_files_the_documents_host_cannot_store(host: _Host, says: str, told: bool):
-    """Not of what is typed this second; and one from before it said so says nothing of it."""
+@pytest.mark.parametrize(
+    "says, told",
+    [
+        ("3 2 0 0 well 0 0 0 0 4", None),
+        ("3 2 1 119 well 1 119 1 119 4", None),
+        ("3 2 2 400 owed 0 0 0 0 4", "not been able to store 2 open files for 400 seconds"),
+        ("3 2 0 0 well 1 130 2 150 4", "2 files have waited 150 seconds"),
+        ("3 2 0 0 backend-refuses 0 0 0 0 9", "different values of HOCUSPOCUS_SECRET"),
+        ("3 2 0 0 backend-silent 0 0 0 0 95", "not answered the documents' host for 95 seconds"),
+    ],
+)
+def test_somebody_is_told_what_the_documents_host_says_is_wrong(host: _Host, says: str, told: str | None):
+    """Not of what is typed this second."""
     host.program("curl", "exit 7")
     host.program("docker", f'case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo {says} ;; *) exit 1 ;; esac')
     said = host.script("alert.sh").stderr
-    assert "documents' host doesn't answer" not in said
-    assert ("not been able to store 2 open files for 400 seconds" in said) is told
+    of_it = [line for line in said.splitlines() if "documents' host" in line]
+    assert len(of_it) == (0 if told is None else 1) and (told or "") in "".join(of_it)
 
 
 def test_a_sample_is_one_line_with_the_memory_of_the_backend_and_of_the_documents_host(host: _Host):
@@ -193,6 +203,10 @@ def test_a_file_whose_copying_back_was_cut_short_is_copied_by_the_next_restore(h
     assert (host.root / "backend" / "blobs" / digest).read_text() == "a photo"
 
 
+WELL = '"exec wsfs-aitutor-hocuspocus"*) echo 0 0 0 0 well 0 0 0 0 0 ;;'
+"""What `docker` answers with for the documents' host, asked how it is."""
+
+
 def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"status\":\"ok\"}'"):
     """prod.sh, of a version that brings the database to 0002. `site` is what
     asking for the site's own address does."""
@@ -210,6 +224,7 @@ def _deploy(host: _Host, version_of_the_database: str, site: str = "echo '{\"sta
             *to_regclass*|*"select version_num"*) {version_of_the_database} ;;
             *"alembic heads"*) echo "0002 (head)" ;;
             *pg_dump*) exit 1 ;;
+            {WELL}
             "inspect "*|"ps "*) echo 0 ;;
         esac""",
     )
@@ -255,6 +270,7 @@ def test_a_documents_host_older_than_the_database_is_stopped_so_that_it_starts_a
         f"""case "$*" in
             "inspect -f {{{{.State.StartedAt}}}} wsfs-aitutor-db") echo {database} ;;
             "inspect -f {{{{.State.StartedAt}}}} wsfs-aitutor-hocuspocus") echo 2026-01-01T00:00:00Z ;;
+            {WELL}
             "inspect "*|"ps "*) echo 0 ;;
         esac""",
     )
@@ -265,18 +281,19 @@ def test_a_documents_host_older_than_the_database_is_stopped_so_that_it_starts_a
     assert ("stop hocuspocus" in before_it_starts) is stopped
 
 
-@pytest.mark.parametrize("restarting, looks", [(False, 6), (True, 3)])
+@pytest.mark.parametrize("restarting, looks", [(False, 6), (True, 4)])
 def test_only_the_restarts_since_the_update_say_that_the_documents_host_will_not_answer(
     host: _Host, restarting: bool, looks: int
 ):
     """Docker's count holds those of last week too: a good update of the
-    backend alone was given up, and the way back undoes its migrations."""
+    backend alone was given up, and the way back undoes its migrations. The
+    last look of one that is given up is for the message."""
     _ = _deploy(host, "exit 0")
     asked, counted = host.root / "asked", host.root / "counted"
     host.program(
         "docker",
         f"""case "$*" in
-            "exec wsfs-aitutor-hocuspocus"*) echo >> {asked}; [ "$(wc -l < {asked})" -ge 6 ] ;;
+            "exec wsfs-aitutor-hocuspocus"*) echo >> {asked}; [ "$(wc -l < {asked})" -ge 6 ] && echo 0 0 0 0 well ;;
             "inspect -f {{{{.RestartCount}}}} wsfs-aitutor-hocuspocus")
                 {"echo >> " + str(counted) if restarting else ":"}
                 echo $((7 + $(cat {counted} 2>/dev/null | wc -l))) ;;
@@ -308,6 +325,19 @@ def test_a_documents_host_that_does_not_answer_is_said_and_is_not_kept_as_a_good
     assert "tag " not in host.calls("docker")
 
 
+@pytest.mark.parametrize("why, is_good", [("owed", True), ("backend-refuses", False), ("backend-silent", False)])
+def test_an_update_is_good_once_the_backend_answers_the_documents_host(host: _Host, why: str, is_good: bool):
+    """A file it can't store is told of by alert.sh, and is no reason to go back."""
+    _ = _deploy(host, "exit 0")
+    host.program(
+        "docker",
+        f"""case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo 1 0 1 900 {why} 0 0 0 0 0 ;; "inspect "*|"ps "*) echo 0 ;; esac""",
+    )
+    done = host.script("prod.sh")
+    assert (done.returncode == 0) is is_good, done.stderr
+    assert is_good or f"the documents' host is not well: {why}" in done.stderr
+
+
 def test_going_back_takes_the_documents_host_along(host: _Host):
     _ = _deploy(host, "exit 0")
     host.program(
@@ -316,6 +346,9 @@ def test_going_back_takes_the_documents_host_along(host: _Host):
             "image inspect"*:previous) echo old ;;
             "image inspect"*|"inspect -f {{.Image}}"*) echo new ;;
             "inspect "*|"ps "*) echo 0 ;;
+            """
+        + WELL
+        + """
         esac""",
     )
     done = host.script("prod.sh", "--previous")

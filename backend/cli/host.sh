@@ -83,18 +83,27 @@ answers() {
         "import urllib.request; urllib.request.urlopen('http://localhost:80/readyz', timeout=5)" >/dev/null 2>&1
 }
 
-# Whether the documents' host (hocuspocus/) is up, asked likewise.
-documents_answer() {
-    docker exec "$AI_TUTOR_HOCUSPOCUS_CONTAINER" node -e \
-        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))" >/dev/null 2>&1
-}
-
-# What it says of itself, as four numbers: documents open, connections to them,
-# documents it has not given the backend all of, and for how many seconds the
-# oldest of those. Fails when it doesn't answer.
+# What the documents' host (hocuspocus/) says of itself, on one line. Four
+# numbers: documents open, connections to them, documents it has not given the
+# backend all of, and for how many seconds the oldest of those. Then what is
+# wrong with it, in its own word (`why` in hocuspocus/src/documents.ts), or
+# "well". Then how many files have a write from outside that it has not merged,
+# and for how many seconds; how many wait for it at the backend, and how long;
+# and for how many seconds the backend has not answered it. Fails when it
+# doesn't answer. It answers 503 when something is wrong, and says all this then too.
 documents_say() {
     docker exec "$AI_TUTOR_HOCUSPOCUS_CONTAINER" node -e \
-        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0), () => process.exit(1))" 2>/dev/null
+        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0, said.why ?? 'well', said.unmerged ?? 0, said.oldestUnmergedSeconds ?? 0, said.waiting ?? 0, said.oldestWaitingSeconds ?? 0, said.backendSilentSeconds ?? 0), () => process.exit(1))" 2>/dev/null
+}
+
+# Whether it is up, and the backend answers it. One that is only late with some
+# file ("owed") counts: a file that can't be stored is no reason to go back to
+# the version before. alert.sh tells of it.
+documents_answer() {
+    local said why
+    said="$(documents_say)" || return 1
+    read -r _ _ _ _ why _ <<<"$said"
+    [[ "$why" == well || "$why" == owed ]]
 }
 
 # Python for the backend's container: print what /readyz answers, whether it

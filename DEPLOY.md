@@ -489,9 +489,9 @@ Nobody is told anything until you set this up.
    41 4 * * * cd ~/wsfs-aitutor && ./backend/cli/alert.sh --nightly >/dev/null 2>&1
    ```
 
-   The first checks that the site answers over HTTPS, that the backend is ready
-   and the documents' host answers and has stored what was typed two minutes
-   ago, the space left on each disk, the newest backup's age, and the requests
+   The first checks that the site answers over HTTPS, that the backend is ready,
+   that the documents' host answers and reaches the backend, and has stored and
+   merged what was typed or written two minutes ago, the space left on each disk, the newest backup's age, and the requests
    and the tutor's answers that failed in the last ten minutes. The second adds
    what reads the whole database: whether every version of every file can still
    be read, and every stored file is there ([Damaged work](#damaged-work)). You
@@ -503,7 +503,27 @@ Nobody is told anything until you set this up.
    service) ask `https://<your name>/readyz` every few minutes. It answers 503
    when the database can't be reached or written to, or a disk has less than
    `READY_MIN_FREE_DISK_MB` (1024) left: on a full disk every page still
-   opens, and every save fails.
+   opens, and every save fails. It says nothing of the documents' host, which
+   only `alert.sh` asks.
+
+**To know that students are losing nothing,** watch these. `alert.sh` tells of the
+first two, and `health.sh` shows all three:
+
+- **The backend is ready.** A save it has answered is in the database. While it is
+  away, what is typed is in people's browsers, and is sent again until it is stored.
+- **The documents' host is well.** Its `not yet stored` is back at 0 seconds after
+  people stop typing. What it holds longer is in its memory and in people's pages.
+  What waits for it `at the backend` is stored already, and only late.
+- **Saves come in** at last week's rate.
+
+**Docker starts a container again when it exits, not when it hangs.** One that runs
+and doesn't answer is only marked `(unhealthy)` in `./backend/cli/prod-compose.sh ps`,
+and stays so. `alert.sh` then says that it doesn't answer, and that Docker calls it
+`running`: restart that one by hand
+(`./backend/cli/prod-compose.sh restart hocuspocus`, or `restart app`). The
+documents' host is also marked unhealthy while the backend doesn't answer it, or
+some file has waited for five minutes: then its log says what to put right, and a
+restart does nothing for it.
 
 ## Limits
 
@@ -667,10 +687,14 @@ database started later than it did.
   it can't reach also stops it: check the `BLOB_S3_*` settings and the IAM
   policy.
 - **People in one file don't see each other type,** or `prod.sh` or `alert.sh`
-  says the documents' host doesn't answer. What they type is saved all the same.
+  says the documents' host doesn't answer or is not well. What they type is saved
+  all the same. In a file that the tutor or a program has written meanwhile, it is
+  kept beside the file, which says it once the host is back.
   `./backend/cli/prod-compose.sh logs hocuspocus` says why: `backend: ...` lines
-  are the backend not answering it, and `401` there means the two were started
-  with different values of `HOCUSPOCUS_SECRET`, which `prod.sh` puts right.
+  are the backend not answering it (`backend-silent`), and `401` there means the
+  two were started with different values of `HOCUSPOCUS_SECRET`
+  (`backend-refuses`), which `prod.sh` puts right. `owed` is some file that it
+  can't store or merge.
   With a proxy of your own in front of Caddy, check that it lets websockets
   through to `/collaboration`.
 - **`alert.sh` says the documents' host has not been able to store open

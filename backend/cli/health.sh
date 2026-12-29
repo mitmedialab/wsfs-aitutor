@@ -102,9 +102,11 @@ for c in "$APP" "$TOGETHER" "$DB" "${AI_TUTOR_CADDY_CONTAINER:-wsfs-aitutor-cadd
 done
 echo "  memory now: $($DOCKER stats --no-stream --format '{{.Name}} {{.MemUsage}} (cpu {{.CPUPerc}})' "$APP" "$TOGETHER" 2>/dev/null | paste -sd, - | sed 's/,/, /g; s/^$/down/')"
 if said="$(AI_TUTOR_HOCUSPOCUS_CONTAINER="$TOGETHER" documents_say)"; then
-    read -r open joined unstored oldest <<<"$said"
+    read -r open joined unstored oldest why unmerged unmerged_for waiting waiting_for _ <<<"$said"
     # More than a few seconds: the backend doesn't take what it stores (its log says why).
     echo "  typing together: $open files open, $joined connections, $unstored not yet stored (the oldest for $oldest s)"
+    echo "    $unmerged with a write from outside not yet merged ($unmerged_for s), $waiting waiting at the backend ($waiting_for s)"
+    [ "$why" = well ] || echo "    IT IS NOT WELL: $why (DEPLOY.md, \"When something is wrong\")"
 else
     echo "  typing together: the documents' host doesn't answer"
 fi
