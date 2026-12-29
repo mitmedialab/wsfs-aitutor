@@ -163,6 +163,10 @@ export interface paths {
         /**
          * Read Content
          * @description Omitting `content` asks for the entry's newest.
+         *
+         *     A `content` that was not applied reads back only what the caller sent
+         *     under it themselves (`resolve_content`): somebody else's draft is not
+         *     read by its id, as it is not listed in the file's history.
          */
         get: operations["read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get"];
         put?: never;
@@ -279,10 +283,15 @@ export interface paths {
         put?: never;
         /**
          * Reconstruct Entries
-         * @description What a client was looking at, from the transactions it wrote down.
+         * @description What the caller was looking at, from the transactions they wrote down.
          *
          *     A POST because the question is a list, and a long one -- a snapshot of
          *     a whole workspace names four tokens per entry. Nothing is mutated.
+         *
+         *     READ AS THE CALLER (`spent.Reader`): a token names what the workspace
+         *     applied, or what the caller themselves had refused or kept beside. What
+         *     somebody else had kept under a token is not read here, whoever asks: it
+         *     reached nobody, and nothing in the app shows one person another's.
          *
          *     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
          *     process can call directly. An assistant assembling the files a user

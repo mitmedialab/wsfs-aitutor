@@ -343,7 +343,7 @@
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/content": {
       "get": {
         "summary": "Read Content",
-        "description": "Omitting `content` asks for the entry's newest.",
+        "description": "Omitting `content` asks for the entry's newest.\n\nA `content` that was not applied reads back only what the caller sent\nunder it themselves (`resolve_content`): somebody else's draft is not\nread by its id, as it is not listed in the file's history.",
         "operationId": "read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
         "parameters": [
           {
@@ -644,7 +644,7 @@
     "/wsfs/workspaces/{workspace_id}/reconstruction": {
       "post": {
         "summary": "Reconstruct Entries",
-        "description": "What a client was looking at, from the transactions it wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nThe work is `reconstruct.reconstruct_filesystem`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
+        "description": "What the caller was looking at, from the transactions they wrote down.\n\nA POST because the question is a list, and a long one -- a snapshot of\na whole workspace names four tokens per entry. Nothing is mutated.\n\nREAD AS THE CALLER (`spent.Reader`): a token names what the workspace\napplied, or what the caller themselves had refused or kept beside. What\nsomebody else had kept under a token is not read here, whoever asks: it\nreached nobody, and nothing in the app shows one person another's.\n\nThe work is `reconstruct.reconstruct_filesystem`, which anything inside this\nprocess can call directly. An assistant assembling the files a user\ncould see when they asked a question wants the same answer this\nreturns, and should not have to make an HTTP request to itself for it.",
         "operationId": "reconstruct_entries_wsfs_workspaces__workspace_id__reconstruction_post",
         "parameters": [
           {
