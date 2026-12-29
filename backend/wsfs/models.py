@@ -760,7 +760,7 @@ class LooseBlob(WithID, WithTime, name_table("loose_blobs"), table=True):
     user_id: ID = ForeignKeyField(USERS, index=False)
     timestamp: datetime = TimestampField(index=False)
     hash: str = Field(nullable=False, index=True)
-    """Asked on its own too, whichever workspace has it (`names_somebody_elses`)."""
+    """Asked on its own too, whichever workspace has it (`held_bytes.are_somebody_elses`)."""
     purpose: str = Field(nullable=False)
     """What it was for: `board`, `figure`, `board-view`, `notebook-output`,
     `run-output`, or `file`."""

@@ -125,6 +125,7 @@ from .models import (
 from .stream import CommittedEvent, Positions
 from .text import DamagedText
 from . import limits
+from .held_bytes import are_somebody_elses, is_blob_referenced
 from .resolve import resolve_content
 from .spent import Reader
 
@@ -226,28 +227,23 @@ async def _refuse_unattempted(
 
 async def names_somebody_elses(submission: service.Submission, request: SubmittedRequest) -> bool:
     """Whether a request names bytes that it wasn't sent with and that are in
-    somebody else's workspace: this one neither has them nor was sent them.
-
-    Bytes nobody has are nobody else's, and are not looked at here: uploaded
-    before uploads were recorded (`store`), or never, which is `service`'s to
-    refuse."""
+    somebody else's workspace (`held_bytes.are_somebody_elses`)."""
     content = getattr(request, "content", None)
-    if not isinstance(content, BinaryBody):
-        return False
-    session = submission.session
-    if await is_blob_referenced(session, submission.workspace, content.hash):
-        return False
-    for table in (BlobContent, RefusedBlob, LooseBlob):
-        if (await session.exec(select(table.id).where(col(table.hash) == content.hash).limit(1))).first() is not None:
-            return True
-    return False
+    return isinstance(content, BinaryBody) and await are_somebody_elses(
+        submission.session, submission.workspace, content.hash
+    )
 
 
 async def judge(submission: service.Submission, request: SubmittedRequest) -> service.Outcome:
-    """`service.adjudicate`, for a request from outside. A hash is no secret,
-    and naming one would otherwise be a way to read the bytes: once a file
-    here is made of them, `fetch_blob` serves them here. A copy made in this
-    process (`clone`) names what its maker may read, and doesn't come this way."""
+    """`service.adjudicate`, for a request from outside, which may not have
+    applied what names somebody else's bytes. A hash is no secret, and once a
+    file here is made of bytes, they are this workspace's. A copy made in this
+    process (`clone`) names what its maker may read, and doesn't come this way.
+
+    THIS KEEPS SUCH A REQUEST FROM BEING APPLIED, and is not what keeps the
+    bytes from being read: a request is also refused without coming here
+    (`_refuse_unattempted`), and what is refused is kept. That is seen to
+    where it is kept and where bytes are served (`held_bytes`)."""
     if await names_somebody_elses(submission, request):
         return await service.decline(submission, request, Refusal.BYTES_NEVER_STORED)
     return await service.adjudicate(submission, request)
@@ -560,45 +556,6 @@ async def stream_blob(backend: Backend, digest: str, mime: str, headers: dict[st
     """The bytes, as fast as whoever asked takes them, and never all in memory."""
     size, pieces = await backend.blobs.stream(digest)
     return StreamingResponse(pieces, media_type=mime, headers={**headers, "Content-Length": str(size)})
-
-
-async def is_blob_referenced(session: AsyncSession, workspace_id: UUID, digest: str) -> bool:
-    """Whether any write in this workspace points at these bytes, or they were
-    sent to it.
-
-    The blob store is shared across the deployment, so this -- not the store
-    -- is what scopes a read to a workspace. `hash` is indexed, and the join
-    to entries is what makes the answer this workspace's rather than anyone's.
-    """
-    referencing_query = (
-        select(BlobContent)
-        .join(Entry, col(Entry.id) == col(BlobContent.entry_id))
-        .where(
-            col(Entry.workspace_id) == workspace_id, col(BlobContent.hash) == digest
-        )
-    )
-    if (await session.exec(referencing_query)).first() is not None:
-        return True
-
-    # A write that was REFUSED names these bytes too, and they are the only
-    # copy of what somebody uploaded. Reachable through `content` by its
-    # transaction already; this is the other door onto the same bytes, and the
-    # two disagreeing is how one of them ends up serving a 404 for something
-    # the other hands over. Not one refused for naming bytes nobody sent here.
-    refused_query = select(RefusedBlob).where(
-        col(RefusedBlob.workspace_id) == workspace_id,
-        col(RefusedBlob.hash) == digest,
-        col(RefusedBlob.reason) != Refusal.BYTES_NEVER_STORED,
-    )
-    if (await session.exec(refused_query)).first() is not None:
-        return True
-
-    # Bytes the workspace keeps without a file: a whiteboard's pictures, the
-    # tutor's figures. And every file it was sent. See `LooseBlob`.
-    loose_query = select(LooseBlob).where(
-        col(LooseBlob.workspace_id) == workspace_id, col(LooseBlob.hash) == digest
-    )
-    return (await session.exec(loose_query)).first() is not None
 
 
 def declared_size(request: Request) -> int | None:
@@ -1185,6 +1142,10 @@ async def read_content(
             return await content_response(backend, session, content_row)
         version = content_row.transaction if isinstance(content_row, RefusedBlob) else content_row.id
         digest, mime = content_row.hash, content_row.mime
+        # A write that was refused is kept whatever bytes it named. Only this
+        # workspace's are read back by it, as by their hash (`held_bytes`).
+        if not await is_blob_referenced(session, workspace_id, digest):
+            raise HTTPException(404, "entry has no such content")
     # With the connection given back: the store is S3 in production, and while
     # it is slow a class opening pictures would hold every connection there is.
     return await blob_response(backend, digest, mime, str(version))

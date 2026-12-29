@@ -41,7 +41,7 @@ from wsfs.contract import (
 )
 from wsfs.main import initialize_within, is_blob_referenced
 from wsfs.minted import mint
-from wsfs.models import REFUSED_LOGS, LooseBlob, RefusedText, TakenId, Type
+from wsfs.models import REFUSED_LOGS, LooseBlob, RefusedBlob, RefusedText, TakenId, Type
 from wsfs.reconstruct import reconstruct_filesystem
 from wsfs.resolve import resolve_content
 from wsfs.spent import Reader
@@ -329,6 +329,7 @@ async def test_bytes_that_are_another_workspace_s_are_not_had_by_naming_them_und
     async with db.session() as session:
         session.add(LooseBlob(workspace_id=other.id, user_id=classmate, hash=digest, purpose="file", size=3, mime=""))
         await session.commit()
+    sent = 0
     for transaction in (mine.transaction, mint()):
         for may_write in (False, True):
             forged = Write(
@@ -339,9 +340,19 @@ async def test_bytes_that_are_another_workspace_s_are_not_had_by_naming_them_und
             )
             answer = await world.submit(forged, user=classmate, writable=may_write)
             assert isinstance(answer, Rejection), answer
+            # Behind a create that is refused, it is refused without being judged, and kept.
+            unmade = mint()
+            bait = Create(transaction=mint(), id=unmade, type=Type.FILE, name="no/such.png", content=TextBody(content="x"))
+            behind = forged.model_copy(update={"transaction": mint(), "id": unmade})
+            answer = await _initialize(world, classmate, [bait, behind], may_write)
+            assert behind.transaction in {one.transaction for one in answer.rejected_transactions}
+            sent += 2
     assert await _seen(world, content_version=mine.transaction) == (None, "mine\n", [])
     async with db.session() as session:
         assert not await is_blob_referenced(session, world.workspace, digest)
+        kept = (await session.exec(select(RefusedBlob.reason).where(col(RefusedBlob.hash) == digest))).all()
+    assert len(kept) == sent, "each is kept"
+    assert set(kept) == {Refusal.BYTES_NEVER_STORED}, "and none makes the bytes this workspace's"
 
 
 @pytest.mark.parametrize("may_write", [True, False], ids=["a writer", "a reader"])

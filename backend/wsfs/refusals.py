@@ -64,6 +64,7 @@ from .contract import (
     Undelete,
     Write,
 )
+from . import held_bytes
 from .diff import apply_deltas, diff_to_delta
 from .models import (
     CONTENT,
@@ -315,6 +316,11 @@ async def _record_content(
     common = _common(submission, request, reason)
 
     if isinstance(body, BinaryBody):
+        if await held_bytes.are_somebody_elses(submission.session, submission.workspace, body.hash):
+            # Whatever else it was refused for, and whether or not anything
+            # judged it: bytes are not this workspace's for having been named
+            # here, and this is the reason that says so at every door.
+            common["reason"] = Refusal.BYTES_NEVER_STORED
         return RefusedBlob(
             **common,
             presented_version=presented_version,

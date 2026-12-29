@@ -465,3 +465,48 @@ async def test_a_file_uploaded_before_uploads_were_recorded_can_still_be_made(te
         json=created(uuid4(), "mine.png") | {"content": named},
     )
     assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.parametrize("way", ["behind a create that is refused", "a write", "a draft"])
+async def test_naming_somebody_elses_bytes_is_no_way_to_them(test_client: TestClient, scene: Scene, way: str):
+    """A hash is no secret. Whoever names one in a workspace of their own, by a
+    request that is refused and kept, has not thereby got the bytes: not by
+    their hash, not by the id of what was kept, not by its row, not for the
+    tutor, and not for a file made of them afterwards."""
+    from llms.tutor import screen
+
+    for who, headers in scene.outsiders.items():
+        mine = scene.own_work[who].id
+        at = f"/wsfs/workspaces/{mine}"
+        entry, sent = uuid4(), str(uuid4())
+        bytes_named = {"type": "binary", "hash": scene.digest, "size": len(scene.data), "mime": "image/png"}
+        write = {"op": "write", "transaction": sent, "id": str(entry), "content_version": str(uuid4()), "content": bytes_named}
+        if way == "behind a create that is refused":
+            outbox = [created(entry, "no/such name.png"), write]
+            answer = await test_client.post(f"{at}/initialize", headers=headers, json={"outbox": outbox})
+        else:
+            creation = created(entry, "mine.png")
+            made = await test_client.post(f"{at}/transactions", headers=headers, json=creation)
+            assert made.status_code == 200 and not made.json()["rejected"], made.text
+            write |= {"content_version": creation["transaction"], "draft": way == "a draft"}
+            answer = await test_client.post(f"{at}/transactions", headers=headers, json=write)
+        assert answer.status_code in (200, 409), answer.text
+
+        given = []
+        listed = (await test_client.get(f"{at}/entries/{entry}/history", headers=headers)).json().get("versions", [])
+        doors = [
+            ("its hash", f"blobs/{scene.digest}", {}),
+            ("its id", f"entries/{entry}/content", {"params": {"content": sent}}),
+            *(("its row", f"entries/{entry}/content", {"params": {"kept": one["kept"]}}) for one in listed if one.get("kept")),
+        ]
+        for door, url, options in doors:
+            read = await test_client.get(f"{at}/{url}", headers=headers, **options)
+            if read.status_code == 200 or scene.data in read.content:
+                given.append((who, door, read.status_code))
+        if await screen.load_owned_picture(get_backend(), [mine], scene.digest) is not None:
+            given.append((who, "the tutor", 200))
+        again = created(uuid4(), "again.png") | {"content": bytes_named}
+        made = await test_client.post(f"{at}/transactions", headers=headers, json=again)
+        if not made.json().get("rejected"):
+            given.append((who, "a file made of them", made.status_code))
+        assert given == [], way
