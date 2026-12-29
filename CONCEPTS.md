@@ -304,10 +304,11 @@ extension:
 
 See [editors/README.md](frontend/src/lib/editors/README.md).
 
-**Document.** A file a structured editor opens. Its JSON text is the
-document, and the editor draws it. The tutor reads and changes a document by
-JSON path (`edit_document`). A whiteboard is one too, read as the list of its
-items.
+**Structured document.** A file a structured editor opens, for the JSON in it,
+which the editor draws. The tutor reads and changes it by JSON path. A whiteboard
+is one too, read as the list of its items. [TUTOR.md](TUTOR.md) and the tutor's
+tools (`edit_document`) call it a document for short. It is not the file's
+**document**, which every text file that people type in has.
 
 **Run.** Running a program in the browser: Python (Pyodide,
 `lib/kernels/python`), or C, C++, Go or Rust (`cpp`, `go` and `rust` beside it).
@@ -335,7 +336,7 @@ the editor's.
 **Kit** (`llms/tutor/kit.py`). A few paragraphs and the tools that go with
 them, given to a question because of what is on screen or what the tutor
 may do:
-- the documents', when any structured document is on screen, a whiteboard
+- the structured documents', when any is on screen, a whiteboard
   among them;
 - the workspace's (reading files, offering changes);
 - its own Python's (`run_python`), when it runs code;
@@ -378,16 +379,16 @@ workspace, kept on the server. Each question carries:
 - every file on screen, each panel of a split dock included, with what each
   editor shows of its file (the lines in view, the cursor, a selection),
   which one is focused, and which are open in tabs behind;
-- for each document on screen, a line saying what it is and
+- for each structured document on screen, a line saying what it is and
   how big, and a picture of it, stored as a blob and named by its hash;
-- small documents, whiteboards among them, whole, within one budget for them
+- small structured documents, whiteboards among them, whole, within one budget for them
   all, and the pictures of whiteboards with handwriting on them.
 
-The files themselves are not sent, and neither is a large document's content,
-nor any other picture. The tutor reads what it needs with its tools, as it all
-was when the question was asked: `read_file` for a file (an image file comes
-back as the picture) or a document (with `picture: true`, the picture too). See
-[TUTOR.md](TUTOR.md#what-a-question-carries).
+The files themselves are not sent, and neither is a large structured document's
+content, nor any other picture. The tutor reads what it needs with its tools, as
+it all was when the question was asked: `read_file` for a file (an image file
+comes back as the picture) or a structured document (with `picture: true`, the
+picture too). See [TUTOR.md](TUTOR.md#what-a-question-carries).
 
 **Tool.** Something the tutor can do while answering. There are two kinds:
 
@@ -398,7 +399,8 @@ back as the picture) or a document (with `picture: true`, the picture too). See
 - A **browser tool** runs in the person's tab:
   - `run_python`, `run_file`;
   - `propose_edit`, `create_file`, `show_lines`;
-  - `view_document`, `edit_document`, on the document their `file_path` names.
+  - `view_document`, `edit_document`, on the structured document their `file_path`
+    names.
 
 A browser tool's result comes back to the server, and then to the model.
 
