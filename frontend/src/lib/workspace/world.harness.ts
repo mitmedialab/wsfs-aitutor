@@ -9,12 +9,11 @@
  * A step at a time and by hand in `room.harness.ts`; at random in
  * `bad-afternoons.harness.ts`.
  */
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
-import { inMemory } from "../wsfs/bytes";
+import { persistenceMechanism } from "../wsfs/indexed";
 import { judgingServer } from "../wsfs/judging-server.harness";
-import { collectDigests, createInMemoryStorage } from "../wsfs/kept";
-import { putBackAhead, type Entry } from "../wsfs/outbox";
 import { connect } from "../wsfs/workspace";
 import { createHocuspocus } from "./hocuspocus-service.harness";
 import type { Room, Persist } from "./room.svelte";
@@ -27,20 +26,51 @@ export const takeTheClock = () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   onTestFinished(() => void vi.useRealTimers());
 };
+/** Each settles once what a page asked its disk for so far is there. */
+const disks = new Set<() => Promise<void>>();
 export const pass = async (ms: number) => {
   for (let gone = 0; gone < ms; gone += 250) {
     await vi.advanceTimersByTimeAsync(Math.min(250, ms - gone));
     // A digest is worked out off this thread and waits for no timer: whoever asked for one has it by now.
     for (let turn = 0; turn < 3; turn += 1) await crypto.subtle.digest("SHA-256", new Uint8Array(1));
+    // Nor does a disk, which is as quick as this.
+    await Promise.all([...disks].map((flush) => flush()));
   }
 };
 
 const copyInto = (to: Y.Doc, from: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
 
-/** What one computer keeps: the outbox, the bytes, a copy of each document, and whether what that has is known to be elsewhere. */
-export const createMachine = () => {
-  const disk = createInMemoryStorage();
-  return { disk, bytes: disk.bytes, copies: new Map<string, { entry: string; doc: Y.Doc; isHandedOver: boolean }>() };
+/** What one computer keeps: the outbox (`indexed.ts`), a copy of each document, and whether what that has is known to be elsewhere. */
+export const createMachine = () => ({
+  disk: new IDBFactory(),
+  copies: new Map<string, { entry: string; doc: Y.Doc; isHandedOver: boolean }>(),
+});
+
+/**
+ * The outbox on `machine`, as one page has it open: the app's own, over a stand-in for
+ * the browser's IndexedDB. Pages on one machine share it, as tabs do. `cut`: the page
+ * is gone. What it is writing just then is written, and nothing after it.
+ */
+const openOutbox = async ({ disk }: ReturnType<typeof createMachine>) => {
+  const connections: IDBDatabase[] = [];
+  const open = (...given: Parameters<IDBFactory["open"]>) => {
+    const request = disk.open(...given);
+    request.addEventListener("success", () => connections.push(request.result));
+    return request;
+  };
+  // It is asked for at once, and never again: nothing here closes a connection that is open.
+  vi.stubGlobal("indexedDB", { open });
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  const outbox = await persistenceMechanism("WS-1");
+  disks.add(outbox.flush);
+  const cut = () => {
+    disks.delete(outbox.flush);
+    const transaction = () => {
+      throw new Error("the page is gone");
+    };
+    for (const connection of connections) Object.assign(connection, { transaction });
+  };
+  return { ...outbox, cut };
 };
 
 export const createWorld = (starters: Record<string, string>) => {
@@ -63,44 +93,14 @@ export const createWorld = (starters: Record<string, string>) => {
     const page: { isAlive: boolean; killedAt?: number } = { isAlive: true };
     const { transport } = me;
     if (backend.isAway) me.online(false);
-    const { outboxStore } = machine.disk;
-    /** As `indexed.ts` does: a page has in memory what it put, and the disk has it for the next page. */
-    const held = inMemory();
-    const restoredOutbox = machine.disk.restoreOutbox();
-    const rows = new Map(restoredOutbox.entries.map((one) => [one.request.transaction, one]));
-    for (const digest of collectDigests(rows.values())) {
-      const content = await machine.bytes.read(digest);
-      if (content !== undefined) await held.put(content, digest);
-    }
-    /** What it writes behind a row that another tab took out: that goes back, with its bytes. */
-    const putBack = (written: Entry[]): Entry[] => {
-      const isWritten = new Set([...machine.disk.restoreOutbox().entries, ...written].map(({ request }) => request.transaction));
-      const back = putBackAhead(written, (one) => rows.get(one), (one) => isWritten.has(one));
-      for (const digest of collectDigests(back)) void held.read(digest).then((content) => (content !== undefined && page.isAlive ? machine.bytes.put(content, digest) : undefined));
-      return back;
-    };
+    const { bytes, outboxStore, restoredOutbox, cut } = await openOutbox(machine);
     const workspace = connect({
       workspace: "WS-1",
       user: by,
       transport,
       timing: TIMING,
-      bytes: {
-        put: async (content, digest) => (await held.put(content, digest), machine.bytes.put(content, digest)),
-        read: async (digest) => (await held.read(digest)) ?? machine.bytes.read(digest),
-        text: async (digest) => (await held.text(digest)) ?? machine.bytes.text(digest),
-        // The disk keeps what another tab's rows name.
-        forget: async (digests) => (await held.forget(digests), page.isAlive ? machine.bytes.forget(digests) : undefined),
-      },
-      outboxStore: {
-        recordChange: (change) => {
-          if (!page.isAlive) return;
-          const { entries = [], removals = [] } = change;
-          for (const one of entries) rows.set(one.request.transaction, one);
-          for (const one of removals) rows.delete(one);
-          outboxStore.recordChange({ ...change, entries: [...putBack(entries), ...entries] });
-        },
-        recordAnswers: (answers) => void (page.isAlive && outboxStore.recordAnswers(answers)),
-      },
+      bytes,
+      outboxStore,
       restoredOutbox,
     });
     const persist: Persist = {
@@ -136,6 +136,7 @@ export const createWorld = (starters: Record<string, string>) => {
       page.isAlive = false;
       page.killedAt ??= Date.now();
       workspace.stop();
+      cut();
       // It asks for nothing more. What it asked for already is done all the same.
       for (const name of Object.keys(transport)) Object.assign(transport, { [name]: () => new Promise(() => {}) });
       for (const { doc } of rooms.byEntry.values()) service.drop(doc);

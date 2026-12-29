@@ -13,7 +13,7 @@ import { ENTRY_UNKNOWN, ID_TAKEN, type Metadata, type Response, type Save, type 
 import { entry, folder, typed } from "./fixtures.harness";
 import { createInMemoryStorage } from "./kept";
 import { offset } from "./minted";
-import { queue, textOf, type Entry } from "./outbox";
+import { textOf, type Entry } from "./outbox";
 import { listStashed, stash } from "./stash";
 import { noNotes } from "./stash.harness";
 import type { StreamListener, Transport } from "./transport";
@@ -636,7 +636,7 @@ export const saveBehindASave = async (until: "the connection is back" | "the pag
       transaction: nameOf(item.request.transaction),
       content: (item.request as { content: unknown }).content,
       isWhole: item.basis === undefined,
-      readsBack: (await textOf(item, queue(entries), bytes)) === textFor(item.request.transaction),
+      readsBack: (await textOf(item, bytes)) === textFor(item.request.transaction),
     })),
   );
 

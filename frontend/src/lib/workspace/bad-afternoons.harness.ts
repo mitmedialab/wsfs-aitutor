@@ -1,6 +1,6 @@
 /**
  * Afternoons at random, with everything that can go wrong going wrong
- * (`rooms.ts`'s `BadAfternoons`). The same one again for the same seed.
+ * (`rooms.ts`'s `BadAfternoons` and `AfternoonsInTwoTabs`). The same one again for the same seed.
  * `backend/wsfs/__tests__/protocol.py` is its counterpart, with the real
  * backend and a small model of this side.
  *
@@ -27,6 +27,9 @@
  * there twice then either. What was in no save by then is in its author's
  * history; and a deletion that was in none is undone. (Words are looked for in histories only:
  * a page has to give the server what only its machine's copy has.)
+ *
+ * `isInTwoTabs`: and most of it happens to one person's two tabs, which share the
+ * outbox that the app itself keeps (`../wsfs/indexed.ts`, over a stand-in for IndexedDB).
  */
 import { vi } from "vitest";
 import { InView } from "./inview.svelte";
@@ -38,6 +41,8 @@ import { createMachine, createWorld, pass, type Page } from "./world.harness";
 const STEPS = 60;
 /** How long a save takes to be in the outbox, in ms, on this test's clock. */
 const TO_THE_OUTBOX_MS = 250;
+/** For a save that waits behind another to be kept as its difference from that. */
+const LONG_ENOUGH = "a line that nobody marked, so that what is typed is little beside it\n".repeat(4);
 const wordsIn = (text: string): string[] => text.match(/<\d+>/g) ?? [];
 
 /** The same numbers for the same seed. */
@@ -47,10 +52,21 @@ const random = (seed: number) => {
   return () => (at = (at * 48271) % most) / most;
 };
 
-const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<string[]> => {
+/** What happens, and how often, when it is about one person's two tabs, which send each other's saves. */
+const IN_TWO_TABS: Record<string, number> = {
+  type: 12,
+  "a page's requests get no answer for a while": 6,
+  "a page's connection goes for a while": 4,
+  "the browser with two tabs goes, and comes back": 3,
+  "kill a page": 5,
+  "a minute's rest": 1,
+  wait: 3,
+};
+
+const spendAnAfternoon = async (seed: number, { isMadeAgain, isInTwoTabs }: { isMadeAgain: boolean; isInTwoTabs: boolean }): Promise<string[]> => {
   const next = random(seed);
   const pick = <T>(from: T[]): T => from[Math.floor(next() * from.length)]!;
-  const world = createWorld({ f: "one\ntwo\nthree\n" });
+  const world = createWorld({ f: `one\ntwo\nthree\n${LONG_ENOUGH}` });
   // Every wait that is drawn at random is the same one again, too.
   vi.spyOn(Math, "random").mockImplementation(random(seed + 0.5));
   const { server, service } = world;
@@ -79,7 +95,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     { machine: mine, by: "me" },
     { machine: theirs, by: "somebody else" },
     { machine: createMachine(), by: "a reader", readonly: true },
-  ].map((place) => ({ readonly: false, ...place, page: undefined as unknown as Page, tab: undefined as OpenFile | undefined }));
+  ].map((place) => ({ readonly: false, ...place, silentUntil: 0, page: undefined as unknown as Page, tab: undefined as OpenFile | undefined }));
   type Place = (typeof places)[number];
   /** As `FileView.svelte` does: the file's text as this browser has it, or can get it, and then its document. */
   const openTab = async (place: Place) => {
@@ -102,6 +118,10 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     place.page = await world.openPage(place.machine, place);
     const { submit } = place.page.client.transport;
     place.page.client.transport.submit = async (...given) => {
+      if (Date.now() < place.silentUntil) {
+        while (Date.now() < place.silentUntil) await new Promise((wake) => setTimeout(wake, 500));
+        throw new Error("no answer in time");
+      }
       const answer = await submit(...given);
       if (next() < 0.15) throw new Error("answer lost");
       return answer;
@@ -110,7 +130,9 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     await pass(500);
   };
   const pages = () => places.map(({ page }) => page);
-  const ready = () => places.filter(({ page, readonly }) => !readonly && page.room()?.ready && !page.room()!.isClosing).map(({ page }) => page);
+  /** Those it is about. */
+  const busy = isInTwoTabs ? places.filter(({ machine }) => machine === mine) : places;
+  const ready = () => busy.filter(({ page, readonly }) => !readonly && page.room()?.ready && !page.room()!.isClosing).map(({ page }) => page);
 
   const steps: [weight: number, name: string, step: () => Promise<void> | void][] = [
     [10, "type", () => {
@@ -131,7 +153,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (next() < 0.7) page.room()!.send();
     }],
     // At the end: before a word, it would share that one's bracket, and go with it.
-    [2, "a program writes", () => server.store("f", `${world.file()}\n# ${word()}`)],
+    [2, "a program writes", () => void (server.names().includes("f") && server.store("f", `${world.file()}\n# ${word()}`))],
     [2, "the service goes, or comes back", () => service.away(!service.isAway)],
     [2, "the backend goes, or comes back", () => world.backendAway(next() < 0.4, pages())],
     [2, "the service is killed, and starts again", () => service.kill()],
@@ -172,9 +194,23 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       await pass(next() * 1_000);
       void openTab(place);
     }],
+    // Another tab may send what waits here meanwhile, and this one hears of that by its stream.
+    [3, "a page's requests get no answer for a while", () => void (pick(busy).silentUntil = Date.now() + next() * 30_000)],
+    [2, "a page's connection goes for a while", async () => {
+      const { page } = pick(busy);
+      if (world.isBackendAway()) return;
+      page.client.online(false);
+      await pass(next() * 5_000);
+      if (page.isAlive && !world.isBackendAway()) page.client.online(true);
+    }],
+    [2, "the browser with two tabs goes, and comes back", async () => {
+      const tabs = places.filter(({ machine }) => machine === mine);
+      for (const { page } of tabs) page.kill();
+      for (const place of tabs) await comeBack(place);
+    }],
     [1, "a minute's rest", () => rest()],
     [2, "kill a page", async () => {
-      const place = pick(places);
+      const place = pick(busy);
       place.page.kill();
       await comeBack(place);
     }],
@@ -209,6 +245,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     }], [2, "the last backup is put back", () => {
       if (putBack !== undefined && server.names().includes("f")) goBack(putBack);
     }], [2, "the file gets another document", () => {
+      if (!server.names().includes("f")) return;
       server.makeAgain("f");
       // The backend was started again to find that out, which cut every stream.
       if (world.isBackendAway()) return;
@@ -251,6 +288,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     ];
   };
   const calm = async (ms: number) => {
+    for (const place of places) place.silentUntil = 0;
     service.away(false);
     world.backendAway(false, pages());
     await pass(ms);
@@ -260,6 +298,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     await calm(75_000);
     wrong.push(...findWrong().map((what) => `${what}, after step ${did.length}`));
   };
+  if (isInTwoTabs) for (const step of steps) step[0] = IN_TWO_TABS[step[1]] ?? 0;
   const total = steps.reduce((sum, [weight]) => sum + weight, 0);
 
   for (const place of places) await comeBack(place);
@@ -282,9 +321,9 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
 };
 
 /** What went wrong on a few afternoons, from the `first` on. `AFTERNOONS=200` (and a longer `--testTimeout`) for more. */
-export const badAfternoons = async ({ first, isMadeAgain = false }: { first: number; isMadeAgain?: boolean }) => {
+export const badAfternoons = async ({ first, isMadeAgain = false, isInTwoTabs = false }: { first: number; isMadeAgain?: boolean; isInTwoTabs?: boolean }) => {
   const wrong: string[] = [];
   const last = first + Number(process.env.AFTERNOONS ?? 4);
-  for (let seed = first; seed < last; seed += 1) wrong.push(...(await spendAnAfternoon(seed, isMadeAgain)));
+  for (let seed = first; seed < last; seed += 1) wrong.push(...(await spendAnAfternoon(seed, { isMadeAgain, isInTwoTabs })));
   return wrong;
 };

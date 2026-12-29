@@ -27,7 +27,7 @@ export const captureWrites = () => {
     } as never,
     "D-2",
   );
-  const behind = outbox.capture(request(write("E-1", "TX-C")), "D-3", "TX-A");
+  const behind = outbox.capture(request(write("E-1", "TX-C")), "D-3", ["D-A"]);
   return {
     text: {
       content: (text.request as { content: unknown }).content,
@@ -60,7 +60,7 @@ export const evictFromChains = () => {
     [
       { ...write("E-1", "TX-SOLO"), content: "D-SOLO" },
       { ...write("E-2", "TX-HEAD"), content: "D-HEAD" },
-      { ...write("E-2", "TX-TAIL"), content: "D-TAIL", basis: { after: "TX-HEAD" } },
+      { ...write("E-2", "TX-TAIL"), content: "D-TAIL", basis: ["D-HEAD"], after: "TX-HEAD" },
       // another entry whose text happens to hash the same as the head's
       { ...write("E-3", "TX-SHARES"), content: "D-HEAD" },
     ],
@@ -70,23 +70,13 @@ export const evictFromChains = () => {
   const change = changes.at(-1)!;
   return {
     releasedDigests,
-    handedOverDigest: outbox.find("TX-TAIL")?.basis?.content,
+    tail: { basis: outbox.find("TX-TAIL")?.basis, after: outbox.find("TX-TAIL")?.after },
     change: {
       entries: (change.entries ?? []).map((one) => one.request.transaction),
       removals: change.removals,
     },
     remaining: outbox.entries().map((one) => one.request.transaction),
   };
-};
-
-export const promoteDelta = () => {
-  const outbox = queue([
-    { ...write("E-1", "TX-HEAD"), content: "D-HEAD" },
-    { ...write("E-1", "TX-TAIL"), content: "D-DELTA", basis: { after: "TX-HEAD" } },
-  ]);
-  const releasedDigests = outbox.promote("TX-TAIL", "D-WHOLE");
-  const item = outbox.find("TX-TAIL")!;
-  return { releasedDigests, content: item.content, basis: item.basis };
 };
 
 export const textOfChain = async () => {
@@ -97,12 +87,12 @@ export const textOfChain = async () => {
   const three = await put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
   const outbox = queue([
     { ...write("E-1", "T-1"), content: one },
-    { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
-    { ...write("E-1", "T-3"), content: three, basis: { after: "T-2" } },
+    { ...write("E-1", "T-2"), content: two, basis: [one] },
+    { ...write("E-1", "T-3"), content: three, basis: [one, two] },
   ]);
-  const read = (transaction: string) => textOf(outbox.find(transaction)!, outbox, bytes);
+  const read = (transaction: string) => textOf(outbox.find(transaction)!, bytes);
   const result = { head: await read("T-1"), second: await read("T-2"), third: await read("T-3") };
-  // the head is answered: T-2 is handed its digest, and still reads
+  // the head is answered, and T-2 reads without it
   outbox.evict(["T-1"]);
   return { ...result, afterHeadLeft: await read("T-2") };
 };
@@ -113,10 +103,10 @@ export const loseBytes = async (which: "own" | "basis") => {
   const outbox = queue(
     which === "own"
       ? [{ ...write("E-1", "TX-1"), content: "NEVER-STORED" }]
-      : [{ ...write("E-1", "TX-1"), content: delta, basis: { after: "TX-0" } }],
+      : [{ ...write("E-1", "TX-1"), content: delta, basis: ["NEVER-STORED"] }],
   );
   try {
-    await textOf(outbox.find("TX-1")!, outbox, bytes);
+    await textOf(outbox.find("TX-1")!, bytes);
     return "read";
   } catch (reason) {
     const failure = reason as Error & { transaction?: string };
@@ -144,7 +134,7 @@ export const replayQueue = async () => {
   for (const item of outbox.entries())
     if ((item.request as { op: string }).op === "write" && (item.request as { content: { type: string } }).content.type === "text")
       (item.request as { content: unknown }).content = null;
-  const { requests, unreadable } = await presentQueue(outbox.entries(), outbox, bytes);
+  const { requests, unreadable } = await presentQueue(outbox.entries(), bytes);
   return {
     requests: requests.map((one) => ({
       op: one.op,
@@ -163,8 +153,7 @@ export const replayQueue = async () => {
 /**
  * A chain whose head has left, so the next write -- a delta -- is now at the
  * front: a reconnect presents it (whole, as the server needs it) and it is
- * answered. The write behind it is handed its basis on the way past, and must
- * still read as its own text.
+ * answered. The write behind it must still read as its own text.
  */
 export const presentDeltaHead = async () => {
   const bytes = inMemory();
@@ -174,16 +163,16 @@ export const presentDeltaHead = async () => {
   const three = await put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
   const outbox = queue([
     { ...write("E-1", "T-1"), content: one },
-    { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
-    { ...write("E-1", "T-3"), content: three, basis: { after: "T-2" } },
+    { ...write("E-1", "T-2"), content: two, basis: [one] },
+    { ...write("E-1", "T-3"), content: three, basis: [one, two] },
   ]);
   for (const item of outbox.entries()) (item.request as { content: unknown }).content = null;
   outbox.evict(["T-1"]);
   // A reconnect: Initialize presents the head of each chain, and it is answered.
-  const { requests } = await presentQueue(outbox.entries(), outbox, bytes);
+  const { requests } = await presentQueue(outbox.entries(), bytes);
   bytes.forget(outbox.evict(requests.map((one) => one.transaction)));
   try {
-    return { requests: requests.map((one) => one.transaction), third: await textOf(outbox.find("T-3")!, outbox, bytes) };
+    return { requests: requests.map((one) => one.transaction), third: await textOf(outbox.find("T-3")!, bytes) };
   } catch (reason) {
     return { requests: requests.map((one) => one.transaction), third: `threw: ${(reason as Error).message}` };
   }
@@ -198,15 +187,16 @@ export const leaveAsDeltas = async (...gone: string[][]) => {
   const bytes = inMemory();
   const texts = ["one\n", "one\ntwo\n", "one\ntwo\nthree\n", "two\nthree\nfour\n"];
   const items: Entry[] = [];
-  for (const [n, text] of texts.entries())
-    items.push({
-      ...write("E-1", `T-${n + 1}`), content: await bytes.put(n === 0 ? text : encodeDelta(texts[n - 1]!, text)),
-      ...(n === 0 ? {} : { basis: { after: `T-${n}` }, after: `T-${n}` }),
-    });
+  const pieces: string[] = [];
+  for (const [n, text] of texts.entries()) {
+    const content = await bytes.put(n === 0 ? text : encodeDelta(texts[n - 1]!, text));
+    items.push({ ...write("E-1", `T-${n + 1}`), content, ...(n === 0 ? {} : { basis: [...pieces], after: `T-${n}` }) });
+    pieces.push(content);
+  }
   const outbox = queue(items);
   for (const some of gone) await bytes.forget(outbox.evict(some, { landed: true }));
   const read = [];
-  for (const item of outbox.entries()) read.push(await textOf(item, outbox, bytes).catch((reason: Error) => reason.name));
+  for (const item of outbox.entries()) read.push(await textOf(item, bytes).catch((reason: Error) => reason.name));
   const last = outbox.find("T-4")!;
   return { read, follows: (last.request as ElidedWrite).content_version, after: last.after };
 };
@@ -222,44 +212,34 @@ export const leaveWhileRead = async () => {
     let asked = 0;
     let leave = () => {};
     const bytes = { ...kept, text: async (digest: string) => ((asked += 1) === moment && leave(), kept.text(digest)) };
+    const one = await kept.put("one\n");
+    const two = await kept.put(encodeDelta("one\n", "one\ntwo\n"));
     const outbox = queue([
-      { ...write("E-1", "T-1"), content: await kept.put("one\n") },
-      { ...write("E-1", "T-2"), content: await kept.put(encodeDelta("one\n", "one\ntwo\n")), basis: { after: "T-1" } },
-      { ...write("E-1", "T-3"), content: await kept.put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n")), basis: { after: "T-2" } },
+      { ...write("E-1", "T-1"), content: one },
+      { ...write("E-1", "T-2"), content: two, basis: [one] },
+      { ...write("E-1", "T-3"), content: await kept.put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n")), basis: [one, two] },
     ]);
     leave = () => void kept.forget(outbox.evict(["T-1", "T-2"], { landed: true }));
-    seen.add(await textOf(outbox.find("T-3")!, outbox, bytes).catch((reason: Error) => reason.name));
+    seen.add(await textOf(outbox.find("T-3")!, bytes).catch((reason: Error) => reason.name));
   }
   return [...seen];
 };
 
 /**
- * A chain of three, the head's bytes lost: T-2 is unreadable, and dropped.
- * T-3 is handed what T-2 was made from, which is lost, so T-3 says it is lost
- * too, as lost bytes, rather than throwing anything else.
+ * A chain whose first bytes are lost, and one stored whole behind it: what each reads as.
+ * And a delta of which every piece reads, but not as what it was made against.
  */
-export const deltaLeavingUnpromoted = async () => {
+export const loseAPiece = async () => {
   const bytes = inMemory();
   const two = await bytes.put(encodeDelta("one\n", "one\ntwo\n"));
   const three = await bytes.put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n"));
-  const outbox = queue([
-    { ...write("E-1", "T-1"), content: "NEVER-STORED" },
-    { ...write("E-1", "T-2"), content: two, basis: { after: "T-1" } },
-    { ...write("E-1", "T-3"), content: three, basis: { after: "T-2" } },
-  ]);
-  outbox.evict(["T-1"]);
-  outbox.evict(["T-2"]);
-  const handedDigest = outbox.find("T-3")?.basis?.content;
-  // and a delta whose basis reads, but not as what it was made against
   const wrong = await bytes.put("something else entirely");
-  const mismatchedQueue = queue([
-    { ...write("E-1", "M-1"), content: wrong },
-    { ...write("E-1", "M-2"), content: await bytes.put(encodeDelta("abcdef", "abc")), basis: { after: "M-1" } },
-  ]);
-  const name = async (reading: Promise<string>) => reading.then(() => "read", (reason: Error) => reason.name);
-  return {
-    handedDigest,
-    third: await name(textOf(outbox.find("T-3")!, outbox, bytes)),
-    mismatchedBasis: await name(textOf(mismatchedQueue.find("M-2")!, mismatchedQueue, bytes)),
-  };
+  const items: Entry[] = [
+    { ...write("E-1", "T-1"), content: "NEVER-STORED" },
+    { ...write("E-1", "T-2"), content: two, basis: ["NEVER-STORED"] },
+    { ...write("E-1", "T-3"), content: three, basis: ["NEVER-STORED", two] },
+    { ...write("E-1", "T-4"), content: await bytes.put("whole") },
+    { ...write("E-1", "T-5"), content: await bytes.put(encodeDelta("abcdef", "abc")), basis: [wrong] },
+  ];
+  return Promise.all(items.map((item) => textOf(item, bytes).catch((reason: Error) => reason.name)));
 };

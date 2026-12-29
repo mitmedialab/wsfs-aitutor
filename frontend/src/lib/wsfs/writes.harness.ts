@@ -5,7 +5,7 @@
 import { expect, vi } from "vitest";
 import { inMemory, type Store } from "./bytes";
 import { UNSOUND, type Id, type Response, type SubmittedRequest, type Write } from "./contract";
-import { queue as makeQueue } from "./outbox";
+import { queue as makeQueue, textOf } from "./outbox";
 import { pump, type Wiring } from "./writes";
 
 const ENTRY = "ENTRY-1" as Id;
@@ -105,7 +105,7 @@ export const chainOfTwo = async () => {
   const two = write(rig, "TX-2", `${FIRST}print(2)\n`);
   await settle();
   const beforeFirstAnswer = rig.wire.map((one) => one.transaction);
-  const storedAsDelta = rig.queue.find("TX-2")?.basis?.after === "TX-1";
+  const storedAsDelta = rig.queue.find("TX-2")?.basis?.[0] === rig.queue.find("TX-1")?.content;
   release();
   await Promise.all([one, two]);
   return {
@@ -209,20 +209,26 @@ export const storeRefuses = async () => {
 
 /**
  * Two writes, the second kept as its difference from the first, and a disk
- * that is full for a moment just as the second is to be stored whole: every
+ * that doesn't answer the first time it is asked for that difference: every
  * text that went, and what was given up.
  */
-export const diskFullOnTheWayOut = async () => {
+export const diskBusyOnTheWayOut = async () => {
   const bytes = inMemory();
   let puts = 0;
-  const fullOnce: Store = {
+  let busyWith: string | undefined;
+  const busyOnce: Store = {
     ...bytes,
     put: async (content, at) => {
-      if ((puts += 1) === 3) throw new Error("quota");
+      if ((puts += 1) === 2) busyWith = at;
       return bytes.put(content, at);
     },
+    text: async (digest) => {
+      if (digest !== busyWith) return bytes.text(digest);
+      busyWith = undefined;
+      throw new Error("busy");
+    },
   };
-  const rig = rigPump({ bytes: fullOnce, retry: { minMs: 10, maxMs: 40 } });
+  const rig = rigPump({ bytes: busyOnce, retry: { minMs: 10, maxMs: 40 } });
   const first = write(rig, "TX-1", FIRST);
   const second = write(rig, "TX-2", `${FIRST}print(2)\n`).catch((reason: Error) => reason.message);
   await first;
@@ -305,11 +311,11 @@ export const refusedIsNotRetried = async () => {
 };
 
 /**
- * A row this page picked up rather than queued -- another tab's write, live
- * and pumped by that tab -- is not chained behind: ours is stored whole, so
- * it never depends on bytes only the other tab will make whole.
+ * Two writes behind a row that this page picked up rather than queued, another
+ * tab's: of how many other pieces each is made, and what the last says once
+ * those in front of it have gone.
  */
-export const adoptedTailIsNotChained = async () => {
+export const chainBehindTheirs = async () => {
   const bytes = inMemory();
   const queue = makeQueue();
   const theirs = await bytes.put(FIRST);
@@ -327,8 +333,21 @@ export const adoptedTailIsNotChained = async () => {
   void flight.write(ENTRY, makeWrite("OURS-2", `${FIRST}print(1)\nprint(2)\n`), `${FIRST}print(1)\nprint(2)\n`);
   await vi.waitFor(() => expect(queue.find("OURS-2")).toBeDefined());
   flight.stop();
-  return {
-    behindTheirs: queue.find("OURS-1")?.basis?.after ?? "whole",
-    behindOurs: queue.find("OURS-2")?.basis?.after ?? "whole",
-  };
+  const madeOf = ["OURS-1", "OURS-2"].map((one) => queue.find(one)?.basis?.length);
+  await bytes.forget(queue.evict(["THEIRS", "OURS-1"], { landed: true }));
+  return { madeOf, onceTheirsIsGone: await textOf(queue.find("OURS-2")!, bytes) };
+};
+
+/** Seventy writes, none of them answered: how many pieces each run of them is made of, and which don't read as they were written. */
+export const chainOfMany = async () => {
+  const bytes = inMemory();
+  const rig = rigPump({ bytes, answer: () => new Promise(() => {}) });
+  const texts = Array.from({ length: 70 }, (_, n) => FIRST + "print()\n".repeat(n));
+  texts.forEach((text, n) => void write(rig, `TX-${n}`, text));
+  await vi.waitFor(() => expect(rig.queue.size()).toBe(texts.length));
+  rig.flight.stop();
+  const pieces: number[] = [];
+  for (const { basis = [] } of rig.queue.entries()) basis.length === 0 ? pieces.push(1) : (pieces[pieces.length - 1] = basis.length + 1);
+  const read = await Promise.all(rig.queue.entries().map((item) => textOf(item, bytes)));
+  return { pieces, unread: texts.filter((text, n) => read[n] !== text) };
 };

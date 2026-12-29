@@ -9,7 +9,7 @@
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { v7 } from "uuid";
 import { onTestFinished } from "vitest";
-import { digestOf } from "./bytes";
+import { asBytes, digestOf } from "./bytes";
 import { write } from "./fixtures.harness";
 import {
   evictable,
@@ -59,32 +59,62 @@ const disk = () => {
   return factory;
 };
 
-const makeEntry = (transaction: string, content?: string, basis?: string, id = "E-1"): Entry => ({
+const makeEntry = (transaction: string, content?: string, basis?: string[], id = "E-1"): Entry => ({
   ...write(id, transaction),
   ...(content ? { content } : {}),
-  ...(basis ? { basis: { after: "TX-0", content: basis } } : {}),
+  ...(basis ? { basis } : {}),
 });
+
+type Outbox = Awaited<ReturnType<typeof persistenceMechanism>>;
+
+/** Rows, and the bytes they name, in one breath. */
+const keep = (outbox: Outbox, entries: Entry[], texts: Record<string, string>) => {
+  outbox.outboxStore.recordChange({ entries });
+  for (const [digest, text] of Object.entries(texts)) void outbox.bytes.put(text, digest);
+};
+
+/** The database as it is, whoever wrote it. */
+const inDatabase = async <T>(work: (store: (name: string) => IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+  const database = await new Promise<IDBDatabase>((resolve) => {
+    const request = indexedDB.open("wsfs");
+    request.onsuccess = () => resolve(request.result);
+  });
+  const transaction = database.transaction(["queued", "bytes"], "readwrite");
+  const request = work((name) => transaction.objectStore(name));
+  return new Promise((resolve) => {
+    transaction.oncomplete = () => (database.close(), resolve(request.result));
+  });
+};
+const storedBytes = async () => (await inDatabase((store) => store("bytes").getAllKeys())).map(String);
+/** Bytes that no row names, as an earlier version of the app could leave them. */
+const leaveGarbage = (workspace: string, digest: string, text: string) =>
+  inDatabase((store) => store("bytes").put({ key: `${workspace}:${digest}`, workspace, digest, bytes: asBytes(text) }));
 
 const transactions = (entries: Entry[]) => entries.map((one) => one.request.transaction);
 
 /**
  * A queue written down, then read back by the next page load: what was
- * removed is gone, an eviction's amendment landed with it, the rest is
+ * removed is gone, what was made after it says that it landed, the rest is
  * whole, and so are the answers.
  */
 export const reloadQueue = async () => {
   disk();
   const before = await persistenceMechanism("W-1");
-  before.outboxStore.recordChange({ entries: [makeEntry("TX-1", "D-1"), makeEntry("TX-2"), makeEntry("TX-3", "D-3")] });
-  // TX-1 is answered; TX-2, chained behind it, is handed its digest -- one change
-  before.outboxStore.recordChange({ entries: [makeEntry("TX-2", undefined, "D-1")], removals: ["TX-1"] });
+  const rows = [makeEntry("TX-1", "D-1"), { ...makeEntry("TX-2", "D-2", ["D-1"]), after: "TX-1" }, makeEntry("TX-3", "D-3")];
+  keep(before, rows, { "D-1": "one", "D-2": "two", "D-3": "three" });
+  await before.flush();
+  before.outboxStore.recordChange({ removals: ["TX-1"], landed: true });
   before.outboxStore.recordAnswers(["TX-0", "TX-1"]);
   await before.flush();
-  const { restoredOutbox } = await persistenceMechanism("W-1");
+  const { restoredOutbox, bytes } = await persistenceMechanism("W-1");
+  const [second, third] = restoredOutbox.entries;
   return {
     entries: transactions(restoredOutbox.entries),
-    amendedBasis: restoredOutbox.entries[0]?.basis?.content,
-    whole: JSON.stringify(restoredOutbox.entries[1]) === JSON.stringify(makeEntry("TX-3", "D-3")),
+    follows: (second!.request as Write).content_version,
+    after: second!.after,
+    basis: second!.basis,
+    bytes: await Promise.all(["D-1", "D-2", "D-3"].map(bytes.text)),
+    whole: JSON.stringify(third) === JSON.stringify(makeEntry("TX-3", "D-3")),
     answeredTransactions: restoredOutbox.answeredTransactions,
   };
 };
@@ -112,11 +142,10 @@ export const useTwoWorkspaces = async () => {
   disk();
   const one = await persistenceMechanism("W-1");
   const two = await persistenceMechanism("W-2");
-  one.outboxStore.recordChange({ entries: [makeEntry("TX-1", undefined, undefined, "E-1")] });
-  two.outboxStore.recordChange({ entries: [makeEntry("TX-1", undefined, undefined, "E-2")] });
+  keep(one, [makeEntry("TX-1", "D-1", undefined, "E-1")], { "D-1": "in both" });
+  keep(two, [makeEntry("TX-1", "D-1", undefined, "E-2")], { "D-1": "in both" });
   one.outboxStore.recordAnswers(["TX-A"]);
   two.outboxStore.recordAnswers(["TX-B"]);
-  const digest = await two.bytes.put("only in W-2");
   await Promise.all([one.flush(), two.flush()]);
   two.outboxStore.recordChange({ removals: ["TX-1"] });
   await two.flush();
@@ -124,7 +153,7 @@ export const useTwoWorkspaces = async () => {
   return {
     entries: again.restoredOutbox.entries.map((entry) => (entry.request as { id: string }).id),
     answeredTransactions: again.restoredOutbox.answeredTransactions,
-    othersBytes: await again.bytes.text(digest),
+    bytes: await again.bytes.text("D-1"),
   };
 };
 
@@ -146,6 +175,17 @@ export const twoTabs = async () => {
   return transactions((await persistenceMechanism("W-1")).restoredOutbox.entries);
 };
 
+const save = (transaction: string) =>
+  ({ op: "write", id: "E-1", transaction, content_version: "V-1", content: { type: "text", content: "" }, draft: false }) as Write;
+
+/** Each row that the next visit finds: what it says, the version it follows, and the row it was made after. */
+const nextVisit = async () => {
+  const { restoredOutbox, bytes } = await persistenceMechanism("W-1");
+  const read = async (item: Entry) =>
+    [item.request.transaction, await textOf(item, bytes).catch((reason: Error) => reason.name), (item.request as Write).content_version, item.after] as const;
+  return Promise.all(restoredOutbox.entries.map(read));
+};
+
 /**
  * One tab lands and takes out a save that another tab has made a second one
  * after, kept as its difference; or makes only once the first is gone
@@ -156,8 +196,6 @@ export const letGoOfWhatAnotherTabNeeds = async ({ isGoneBefore = false }: { isG
   disk();
   const writing = await persistenceMechanism("W-1");
   const made = queue([], writing.outboxStore);
-  const save = (transaction: string) =>
-    ({ op: "write", id: "E-1", transaction, content_version: "V-1", content: { type: "text", content: "" }, draft: false }) as never;
   made.capture(save("TX-1"), await writing.bytes.put("start\n1\n"));
   await writing.flush();
   const landing = await persistenceMechanism("W-1");
@@ -165,17 +203,37 @@ export const letGoOfWhatAnotherTabNeeds = async ({ isGoneBefore = false }: { isG
   const land = async () => (await landing.bytes.forget(picked.evict(["TX-1"], { landed: true })), landing.flush());
   if (isGoneBefore) await land();
   made.begin(save("TX-2"), made.makingOn("E-1", "V-1"));
-  made.capture(save("TX-2"), await writing.bytes.put(encodeDelta("start\n1\n", "start\n1\n2\n")), "TX-1");
+  made.capture(save("TX-2"), await writing.bytes.put(encodeDelta("start\n1\n", "start\n1\n2\n")), [await digestOf("start\n1\n")]);
   await writing.flush();
   if (!isGoneBefore) await land();
-  const next = await persistenceMechanism("W-1");
-  const left = queue(next.restoredOutbox.entries);
-  const item = left.find("TX-2")!;
-  return {
-    text: await textOf(item, left, next.bytes).catch((reason: Error) => reason.message),
-    follows: (item.request as Write).content_version,
-    after: item.after,
-  };
+  return (await nextVisit()).find(([transaction]) => transaction === "TX-2")!;
+};
+
+/**
+ * One tab makes three saves, each kept as its difference from the one before. Another
+ * finds them on the disk, lands the first and takes it out. Then the first tab hears of
+ * that, and does the same. What the next visit finds.
+ */
+export const hearAfterAnotherTab = async () => {
+  disk();
+  const writing = await persistenceMechanism("W-1");
+  const made = queue([], writing.outboxStore);
+  const texts = ["start\n1\n", "start\n1\n2\n", "start\n1\n2\n3\n"];
+  const pieces: string[] = [];
+  for (const [n, text] of texts.entries()) {
+    const request = save(`TX-${n + 1}`);
+    made.begin(request, made.makingOn("E-1", "V-1"));
+    const digest = await writing.bytes.put(n === 0 ? text : encodeDelta(texts[n - 1]!, text));
+    made.capture(request, digest, n === 0 ? undefined : [...pieces]);
+    pieces.push(digest);
+  }
+  await writing.flush();
+  const landing = await persistenceMechanism("W-1");
+  for (const [outbox, tab] of [[landing, queue(landing.restoredOutbox.entries, landing.outboxStore)], [writing, made]] as const) {
+    await outbox.bytes.forget(tab.evict(["TX-1"], { landed: true }));
+    await outbox.flush();
+  }
+  return nextVisit();
 };
 
 /** Text and binary payloads, stored under their sha256, read back by the next page load. */
@@ -184,6 +242,7 @@ export const bytesAcrossALoad = async () => {
   const before = await persistenceMechanism("W-1");
   const text = await before.bytes.put("print('hi')");
   const binary = await before.bytes.put(new Uint8Array([0, 1, 255]));
+  before.outboxStore.recordChange({ entries: [makeEntry("TX-1", text), makeEntry("TX-2", binary)] });
   await before.flush();
   const after = await persistenceMechanism("W-1");
   return {
@@ -195,27 +254,21 @@ export const bytesAcrossALoad = async () => {
 };
 
 /**
- * `forget` in one tab, of a payload this tab's queue no longer names -- but
- * a row ANOTHER tab wrote still does. And of one nothing names, whose twin
- * (the same bytes, so the same digest) belongs to another workspace.
+ * A row taken out in one tab, which named two payloads: one that a row of
+ * ANOTHER tab names, and one that a row of another workspace does. What is stored then.
  */
-export const forgetAcrossTabs = async () => {
+export const takeOutWhatTwoName = async () => {
   disk();
   const mine = await persistenceMechanism("W-1");
   const otherTab = await persistenceMechanism("W-1");
   const otherWorkspace = await persistenceMechanism("W-2");
-  const digest = await mine.bytes.put("named by the other tab");
-  const unnamedDigest = await mine.bytes.put("named by nobody");
-  await otherWorkspace.bytes.put("named by nobody");
-  await Promise.all([mine.flush(), otherWorkspace.flush()]);
-  otherTab.outboxStore.recordChange({ entries: [makeEntry("TX-1", digest)] });
-  await otherTab.flush();
-  await mine.bytes.forget([digest, unnamedDigest]);
-  return {
-    namedPayload: await mine.bytes.text(digest),
-    unnamedPayload: await mine.bytes.text(unnamedDigest),
-    elsewhere: await otherWorkspace.bytes.text(unnamedDigest),
-  };
+  keep(mine, [makeEntry("TX-1", "D-ALONE", ["D-SHARED"])], { "D-ALONE": "alone", "D-SHARED": "shared" });
+  keep(otherTab, [makeEntry("TX-2", "D-SHARED")], { "D-SHARED": "shared" });
+  keep(otherWorkspace, [makeEntry("TX-3", "D-ALONE")], { "D-ALONE": "alone" });
+  await Promise.all([mine.flush(), otherTab.flush(), otherWorkspace.flush()]);
+  mine.outboxStore.recordChange({ removals: ["TX-1"] });
+  await mine.flush();
+  return storedBytes();
 };
 
 /** IndexedDB `put`s throw `reason` while `isRefused` of their store says so. */
@@ -328,7 +381,7 @@ const nextLoad = async (digest: string) => {
 };
 
 /** Queue one write as a client does: its row and its bytes in one breath. */
-const type = async (outbox: Awaited<ReturnType<typeof persistenceMechanism>>, transaction: string, text: string) => {
+const type = async (outbox: Outbox, transaction: string, text: string) => {
   const digest = await digestOf(text);
   outbox.outboxStore.recordChange({ entries: [makeEntry(transaction, digest)] });
   await outbox.bytes.put(text, digest);
@@ -400,7 +453,7 @@ export const openWhen = async (state: "missing" | "newer" | "blocked" | "silent"
     const factory = disk();
     if (state === "silent") factory.open = () => ({}) as ReturnType<typeof factory.open>;
     else {
-      const request = factory.open("wsfs", state === "newer" ? 3 : 1);
+      const request = factory.open("wsfs", state === "newer" ? 4 : 1);
       await new Promise((resolve) => (request.onsuccess = resolve));
       if (state === "newer") request.result.close();
       else onTestFinished(() => request.result.close());
@@ -424,11 +477,11 @@ export const openLate = async () => {
   const factory = disk();
   const open = factory.open.bind(factory);
   factory.open = (...given) => {
-    const late = {} as { onupgradeneeded?: () => void; onsuccess?: () => void; result?: unknown };
+    const late = {} as { onupgradeneeded?: () => void; onsuccess?: () => void; result?: unknown; transaction?: unknown };
     setTimeout(() => {
       const request = open(...given);
       const pass = (name: "onupgradeneeded" | "onsuccess") => () => {
-        late.result = request.result;
+        Object.assign(late, { result: request.result, transaction: request.transaction });
         late[name]?.();
       };
       request.onupgradeneeded = pass("onupgradeneeded");
@@ -463,7 +516,7 @@ export const upgradeDatabase = async () => {
   });
   const outbox = await persistenceMechanism("W-1");
   outbox.outboxStore.recordAnswers(["TX-0"]);
-  const digest = await outbox.bytes.put("after the upgrade");
+  const digest = await type(outbox, "TX-2", "after the upgrade");
   await outbox.flush();
   const after = await persistenceMechanism("W-1");
   return {
@@ -474,8 +527,47 @@ export const upgradeDatabase = async () => {
 };
 
 /**
- * A page starting: a payload left behind by a tab that died between storing
- * bytes and writing the row that names them -- in ANOTHER workspace -- and
+ * Rows as version 2 wrote them, in four workspaces: three that wait; the first gone, so
+ * the second has its bytes; the second gone too, while it was a difference; and the
+ * third alone, with nothing. What each reads as once this version has opened them.
+ */
+export const upgradeRows = async () => {
+  const factory = disk();
+  const [one, two, three] = ["one\n", encodeDelta("one\n", "one\ntwo\n"), encodeDelta("one\ntwo\n", "one\ntwo\nthree\n")];
+  const makeRow = (nth: number, basis?: object) => ({ ...makeEntry(`TX-${nth}`, `D-${nth}`), request: { ...save(`TX-${nth}`), content: null }, ...(basis ? { basis } : {}) });
+  const waiting = {
+    "W-1": [makeRow(1), makeRow(2, { after: "TX-1" }), makeRow(3, { after: "TX-2" })],
+    "W-2": [makeRow(2, { after: "TX-1", content: "D-1" }), makeRow(3, { after: "TX-2" })],
+    "W-3": [makeRow(3, { after: "TX-2", content: "D-1", through: ["D-2"] })],
+    "W-4": [makeRow(3, { after: "TX-2" })],
+  };
+  await new Promise<void>((resolve) => {
+    const request = factory.open("wsfs", 2);
+    request.onupgradeneeded = () => {
+      const [queued, , bytes] = ["queued", "answers", "bytes"].map((name) => {
+        const store = request.result.createObjectStore(name, { keyPath: "key" });
+        store.createIndex("workspace", "workspace", { unique: false });
+        return store;
+      });
+      for (const [workspace, entries] of Object.entries(waiting)) {
+        for (const entry of entries) queued!.put({ key: `${workspace}:${entry.request.transaction}`, workspace, transaction: entry.request.transaction, entry });
+        for (const [nth, text] of [one, two, three].entries())
+          bytes!.put({ key: `${workspace}:D-${nth + 1}`, workspace, digest: `D-${nth + 1}`, bytes: asBytes(text!), at: 1 });
+      }
+    };
+    request.onsuccess = () => (request.result.close(), resolve());
+  });
+  const read: Record<string, string[]> = {};
+  for (const workspace of Object.keys(waiting)) {
+    const { restoredOutbox, bytes } = await persistenceMechanism(workspace);
+    read[workspace] = await Promise.all(restoredOutbox.entries.map((entry) => textOf(entry, bytes).catch((reason: Error) => reason.name)));
+  }
+  return read;
+};
+
+/**
+ * A page starting: a payload that an earlier version of the app left with no
+ * row that names it -- in ANOTHER workspace -- and
  * one a row still names. Answers whether a pass was under way before anybody
  * asked for one, what the page was told, whether the browser was asked to
  * keep the storage, what the startup sweep left, and what is told after
@@ -489,12 +581,9 @@ export const startPage = async () => {
   });
   disk();
   const earlier = await persistenceMechanism("W-2");
-  const orphan = await earlier.bytes.put("stale");
-  const digest = await earlier.bytes.put("still queued");
-  earlier.outboxStore.recordChange({ entries: [makeEntry("TX-1", digest)] });
+  const digest = await type(earlier, "TX-1", "still queued");
   await earlier.flush();
-  // older than the sweep, by the clock it reads
-  await tick(5);
+  await leaveGarbage("W-2", "D-STALE", "stale");
 
   const notifications: { safe: boolean; phase: string; freed?: number }[] = [];
   const { database, unwatch } = await startPersistence("W-1", (issue, reclamation) =>
@@ -510,7 +599,7 @@ export const startPage = async () => {
     unaskedPhase,
     notifications,
     askedToPersist: persistRequests.length,
-    orphan: await after.bytes.text(orphan),
+    isGarbageThere: (await storedBytes()).includes("W-2:D-STALE"),
     namedPayload: await after.bytes.text(digest),
   };
 };
@@ -543,23 +632,6 @@ export const writeToFullStore = async () => {
 };
 
 /**
- * Bytes handed to `put` without their digest, then `flush` -- before the
- * hashing has finished. Answers what was on disk when `flush` settled,
- * and once the `put` itself had.
- */
-export const flushWhileHashing = async () => {
-  disk();
-  const outbox = await persistenceMechanism("W-1");
-  const digest = await digestOf("still being hashed");
-  const pendingPut = outbox.bytes.put("still being hashed");
-  await outbox.flush();
-  // read the moment `flush` settles: IndexedDB orders it before any later write
-  const textWhenFlushed = await outbox.bytes.text(digest);
-  await pendingPut;
-  return { textWhenFlushed, once: await outbox.bytes.text(digest) };
-};
-
-/**
  * Reading bytes while they are still being stored -- a row captured, its
  * bytes on their way in, and a room asking for that version's text in the
  * same moment. Also behind other work on the store's line, as under load.
@@ -568,8 +640,8 @@ export const readWhileStoring = async () => {
   disk();
   const mechanism = await persistenceMechanism("W-1");
   const digest = await digestOf("x = 1\n");
-  // Something slow in front: a forget scans every row.
-  void mechanism.bytes.forget(["NOTHING"]);
+  // Something slow in front: what takes a row out reads every row.
+  mechanism.outboxStore.recordChange({ removals: ["TX-0"] });
   const pendingPut = mechanism.bytes.put("x = 1\n", digest);
   const read = await mechanism.bytes.text(digest);
   await pendingPut;
@@ -577,19 +649,21 @@ export const readWhileStoring = async () => {
 };
 
 /**
- * Two tabs holding the same text, so the same digest: one is told to forget
- * its bytes (its write was answered) and, before that runs, the other stores
- * the same bytes for a write of its own whose row is not written down yet.
+ * Two tabs holding the same text, so the same digest. One deletes the bytes on the disk:
+ * with its row, which has been answered, or in a sweep that finds them named by nobody.
+ * As it does, the other writes a row that names them. What that one says on the next visit.
  */
-export const forgetRacingAnotherTab = async () => {
+export const writeAsAnotherTabDeletes = async (how: "takes out a row" | "sweeps") => {
   disk();
   const left = await persistenceMechanism("W-1");
   const right = await persistenceMechanism("W-1");
   const text = "the same text in both tabs\n";
-  const digest = await left.bytes.put(text);
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const pendingForget = left.bytes.forget([digest]);
-  await right.bytes.put(text, digest);
-  await pendingForget;
-  return { stillThere: (await right.bytes.text(digest)) === text };
+  const digest = await digestOf(text);
+  if (how === "sweeps") await leaveGarbage("W-1", digest, text);
+  else await type(left, "TX-1", text);
+  await left.flush();
+  const deleting = how === "sweeps" ? left.reclaim() : (left.outboxStore.recordChange({ removals: ["TX-1"] }), left.flush());
+  await type(right, "TX-2", text);
+  await Promise.all([deleting, right.flush()]);
+  return { text: (await nextLoad(digest)).text };
 };

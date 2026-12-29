@@ -26,9 +26,9 @@
  * reading a whole outbox and writing back a version that forgot the other's
  * work.
  */
-import { inMemory, type Digest, type Store } from "./bytes";
+import type { Digest } from "./bytes";
 import type { Id, Transaction } from "./contract";
-import { amendBehind, type Entry } from "./outbox";
+import type { Entry } from "./outbox";
 
 /**
  * What a person's unsent work in a workspace is kept under in this browser:
@@ -76,15 +76,13 @@ export const nothing: RestoredOutbox = { entries: [], answeredTransactions: [] }
  * One change to the queue, whole.
  *
  * `entries` and `removals` travel TOGETHER, and that is the entire reason this is
- * a record rather than two methods. Evicting a queued write hands the digest
- * it was holding to the chained write behind it -- so an eviction is a removal
- * and an amendment at once, and a store that applied them separately could be
- * killed between the two. What comes back then is a delta against a
- * predecessor that is gone and bytes it can no longer name: work that was on
- * disk, and is now unreadable. It happened, in both browsers.
+ * a record rather than two methods. Taking out a write changes what the one made
+ * after it says it was made from, so an eviction is a removal and an amendment at
+ * once, and a store killed between the two would keep one that was made after
+ * nothing it knows.
  *
- * `landed`, as `Queue.evict` was told: a store that other tabs write to has
- * rows of theirs to amend as well, which this tab has never seen.
+ * `landed`, as `Queue.evict` was told: a store that other tabs write to amends the
+ * rows that are there, some of which this tab has never seen.
  */
 export type Change = { entries?: Entry[]; removals?: Transaction[]; landed?: boolean };
 
@@ -111,10 +109,10 @@ export const nowhere: OutboxStore = {
 /**
  * A `OutboxStore` and a `RestoredOutbox` over ordinary maps.
  *
- * For tests, and for the shape of the thing: the durable implementation does
- * this against IndexedDB and differs in nothing else. So it amends what another tab
- * wrote behind a row that goes, keeps the bytes that any tab's row names, and gives
- * nobody the very object that somebody else has.
+ * For tests, with one client at a time: what two tabs do to one store is
+ * `indexed.ts`'s business, which can be run over a stand-in for IndexedDB. Like a
+ * disk, it keeps what a row said when it was told, and gives nobody the very object
+ * that somebody else has.
  */
 export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
   const entries = new Map<Transaction, Entry>(
@@ -123,11 +121,8 @@ export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
   const recordedTransactions = new Set<Transaction>(snapshot.answeredTransactions);
 
   const store: OutboxStore = {
-    recordChange: ({ entries: rows = [], removals = [], landed = false }) => {
-      const isOurs = new Set(rows.map(({ request }) => request.transaction));
-      const amended = amendBehind(structuredClone([...entries.values()]), removals.map((transaction) => ({ transaction, landed })));
-      for (const entry of [...amended.filter(({ request }) => !isOurs.has(request.transaction)), ...rows])
-        entries.set(entry.request.transaction, structuredClone(entry));
+    recordChange: ({ entries: rows = [], removals = [] }) => {
+      for (const entry of rows) entries.set(entry.request.transaction, structuredClone(entry));
       for (const transaction of removals) entries.delete(transaction);
     },
     recordAnswers: (transactions) => {
@@ -135,19 +130,8 @@ export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
     },
   };
 
-  const kept = inMemory();
-  const bytes: Store = {
-    ...kept,
-    forget: async (digests) => {
-      const named = collectDigests(entries.values());
-      await kept.forget([...digests].filter((digest) => !named.has(digest)));
-    },
-  };
-
   return {
     outboxStore: store,
-    /** The payloads that the rows name. */
-    bytes,
     /** What a fresh client would be handed, were it to start now. */
     restoreOutbox: (): RestoredOutbox => ({
       entries: structuredClone([...entries.values()]),
@@ -159,16 +143,14 @@ export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
 /**
  * The digests a set of queued items still needs.
  *
- * Read off what is WRITTEN DOWN rather than off one queue in memory, because
- * a second tab on this workspace has its own queue and its chained writes are
- * deltas against bytes this one is about to call unreferenced.
+ * Of a row, that is all that its text is made of. Read off what is WRITTEN DOWN
+ * where bytes are let go of there, since another tab's rows are among those.
  */
 export const collectDigests = (entries: Iterable<Entry>): Set<Digest> => {
   const digests = new Set<Digest>();
   for (const entry of entries) {
     if (entry.content !== undefined) digests.add(entry.content);
-    if (entry.basis?.content !== undefined) digests.add(entry.basis.content);
-    for (const digest of entry.basis?.through ?? []) digests.add(digest);
+    for (const digest of entry.basis ?? []) digests.add(digest);
   }
   return digests;
 };
@@ -201,12 +183,12 @@ declare namespace createInMemoryStorage {
   export type AcrossALoad = Expect<
     Invoke<typeof keepAcrossALoad, []>,
     "=",
-    { entries: ["TX-2", "TX-3"]; amendedBasis: "D-1"; answeredTransactions: ["TX-0", "TX-1"] }
+    { entries: ["TX-2", "TX-3"]; after: undefined; answeredTransactions: ["TX-0", "TX-1"] }
   >;
 }
 
 declare namespace collectDigests {
-  /** a row's own payload and the basis its delta needs, across rows, once each */
+  /** a row's own payload and all that its delta is made from, across rows, once each */
   export type Digests = Expect<
     Invoke<typeof collectFromRows, []>,
     "=",

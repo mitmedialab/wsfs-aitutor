@@ -13,13 +13,29 @@
  * reading a whole outbox and writing back a version that forgot the other's
  * work. Nothing here assumes the tab that finds a row is the tab that wrote it.
  *
+ * WHAT THE DISK KEEPS TO: everything a row names is there with it. A row names, by
+ * digest, every piece that its text is made of (`Entry.basis`), and, by id, the row it
+ * was made after (`Entry.after`). No tab knows what the others have written or taken
+ * out since it looked, so none writes what it thinks a row says over what is there.
+ * The disk changes in three ways alone, each one transaction that reads what is there
+ * and works from that:
+ *
+ *   - A row is ADDED where there is none under its id (`writeRows`), with whatever it
+ *     names that is not there: bytes that another tab has let go of, and a row that
+ *     another tab has taken out, which is then sent once more under its id.
+ *   - Rows are TAKEN OUT (`takeOut`), with the bytes that only they named. A row that
+ *     was made after one of them says so no longer, whichever tab wrote it.
+ *   - Bytes that no row names are SWEPT (`reclaim.ts`).
+ *
+ * What a row's text is made of is never rewritten, by anyone.
+ *
  * MEMORY FIRST, THE DISK AFTER. What a page queues it can read back at once,
  * whatever the disk is doing, so work is sent just the same from a browser
  * with no IndexedDB, or one whose disk is full, slow or cleared under the
  * page. All that is missing then is the copy a later page would find, and
  * `readTrouble` says so until there is one.
  */
-import { asText, digestOf, type Digest, type Store } from "./bytes";
+import { asBytes, asText, digestOf, type Digest, type Store } from "./bytes";
 import type { Id, Transaction } from "./contract";
 import { collectDigests, type StorageTrouble, type OutboxStore, type RestoredOutbox } from "./kept";
 import {
@@ -30,11 +46,11 @@ import {
   type Reclamation,
   type Sweepable,
 } from "./reclaim";
-import { amendBehind, putBackAhead, type Entry } from "./outbox";
+import { amendBehind, withThoseAhead, type Entry } from "./outbox";
 import { hold, release } from "./unsaved";
 
 const DATABASE = "wsfs";
-const VERSION = 2;
+const VERSION = 3;
 
 const QUEUED_STORE = "queued";
 const ANSWERS = "answers";
@@ -57,21 +73,6 @@ type Bytes = {
   workspace: Id;
   digest: Digest;
   bytes: Uint8Array;
-  /**
-   * When these bytes were written, as milliseconds since the epoch.
-   *
-   * DURABLE, and that is the point: when a write is written out whole, its
-   * bytes are stored before its row names them (`materialize`,
-   * `presentQueue`), so there is a moment when they look like garbage. The
-   * in-memory guard that covers that moment is TAB-LOCAL, so a sweep in one
-   * tab cannot see that another stored bytes a moment ago and has not
-   * pointed the row at them yet. A timestamp on the row is a fact both tabs
-   * read.
-   *
-   * Absent on rows written before this was added, which reads as "older than
-   * any sweep" -- correct, because they are.
-   */
-  at?: number;
 };
 
 const promisify = <T>(request: IDBRequest<T>): Promise<T> =>
@@ -80,14 +81,65 @@ const promisify = <T>(request: IDBRequest<T>): Promise<T> =>
     request.onerror = () => reject(request.error);
   });
 
-/** Settles once a transaction has COMMITTED -- a quota can refuse it at commit. */
+/**
+ * Settles once a transaction has COMMITTED -- a quota can refuse it at commit. A request
+ * in it that fails aborts it, and only then does it say why.
+ */
 const awaitCommit = (transaction: IDBTransaction): Promise<void> =>
   new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(transaction.error ?? new Error("the write was aborted"));
   });
+
+/**
+ * `work` in one transaction over `stores`, and its answer once that has committed: all of
+ * it is done or none. Transactions that write to one store take turns, whichever tab
+ * they are of, so what `work` reads is still so when it writes. It may await nothing
+ * but the stores.
+ */
+const inOneTransaction = async <T>(database: IDBDatabase, stores: string[], work: (store: (name: string) => IDBObjectStore) => Promise<T>): Promise<T> => {
+  const transaction = database.transaction(stores, "readwrite");
+  const commit = awaitCommit(transaction);
+  let answer: T;
+  try {
+    answer = await work((name) => transaction.objectStore(name));
+  } catch (reason) {
+    // If the browser has aborted it, that is why `work` failed, and `commit` says for what reason.
+    try {
+      transaction.abort();
+    } catch {
+      await commit;
+    }
+    commit.catch(() => undefined);
+    throw reason;
+  }
+  await commit;
+  return answer;
+};
+
+/**
+ * Up to version 2 a row said what its text was a difference from by naming the row in
+ * front of it, and that one's bytes once it had gone.
+ */
+type EarlierEntry = Omit<Entry, "basis"> & { basis?: { after: Transaction; content?: Digest; through?: Digest[] } | Digest[] };
+
+/** `rows` of an earlier version, oldest first, each naming all that its text is made of. */
+const namingEverything = (rows: QueuedRow[]): QueuedRow[] => {
+  const pieces = new Map<string, Digest[]>();
+  return rows.map((one) => {
+    const { basis, ...entry } = one.entry as EarlierEntry;
+    const madeOf =
+      basis === undefined || Array.isArray(basis)
+        ? basis
+        : basis.content !== undefined
+          ? [basis.content, ...(basis.through ?? [])]
+          : // No bytes have such a name: a row whose own were lost with the one in front says so.
+            (pieces.get(toKey(one.workspace, basis.after)) ?? [basis.after]);
+    if (entry.content !== undefined) pieces.set(one.key, [...(madeOf ?? []), entry.content]);
+    return { ...one, entry: { ...entry, ...(madeOf === undefined ? {} : { basis: madeOf }) } };
+  });
+};
 
 const openDatabase = (): Promise<IDBDatabase> =>
   new Promise((resolve, reject) => {
@@ -102,6 +154,9 @@ const openDatabase = (): Promise<IDBDatabase> =>
           .createObjectStore(name, { keyPath: "key" })
           .createIndex(WORKSPACE, WORKSPACE, { unique: false });
       }
+      const queued = request.transaction!.objectStore(QUEUED_STORE);
+      const reading = queued.getAll();
+      reading.onsuccess = () => namingEverything(reading.result as QueuedRow[]).forEach((one) => queued.put(one));
     };
     /**
      * A version change waits for every other tab to let go of the old one,
@@ -129,18 +184,6 @@ const everythingIn = <T>(
       .index(WORKSPACE)
       .getAll(IDBKeyRange.only(workspace)),
   ) as Promise<T[]>;
-
-/** Wall clock, in one place, so a test can hold it still. */
-/**
- * Milliseconds since the epoch, FINER THAN ONE: `forget` keeps bytes stored
- * after it was asked, and a put and a forget a tab apart land in the same
- * millisecond often enough to matter. Still the epoch, so every tab -- and the
- * sweep, reading rows written before this -- can compare it.
- */
-const now = () =>
-  typeof performance !== "undefined" && typeof performance.timeOrigin === "number"
-    ? performance.timeOrigin + performance.now()
-    : Date.now();
 
 /** `work`, or a refusal once `ms` have gone by without it. */
 const within = <T>(work: Promise<T>, ms: number): Promise<T> =>
@@ -307,12 +350,13 @@ export const persistenceMechanism = async (
 
   /**
    * The next use opens it afresh, and may find it empty: what this page is
-   * holding is owed again, all of it.
+   * holding is to be written again, all of it.
    */
   const letGo = () => {
     void connection?.then((database) => database.close()).catch(() => undefined);
     connection = undefined;
-    owe([...held.values()].filter((one) => !debts.has(toDebtId(one))));
+    for (const transaction of rows.keys()) unwritten.add(transaction);
+    step();
   };
 
   /**
@@ -345,16 +389,24 @@ export const persistenceMechanism = async (
   };
 
   /**
-   * One chain, and everything that WRITES or reads-to-decide is on it.
-   *
-   * The queue in memory is already right, so no caller waits for a disk --
-   * but the order matters between two of these. Evicting a queued write hands
-   * the digest it was holding to the chained write behind it, and the byte
-   * store then asks what is still referenced. Ask that before the hand-over
-   * has landed and the answer is "nothing", the bytes go, and the delta
-   * behind them can never be read back. That is not hypothetical: it is what
-   * happened, in both browsers, the first time a real store was underneath.
+   * What this page has, whether or not it is on the disk: the rows of its queue, and the
+   * bytes they name. All that it reads is read here. The queue's own rows and not copies,
+   * so each says at any moment what it was made after.
    */
+  const rows = new Map<Transaction, Entry>();
+  const payloads = new Map<Digest, Uint8Array>();
+
+  /**
+   * What the disk has not been told, or has refused: rows to write, rows to take out and
+   * whether each landed, and answers. Each stays until it is on the disk, and the
+   * trouble is only taken back once none is left.
+   */
+  const unwritten = new Set<Transaction>();
+  const leaving = new Map<Transaction, boolean>();
+  const unrecorded = new Set<Transaction>();
+  const isAllDone = () => unwritten.size + leaving.size + unrecorded.size === 0;
+
+  /** One step at a time. No caller waits for it: what is in memory is already right. */
   let writeChain: Promise<void> = Promise.resolve();
   let currentTrouble: StorageTrouble | undefined;
   const watchers = new Set<() => void>();
@@ -374,124 +426,81 @@ export const persistenceMechanism = async (
   };
 
   /**
-   * Every failure is caught, and NONE is swallowed.
-   *
-   * This used to end `.catch(() => undefined)`, which meant a full disk, a
-   * blocked store or a browser clearing site data made the queue stop being
-   * durable in total silence -- the client went on looking exactly like one
-   * that was safe. The chain still has to survive a failure, or one bad write
-   * would stop every later one; what changed is that somebody is told.
+   * Take out the rows that are leaving, with the bytes that only they named, and amend
+   * those that were made after one of them. As they stand on the disk: another tab may
+   * have written one behind a row that this one takes out, and be closed before it
+   * hears of it.
    */
-  /**
-   * What is not yet on disk: the newest asked for each row, and each payload,
-   * a delete written as no value.
-   *
-   * A FAILED WRITE IS OWED, NOT FORGOTTEN. Fire-and-forget used to mean
-   * exactly that: a row whose write failed was in the queue in memory and in
-   * no later page load, and the next write that landed said all was well
-   * over the top of it. Now every step on the chain first pays what is owed,
-   * and the trouble is only taken back once nothing is.
-   *
-   * The newest per row, so that paying late cannot undo something asked for
-   * since: a row that failed to be written and was then evicted is deleted,
-   * not brought back. And paid in ONE transaction, so an eviction and the
-   * amendment it made to the write behind it still land together -- and so do
-   * a row and the bytes it names. Stored one after the other, a page that
-   * went in between left a row naming nothing, and its next visit was told
-   * that a change could not be sent when it had been.
-   */
-  type Debt = { store: string; key: string; value?: QueuedRow | Answer | Bytes; landed?: boolean };
-  const toDebtId = ({ store, key }: Debt) => `${store}|${key}`;
-  const debts = new Map<string, Debt>();
-
-  /**
-   * The rows and payloads this page still needs, whether or not they are on
-   * disk: what is read back first, and what is owed again when the disk turns
-   * out to have been cleared.
-   */
-  const held = new Map<string, Debt>();
-  const heldBytes = (digest: Digest) =>
-    held.get(toDebtId({ store: BYTES, key: toKey(workspace, digest) }))?.value as Bytes | undefined;
-
-  /**
-   * The rows another tab wrote that a removal in `batch` changes, as they are then.
-   *
-   * A tab amends what is behind a write it takes out, in its own queue. The one
-   * behind may be another tab's, made since this one read the disk: kept as its
-   * difference from bytes this tab is about to let go of. That tab amends it
-   * when it hears, and one that was closed first never does: its save came back
-   * unreadable. In the transaction that removes the row, so that no tab can find
-   * one without the other.
-   */
-  const amendOtherTabs = async (store: IDBObjectStore, batch: Debt[]): Promise<QueuedRow[]> => {
-    const removed = batch.filter((one) => one.store === QUEUED_STORE && one.value === undefined);
-    if (removed.length === 0) return [];
-    const rows = (await promisify(store.index(WORKSPACE).getAll(IDBKeyRange.only(workspace)))) as QueuedRow[];
-    const isOurs = new Set(batch.map(({ key }) => key));
-    const hasLanded = new Map(removed.map(({ key, landed = false }) => [key, landed]));
-    const gone = rows.flatMap(({ key, transaction }) => (hasLanded.has(key) ? [{ transaction, landed: hasLanded.get(key)! }] : []));
-    return amendBehind(rows.map(({ entry }) => entry), gone).map(row).filter(({ key }) => !isOurs.has(key));
-  };
-
-  /**
-   * And the other way around: what this tab wrote behind a row that another tab had
-   * taken out by then. That row goes back, and its bytes, in the same transaction.
-   */
-  const putBackOwn = async (transaction: IDBTransaction, batch: Debt[]): Promise<void> => {
-    const written = batch.flatMap(({ store, value }) => (store === QUEUED_STORE && value !== undefined ? [(value as QueuedRow).entry] : []));
-    if (!written.some(({ basis, after }) => (basis?.after ?? after) !== undefined)) return;
-    const rows = transaction.objectStore(QUEUED_STORE);
-    const keys = new Set(await promisify(rows.index(WORKSPACE).getAllKeys(IDBKeyRange.only(workspace))));
-    const heldRow = (one: Transaction) => held.get(toDebtId({ store: QUEUED_STORE, key: toKey(workspace, one) }))?.value as QueuedRow | undefined;
-    for (const entry of putBackAhead(written, (one) => heldRow(one)?.entry, (one) => keys.has(toKey(workspace, one)))) {
-      rows.put(row(entry));
-      for (const digest of collectDigests([entry])) {
-        const payload = heldBytes(digest);
-        if (payload !== undefined) transaction.objectStore(BYTES).put(payload);
-      }
-    }
-  };
-
-  const repay = async () => {
-    // With trouble to take back, the disk is asked even though nothing is owed.
-    if (debts.size === 0 && currentTrouble === undefined) return;
-    await using(async (database) => {
-      const batch = [...debts.entries()];
-      const transaction = database.transaction([QUEUED_STORE, ANSWERS, BYTES], "readwrite");
-      const commit = awaitCommit(transaction);
-      try {
-        for (const value of await amendOtherTabs(transaction.objectStore(QUEUED_STORE), batch.map(([, debt]) => debt)))
-          transaction.objectStore(QUEUED_STORE).put(value);
-        for (const [, { store, key, value }] of batch) {
-          const into = transaction.objectStore(store);
-          if (value === undefined) into.delete(key);
-          else into.put(value);
-        }
-        await putBackOwn(transaction, batch.map(([, debt]) => debt));
-      } catch (reason) {
-        commit.catch(() => undefined);
-        transaction.abort();
-        throw reason;
-      }
-      await commit;
-      for (const [id, one] of batch) if (debts.get(id) === one) debts.delete(id);
+  const takeOut = () =>
+    using((database) =>
+      inOneTransaction(database, [QUEUED_STORE, ANSWERS, BYTES], async (store) => {
+        const there = ((await promisify(store(QUEUED_STORE).index(WORKSPACE).getAll(IDBKeyRange.only(workspace)))) as QueuedRow[]).map(({ entry }) => entry);
+        const [gone, answered] = [new Map(leaving), [...unrecorded]];
+        const isGone = ({ request }: Entry) => gone.has(request.transaction);
+        const stillNamed = collectDigests(there.filter((one) => !isGone(one)));
+        for (const digest of collectDigests(there.filter(isGone)))
+          if (!stillNamed.has(digest)) store(BYTES).delete(toKey(workspace, digest));
+        for (const entry of amendBehind(there, [...gone].map(([transaction, landed]) => ({ transaction, landed })))) store(QUEUED_STORE).put(row(entry));
+        for (const transaction of gone.keys()) store(QUEUED_STORE).delete(toKey(workspace, transaction));
+        for (const transaction of answered) store(ANSWERS).put({ key: toKey(workspace, transaction), workspace, transaction } satisfies Answer);
+        return { gone, answered };
+      }),
+    ).then(({ gone, answered }) => {
+      for (const transaction of gone.keys()) leaving.delete(transaction);
+      for (const transaction of answered) unrecorded.delete(transaction);
     });
+
+  /**
+   * Write down the rows that are not, each with everything it names that is not there.
+   * One that is there already stays as it is. One whose bytes this page has not been
+   * handed yet waits for them (`bytes.put`).
+   */
+  const writeRows = () =>
+    using((database) =>
+      inOneTransaction(database, [QUEUED_STORE, BYTES], async (store) => {
+        const keysIn = async (name: string) => new Set(await promisify(store(name).index(WORKSPACE).getAllKeys(IDBKeyRange.only(workspace))));
+        const [rowsThere, bytesThere] = await Promise.all([keysIn(QUEUED_STORE), keysIn(BYTES)]);
+        // Nothing is awaited from here on, so all of this is of one moment in this page.
+        const wanted = [...unwritten].flatMap((transaction) => rows.get(transaction) ?? []);
+        const waiting = new Set<Transaction>();
+        for (const entry of withThoseAhead(wanted, (one) => rows.get(one), (one) => rowsThere.has(toKey(workspace, one)))) {
+          const { transaction } = entry.request;
+          const missing = [...collectDigests([entry])].filter((digest) => !bytesThere.has(toKey(workspace, digest)));
+          if (missing.some((digest) => !payloads.has(digest)) || waiting.has(entry.after!)) {
+            waiting.add(transaction);
+            continue;
+          }
+          store(QUEUED_STORE).put(row(entry));
+          for (const digest of missing) store(BYTES).put({ key: toKey(workspace, digest), workspace, digest, bytes: payloads.get(digest)! } satisfies Bytes);
+        }
+        return wanted.map(({ request }) => request.transaction).filter((one) => !waiting.has(one));
+      }),
+    ).then((written) => written.forEach((transaction) => unwritten.delete(transaction)));
+
+  /**
+   * What the disk has not been told. What leaves goes first, and on its own: a full disk
+   * refuses a new row, and this makes room for one. With trouble to take back, the disk
+   * is asked even though there is nothing to tell it.
+   */
+  const settle = async () => {
+    if (leaving.size + unrecorded.size > 0) await takeOut();
+    if (unwritten.size > 0 || currentTrouble !== undefined) await writeRows();
   };
 
-  /** With nothing else coming along to pay it, a debt is retried on its own. */
+  /** With nothing else coming along to do it, what failed is tried again on its own. */
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const retryLater = () => {
     if (retryTimer !== undefined) return;
     retryTimer = setTimeout(() => {
       retryTimer = undefined;
       unreachable = undefined;
-      void inOrder(async () => undefined);
+      step();
     }, retryMs);
   };
 
   /** Work with no copy on disk goes with the page, so the browser asks before the page does. */
   const askBeforeLeaving = () => {
-    const isOnlyHere = currentTrouble !== undefined && heldEntries().length > 0;
+    const isOnlyHere = currentTrouble !== undefined && rows.size > 0;
     (isOnlyHere ? hold : release)(`outbox:${workspace}`);
   };
 
@@ -501,37 +510,14 @@ export const persistenceMechanism = async (
   };
 
   /**
-   * The next step on the chain: what is owed, then `work`. `work` that MAKES
-   * ROOM is done even if what is owed cannot be paid, since a full disk is
-   * what may be stopping it.
-   *
-   * Never rejects for the disk's sake: `inTrouble` has said it.
+   * The next step on the chain. Every failure is caught, and NONE is swallowed: it is
+   * said (`readTrouble`), and what failed is tried again with the next step, or on its
+   * own. Never rejects.
    */
-  const inOrder = (work: () => Promise<void>, makesRoom = false): Promise<void> => {
-    const step = async () => {
-      const [unpaid] = await Promise.allSettled([repay()]);
-      if (unpaid.status === "fulfilled" || makesRoom) await work();
-      if (unpaid.status === "rejected") throw unpaid.reason;
-    };
-    return (writeChain = writeChain.then(step, step).then(() => {
-      if (debts.size === 0) setTrouble(undefined);
-    }, inTrouble));
-  };
-
-  const owe = (rows: Debt[]) => {
-    for (const one of rows) {
-      const id = toDebtId(one);
-      debts.set(id, one);
-      if (one.value === undefined) held.delete(id);
-      else if (one.store !== ANSWERS) held.set(id, one);
-    }
-    askBeforeLeaving();
-    void inOrder(async () => undefined);
-  };
-
-  const put = (store: string, value: QueuedRow | Answer) => {
-    maybeReclaim();
-    owe([{ store, key: value.key, value }]);
+  const step = () => {
+    writeChain = writeChain.then(settle).then(() => {
+      if (isAllDone()) setTrouble(undefined);
+    }, inTrouble);
   };
 
   const row = (entry: Entry): QueuedRow => ({
@@ -542,142 +528,56 @@ export const persistenceMechanism = async (
   });
 
   const durableStore: OutboxStore = {
-    /**
-     * ONE IndexedDB transaction, which is what makes it indivisible. The
-     * amendment an eviction makes to the write behind it is the only thing
-     * standing between that write and bytes it can no longer name, so it must
-     * not be possible to observe the removal without it.
-     */
-    recordChange: ({ entries = [], removals = [], landed }) =>
-      owe([
-        ...entries.map((entry) => {
-          const value = row(entry);
-          return { store: QUEUED_STORE, key: value.key, value };
-        }),
-        ...removals.map((one) => ({ store: QUEUED_STORE, key: toKey(workspace, one), landed })),
-      ]),
+    /** An amended row is not written: taking out what it was made after amends it there. */
+    recordChange: ({ entries = [], removals = [], landed = false }) => {
+      for (const entry of entries) {
+        const { transaction } = entry.request;
+        if (!rows.has(transaction)) unwritten.add(transaction);
+        rows.set(transaction, entry);
+      }
+      for (const transaction of removals) {
+        rows.delete(transaction);
+        unwritten.delete(transaction);
+        leaving.set(transaction, landed);
+      }
+      askBeforeLeaving();
+      step();
+    },
     recordAnswers: (transactions) => {
-      for (const transaction of transactions)
-        put(ANSWERS, {
-          key: toKey(workspace, transaction),
-          workspace,
-          transaction,
-        });
+      for (const transaction of transactions) {
+        maybeReclaim();
+        unrecorded.add(transaction);
+      }
+      step();
     },
   };
-
-  /** What this tab's queue holds, as it will be written down. */
-  const heldEntries = () =>
-    [...held.values()].filter((one) => one.store === QUEUED_STORE).map((one) => (one.value as QueuedRow).entry);
-
-  /**
-   * When each digest was last stored.
-   *
-   * A release is decided from what the queue held when it was ASKED for, and
-   * it runs later. Between the two, the same bytes can be stored again --
-   * routinely, because the store is content-addressed and identical text
-   * hashes to one place. Deleting them then would take bytes a live entry has
-   * just claimed, and the entry that named them would come back unreadable.
-   */
-  let tick = 0;
-  const stamps = new Map<Digest, number>();
-
-  const readRow = async (digest: Digest) =>
-    heldBytes(digest) ??
-    ((await using((database) =>
-      promisify(database.transaction(BYTES, "readonly").objectStore(BYTES).get(toKey(workspace, digest))),
-    )) as Bytes | undefined);
 
   const bytes: Store = {
     /**
-     * Held at once, and owed to the disk with the row that names them: the
-     * caller captures the row and hands over its bytes in one breath, so both
-     * are in the next transaction. `flush` waits for that.
+     * Kept in this page, and written down with the row that names them: the caller
+     * captures the row and hands over its bytes in one breath, so both are in the next
+     * step.
      */
     put: async (content, at) => {
       const digest = at ?? (await digestOf(content));
-      const encodedContent =
-        typeof content === "string"
-          ? new TextEncoder().encode(content)
-          : content;
-      stamps.set(digest, (tick += 1));
-      const key = toKey(workspace, digest);
-      owe([{ store: BYTES, key, value: { key, workspace, digest, bytes: encodedContent, at: now() } }]);
+      payloads.set(digest, typeof content === "string" ? asBytes(content) : content);
+      if (unwritten.size > 0) step();
       return digest;
     },
-    read: async (digest) => (await readRow(digest))?.bytes,
+    read: async (digest) => payloads.get(digest),
     text: async (digest) => {
-      const record = await readRow(digest);
-      return record === undefined ? undefined : asText(record.bytes);
+      const content = payloads.get(digest);
+      return content === undefined ? undefined : asText(content);
     },
     /**
-     * Checked against what is WRITTEN DOWN, not against one queue in memory.
-     * Another tab on this workspace has its own queue, and its chained writes
-     * are deltas against bytes this one is about to call unreferenced.
-     *
-     * The copy in memory goes by this tab's own rows alone, and goes even
-     * when the disk cannot be asked, or a day without one would be a day of
-     * every version of every file.
+     * From this page, those that none of its rows names. On the disk they went with the
+     * last row that named them (`takeOut`).
      */
-    forget: (digests) => {
-      const candidates = [...digests];
-      const ticket = (tick += 1);
-      const askTime = now();
-      return inOrder(async () => {
-        const mine = collectDigests(heldEntries());
-        const unstampedDigests = candidates.filter(
-          (digest) => (stamps.get(digest) ?? 0) < ticket && !mine.has(digest),
-        );
-        if (unstampedDigests.length === 0) return;
-        for (const digest of unstampedDigests) {
-          const id = toDebtId({ store: BYTES, key: toKey(workspace, digest) });
-          held.delete(id);
-          debts.delete(id);
-        }
-        /**
-         * ONE TRANSACTION, the reading and the deleting both. Another tab on
-         * this workspace, holding the same text -- which collaborating tabs
-         * do -- stores the same bytes under the same digest. Read in one
-         * transaction and deleted in a second, its put could land between
-         * the two: the bytes looked old, were deleted just after being stored
-         * again, and its write came back unreadable ("a delta against ...,
-         * which is no longer readable", in the four-tab storms). Readwrite
-         * transactions over the same stores run one at a time across tabs, so
-         * inside one the other tab's put lands wholly before or wholly after.
-         */
-        await using(async (database) => {
-          const transaction = database.transaction([QUEUED_STORE, BYTES], "readwrite");
-          const commit = awaitCommit(transaction);
-          const rows = (await promisify(
-            transaction.objectStore(QUEUED_STORE).index(WORKSPACE).getAll(IDBKeyRange.only(workspace)),
-          )) as QueuedRow[];
-          // A row this tab is owed the removal of names nothing any more.
-          const still = collectDigests(
-            rows.filter((one) => !debts.has(toDebtId({ store: QUEUED_STORE, key: one.key }))).map((one) => one.entry),
-          );
-          const unreferencedDigests = unstampedDigests.filter((digest) => !still.has(digest));
-          /**
-           * And not stored again SINCE THIS WAS ASKED, by any tab. `stamps` is
-           * this tab's; the time on the bytes is what every tab can read.
-           */
-          const store = transaction.objectStore(BYTES);
-          const storedRows = await Promise.all(
-            unreferencedDigests.map((digest) => promisify(store.get(toKey(workspace, digest))) as Promise<Bytes | undefined>),
-          );
-          const releasable = unreferencedDigests.filter((_, n) => (storedRows[n]?.at ?? 0) < askTime);
-          await Promise.all(releasable.map((digest) => promisify(store.delete(toKey(workspace, digest)))));
-          await commit;
-          for (const digest of releasable) stamps.delete(digest);
-        });
-      }, true);
+    forget: async (digests) => {
+      const named = collectDigests(rows.values());
+      for (const digest of digests) if (!named.has(digest)) payloads.delete(digest);
     },
   };
-
-  const readAll = <T>(store: string): Promise<T[]> =>
-    using(
-      (database) =>
-        promisify(database.transaction(store, "readonly").objectStore(store).getAll()) as Promise<T[]>,
-    );
 
   /**
    * Everything on this origin, not just this workspace.
@@ -685,37 +585,20 @@ export const persistenceMechanism = async (
    * A sweep decides what is garbage by what NOTHING names, so it has to see
    * every row there is. Reading one workspace's rows and deleting another's
    * payloads on the strength of it is how a sweep destroys a queue.
+   *
+   * One transaction, the reading and the deleting both, so no tab writes a row in
+   * between that names what this is about to delete.
    */
   const everywhere: Sweepable = {
-    listQueuedRows: async () =>
-      (await readAll<QueuedRow>(QUEUED_STORE)).map((row) => ({
-        workspace: row.workspace,
-        entry: row.entry,
-      })),
-    payloads: async () => {
-      const rows = await readAll<Bytes>(BYTES);
-      return rows.map((row) => ({
-        workspace: row.workspace,
-        digest: row.digest,
-        size: row.bytes.byteLength,
-        at: row.at,
-      }));
-    },
-    drop: (of) =>
-      inOrder(
-        () =>
-          using(async (database) => {
-            const store = database
-              .transaction(BYTES, "readwrite")
-              .objectStore(BYTES);
-            await Promise.all(
-              of.map(({ workspace: where, digest }) =>
-                promisify(store.delete(toKey(where, digest))),
-              ),
-            );
-            for (const { digest } of of) stamps.delete(digest);
-          }),
-        true,
+    sweepBytes: (split) =>
+      using((database) =>
+        inOneTransaction(database, [QUEUED_STORE, BYTES], async (store) => {
+          const queued = (await promisify(store(QUEUED_STORE).getAll())) as QueuedRow[];
+          const stored = ((await promisify(store(BYTES).getAll())) as Bytes[]).map(({ workspace, digest, bytes }) => ({ workspace, digest, size: bytes.byteLength }));
+          const found = split(stored, queued);
+          for (const { workspace, digest } of found.garbage) store(BYTES).delete(toKey(workspace, digest));
+          return found;
+        }),
       ),
   };
 
@@ -732,7 +615,7 @@ export const persistenceMechanism = async (
       setReclamation({ phase: "sweeping" });
       try {
         return await alone(
-          () => sweep(everywhere, headroom, now),
+          () => sweep(everywhere, headroom),
           /** Another tab has it; its answer is the one that counts. */
           reclamation,
         );
@@ -761,19 +644,16 @@ export const persistenceMechanism = async (
     });
   };
 
-  const [queuedRows, answers, payloads] = await using((database) =>
+  const [queuedRows, answers, stored] = await using((database) =>
     Promise.all([
       everythingIn<QueuedRow>(database, QUEUED_STORE, workspace),
       everythingIn<Answer>(database, ANSWERS, workspace),
       everythingIn<Bytes>(database, BYTES, workspace),
     ]),
   ).catch((reason): [QueuedRow[], Answer[], Bytes[]] => (inTrouble(reason), [[], [], []]));
-  const wanted = collectDigests(queuedRows.map((one) => one.entry));
-  for (const [store, rows] of [
-    [QUEUED_STORE, queuedRows],
-    [BYTES, payloads.filter(({ digest }) => wanted.has(digest))],
-  ] as const)
-    for (const value of rows) held.set(toDebtId({ store, key: value.key }), { store, key: value.key, value });
+  for (const { transaction, entry } of queuedRows) rows.set(transaction, entry);
+  const wanted = collectDigests(rows.values());
+  for (const one of stored) if (wanted.has(one.digest)) payloads.set(one.digest, one.bytes);
 
   return {
     bytes,
@@ -830,12 +710,10 @@ export const startPersistence = async (
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { saveInTwoTabs } from "./shared-computer.harness";
+import type { hearLate, saveInTwoTabs } from "./shared-computer.harness";
 import type {
   bytesAcrossALoad,
   evictableWhen,
-  flushWhileHashing,
-  forgetAcrossTabs,
   inMintOrder,
   writeToFullStore,
   refusePayload,
@@ -850,10 +728,13 @@ import type {
   startPageWithoutADisk,
   troubleWhen,
   twoTabs,
+  takeOutWhatTwoName,
   upgradeDatabase,
+  upgradeRows,
   readWhileStoring,
-  forgetRacingAnotherTab,
+  writeAsAnotherTabDeletes,
   letGoOfWhatAnotherTabNeeds,
+  hearAfterAnotherTab,
   clearUnderThePage,
   openLate,
 } from "./indexed.harness";
@@ -887,15 +768,14 @@ declare namespace requestPersistence {
 declare namespace persistenceMechanism {
   /**
    * WHAT THIS MODULE IS FOR: the queue outlives the page. What the next page
-   * load is handed is every row written and not since gone, each one whole,
-   * and every answer. An eviction's amendment lands with its removal -- the
-   * write behind it comes back holding the digest it was handed, or it would
-   * be a delta against bytes nothing can name.
+   * load is handed is every row written and not since gone, each with the bytes
+   * its text is made of, and every answer. One that was made after a row that
+   * has landed says so, in the change that took that row out.
    */
   export type AcrossALoad = Expect<
     Invoke<typeof reloadQueue, []>,
     "=",
-    { entries: ["TX-2", "TX-3"]; amendedBasis: "D-1"; whole: true; answeredTransactions: ["TX-0", "TX-1"] }
+    { entries: ["TX-2", "TX-3"]; follows: "TX-1"; after: undefined; basis: ["D-1"]; bytes: ["one", "two", "three"]; whole: true; answeredTransactions: ["TX-0", "TX-1"] }
   >;
 
   /**
@@ -909,7 +789,8 @@ declare namespace persistenceMechanism {
 
   /**
    * Scoped by construction. One transaction id in two workspaces is two
-   * rows; neither workspace reads the other's queue, answers or bytes.
+   * rows; neither workspace reads the other's queue or answers, and bytes that
+   * both name stay in one when the other lets go of them.
    */
   export type WorkspaceScope = Expect<
     Invoke<typeof useTwoWorkspaces, []>,
@@ -917,7 +798,7 @@ declare namespace persistenceMechanism {
     {
       entries: ["E-1"];
       answeredTransactions: ["TX-A"];
-      othersBytes: undefined;
+      bytes: "in both";
     }
   >;
 
@@ -940,16 +821,11 @@ declare namespace persistenceMechanism {
   >;
 
   /**
-   * `forget` is checked against what is WRITTEN DOWN, not against this tab's
-   * queue: bytes another tab's row still names are kept, because its chained
-   * writes are deltas against them. What nothing names goes -- in this
+   * Bytes go with the last row that names them, which is asked of what is WRITTEN
+   * DOWN and not of this tab's queue: another tab's row may name them. In this
    * workspace only; the same bytes stored by another are another payload.
    */
-  export type ReleasedBytes = Expect<
-    Invoke<typeof forgetAcrossTabs, []>,
-    "=",
-    { namedPayload: "named by the other tab"; unnamedPayload: undefined; elsewhere: "named by nobody" }
-  >;
+  export type ReleasedBytes = Expect<Invoke<typeof takeOutWhatTwoName, []>, "=", ["W-1:D-SHARED", "W-2:D-ALONE"]>;
 
   /**
    * A refused write is NEVER quiet: until it lands, the work is in the page
@@ -1122,7 +998,23 @@ declare namespace persistenceMechanism {
   export type Upgrade = Expect<
     Invoke<typeof upgradeDatabase, []>,
     "=",
-    { entries: ["TX-1"]; answeredTransactions: ["TX-0"]; bytes: "after the upgrade" }
+    { entries: ["TX-1", "TX-2"]; answeredTransactions: ["TX-0"]; bytes: "after the upgrade" }
+  >;
+
+  /**
+   * Rows of version 2 named the row in front for what they were a difference from,
+   * and its bytes once it had gone. All read as they did. One whose bytes were lost
+   * with the row in front of it still says so.
+   */
+  export type UpgradedRows = Expect<
+    Invoke<typeof upgradeRows, []>,
+    "=",
+    {
+      "W-1": ["one\n", "one\ntwo\n", "one\ntwo\nthree\n"];
+      "W-2": ["one\ntwo\n", "one\ntwo\nthree\n"];
+      "W-3": ["one\ntwo\nthree\n"];
+      "W-4": ["LostBytes"];
+    }
   >;
 
   /**
@@ -1140,19 +1032,6 @@ declare namespace persistenceMechanism {
     { afterQueueChanges: "idle"; after63Answers: "idle"; after64Answers: "short" }
   >;
 
-  /**
-   * `flush` waits for what is ON THE CHAIN, and bytes handed over without
-   * their digest join it only once they are hashed -- so a `flush` called
-   * in between settles without them: a teardown that waited on it would
-   * still lose them. That looks wrong against "everything asked for so
-   * far", though a write a person makes comes with its digest: only
-   * `presentQueue`, writing out what is already queued, has none to pass.
-   */
-  export type FlushWhileHashing = Expect<
-    Invoke<typeof flushWhileHashing, []>,
-    "=",
-    { textWhenFlushed: undefined; once: "still being hashed" }
-  >;
 }
 
 declare namespace startPersistence {
@@ -1175,7 +1054,7 @@ declare namespace startPersistence {
       unaskedPhase: "sweeping";
       notifications: [{ safe: true; phase: "sweeping" }, { safe: true; phase: "freed"; freedBytes: 5 }];
       askedToPersist: 1;
-      orphan: undefined;
+      isGarbageThere: false;
       namedPayload: "still queued";
     }
   >;
@@ -1211,6 +1090,21 @@ declare namespace persistenceMechanism {
       ]
     >
   >;
+  /**
+   * And A never hears of its own requests, while B, which found its three saves on the
+   * disk, lands the first. Then A hears of that, and both are closed. A program's
+   * writes too, which nothing else has a copy of.
+   */
+  export type HearsLate = Table<
+    typeof hearLate,
+    [
+      [args: ["saves", "at once"], expected: OthersWait],
+      [args: ["saves", "later"], expected: OthersWait],
+      [args: ["a program's writes", "at once"], expected: OthersWait],
+      [args: ["a program's writes", "later"], expected: OthersWait],
+    ]
+  >;
+  type OthersWait = { onDisk: ["2: as it was", "3: as it was"]; neverHad: []; lost: [] };
   type AllSent = { missing: []; lost: []; misnamed: []; waiting: [0, 0, 0, 0, 0, 0]; isChained: true };
 }
 
@@ -1221,14 +1115,26 @@ declare namespace bytesWhileStoring {
   export type BehindAnotherTabs = Expect<
     Invoke<typeof letGoOfWhatAnotherTabNeeds, []>,
     "=",
-    { text: "start\n1\n2\n"; follows: "TX-1"; after: undefined }
+    readonly ["TX-2", "start\n1\n2\n", "TX-1", undefined]
   >;
   /** also if it was made after the other was taken out: that one is there again, and is sent once more under its id */
   export type BehindOneThatIsGone = Expect<
     Invoke<typeof letGoOfWhatAnotherTabNeeds, [{ isGoneBefore: true }]>,
     "=",
-    { text: "start\n1\n2\n"; follows: "V-1"; after: "TX-1" }
+    readonly ["TX-2", "start\n1\n2\n", "V-1", "TX-1"]
   >;
-  /** bytes another tab stored after a forget was asked are kept: collaborating tabs hold the same text, so the same digest */
-  export type ForgetRacingAnotherTab = Expect<Invoke<typeof forgetRacingAnotherTab, []>, "=", { stillThere: true }>;
+  /** what one tab does on hearing of a row that another took out changes nothing that is on the disk */
+  export type HeardAfterAnother = Expect<
+    Invoke<typeof hearAfterAnotherTab, []>,
+    "=",
+    [["TX-2", "start\n1\n2\n", "TX-1", undefined], ["TX-3", "start\n1\n2\n3\n", "TX-1", "TX-2"]]
+  >;
+  /** a row written as another tab deletes the bytes it names, with a row that named them or as garbage, has them */
+  export type AsAnotherTabDeletes = Table<
+    typeof writeAsAnotherTabDeletes,
+    [
+      [args: ["takes out a row"], expected: { text: "the same text in both tabs\n" }],
+      [args: ["sweeps"], expected: { text: "the same text in both tabs\n" }],
+    ]
+  >;
 }

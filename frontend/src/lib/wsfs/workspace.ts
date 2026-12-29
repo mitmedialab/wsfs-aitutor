@@ -243,7 +243,7 @@ export const connect = (options: Options): Workspace => {
   const readAt: Workspace["at"] = async (entry, version, kept) => {
     const queuedItem = kept ? undefined : queue.find(version);
     if (queuedItem?.content !== undefined) {
-      const text = await outbox.textOf(queuedItem, queue, bytes);
+      const text = await outbox.textOf(queuedItem, bytes);
       return { kind: "text", text };
     }
     return transport.content(workspace, entry, version, kept);
@@ -286,7 +286,6 @@ export const connect = (options: Options): Workspace => {
      */
     const { requests: presented, unreadable, isRest } = await outbox.presentQueue(
       queue.entries(),
-      queue,
       bytes,
     );
     if (unreadable.length > 0) {

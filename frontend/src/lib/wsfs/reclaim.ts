@@ -11,10 +11,10 @@
  *
  * So this is two things, and the verdict is the more important one.
  *
- * WHAT IT COLLECTS. Payloads that no queued row names. They are pure garbage:
- * whole text is stored before a row already queued is re-pointed at it
- * (`materialize` in `writes.ts`, `presentQueue` in `outbox.ts`), and a tab
- * that dies in between leaves it behind.
+ * WHAT IT COLLECTS. Payloads that no queued row names, in any workspace. Bytes are
+ * written with the row that names them, and go with the last one that does
+ * (`indexed.ts`), so there are none unless an earlier version of the app, which
+ * wrote the two apart, left them.
  *
  * WHAT IT DOES NOT TOUCH, and why:
  *
@@ -53,16 +53,20 @@ export type Reclamation =
   | { phase: "short"; heldBytes: number; workspaces: Id[] };
 
 /** A payload names its workspace as well as its digest: the store is scoped. */
-type Payload = { workspace: Id; digest: Digest; size: number; at?: number };
+export type Payload = { workspace: Id; digest: Digest; size: number };
+type Row = { workspace: Id; entry: Entry };
+
+/** Stored payloads, by whether a queued row names them. */
+type Found = { garbage: Payload[]; named: Payload[] };
 
 /** What one pass needs from the store, and nothing else. */
 export type Sweepable = {
-  /** Every queued row, across every workspace this origin holds. */
-  listQueuedRows: () => Promise<{ workspace: Id; entry: Entry }[]>;
-  /** Every stored payload: what it belongs to, how big, and when written. */
-  payloads: () => Promise<Payload[]>;
-  /** Delete these payloads. Nothing else is ever deleted. */
-  drop: (of: { workspace: Id; digest: Digest }[]) => Promise<void>;
+  /**
+   * Hand `split` every stored payload and every queued row, across every workspace this
+   * origin holds, and delete what it calls garbage: in ONE transaction, so that no row
+   * another tab writes comes in between. Nothing else is ever deleted.
+   */
+  sweepBytes: (split: (payloads: Payload[], rows: Row[]) => Found) => Promise<Found>;
 };
 
 /** How full the browser says this origin is, or `undefined` if it will not say. */
@@ -100,45 +104,15 @@ export const headroom = async (): Promise<Headroom> => {
   }
 };
 
-/**
- * Payloads nothing points at, and old enough to be sure of it.
- *
- * The age is what makes this safe across tabs. A payload is written before
- * the row naming it, so one that has just arrived looks exactly like garbage
- * -- and the guard that knows better is held in the tab that wrote it. Only
- * bytes that predate this pass are considered, so a payload another tab is
- * mid-way through capturing is never in scope. A row with no timestamp
- * predates timestamps, and therefore predates this pass.
- */
-export const collectable = (
-  payloads: Payload[],
-  rows: { workspace: Id; entry: Entry }[],
-  startTime: number,
-): Payload[] => {
-  const wantedDigests = new Map<Id, Set<Digest>>();
-  for (const { workspace, entry } of rows) {
-    const digests = wantedDigests.get(workspace) ?? new Set<Digest>();
-    for (const digest of collectDigests([entry])) digests.add(digest);
-    wantedDigests.set(workspace, digests);
-  }
-  return payloads.filter(
-    (payload) =>
-      (payload.at ?? 0) < startTime &&
-      !wantedDigests.get(payload.workspace)?.has(payload.digest),
-  );
+/** Payloads by whether a row of their own workspace names them: the store is scoped. */
+export const splitByUse = (payloads: Payload[], rows: Row[]): Found => {
+  const toKey = (workspace: Id, digest: Digest) => `${workspace}:${digest}`;
+  const wanted = new Set(rows.flatMap(({ workspace, entry }) => [...collectDigests([entry])].map((digest) => toKey(workspace, digest))));
+  const isNamed = ({ workspace, digest }: Payload) => wanted.has(toKey(workspace, digest));
+  return { garbage: payloads.filter((one) => !isNamed(one)), named: payloads.filter(isNamed) };
 };
 
-const toKey = ({ workspace, digest }: { workspace: Id; digest: Digest }) =>
-  `${workspace}:${digest}`;
-
-/** What is left once the garbage is gone, and which workspaces are holding it. */
-const measureRemaining = (payloads: Payload[], missing: Set<string>) => {
-  const remaining = payloads.filter((payload) => !missing.has(toKey(payload)));
-  return {
-    heldBytes: remaining.reduce((total, one) => total + one.size, 0),
-    workspaces: [...new Set(remaining.map(({ workspace }) => workspace))],
-  };
-};
+const totalSize = (payloads: Payload[]) => payloads.reduce((total, { size }) => total + size, 0);
 
 /**
  * One pass.
@@ -147,18 +121,9 @@ const measureRemaining = (payloads: Payload[], missing: Set<string>) => {
  * not the only thing that moved while it ran, and the verdict is about the
  * store as it now stands rather than about this pass's arithmetic.
  */
-export const sweep = async (
-  store: Sweepable,
-  room: () => Promise<Headroom>,
-  now: () => number,
-): Promise<Reclamation> => {
-  const startTime = now();
-  const [rows, payloads] = await Promise.all([store.listQueuedRows(), store.payloads()]);
-
-  const garbage = collectable(payloads, rows, startTime);
-  const freedBytes = garbage.reduce((total, one) => total + one.size, 0);
-  if (garbage.length > 0)
-    await store.drop(garbage.map(({ workspace, digest }) => ({ workspace, digest })));
+export const sweep = async (store: Sweepable, room: () => Promise<Headroom>): Promise<Reclamation> => {
+  const { garbage, named } = await store.sweepBytes(splitByUse);
+  const freedBytes = totalSize(garbage);
 
   const after = await room();
   if (!isCrowded(after)) return freedBytes > 0 ? { phase: "freed", freedBytes } : { phase: "clear" };
@@ -168,17 +133,15 @@ export const sweep = async (
    * has not been sent, so this names where it is rather than pretending
    * another pass would help.
    */
-  return { phase: "short", ...measureRemaining(payloads, new Set(garbage.map(toKey))) };
+  return { phase: "short", heldBytes: totalSize(named), workspaces: [...new Set(named.map(({ workspace }) => workspace))] };
 };
 
 /**
  * One sweep at a time, across every tab on this origin.
  *
- * A sweep is the most destructive thing any tab does to this store, and two
- * at once would each be deciding what is garbage from a half-deleted picture.
- * `ifAvailable` rather than queueing: a tab that cannot get the lock is not
- * kept waiting behind one that is already doing the work -- there is nothing
- * left for it to do.
+ * It reads everything that is stored, and a second one at the same time would find
+ * nothing left to do. `ifAvailable` rather than queueing, so nobody waits to
+ * learn that.
  */
 export const alone = async <T>(
   work: () => Promise<T>,
@@ -204,7 +167,7 @@ import type {
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   alone as aloneWith,
-  collectGarbage,
+  splitPayloads,
   headroomWhen,
   sweepStore,
 } from "./reclaim.harness";
@@ -223,16 +186,12 @@ declare namespace isCrowded {
   >;
 }
 
-declare namespace collectable {
-  /**
-   * Payloads nothing points at, in their own workspace, and older than this
-   * pass -- one that has just arrived looks exactly like garbage while the tab
-   * that wrote it is still about to write the row that names it.
-   */
+declare namespace splitByUse {
+  /** Garbage is what no row of its own workspace names, whatever another's does; what a difference is made from is named too. */
   export type Garbage = Expect<
-    Invoke<typeof collectGarbage, []>,
+    Invoke<typeof splitPayloads, []>,
     "=",
-    ["W-1:ORPHAN", "W-2:NAMED-IN-W1", "W-1:UNTIMED"]
+    { garbage: ["W-1:ORPHAN", "W-2:NAMED-IN-W1"]; named: ["W-1:NAMED", "W-1:MADE-FROM", "W-1:NAMED-IN-W1"] }
   >;
 }
 

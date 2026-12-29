@@ -122,7 +122,7 @@ So the advice in [DEPLOY.md](DEPLOY.md#restoring-one) is to ask people to **leav
 
 *Two carets, both theirs.*
 
-Two tabs are two clients, like two people. Each has its own document in memory. The rest is shared, and each piece is made for that: the outbox in IndexedDB notes which page load queued each item, and whichever tab sends one, the server takes it once. The copy of a document on disk belongs to neither, and both add to it.
+Two tabs are two clients, like two people. Each has its own document in memory. The rest is shared, and each piece is made for that: the outbox in IndexedDB notes which page load queued each item, and whichever tab sends one, the server takes it once. Neither tab hears of the other's queue, so everything an item names is kept there with it, and a tab changes only what it finds there ([`indexed.ts`](frontend/src/lib/wsfs/indexed.ts)). The copy of a document on disk belongs to neither, and both add to it.
 
 A shared *computer* is another matter. Copies, outbox and notes are kept by person, so that the next one to sign in doesn't save somebody else's words as their own:
 

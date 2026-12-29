@@ -5,46 +5,40 @@
 import { onTestFinished } from "vitest";
 import { write } from "./fixtures.harness";
 import type { Entry } from "./outbox";
-import { alone as aloneOf, collectable, headroom, sweep } from "./reclaim";
+import { alone as aloneOf, headroom, splitByUse, sweep, type Payload } from "./reclaim";
 
-const makeRow = (workspace: string, digest: string): { workspace: string; entry: Entry } => ({
+const makeRow = (workspace: string, content: string, basis?: string[]): { workspace: string; entry: Entry } => ({
   workspace,
-  entry: { ...write("E", `TX-${digest}`), content: digest },
+  entry: { ...write("E", `TX-${content}`), content, ...(basis === undefined ? {} : { basis }) },
 });
 
-const START_TIME = 1_000;
+const stored = (...keys: string[]): Payload[] => keys.map((key) => ({ workspace: key.slice(0, 3), digest: key.slice(4), size: 10 }));
+const keysOf = (payloads: Payload[]) => payloads.map(({ workspace, digest }) => `${workspace}:${digest}`);
 
-const PAYLOADS = [
-  { workspace: "W-1", digest: "ORPHAN", size: 40, at: 10 },
-  { workspace: "W-1", digest: "NAMED", size: 20, at: 10 },
-  // named, but by a row in ANOTHER workspace: the store is scoped
-  { workspace: "W-2", digest: "NAMED-IN-W1", size: 5, at: 10 },
-  // too new to be sure of
-  { workspace: "W-1", digest: "JUST-ARRIVED", size: 7, at: 1_500 },
-  // predates timestamps, so predates this pass
-  { workspace: "W-1", digest: "UNTIMED", size: 3 },
-];
-
-export const collectGarbage = () =>
-  collectable(PAYLOADS, [makeRow("W-1", "NAMED"), makeRow("W-1", "NAMED-IN-W1")], START_TIME).map(
-    (one) => `${one.workspace}:${one.digest}`,
+export const splitPayloads = () => {
+  const { garbage, named } = splitByUse(
+    stored("W-1:ORPHAN", "W-1:NAMED", "W-1:MADE-FROM", "W-1:NAMED-IN-W1", "W-2:NAMED-IN-W1"),
+    [makeRow("W-1", "NAMED", ["MADE-FROM"]), makeRow("W-1", "NAMED-IN-W1")],
   );
+  return { garbage: keysOf(garbage), named: keysOf(named) };
+};
 
 export const sweepStore = async (garbage: boolean, crowdedAfter: boolean) => {
-  const droppedPayloads: string[] = [];
+  let droppedPayloads: string[] = [];
   const payloads = [
-    ...(garbage ? [{ workspace: "W-1", digest: "ORPHAN", size: 40, at: 10 }] : []),
-    { workspace: "W-1", digest: "NAMED", size: 20, at: 10 },
-    { workspace: "W-2", digest: "ALSO-NAMED", size: 10, at: 10 },
+    ...(garbage ? [{ workspace: "W-1", digest: "ORPHAN", size: 40 }] : []),
+    { workspace: "W-1", digest: "NAMED", size: 20 },
+    { workspace: "W-2", digest: "ALSO-NAMED", size: 10 },
   ];
   const verdict = await sweep(
     {
-      listQueuedRows: async () => [makeRow("W-1", "NAMED"), makeRow("W-2", "ALSO-NAMED")],
-      payloads: async () => payloads,
-      drop: async (of) => void droppedPayloads.push(...of.map((one) => `${one.workspace}:${one.digest}`)),
+      sweepBytes: async (split) => {
+        const found = split(payloads, [makeRow("W-1", "NAMED"), makeRow("W-2", "ALSO-NAMED")]);
+        droppedPayloads = keysOf(found.garbage);
+        return found;
+      },
     },
     async () => ({ usage: crowdedAfter ? 99 : 1, quota: 100 }),
-    () => START_TIME,
   );
   return { verdict, droppedPayloads };
 };

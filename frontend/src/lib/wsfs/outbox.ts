@@ -10,10 +10,14 @@
  * one is kept, in order, and `writes.ts` puts one on the wire at a time.
  *
  * What keeps that from costing a document per keystroke is that a chained
- * write is stored as a DELTA against the one before it -- see `delta.ts`. The
- * head of a chain holds whole text; everything behind it holds an edit script,
+ * write is stored as a DELTA against the one before it -- see `delta.ts` --
  * which is the size of what changed rather than the size of the file. A queue
- * that has been offline all afternoon is a document and a pile of diffs.
+ * that has been offline all afternoon is a few documents and a pile of diffs.
+ *
+ * AND IT NAMES ALL THAT ITS TEXT IS MADE OF: the whole text at the start, and
+ * every delta from there to its own (`Entry.basis`). So it is read without any
+ * other item, and nothing that becomes of another one, here or in another tab,
+ * changes what it says. That is written as it is captured, and never again.
  *
  * And an item is a row of POINTERS: content lives in the byte store under its
  * hash, never inline on the request. That was the claim this file already
@@ -60,18 +64,10 @@ export const isContent = (request: Pick<SubmittedRequest, "op">): request is Eli
   isWrite(request as SubmittedRequest) || isSave(request);
 
 /**
- * What a chained write's stored bytes are a delta against.
- *
- * `content` is empty while the predecessor is still queued -- its digest is
- * simply read off it. It gets filled in when the predecessor LEAVES, because
- * at that moment this delta becomes the only thing that can still read those
- * bytes back, and the byte store would otherwise be told to forget them.
- *
- * `through`: the deltas between that and this one, oldest first, of those that left
- * while they were deltas themselves. One that this tab sends is made whole first, and
- * another tab may have sent it.
+ * How many pieces a text may be made of, at most. The next one is stored whole,
+ * so that an afternoon offline is not a row that names a thousand others' bytes.
  */
-export type Basis = { after: Transaction; content?: Digest; through?: Digest[] };
+export const MOST_PIECES = 32;
 
 /**
  * What a write's text was made from: a version the server issued, and on top
@@ -105,8 +101,11 @@ export type Entry = {
   request: HeldRequest;
   /** Set when the request's payload lives in the byte store. */
   content?: Digest;
-  /** Set when those bytes are a delta rather than the payload itself. */
-  basis?: Basis;
+  /**
+   * Set when those bytes are a delta rather than the payload itself: what it is a
+   * delta against. A whole text, and the deltas from there on, oldest first.
+   */
+  basis?: Digest[];
   /** `Made.after`, for a write. Its `Made.version` is the request's `content_version`. */
   after?: Transaction;
 };
@@ -124,7 +123,7 @@ export type Queue = {
   makingOn: (entry: Id, confirmed: Version | null) => Made;
   /** What a write that is begun or queued was made from. */
   madeOn: (transaction: Transaction) => Made | undefined;
-  capture: (request: SubmittedRequest, content?: Digest, basis?: Transaction) => Entry;
+  capture: (request: SubmittedRequest, content?: Digest, basis?: Digest[]) => Entry;
   /** The last write or save of an entry made here and still in the queue, or on its way into it. A draft too. */
   newest: (entry: Id) => Transaction | undefined;
   /**
@@ -136,25 +135,19 @@ export type Queue = {
   /** Every queued write and save of one entry, oldest first. */
   chain: (entry: Id) => Entry[];
   find: (transaction: Transaction) => Entry | undefined;
-  /**
-   * Replace a chained write's delta with the whole text it works out to, now
-   * that it is the one going on the wire. Returns the digests that stopped
-   * being needed.
-   */
-  promote: (transaction: Transaction, content: Digest) => Digest[];
   size: () => number;
 };
 
 const stampEntry = (
   request: HeldRequest,
   content?: Digest,
-  basis?: Transaction,
+  basis?: Digest[],
 ): Entry => ({
   session,
   at: (readMintTime(request.transaction) ?? new Date()).toISOString(),
   request,
   ...(content === undefined ? {} : { content }),
-  ...(basis === undefined ? {} : { basis: { after: basis } }),
+  ...(basis === undefined ? {} : { basis }),
 });
 
 /**
@@ -180,10 +173,9 @@ export const withText = (request: ElidedWrite | HeldSave, text: string): Write |
 /**
  * `store` is told by the queue rather than by its callers.
  *
- * There are six places that move an item, three of them inside `writes.ts`,
- * and one of them is not a call at all -- evicting an item hands the digest it
- * was holding to the chained write behind it. A rule spread over six call
- * sites is one that gets five of them.
+ * There are several places that move an item, and one of them is not a call at
+ * all -- evicting an item changes what the ones behind it say they were made
+ * from. A rule spread over all of them is one that gets all but one.
  */
 export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere): Queue => {
   const items = [...initialEntries];
@@ -225,7 +217,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
 
   /**
    * Two items can name one digest -- the store is content-addressed, so
-   * identical text hashes to one place -- and a chained write names its
+   * identical text hashes to one place -- and a chained write names all of its
    * predecessor's. Nothing is released while anything still points at it.
    */
   const isReferenced = (digest: Digest) =>
@@ -289,18 +281,6 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
       return item;
     },
 
-    promote: (transaction, content) => {
-      const item = items.find(
-        (candidate) => candidate.request.transaction === transaction,
-      );
-      if (item === undefined) return [];
-      const stale = [...collectDigests([item])];
-      item.content = content;
-      delete item.basis;
-      store.recordChange({ entries: [item] });
-      return findReleasable(stale);
-    },
-
     evict: (transactions, { landed = false } = {}) => {
       const answeredTransactions = new Set(transactions);
       const stale: Digest[] = [];
@@ -315,33 +295,9 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
         if (made !== undefined)
           for (const one of pointPast(item.request.transaction, made, landed)) amendments.add(one);
         evictions.push(item.request.transaction);
-        /**
-         * A chained write behind this one is a delta against bytes that are
-         * about to be forgotten. Hand it the digest on the way past: it is now
-         * the only reason those bytes are worth keeping.
-         */
-        const behind = items.find(
-          (candidate) => candidate.basis?.after === item.request.transaction,
-        );
-        /**
-         * An item leaving while it is still a delta itself hands on what THAT was made
-         * from, and its edits as edits. Handed those as the text to diff against, the
-         * write behind it would be its edits applied to a script. If what it was made
-         * from is lost, the one behind is unreadable and says so.
-         */
-        if (behind?.basis !== undefined && item.content !== undefined) {
-          behind.basis = item.basis === undefined
-            ? { ...behind.basis, content: item.content }
-            : { ...item.basis, through: [...(item.basis.through ?? []), item.content, ...(behind.basis.through ?? [])] };
-          amendments.add(behind);
-        }
         stale.push(...collectDigests([item]));
       }
-      /**
-       * One change, not two. A store told to remove these and separately to
-       * amend those could be killed between the two, and what came back would
-       * be a delta against a predecessor that is gone.
-       */
+      // One change, not two: a store may be killed between them.
       if (evictions.length > 0) store.recordChange({ entries: [...amendments], removals: evictions, landed });
       return findReleasable(stale);
     },
@@ -349,9 +305,9 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
 };
 
 /**
- * What `rows` say once those that are `gone` are, of all that are written down in a
- * browser: the ones behind them that have to name something else. A tab amends those in
- * its own queue, and one behind may be another tab's, which it has never seen.
+ * What `rows` say once those that are `gone` are: the ones that change, which are those
+ * made from one of them. Of the rows that a browser has written down, whichever tab
+ * wrote them (`indexed.ts`).
  */
 export const amendBehind = (rows: Entry[], gone: { transaction: Transaction; landed: boolean }[]): Entry[] => {
   const amended = new Map<Transaction, Entry>();
@@ -365,20 +321,20 @@ export const amendBehind = (rows: Entry[], gone: { transaction: Transaction; lan
 };
 
 /**
- * What has to be written down once more so that `rows` can be read: what each was made
- * after, if this tab still waits for that (`find`) and it is written down no more. Another
- * tab sent it and took it out, and this one has yet to hear. Sent again, it is answered
- * as it was.
+ * `rows`, and before each the ones it was made after that are not `written` down, as
+ * `find` has them.
  */
-export const putBackAhead = (rows: Entry[], find: (transaction: Transaction) => Entry | undefined, isWritten: (transaction: Transaction) => boolean): Entry[] => {
-  const back = new Map<Transaction, Entry>();
-  for (const row of rows)
-    for (let one: Entry | undefined = row; one !== undefined; ) {
-      const ahead: Transaction | undefined = one.basis !== undefined && one.basis.content === undefined ? one.basis.after : one.after;
-      one = ahead === undefined || back.has(ahead) || isWritten(ahead) ? undefined : find(ahead);
-      if (one !== undefined) back.set(ahead!, one);
-    }
-  return [...back.values()].reverse();
+export const withThoseAhead = (rows: Entry[], find: (transaction: Transaction) => Entry | undefined, isWritten: (transaction: Transaction) => boolean): Entry[] => {
+  const all = new Map<Transaction, Entry>();
+  const add = (row: Entry): void => {
+    const { transaction } = row.request;
+    if (all.has(transaction) || isWritten(transaction)) return;
+    const ahead = row.after === undefined ? undefined : find(row.after);
+    if (ahead !== undefined) add(ahead);
+    all.set(transaction, row);
+  };
+  rows.forEach(add);
+  return [...all.values()];
 };
 
 /**
@@ -401,54 +357,19 @@ export class LostBytes extends Error {
 }
 
 /**
- * The text a queued write would send, whether it is holding the whole thing or
- * a delta against the one in front of it.
- *
- * A delta's basis is read from the entry the chain names while that entry is
- * still queued, and from the digest it left behind once it is gone.
+ * The text a queued write would send: the bytes it names, put together. A piece that
+ * doesn't fit the one before it is as unreadable as one that is missing, and is said
+ * as lost bytes, so that the pump drops this write rather than throws at whoever asked.
  */
-export const textOf = async (
-  item: Entry,
-  queue: Queue,
-  bytes: Store,
-): Promise<string> => {
-  const { content, basis } = item;
-  try {
-    return await readText(item, queue, bytes);
-  } catch (reason) {
-    // What is in front of it can leave meanwhile, and it names something else since.
-    if (!(reason instanceof LostBytes) || (item.basis === basis && item.content === content)) throw reason;
-    return textOf(item, queue, bytes);
-  }
-};
-
-const readText = async ({ request, content, basis }: Entry, queue: Queue, bytes: Store): Promise<string> => {
+export const textOf = async ({ request, content, basis = [] }: Entry, bytes: Store): Promise<string> => {
   const lost = (why: string) => new LostBytes(request.transaction, `Queued write ${request.transaction} ${why}`);
-  /**
-   * Resolved through the entry the chain names while it is still queued, so a
-   * chain three deep unwinds all the way to the whole text at its head. The
-   * digest left behind by an entry that has gone is whole text, and what came
-   * between that and this is in `through`.
-   */
-  const ahead = basis === undefined || basis.content !== undefined ? undefined : queue.find(basis.after);
-  const storedText = content === undefined ? undefined : await bytes.text(content);
-  if (storedText === undefined) throw lost("has lost its bytes");
-  if (basis === undefined) return storedText;
-
-  const before = ahead !== undefined ? await textOf(ahead, queue, bytes) : basis.content === undefined ? undefined : await bytes.text(basis.content);
-  const deltas = [];
-  for (const digest of basis.through ?? []) deltas.push(await bytes.text(digest));
-  if (before === undefined || deltas.includes(undefined)) throw lost(`is a delta against ${basis.after}, which is no longer readable`);
-  /**
-   * A basis that does not read the way the delta was made against is as
-   * unreadable as one that is missing: said as lost bytes, so the pump drops
-   * this write and the next one is stored whole, rather than thrown at
-   * whoever asked.
-   */
+  const [whole, ...deltas] = await Promise.all([...basis, content].map((digest) => (digest === undefined ? undefined : bytes.text(digest))));
+  if (basis.length > 0 && [whole, ...deltas.slice(0, -1)].includes(undefined)) throw lost("is a delta against text that is no longer readable");
+  if (whole === undefined || deltas.includes(undefined)) throw lost("has lost its bytes");
   try {
-    return [...deltas, storedText].reduce<string>((text, delta) => applyDelta(text, JSON.parse(delta!) as Delta), before);
+    return deltas.reduce<string>((text, delta) => applyDelta(text, JSON.parse(delta!) as Delta), whole);
   } catch (reason) {
-    throw lost(`is a delta that does not apply to ${basis.after}: ${(reason as Error).message}`);
+    throw lost(`is a delta that does not apply: ${(reason as Error).message}`);
   }
 };
 
@@ -465,7 +386,6 @@ export const encodeDelta = (before: string, after: string): string =>
  * fine, so this is reported rather than thrown.
  */
 export type Unreadable = { transaction: Transaction; why: string };
-
 
 /** `isRest`: there was more than one request may carry, and what is left goes in the next. */
 export type Presentation = { requests: SubmittedRequest[]; unreadable: Unreadable[]; isRest: boolean };
@@ -504,7 +424,6 @@ export const sizeInJson = (value: unknown): number => new TextEncoder().encode(J
  */
 export const presentQueue = async (
   items: Entry[],
-  queue: Queue,
   bytes: Store,
   limit = MOST_TEXT,
 ): Promise<Presentation> => {
@@ -529,32 +448,12 @@ export const presentQueue = async (
       continue;
     }
     try {
-      const text = await textOf(item, queue, bytes);
+      const text = await textOf(item, bytes);
       const request = withText(item.request, text);
       if (!add(request)) return { requests: submissions, unreadable, isRest: true };
-      /**
-       * PROMOTED, as the pump promotes what it sends. A head that is a
-       * delta -- the write in front of it left already -- is going out
-       * whole, and once it is answered the write behind it is handed this
-       * item's bytes as the text to diff against. Handed a delta script
-       * instead, that write's text came back as its edits applied to the
-       * script: garbage, sent and stored as a version of the file.
-       */
-      if (item.basis !== undefined) {
-        const whole = await bytes.put(text);
-        await bytes.forget(queue.promote(item.request.transaction, whole));
-      }
     } catch (reason) {
-      /**
-       * The transaction the READ blames, which for a broken chain is not the
-       * one being presented: a delta three deep fails on whichever ancestor
-       * lost its bytes, and that is the one there is nothing left of.
-       */
       unreadable.push({
-        transaction:
-          reason instanceof LostBytes
-            ? reason.transaction
-            : item.request.transaction,
+        transaction: item.request.transaction,
         why: reason instanceof Error ? reason.message : String(reason),
       });
     }
@@ -570,14 +469,13 @@ import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta
 import type {
   captureWrites,
   chainOf,
-  deltaLeavingUnpromoted,
   evictFromChains,
   leaveAsDeltas,
   leaveWhileRead,
+  loseAPiece,
   loseBytes,
   replayQueue,
   presentDeltaHead,
-  promoteDelta,
   textOfChain,
 } from "./outbox.harness";
 
@@ -594,7 +492,7 @@ declare namespace queue {
     {
       text: { content: null; digest: "D-1"; at: "2026-08-19T10:00:00.000Z" };
       binary: { content: "image/png" };
-      basis: { after: "TX-A" };
+      basis: ["D-A"];
       recordedTransactions: ["01a01976-a100-7000-8000-000000000001", "TX-B", "TX-C"];
     }
   >;
@@ -603,35 +501,27 @@ declare namespace queue {
   export type Chain = Expect<Invoke<typeof chainOf, []>, "=", ["W-1", "W-3"]>;
 
   /**
-   * Answering the head of a chain HANDS ITS DIGEST to the write behind it --
-   * now the only reason those bytes are worth keeping -- and the durable copy
-   * hears the removal and the amendment as ONE change: told separately, a
-   * store killed between the two comes back holding a delta against bytes it
-   * can no longer name. Nothing still pointed at is released.
+   * Answering the head of a chain releases no bytes that the write behind it is
+   * made of, nor any other's: nothing still pointed at is. That write is told what
+   * the head was made from, and the durable copy hears the removal and the
+   * amendment as ONE change.
    */
   export type Evict = Expect<
     Invoke<typeof evictFromChains, []>,
     "=",
     {
       releasedDigests: ["D-SOLO"];
-      handedOverDigest: "D-HEAD";
+      tail: { basis: ["D-HEAD"]; after: undefined };
       change: { entries: ["TX-TAIL"]; removals: ["TX-SOLO", "TX-HEAD"] };
       remaining: ["TX-TAIL", "TX-SHARES"];
     }
-  >;
-
-  /** promoting a delta to whole text drops its basis, and frees what nothing else names */
-  export type Promote = Expect<
-    Invoke<typeof promoteDelta, []>,
-    "=",
-    { releasedDigests: ["D-DELTA"]; content: "D-WHOLE"; basis: undefined }
   >;
 }
 
 declare namespace textOf {
   /**
-   * A chain three deep unwinds to whole text through the entries it names;
-   * and once the one in front has gone, through the digest it left behind.
+   * A chain three deep is put together from the bytes each one names, whether
+   * or not those in front are still in the queue.
    */
   export type Unwinds = Expect<
     Invoke<typeof textOfChain, []>,
@@ -651,14 +541,14 @@ declare namespace textOf {
     { name: "LostBytes"; transaction: "TX-1"; message: "Queued write TX-1 has lost its bytes" }
   >;
 
-  /** a delta whose basis can no longer be read says which write it was waiting on */
+  /** one that lacks what it is made from says that, and not that its own are gone */
   export type LostBasis = Expect<
     Invoke<typeof loseBytes, [which: "basis"]>,
     "=",
     {
       name: "LostBytes";
       transaction: "TX-1";
-      message: "Queued write TX-1 is a delta against TX-0, which is no longer readable";
+      message: "Queued write TX-1 is a delta against text that is no longer readable";
     }
   >;
 
@@ -681,15 +571,10 @@ declare namespace textOf {
   export type LeavingWhileRead = Expect<Invoke<typeof leaveWhileRead, []>, "=", ["one\ntwo\nthree\n"]>;
 
   /**
-   * a delta dropped because what it was made from is lost leaves the write behind it
-   * lost bytes too; and a delta whose basis reads as some other text is lost bytes,
-   * not a throw
+   * Bytes that are lost take with them those that are made from them, and nothing else;
+   * and a delta whose pieces read as some other text is lost bytes, not a throw.
    */
-  export type DeltaLeavingUnpromoted = Expect<
-    Invoke<typeof deltaLeavingUnpromoted, []>,
-    "=",
-    { handedDigest: "NEVER-STORED"; third: "LostBytes"; mismatchedBasis: "LostBytes" }
-  >;
+  export type LostPiece = Expect<Invoke<typeof loseAPiece, []>, "=", ["LostBytes", "LostBytes", "LostBytes", "whole", "LostBytes"]>;
 }
 
 declare namespace encodeDelta {
@@ -724,10 +609,8 @@ declare namespace presentQueue {
     }
   >;
   /**
-   * a head that is a delta (the write in front of it left) is promoted as
-   * it is presented: answered, it hands the write behind it whole text to
-   * read against -- not its delta script, which made that write's text
-   * garbage, sent and stored as a version
+   * a head that is a delta (the write in front of it left) is presented as its
+   * text, and the write behind it still reads once it is answered
    */
   export type DeltaHead = Expect<
     Invoke<typeof presentDeltaHead, []>,

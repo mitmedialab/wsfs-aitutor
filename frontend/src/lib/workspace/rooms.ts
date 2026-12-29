@@ -209,6 +209,19 @@ declare namespace Rooms {
   >;
 
   /**
+   * And afternoons that are mostly about the person with TWO TABS ON ONE COMPUTER, which
+   * share an outbox: each finds the other's saves there and sends them, hears late that
+   * they have landed or not at all, and is killed, or both are, and opened again.
+   */
+  export type AfternoonsInTwoTabs = Table<
+    typeof badAfternoons,
+    [
+      [args: [{ first: 740_657; isInTwoTabs: true }], expected: []],
+      [args: [{ first: 741_389; isInTwoTabs: true }], expected: []],
+    ]
+  >;
+
+  /**
    * A DOCUMENT THAT BEGINS HERE HAS THE CHARACTERS OF THE VERSION IT IS NAMED FOR,
    * and never those of a write of this page's own that waits: everybody else makes
    * the version's, under the same names. So the file is shown from before that

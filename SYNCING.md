@@ -1029,19 +1029,25 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
     large is refused every time, and the workspace would never open again.
     *Tests:* `toPayload.RetryAlone` (`writes.ts`),
     `connect.ownSaves.MoreThanOneRequestCarries` (`workspace.ts`).
-22. **Whatever is in the queue can be read again.** A write is stored as a
-    difference only behind one that this page queued. One whose bytes couldn't be
-    stored is taken out. One that this tab sends is stored whole first. Another tab may
-    have sent it, and then it can leave while it is a difference still: it hands on what
-    it was made from and its difference (`evict` in `outbox.ts`, `Basis.through`). Tabs
-    of one computer don't hear of each other's queues. So one that takes a write out
-    does the same for what another tab wrote behind it (`amendOtherTabs` in
-    `indexed.ts`), and one that writes behind a write that is gone by then puts that
-    back (`putBackOwn`). It is sent once more, and answered as it was (rule 18).
-    *Tests:* `pump.AdoptedTailIsNotChained`, `pump.StoreRefuses` and
-    `pump.DiskFullOnTheWayOut` (`writes.ts`), `bytesWhileStoring.BehindAnotherTabs`
-    and `bytesWhileStoring.BehindOneThatIsGone` (`indexed.ts`), and
-    `textOf.LeavingAsDeltas` (`outbox.ts`).
+22. **Whatever is in the queue can be read again.** Everything that a row on the
+    disk names is on the disk with it: every piece that its text is made of (a whole
+    text, and the differences from there to its own: `Entry.basis`), and the write it
+    was made after. The tabs of one computer share those rows and don't hear of each
+    other's queues, so no tab writes its own view of a row over what is there. Each
+    change is one transaction that reads the disk and works from that (`indexed.ts`,
+    whose header says this rule too). A row is added only where there is none, with
+    whatever it names that another tab has let go of by then; a write put back so is sent
+    once more, and answered as it was (rule 18). A row is taken out with the bytes that
+    only it named, and those made after it are told, whichever tab wrote them. A sweep
+    deletes what no row names (`reclaim.ts`). What a row's text is made of is never
+    rewritten, so sending a write changes nothing that is stored. One whose bytes couldn't
+    be stored is taken out.
+    *Tests:* `persistenceMechanism.HearsLate`, `persistenceMechanism.SavesOfTwoTabs`,
+    `persistenceMechanism.ReleasedBytes`, `bytesWhileStoring` and
+    `persistenceMechanism.UpgradedRows` (`indexed.ts`), `textOf.LeavingAsDeltas`
+    (`outbox.ts`), `pump.ChainBehindTheirs`, `pump.StoreRefuses` and
+    `pump.DiskBusyOnTheWayOut` (`writes.ts`), and `Rooms.AfternoonsInTwoTabs`
+    (`rooms.ts`), whose pages keep their outbox with the real `indexed.ts`.
 23. **`Rooms` knows the room an editor is bound to,** and never one that is being
     put down. Nobody would tell it of versions otherwise. When a file gets another
     document, its editors go to the new room at the same moment (`Room.next`).
@@ -1412,10 +1418,10 @@ lose or double text, or make a snapshot say what nobody saw.
   stream brings it, or the page would show the file without it for a moment. The
   write behind it is also stored as a difference from it. (What is kept beside, a
   draft and a refusal do go at once: no event follows them.)
-- **Making the two orders in `writes.ts` the same.** `captureWrite` writes the
-  row and then the bytes, so that a tab that dies leaves a sign that something is
-  missing. `materialize` writes the bytes and then changes the row, so that a
-  full disk leaves the row as readable as it was.
+- **Writing a row of the outbox as this tab has it over one that is on the disk,** or
+  storing bytes and the row that names them one after the other. Another tab may have
+  taken out what that row depends on, and be closed before anybody puts it right
+  (rule 22).
 - **Sending the request before the note in `rescue`,** or awaiting anything
   there. The page may be gone at the next line.
 - **Removing "only if it is still this room"** in `Rooms.close`, or `isClosing`.

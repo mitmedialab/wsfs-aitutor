@@ -25,8 +25,8 @@
  * which is the protection the swap exists to give, kept intact.
  *
  * Waiting for the answer, rather than the stream event, is what makes the
- * queue affordable: only the head of a chain holds whole text, and the rest
- * are deltas against it, so the wait costs a diff rather than a document.
+ * queue affordable: a write behind another is kept as a delta, so the wait costs
+ * a diff rather than a document.
  *
  * A SAVE of an open file's document goes in the same chain, in its turn, and
  * presents the version its document was known to have (`RoomStore`), which is
@@ -56,6 +56,7 @@ import {
   hasText,
   isElided,
   LostBytes,
+  MOST_PIECES,
   textOf,
   withText,
   type Entry,
@@ -160,16 +161,6 @@ export const pump = (wiring: Wiring): Pump => {
   /** Sent and still unanswered, or answered and not yet off the queue. */
   const inFlight = new Set<Transaction>();
   /**
-   * What THIS page queued. A page that loads picks up every row queued on the
-   * workspace -- which is how a tab that died gets its work replayed -- and
-   * that includes rows of tabs that are alive and pumping their own. Those
-   * are promoted to whole text by the tab that owns them, not here, so a
-   * write of ours chained behind one is a delta against bytes this page may
-   * never be handed, and comes back unreadable. Chains are made only behind
-   * our own.
-   */
-  const ours = new Set<Transaction>();
-  /**
    * Sent and accepted AS CONTENT: the tokens a follower may write against.
    *
    * A draft is answered without being rejected and is still not one of these.
@@ -267,7 +258,8 @@ export const pump = (wiring: Wiring): Pump => {
   ): Promise<{
     body: string | Uint8Array;
     content: Digest;
-    basis?: Transaction;
+    /** What it is a delta against, and the write that says that. */
+    basis?: { tail: Transaction; pieces: Digest[] };
   }> => {
     const chain = queue.chain(entry);
     const tail = chain[chain.length - 1];
@@ -275,11 +267,13 @@ export const pump = (wiring: Wiring): Pump => {
       body: payload,
       content: await digestOf(payload),
     });
+    const pieces = tail?.content === undefined ? [] : [...(tail.basis ?? []), tail.content];
     if (
       !isText(payload) ||
       tail === undefined ||
       !hasText(tail) ||
-      !ours.has(tail.request.transaction)
+      pieces.length === 0 ||
+      pieces.length >= MOST_PIECES
     )
       return whole();
 
@@ -291,7 +285,7 @@ export const pump = (wiring: Wiring): Pump => {
      */
     let before: string;
     try {
-      before = await textOf(tail, queue, bytes);
+      before = await textOf(tail, bytes);
     } catch (reason) {
       if (!(reason instanceof LostBytes)) throw reason;
       return whole();
@@ -309,7 +303,7 @@ export const pump = (wiring: Wiring): Pump => {
       : {
           body: delta,
           content: await digestOf(delta),
-          basis: tail.request.transaction,
+          basis: { tail: tail.request.transaction, pieces },
         };
   };
 
@@ -318,10 +312,8 @@ export const pump = (wiring: Wiring): Pump => {
    *
    * Staging is not instantaneous -- it reads the write in front, diffs against
    * it, and hashes the result -- and the answer to that write can arrive
-   * during it. The tail then leaves the queue, taking the hand-off that would
-   * have given this delta the bytes it needs, and what gets queued is a delta
-   * against a predecessor that is not there: unreadable, and unreadable
-   * FOREVER once the queue survives the page that made it.
+   * during it. The tail then leaves the queue, and the store lets go of the
+   * bytes that this delta is about to name.
    *
    * The check and the capture have no `await` between them, which is what
    * makes them one step. Nothing is thrown away but a delta that turned out to
@@ -334,7 +326,7 @@ export const pump = (wiring: Wiring): Pump => {
   ): Promise<void> => {
     for (;;) {
       const { body, content, basis } = await stage(entry, payload);
-      if (basis !== undefined && queue.find(basis) === undefined) continue;
+      if (basis !== undefined && queue.find(basis.tail) === undefined) continue;
       wiring.stopIfWithdrawn?.(request.transaction);
       /**
        * Row first, bytes second, and no `await` between the check and the
@@ -349,16 +341,15 @@ export const pump = (wiring: Wiring): Pump => {
        * the tail that the next write is made against, and would then be
        * reported as work that was lost. So the row comes back out with it.
        */
-      const queuedEntry = queue.capture(
+      queue.capture(
         { ...request, offset: offset() },
         content,
-        basis,
+        basis?.pieces,
       );
-      ours.add(queuedEntry.request.transaction);
       try {
         await bytes.put(body, content);
       } catch (reason) {
-        release(queue.evict([queuedEntry.request.transaction]));
+        release(queue.evict([request.transaction]));
         throw reason;
       }
       return;
@@ -369,10 +360,8 @@ export const pump = (wiring: Wiring): Pump => {
    * The request as it goes out: body filled back in, token chosen now rather
    * than when it was queued.
    *
-   * Promoting first is what keeps the chain readable. This item's delta is
-   * about to stop being the shortest description of it -- the one in front is
-   * leaving -- so it is written out whole while the bytes it needs are still
-   * there, and whatever that frees is handed back to the store.
+   * Nothing is written down for it: the item names all that its text is made
+   * of, and goes on naming that until it is answered.
    */
   const materialize = async (item: Entry, ahead: Entry | undefined): Promise<SubmittedRequest> => {
     const request = item.request as Write;
@@ -380,30 +369,8 @@ export const pump = (wiring: Wiring): Pump => {
     let text: string | undefined;
 
     if (isElided(item.request)) {
-      text = await textOf(item, queue, bytes);
+      text = await textOf(item, bytes);
       body = { type: "text", content: text };
-      if (item.basis !== undefined) {
-        /**
-         * BYTES FIRST HERE, and the asymmetry with `captureWrite` is the point.
-         *
-         * There the row is the only record that the user asked for anything,
-         * so it goes first. Here the row already exists and is already
-         * readable -- as a delta against the write in front of it -- so
-         * nothing is recorded only in the bytes at any moment, and the order
-         * is chosen by what a refusal costs instead.
-         *
-         * `promote` re-points the row at whole text AND deletes the basis, so
-         * running it first and then failing to store destroys both readings
-         * of a write that was valid and durable a moment earlier. Run last it
-         * cannot fail, and until it runs the delta is still the truth.
-         *
-         * The cost is an orphaned payload if this dies in between: a leak,
-         * not a loss, and `reclaim.ts` collects it.
-         */
-        const whole = await digestOf(text);
-        await bytes.put(text, whole);
-        release(queue.promote(request.transaction, whole));
-      }
     }
 
     if (isSave(item.request)) return withText(item.request, text!);
@@ -481,11 +448,9 @@ export const pump = (wiring: Wiring): Pump => {
            * reaches Initialize, so without this the entry stops here and is
            * retried identically for ever.
            *
-           * `continue`, not `return`, and it cascades on its own: an item
-           * evicted while still a delta hands the write behind it nothing
-           * (an edit script is not text to diff against), so that one fails
-           * the same way on the next turn and is dropped too, until the
-           * poison is out and the rest of the chain goes.
+           * `continue`, not `return`: those behind it that are made of the
+           * same bytes fail the same way on the next turn, and the first that
+           * is stored whole goes.
            */
           if (error instanceof LostBytes) {
             release(queue.evict([error.transaction]));
@@ -494,12 +459,9 @@ export const pump = (wiring: Wiring): Pump => {
             continue;
           }
           /**
-           * Never left this machine, and nothing about the item changed:
-           * `materialize` writes the whole text down before it re-points the
-           * row at it, so a store that refused leaves the delta that was
-           * already there. Still queued, still readable, tried again shortly
-           * (`retryLater`). This entry stops here so nothing behind it
-           * overtakes it.
+           * Never left this machine, and nothing about the item changed: still
+           * queued, and tried again shortly (`retryLater`). This entry stops
+           * here so nothing behind it overtakes it.
            */
           abandon(error);
           retryLater(entry);
@@ -625,10 +587,11 @@ export const pump = (wiring: Wiring): Pump => {
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
-  adoptedTailIsNotChained,
   answerWith,
+  chainBehindTheirs,
   chainOfTwo,
-  diskFullOnTheWayOut,
+  chainOfMany,
+  diskBusyOnTheWayOut,
   followAcrossTheirs,
   heldBackIsKept,
   loseBytesOnTheWayOut,
@@ -644,14 +607,18 @@ import type {
 
 declare namespace pump {
   /**
-   * A write behind a row this page did not queue -- another live tab's,
-   * picked up on load -- is stored whole; the next, behind our own, chains.
+   * A write behind a row this page did not queue -- another live tab's, picked
+   * up on load -- names what that one's text is made of, as behind its own. So
+   * it reads whatever that tab does with it.
    */
-  export type AdoptedTailIsNotChained = Expect<
-    Invoke<typeof adoptedTailIsNotChained, []>,
+  export type ChainBehindTheirs = Expect<
+    Invoke<typeof chainBehindTheirs, []>,
     "=",
-    { behindTheirs: "whole"; behindOurs: "OURS-1" }
+    { madeOf: [1, 2]; onceTheirsIsGone: "# long enough that a delta is the smaller\nprint(1)\nprint(2)\n" }
   >;
+
+  /** No text is made of more than `MOST_PIECES`: the one after those is stored whole, and all read. */
+  export type ChainOfMany = Expect<Invoke<typeof chainOfMany, []>, "=", { pieces: [32, 32, 6]; unread: [] }>;
 
   /**
    * A write waits for the entry's create before it goes.
@@ -785,15 +752,14 @@ declare namespace pump {
   >;
 
   /**
-   * A disk that refuses the whole text of a write kept as a difference leaves
-   * the difference as good as it was: the write goes on the next try, with all
-   * of its text. Pointed at the whole text first, it could never be read again.
+   * Bytes that can't be read just as a write goes are asked for again, and the
+   * write goes with all of its text.
    */
-  export type DiskFullOnTheWayOut = Expect<
-    Invoke<typeof diskFullOnTheWayOut, []>,
+  export type DiskBusyOnTheWayOut = Expect<
+    Invoke<typeof diskBusyOnTheWayOut, []>,
     "=",
     {
-      caller: "quota";
+      caller: "busy";
       sent: ["# long enough that a delta is the smaller\n", "# long enough that a delta is the smaller\nprint(2)\n"];
       lostTransactions: [];
     }
