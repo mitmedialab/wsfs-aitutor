@@ -674,6 +674,9 @@ class OpenedDocument(BaseModel):
 
 
 class ReconstructionRequest(BaseModel):
+    snapshot: UUID
+    """The snapshot that named them: what a version reads back as depends
+    on who took it and when it got here (`spent.Reader`)."""
     entries: list[Versions]
 
 

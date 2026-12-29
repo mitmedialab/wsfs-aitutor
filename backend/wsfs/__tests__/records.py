@@ -117,21 +117,31 @@ class _Client:
         response = await self.client.get(f"{self.at}/snapshots/{snapshot}", headers=[self.header])
         return {UUID(one.pop("entry")): one for one in response.json()["entries"]}
 
-    async def unresolved(self, entry: UUID, content: UUID) -> list[str]:
-        response = await self.client.post(
-            f"{self.at}/reconstruction",
-            json={"entries": [{"id": str(entry), "content_version": str(content)}]},
-            headers=[self.header],
-        )
-        return response.json()["entries"][0]["unresolved_versions"]
+    async def _now(self, entry: UUID, content: UUID) -> UUID:
+        """A snapshot taken now, for reading what is here by now: the route
+        reads as of a snapshot, and its taker's own kept text only to them.
+        What it names is not read by the route, only when it was taken."""
+        snapshot, answer = await self.snapshot(entry, content, content)
+        assert answer["rejected"] is False, answer
+        return snapshot
 
-    async def text_of(self, entry: UUID, content: UUID) -> str | None:
+    async def _reconstructed(self, entry: UUID, content: UUID, snapshot: UUID | None) -> dict:
         response = await self.client.post(
             f"{self.at}/reconstruction",
-            json={"entries": [{"id": str(entry), "content_version": str(content)}]},
+            json={
+                "snapshot": str(snapshot or await self._now(entry, content)),
+                "entries": [{"id": str(entry), "content_version": str(content)}],
+            },
             headers=[self.header],
         )
-        body = response.json()["entries"][0]["content"]
+        return response.json()["entries"][0]
+
+    async def unresolved(self, entry: UUID, content: UUID, snapshot: UUID | None = None) -> list[str]:
+        return (await self._reconstructed(entry, content, snapshot))["unresolved_versions"]
+
+    async def text_of(self, entry: UUID, content: UUID, snapshot: UUID | None = None) -> str | None:
+        """The text of `content`, as of `snapshot`, or of now without one."""
+        body = (await self._reconstructed(entry, content, snapshot))["content"]
         return body and body["content"]
 
 
@@ -190,7 +200,7 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     ]:
         snapshot, answer = await me.snapshot(entry, first_version, version)
         assert answer["rejected"] is False, (text, answer)
-        assert await me.text_of(entry, version) == text
+        assert await me.text_of(entry, version, snapshot) == text
         query = UserQuery(
             message_id=mint(),
             text="why?",
@@ -216,8 +226,8 @@ async def test_a_snapshot_may_name_what_the_server_kept_but_did_not_apply(
     for elsewhere_version in (their_draft, theirs_created):
         snapshot, answer = await me.snapshot(entry, first_version, elsewhere_version)
         assert answer["rejected"] is False, answer
-        assert await me.text_of(entry, elsewhere_version) is None
-        assert await me.unresolved(entry, elsewhere_version) == ["content_version"]
+        assert await me.text_of(entry, elsewhere_version, snapshot) is None
+        assert await me.unresolved(entry, elsewhere_version, snapshot) == ["content_version"]
         read_result = await _view(test_workspace.id, test_student.id, snapshot).read_file({"path": "main.py"})
         assert read_result["ok"] is False and "has not reached the server" in read_result["text"], read_result
     # Nor is a file of theirs one that a snapshot here may be about.
@@ -259,8 +269,8 @@ async def test_a_snapshot_names_what_was_on_screen_before_that_save_arrives(
     snapshot, answer = await me.snapshot(entry, first, version)
     assert answer["rejected"] is False, answer
     assert (await me.named_in(snapshot))[entry]["content_version"] == str(version)
-    assert await me.text_of(entry, version) is None
-    assert await me.unresolved(entry, version) == ["content_version"]
+    assert await me.text_of(entry, version, snapshot) is None
+    assert await me.unresolved(entry, version, snapshot) == ["content_version"]
     view = _view(test_workspace.id, test_student.id, snapshot)
     listing, read_result = await view.list_files({}), await view.read_file({"path": "main.py"})
     assert "main.py  (its text has not reached the server yet)" in listing["text"], listing
@@ -279,8 +289,8 @@ async def test_a_snapshot_names_what_was_on_screen_before_that_save_arrives(
         "refused": (True, None),
     }[becomes]
     assert (answer["rejected"], answer.get("draft") or None) == expected, answer
-    assert await me.text_of(entry, version) == on_screen
-    assert await me.unresolved(entry, version) == []
+    assert await me.text_of(entry, version, snapshot) == on_screen
+    assert await me.unresolved(entry, version, snapshot) == []
     read_result = await _view(test_workspace.id, test_student.id, snapshot).read_file({"path": "main.py"})
     assert read_result["text"].splitlines()[1:] == ["1\tone", "2\ton screen é🙂"], read_result
     assert (await me.named_in(snapshot))[entry]["content_version"] == str(version)

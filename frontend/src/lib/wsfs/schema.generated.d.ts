@@ -286,15 +286,18 @@ export interface paths {
         put?: never;
         /**
          * Reconstruct Entries
-         * @description What the caller was looking at, from the transactions they wrote down.
+         * @description What a snapshot of this workspace was looking at, from the transactions
+         *     it wrote down. 404 for a snapshot that isn't this workspace's.
          *
          *     A POST because the question is a list, and a long one -- a snapshot of
          *     a whole workspace names four tokens per entry. Nothing is mutated.
          *
-         *     READ AS THE CALLER (`spent.Reader`): a token names what the workspace
-         *     applied, or what the caller themselves had refused or kept beside. What
-         *     somebody else had kept under a token is not read here, whoever asks: it
-         *     reached nobody, and nothing in the app shows one person another's.
+         *     READ AS THE SNAPSHOT IS (`records.PastWorkspace.reader`), of its moment:
+         *     somebody else's version counts only if it was applied by the time the
+         *     snapshot got here, so nobody says afterwards what its taker saw. What its
+         *     taker had refused or kept beside is read only when its taker asks. To
+         *     anybody else those versions are not here: they reached nobody, and nothing
+         *     in the app shows one person another's.
          *
          *     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
          *     process can call directly. An assistant assembling the files a user
@@ -1103,6 +1106,11 @@ export interface components {
         };
         /** ReconstructionRequest */
         ReconstructionRequest: {
+            /**
+             * Snapshot
+             * Format: uuid
+             */
+            snapshot: string;
             /** Entries */
             entries: components["schemas"]["Versions"][];
         };

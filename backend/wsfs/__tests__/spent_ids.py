@@ -527,3 +527,32 @@ async def test_a_snapshot_s_own_id_is_whoever_recorded_it_s(world: World, classm
     assert past is not None and past.user_id == world.user
     again = Snapshot(transaction=snapshot, id=snapshot, entries=[await _on_screen(world, mine.transaction)])
     assert isinstance(await world.submit(again), Acknowledgment)
+
+
+async def test_the_route_reads_a_snapshot_as_of_its_moment_and_its_taker_s_own_only_to_them(
+    world: World, classmate: UUID
+):
+    """`POST /reconstruction` is asked of a snapshot. A version that a classmate
+    had applied afterwards under an id it names is not what it says, to
+    anybody, and what its taker had kept is read by its taker alone."""
+    from wsfs.contract import ReconstructionRequest
+    from wsfs.main import reconstruct_entries
+
+    async def read(snapshot: UUID, version: UUID, user: UUID) -> tuple[str | None, list[str]]:
+        asked = ReconstructionRequest(snapshot=snapshot, entries=[Versions(id=world.entry, content_version=version)])
+        [found] = (await reconstruct_entries(world.workspace, asked, user, world.backend)).entries
+        return getattr(found.content, "content", None), found.unresolved_versions
+
+    mine = await _save_kept_beside(world)
+    kept = await _take_snapshot(world, mine.transaction)
+    assert await read(kept, mine.transaction, world.user) == ("mine\n", [])
+    assert await read(kept, mine.transaction, classmate) == (None, ["content_version"])
+
+    on_its_way = mint()
+    early = await _take_snapshot(world, on_its_way)
+    forged = Write(transaction=on_its_way, id=world.entry, content_version=(await world.read())[0], content=TextBody(content="forged\n"))
+    assert isinstance(await world.submit(forged, user=classmate), Acknowledgment)
+    for reads in (world.user, classmate):
+        assert await read(early, on_its_way, reads) == (None, ["content_version"])
+    with pytest.raises(HTTPException):
+        _ = await read(mint(), on_its_way, world.user)

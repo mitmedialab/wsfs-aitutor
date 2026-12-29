@@ -143,6 +143,7 @@ async def test_a_save_that_is_refused_is_kept_to_the_letter(
     me: _Client, test_session: TestSession, why: str, text: str
 ):
     entry, first = await me.create("main.py", "begun\n")
+    made = entry
     save = _say(entry, first, first, text)
     if why == Refusal.OTHER_DOCUMENT:
         save["document"] = str(mint())
@@ -158,7 +159,10 @@ async def test_a_save_that_is_refused_is_kept_to_the_letter(
         await test_session.commit()
     version, answer = await me.submit(**save)
     assert (answer["rejected"], answer["reason"]) == (True, why)
-    assert await me.text_of(entry, version) == text
+    # Read as of a snapshot taken since, of the file that is here: one can't name a file that isn't.
+    since, answer = await me.snapshot(made, first, first)
+    assert answer["rejected"] is False, answer
+    assert await me.text_of(entry, version, since) == text
 
 
 async def test_a_save_by_somebody_who_may_only_read_is_kept_and_changes_nothing(world: World):

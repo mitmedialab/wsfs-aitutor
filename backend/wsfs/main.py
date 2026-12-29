@@ -1263,15 +1263,18 @@ async def reconstruct_entries(
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> ReconstructionResponse:
-    """What the caller was looking at, from the transactions they wrote down.
+    """What a snapshot of this workspace was looking at, from the transactions
+    it wrote down. 404 for a snapshot that isn't this workspace's.
 
     A POST because the question is a list, and a long one -- a snapshot of
     a whole workspace names four tokens per entry. Nothing is mutated.
 
-    READ AS THE CALLER (`spent.Reader`): a token names what the workspace
-    applied, or what the caller themselves had refused or kept beside. What
-    somebody else had kept under a token is not read here, whoever asks: it
-    reached nobody, and nothing in the app shows one person another's.
+    READ AS THE SNAPSHOT IS (`records.PastWorkspace.reader`), of its moment:
+    somebody else's version counts only if it was applied by the time the
+    snapshot got here, so nobody says afterwards what its taker saw. What its
+    taker had refused or kept beside is read only when its taker asks. To
+    anybody else those versions are not here: they reached nobody, and nothing
+    in the app shows one person another's.
 
     The work is `reconstruct.reconstruct_filesystem`, which anything inside this
     process can call directly. An assistant assembling the files a user
@@ -1279,13 +1282,13 @@ async def reconstruct_entries(
     returns, and should not have to make an HTTP request to itself for it.
     """
     async with backend.database.session() as session:
+        past = await records.workspace_at(session, backend.schema.tree, workspace_id, body.snapshot)
+        if past is None:
+            raise HTTPException(404, "no such snapshot")
+        reader = past.reader if past.user_id == user else Reader(before=past.position)
         return ReconstructionResponse(
             entries=await reconstruct.reconstruct_filesystem(
-                session,
-                backend.schema.text,
-                workspace_id,
-                body.entries,
-                Reader(user=user),
+                session, backend.schema.text, workspace_id, body.entries, reader
             )
         )
 

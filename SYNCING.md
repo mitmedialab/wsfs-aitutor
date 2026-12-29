@@ -960,7 +960,9 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
       got here: a page learns of another person's version from the server, so
       one applied later is not what its taker saw, and reads as not here.
       So a classmate can neither change nor supply what a snapshot says.
-      `/reconstruction` reads as the caller. `/content?content=` gives the
+      `/reconstruction` is asked of a snapshot and reads as that snapshot
+      is read, with what its taker had kept only when its taker asks.
+      `/content?content=` gives the
       file's version first, which is what a page reads the file by, and what
       the caller had kept under the id only where nothing was applied under
       it. A row of the caller's history that was refused or kept beside says
