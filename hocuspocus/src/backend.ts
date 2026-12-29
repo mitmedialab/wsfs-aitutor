@@ -70,11 +70,14 @@ export const readRoom = (said: string): Room => {
 /** Longer than a write waits for the lock on a busy workspace. */
 const ANSWER_MS = 30_000;
 
+/** What the backend's internal routes answer: stored or listed, the secret is wrong, no such thing, another document, unreadable, a question it can't read. */
+const OWN = [200, 401, 404, 409, 410, 422];
+
 export class Backend {
   readonly #url: string;
   readonly #secret: string;
   readonly #answerMs: number;
-  /** When it last answered anything but that it is not there (502 to 504) or that it doesn't know this service (401). */
+  /** When it last gave an answer of its own (`OWN`, as JSON) other than that it doesn't know this service (401). */
   answeredAt?: number;
   /** It didn't when it was last asked. */
   isAway = false;
@@ -127,12 +130,22 @@ export class Backend {
       this.isAway = true;
       throw new Refusal("away");
     });
-    this.refuses = answer.status === 401;
-    // Not there, as a proxy says it while it restarts. A 500 is its own trouble with one question.
-    this.isAway = [502, 503, 504].includes(answer.status) || this.refuses;
-    if (!this.isAway) this.answeredAt = Date.now();
-    if (answer.ok) return (await answer.json()) as T;
-    await answer.body?.cancel();
+    // The backend's own: a status its internal routes give, said as JSON, which
+    // is how it says every one of them. Anything else came from something on the
+    // way (a proxy, a page that asks for a sign-in), or is a 500, its own trouble
+    // with one question: neither says the backend is there.
+    const isOwn = OWN.includes(answer.status) && (answer.headers.get("content-type") ?? "").startsWith("application/json");
+    const said = isOwn && answer.ok ? await answer.json().catch(() => undefined) : undefined;
+    if (said === undefined) await answer.body?.cancel().catch(() => undefined);
+    const isHeard = isOwn && (!answer.ok || said !== undefined);
+    this.refuses = isHeard && answer.status === 401;
+    this.isAway = (!isHeard && answer.status !== 500) || this.refuses;
+    if (isHeard && !this.refuses) this.answeredAt = Date.now();
+    if (!isHeard) {
+      console.error(`backend: ${method} ${path}: ${answer.status} ${answer.headers.get("content-type") ?? "of no type"}, not the backend's answer`);
+      throw new Refusal("away");
+    }
+    if (answer.ok) return said as T;
     if (answer.status === 410 && under === "/internal") return null as T;
     if (answer.status === 409) throw new Refusal("other-document");
     if (answer.status === 404) throw new Refusal("not-text");

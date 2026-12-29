@@ -1016,6 +1016,17 @@ test("it is not well once the backend has said nothing for too long, and is agai
   await until("well", async () => (await health()).why === null, 1_000);
 });
 
+test("an answer that is not the backend's own is silence", async () => {
+  await open("ada");
+  backend.mood = "stranger";
+  void world.ask("pull");
+  await wait(700);
+  const { status, why } = await health();
+  assert.deepEqual([status, why], [503, "backend-silent"]);
+  backend.mood = "here";
+  await until("well", async () => (await health()).why === null, 1_000);
+});
+
 test("it is not well when the backend doesn't take its secret", async () => {
   await until("the first sweep is over", () => backend.asked > 0);
   backend.mood = "refuses";

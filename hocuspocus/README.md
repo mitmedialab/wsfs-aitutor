@@ -54,6 +54,7 @@ npm run check             # types
 They have real browsers' code (`@hocuspocus/provider`) and a small model of the
 backend (`FakeBackend` in [`test/people.ts`](test/people.ts)), which can be
 away in each way the real one is: it ends the call, answers 503, never answers,
+has something else answer for it (403 and a page),
 refuses the secret, loses its answer after it stored, and has its database put
 back to an earlier day.
 [`test/shapes.test.ts`](test/shapes.test.ts) holds what this service sends,
@@ -90,7 +91,7 @@ It answers 200 when `why` is null and 503 when it is anything else.
 | Field | |
 |---|---|
 | `ok` | `why` is null. |
-| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. `owed`: the oldest of what the next six fields count is 300 seconds old or more. |
+| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. Only an answer of its own counts: one of the statuses its internal routes give (200, 401, 404, 409, 410, 422), said as JSON. A 403 or a page from a proxy on the way is silence, and the log says what answered. `owed`: the oldest of what the next six fields count is 300 seconds old or more. |
 | `documents`, `connections` | Documents open, and connections to them. |
 | `unstored`, `oldestUnstoredSeconds` | Documents that say something the backend was not given yet, and for how long the oldest has. While people type that is a few seconds. |
 | `unmerged`, `oldestUnmergedSeconds` | Open documents with a write from outside that is not merged into them, and for how long the oldest has. |

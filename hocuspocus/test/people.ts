@@ -48,13 +48,14 @@ export class FakeBackend {
   /**
    * - "away": it ends the call without a word;
    * - "busy": it answers 503, as while it restarts behind a proxy;
+   * - "stranger": something on the way answers for it, 403 and a page;
    * - "silent": it never answers, and whoever asks gives up;
    * - "locked": it answers once it is anything else;
    * - "refuses": it answers 401, as with another secret;
    * - "other": the file has another document;
    * - "deleted": the file is, so what is stored makes no version.
    */
-  mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" = "here";
+  mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" | "stranger" = "here";
   /** While "locked": the one kind of question that waits ("PUT"), if not all do. */
   lockedFor?: string;
   /** How often it was asked anything. */
@@ -95,7 +96,7 @@ export class FakeBackend {
   constructor(seed = "one\n") {
     this.seed = this.text = seed;
     this.#server = createServer(async (request, response) => {
-      const say = (status: number, body: unknown = {}) => response.writeHead(status).end(JSON.stringify(body));
+      const say = (status: number, body: unknown = {}) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
       // Its mood is what it is as it is asked, not as it has heard all of the question.
       const { mood } = this;
       const body = request.method === "GET" ? undefined : ((await json(request)) as Store);
@@ -103,6 +104,8 @@ export class FakeBackend {
       this.asked += 1;
       if (mood === "away") return request.socket.destroy();
       if (mood === "busy") return say(503);
+      // Something on the way that is not the backend: a proxy, a page that asks for a sign-in.
+      if (mood === "stranger") return response.writeHead(403, { "content-type": "text/html" }).end("<html><body>Forbidden</body></html>");
       if (mood === "silent") return;
       while (this.mood === "locked" && (this.lockedFor ?? request.method) === request.method) await wait(5);
       if (request.url === "/internal/documents/waiting") {
