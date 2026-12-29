@@ -48,7 +48,7 @@ from wsfs import documents, service, stream
 from wsfs.contract import Acknowledgment, Delete, Operation, Refusal, Save, SeenVersions, TextBody, Undelete, Write
 from wsfs.merge import Change
 from wsfs.minted import mint
-from wsfs.models import DocumentUpdate, Waiting
+from wsfs.models import DocumentUpdate, FileDocument, Waiting
 
 from .open_files import Browser, Disk, Lost, World, make_world
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
@@ -104,7 +104,7 @@ class _History:
             self.restart: 1, self.lose_the_queue: 1, self.begin_again: 2 if self.begins_again else 0,
             self.host_is_typed_in_or_not: 1, self.host_fails_to_ask: 1, self.save_nothing_new_unheard: 2,
             self.delete_and_bring_back_unheard: 1, self.save_unheard: 2,
-            self.write_before_the_host_can_merge: 1,
+            self.write_before_the_host_can_merge: 1, self.host_dies_with_a_write_on_its_way: 1,
         }  # fmt: skip
         for _ in range(STEPS):
             [step] = self.random.choices([*steps], weights=[*steps.values()])
@@ -165,6 +165,20 @@ class _History:
         missing = (self.typed.get(tab, set()) & self.alive) - stored - await self.kept()
         assert not missing, f"answered for, and not stored: {missing}"
         return True
+
+    def torn(self, text: str) -> set[str]:
+        """The words a program wrote over a line of its own that are all there,
+        with what somebody typed in that line meanwhile between their
+        characters. A program's line keeps its brackets when its word changes,
+        and whoever types in the old line before they have the new one types
+        between characters that are gone: their words come out inside the new
+        one. Nothing of either is lost."""
+        between = r"(?:<\d+>|🙂)*"
+        return {
+            word
+            for word in self.written_over.values()
+            if re.search(f"<{between}{word[1:-1]}{between}>", text) is not None
+        }
 
     async def kept(self) -> set[str]:
         """What was typed in a document that the file no longer has: in its
@@ -305,6 +319,47 @@ class _History:
             for room in self.host.rooms:
                 self.late = self.host.say(room, quiet=True)
 
+    async def host_dies_with_a_write_on_its_way(self) -> None:
+        """A program writes. The host makes that of the document and is killed
+        as it sends the store that has it. Another host loads the document,
+        with the write still waiting, and only then does the store arrive. It
+        changes nothing: taken, the write would be let go with a state that the
+        second host never had, which makes the write again or stores over it."""
+        host = self.host
+        if host.is_away or not host.acts or not host.merges:
+            return
+        host.dies_with_a_write_on_its_way = True
+        try:
+            await self.write()
+        finally:
+            host.dies_with_a_write_on_its_way = False
+        late, host.on_its_way = host.on_its_way, None
+        if late is None:
+            return  # it had no write to make: the file has no document, or the write was refused
+        host.merges = False  # the second one has it noted, and has not made it yet
+        try:
+            _ = await host.load(await self.world.room())
+            before = await self.all_that_a_store_may_change()
+            answer = await host.ask("PUT", late[0], json=late[1])
+            assert await self.all_that_a_store_may_change() == before, (
+                f"a host that died changed something after another had loaded the document ({answer.status_code})"
+            )
+            assert answer.status_code in (404, 409, 412), answer.text
+        finally:
+            host.merges = True
+        await self.world.tell()
+
+    async def all_that_a_store_may_change(self) -> tuple[Any, ...]:
+        async with db.session() as session:
+            row = await session.get(FileDocument, self.world.entry)
+            waiting = await session.exec(
+                select(DocumentUpdate.key)
+                .where(col(DocumentUpdate.entry_id) == self.world.entry)
+                .order_by(col(DocumentUpdate.id))
+            )
+            held = None if row is None else (row.name, row.state, row.revision, row.owed_since, row.loader)
+            return held, waiting.all(), await self.world.read()
+
     async def host_goes_or_comes(self) -> None:
         self.host.is_away = not self.host.is_away
 
@@ -431,7 +486,7 @@ class _History:
                 assert tab.text() == text, "a browser isn't what the file says"
         await self.world.check_what_was_sent()
         found = WORD.findall(text)
-        assert not (lost := self.alive - {*found} - await self.kept()), f"lost: {lost}"
+        assert not (lost := self.alive - {*found} - self.torn(text) - await self.kept()), f"lost: {lost}"
         assert len({*found}) == len(found), f"said twice: {found}"
         # A deletion nobody had saved goes with the document it was made in.
         if not self.begins_again:
@@ -623,7 +678,17 @@ def _take_saves_of_another_document(patch: pytest.MonkeyPatch) -> None:
 NOTICED_WITHIN = int(os.environ.get("PROTOCOL_NOTICES", "40"))
 """How many histories each break gets to be noticed in."""
 
+def _take_a_store_from_any_host(patch: pytest.MonkeyPatch) -> None:
+    """Also from one that died, after another has loaded the document."""
+
+    async def whoever(*_: Any) -> bool:
+        return True
+
+    patch.setattr(documents, "is_loaded_by", whoever)
+
+
 BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
+    _take_a_store_from_any_host,
     _owe_the_host_nothing,
     _forget_what_was_typed_when_a_program_writes,
     _keep_nothing_browsers_bring,
