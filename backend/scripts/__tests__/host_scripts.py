@@ -152,6 +152,15 @@ def test_restoring_on_a_new_host_leaves_no_second_database(host: _Host):
     assert "drop database wsfs_replaced" in host.calls("docker")
 
 
+def test_the_documents_host_is_stopped_before_another_database_takes_the_place_of_its_own(host: _Host):
+    """It would go on from what it remembers of the one before."""
+    host.program("docker", DOCKER.format(ask="exit 0", dump="exit 1").replace('"ps "*) ;;', '"ps "*) echo 1 ;;'))
+    done = _restore(host)
+    assert done.returncode == 0, done.stderr
+    calls = host.calls("docker")
+    assert calls.index("stop app hocuspocus") < calls.index("alter database")
+
+
 def test_a_file_whose_copying_back_was_cut_short_is_copied_by_the_next_restore(host: _Host):
     """Not left half there under its whole name, where the next one skips it."""
     host.program("docker", DOCKER.format(ask="exit 0", dump="exit 1"))
@@ -213,6 +222,51 @@ def test_the_documents_host_is_replaced_while_the_backend_it_stores_with_still_s
     assert done.returncode == 0, done.stderr
     calls = host.calls("docker")
     assert calls.index("up -d --no-build --no-deps hocuspocus") < calls.index("up -d --no-build app")
+
+
+@pytest.mark.parametrize("database, stopped", [("2026-01-02T00:00:00Z", True), ("2025-12-31T00:00:00Z", False)])
+def test_a_documents_host_older_than_the_database_is_stopped_so_that_it_starts_afresh(
+    host: _Host, database: str, stopped: bool
+):
+    """The database may have been put back to an earlier moment meanwhile, and
+    `up` leaves the host's container, and all it remembers, as they are."""
+    _ = _deploy(host, "exit 0")
+    host.program(
+        "docker",
+        f"""case "$*" in
+            "inspect -f {{{{.State.StartedAt}}}} wsfs-aitutor-db") echo {database} ;;
+            "inspect -f {{{{.State.StartedAt}}}} wsfs-aitutor-hocuspocus") echo 2026-01-01T00:00:00Z ;;
+            "inspect "*|"ps "*) echo 0 ;;
+        esac""",
+    )
+    (host.root / "docker.calls").unlink()
+    done = host.script("prod.sh")
+    assert done.returncode == 0, done.stderr
+    before_it_starts = host.calls("docker").split("up -d --no-build --no-deps hocuspocus")[0]
+    assert ("stop hocuspocus" in before_it_starts) is stopped
+
+
+@pytest.mark.parametrize("restarting, looks", [(False, 6), (True, 3)])
+def test_only_the_restarts_since_the_update_say_that_the_documents_host_will_not_answer(
+    host: _Host, restarting: bool, looks: int
+):
+    """Docker's count holds those of last week too: a good update of the
+    backend alone was given up, and the way back undoes its migrations."""
+    _ = _deploy(host, "exit 0")
+    asked, counted = host.root / "asked", host.root / "counted"
+    host.program(
+        "docker",
+        f"""case "$*" in
+            "exec wsfs-aitutor-hocuspocus"*) echo >> {asked}; [ "$(wc -l < {asked})" -ge 6 ] ;;
+            "inspect -f {{{{.RestartCount}}}} wsfs-aitutor-hocuspocus")
+                {"echo >> " + str(counted) if restarting else ":"}
+                echo $((7 + $(cat {counted} 2>/dev/null | wc -l))) ;;
+            "inspect "*|"ps "*) echo 0 ;;
+        esac""",
+    )
+    done = host.script("prod.sh")
+    assert done.returncode == (1 if restarting else 0), done.stderr
+    assert asked.read_text().count("\n") == looks
 
 
 def test_production_does_not_start_without_the_secret_of_the_documents_host(host: _Host):

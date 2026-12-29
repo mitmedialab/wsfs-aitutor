@@ -460,10 +460,13 @@ lose less, choose one:
   ```
 
   If the second line stops running, the log piles up on this disk. To restore,
-  on a host whose database is empty or may be replaced:
+  on a host whose database is empty or may be replaced, stop the documents' host
+  with the rest: it remembers by number which updates it has merged, and a
+  database put back to an earlier moment gives the same numbers to new typing,
+  which the host would then leave out.
 
   ```bash
-  ./backend/cli/prod-compose.sh stop app db
+  ./backend/cli/prod-compose.sh stop app hocuspocus db
   docker run --rm -v wsfs-aitutor_db_data:/data -v ~/wsfs-aitutor-wal:/wal:ro pgvector/pgvector:pg16 bash -c '
     set -e; find /data -mindepth 1 -delete
     tar -C /data -xzf "$(ls /wal/base-*.tar.gz | tail -n 1)"
@@ -637,13 +640,16 @@ postgres -c 'show data_checksums'` says whether yours does. To turn them on for
 one that doesn't, back it up, and outside class hours:
 
 ```bash
-./backend/cli/prod-compose.sh stop app db
+./backend/cli/prod-compose.sh stop app hocuspocus db
 ./backend/cli/prod-compose.sh run --rm --no-deps -u postgres db pg_checksums --enable --progress -D /var/lib/postgresql/data
 ./backend/cli/prod.sh
 ```
 
 It rewrites every page once, and the app is down until it is done. An
-interrupted run is simply run again.
+interrupted run is simply run again. The documents' host is stopped too, as it is
+whenever the database is replaced or put back to an earlier moment: it would go on
+from what it remembers of the one before. `prod.sh` starts it afresh if it finds
+that the database started later than it did.
 
 ## When something is wrong
 

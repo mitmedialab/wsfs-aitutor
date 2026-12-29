@@ -228,12 +228,24 @@ if [ -n "$applied" ] && [ "$applied" != "$wanted" ]; then
     hold_backups
 fi
 
+# A database that started after the documents' host may be another one, or an
+# earlier state of the same (DEPLOY.md, "Losing less than an hour"). The host
+# remembers by number what it has merged, and such a database gives the same
+# numbers out again: it would take new typing for old. `up` leaves a container
+# that didn't change as it is, so the host is stopped first, and forgets.
+if [[ "$(running State.StartedAt "$AI_TUTOR_DB_CONTAINER")" > "$(running State.StartedAt "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" ]]; then
+    "$BACKEND_DIR/cli/prod-compose.sh" stop hocuspocus
+fi
+
 # Before the backend, while the one that serves is still there: the documents'
 # host stores what people have open as it stops, and the new one waits for a
 # backend.
 "$BACKEND_DIR/cli/prod-compose.sh" up -d --no-build --no-deps hocuspocus
 "$BACKEND_DIR/cli/prod-compose.sh" up -d --no-build app db caddy
+# Docker never sets these back while a container goes on running: one that
+# restarted last week still has its count.
 restarts="$(running RestartCount)"
+host_restarts="$(running RestartCount "$AI_TUTOR_HOCUSPOCUS_CONTAINER")"
 
 # The Caddyfile is mounted as one file, and `git pull` replaces it rather
 # than writing into it: the running Caddy keeps reading the old one, and
@@ -271,7 +283,7 @@ for _ in $(seq 1 90); do
         exit 1
     fi
     # Docker starts it again each time it exits: it is not going to answer.
-    if [ "$(running RestartCount)" -ge $((restarts + 3)) ] || [ "$(running RestartCount "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" -ge 3 ]; then break; fi
+    if [ "$(running RestartCount)" -ge $((restarts + 3)) ] || [ "$(running RestartCount "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" -ge $((host_restarts + 3)) ]; then break; fi
     sleep 2
 done
 
