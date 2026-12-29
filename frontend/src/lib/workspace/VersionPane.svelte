@@ -17,7 +17,7 @@
   import { besideFor, viewFor } from "../documents/views";
   import type { Payload, Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
-  import { versionBefore, type HistoryVersion } from "../wsfs/history";
+  import { rowOf, versionBefore, type HistoryVersion } from "../wsfs/history";
   import { Button } from "../components/ui/button";
   import VersionContent from "./VersionContent.svelte";
   import { describeVersion, type Look } from "./versions";
@@ -39,7 +39,7 @@
     /** How versions are looked at, kept from one to the next. */
     look: Look;
     /** What a version held. */
-    read: (transaction: string) => Promise<Payload>;
+    read: (version: HistoryVersion) => Promise<Payload>;
     /** List the next older ones. */
     onMore: () => void;
     /** Put this version back. */
@@ -56,14 +56,14 @@
   const hasTwoFaces = $derived(isDrawn || (look.mode === "view" && besideFor(path)?.standsForText));
 
   /** What it is compared with; never itself. */
-  const comparedWith = $derived(look.against === version.transaction ? "now" : look.against);
+  const comparedWith = $derived(look.against === rowOf(version) ? "now" : look.against);
   const previous = $derived(versionBefore(versions, version));
   const other = $derived(
     comparedWith === "now"
       ? undefined
       : comparedWith === "before"
         ? previous
-        : versions.find((one) => one.transaction === comparedWith),
+        : versions.find((one) => rowOf(one) === comparedWith),
   );
   const isPreviousListed = $derived(previous !== undefined || !more);
   $effect(() => {
@@ -71,14 +71,18 @@
   });
 
   /** What a version held, read again whenever `wanted` is another. */
-  const contentOf = (wanted: () => string | undefined) => {
+  const contentOf = (wanted: () => HistoryVersion | undefined) => {
     let content = $state.raw<{ payload?: Payload; failure?: string }>({});
+    const row = $derived.by(() => {
+      const version = wanted();
+      return version && rowOf(version);
+    });
     $effect(() => {
-      const transaction = wanted();
+      const version = row === undefined ? undefined : untrack(wanted);
       let isWanted = true;
       content = {};
-      if (transaction === undefined) return;
-      read(transaction).then(
+      if (version === undefined) return;
+      read(version).then(
         (payload) => isWanted && (content = { payload }),
         (reason) => isWanted && (content = { failure: reason instanceof Error ? reason.message : String(reason) }),
       );
@@ -86,18 +90,18 @@
     });
     return () => content;
   };
-  const held = contentOf(() => version.transaction);
-  const otherHeld = contentOf(() => (look.mode === "compare" ? other?.transaction : undefined));
+  const held = contentOf(() => version);
+  const otherHeld = contentOf(() => (look.mode === "compare" ? other : undefined));
 
   type Side = { key: string; label: string; payload?: Payload; failure?: string };
   const asPayload = (text: string): Payload => ({ kind: "text", text });
-  const chosen = $derived<Side>({ key: version.transaction, label: describeVersion(version), ...held() });
+  const chosen = $derived<Side>({ key: rowOf(version), label: describeVersion(version), ...held() });
   const opposite = $derived.by((): Side => {
     if (comparedWith === "now")
       return now === undefined
         ? { key: "now", label: "The file now", failure: "What the file says now could not be read." }
         : { key: "now", label: "The file now", payload: asPayload(now) };
-    if (other) return { key: other.transaction, label: describeVersion(other), ...otherHeld() };
+    if (other) return { key: rowOf(other), label: describeVersion(other), ...otherHeld() };
     if (comparedWith === "before" && isPreviousListed)
       return { key: "nothing", label: "Nothing: this is the first version", payload: asPayload("") };
     return { key: "", label: "" };
@@ -155,8 +159,8 @@
         >
           <option value="now">the file now</option>
           <option value="before">the version before it</option>
-          {#each versions.filter((one) => one !== version) as one (one.transaction)}
-            <option value={one.transaction}>{describeVersion(one)}</option>
+          {#each versions.filter((one) => one !== version) as one (rowOf(one))}
+            <option value={rowOf(one)}>{describeVersion(one)}</option>
           {/each}
         </select>
       </label>

@@ -431,8 +431,8 @@ export const mutations = (wiring: Wiring): Mutations => {
       flight.stop();
     },
 
-    restore: async (entry, version) => {
-      const payload = await transport.content(workspace, entry, version);
+    restore: async (entry, version, kept) => {
+      const payload = await transport.content(workspace, entry, version, kept);
       if (payload.kind !== "text")
         throw new Error(
           `Version ${version} of this file is ${payload.mime}, and putting bytes ` +

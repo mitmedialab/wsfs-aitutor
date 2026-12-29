@@ -7,7 +7,7 @@ import { isBeside, type HistoryVersion } from "../wsfs/history";
 export type Look = {
   /** What the version held, or how it differs from another. */
   mode: "view" | "compare";
-  /** What it is compared with: the file `now`, the version `before` it, or one by its transaction. */
+  /** What it is compared with: the file `now`, the version `before` it, or one by its row (`rowOf`). */
   against: string;
   /** The text of a file that is otherwise drawn. */
   asText: boolean;

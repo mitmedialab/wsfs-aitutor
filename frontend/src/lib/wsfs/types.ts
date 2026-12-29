@@ -226,8 +226,11 @@ export type Workspace = {
    *
    * By entry rather than by path: the caller is holding a room open on an id,
    * and the file may have been renamed since the version it is asking about.
+   *
+   * `kept`: the row of a history that keeps it (`HistoryVersion.kept`), if it
+   * has one. By its id alone it may be somebody else's version.
    */
-  at: (entry: Id, version: Version) => Promise<Payload>;
+  at: (entry: Id, version: Version, kept?: Id | null) => Promise<Payload>;
 
   /**
    * What this file has said, newest first: queued work, then what the server
@@ -248,7 +251,7 @@ export type Workspace = {
    * restoring over work you have not seen is how a restore loses more than it
    * recovers. The version restored from is still in the history afterwards.
    */
-  restore: (entry: Id, version: Version) => Promise<Submission>;
+  restore: (entry: Id, version: Version, kept?: Id | null) => Promise<Submission>;
   /**
    * Bytes the workspace keeps without them being a file in it -- pictures on
    * a whiteboard, figures the tutor drew. Named by their sha256, which `put`

@@ -254,6 +254,7 @@ export const hearSilence = async () => {
 const CALLS = {
   initialize: (wire) => wire.initialize("WS-1", []),
   content: (wire) => wire.content("WS-1", "E-1"),
+  "what was kept": (wire) => wire.content("WS-1", "E-1", "V-1", "K-1"),
   "content at a version": (wire) => wire.content("WS-1", "E-1", "V-1"),
   history: (wire) => wire.history("WS-1", "E-1", { before: "2026-01-01T00:00:00Z", limit: 5 }),
   "history, unbounded": (wire) => wire.history("WS-1", "E-1", {}),

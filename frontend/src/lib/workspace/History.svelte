@@ -32,7 +32,7 @@
    */
   import Clock from "@lucide/svelte/icons/clock";
   import type * as Y from "yjs";
-  import { gatherBursts, listOnce, versionBefore, type HistoryVersion } from "../wsfs/history";
+  import { gatherBursts, listOnce, rowOf, versionBefore, type HistoryVersion } from "../wsfs/history";
   import type { Payload, Workspace } from "../wsfs";
   import type { Id } from "../wsfs/contract";
   import { Badge } from "../components/ui/badge";
@@ -86,7 +86,7 @@
    * asking them to guess: seeing it is how you find out whether this is the
    * version you meant.
    */
-  let chosenTransaction = $state<string | undefined>(undefined);
+  let chosenRow = $state<string | undefined>(undefined);
 
   /** Bursts of saves opened up, by the newest in each. */
   let openedBursts = $state<Record<string, boolean>>({});
@@ -96,20 +96,21 @@
    * version is compared with the one LISTED before it, which is what its
    * reader sees there.
    */
-  const listed = $derived(bursts.flatMap((burst) => (openedBursts[burst[0].transaction] ? burst : burst.slice(0, 1))));
-  const burstSizes = $derived(new Map(bursts.map((burst) => [burst[0].transaction, burst.length])));
-  const chosen = $derived(listed.find((one) => one.transaction === chosenTransaction));
+  const listed = $derived(bursts.flatMap((burst) => (openedBursts[rowOf(burst[0])] ? burst : burst.slice(0, 1))));
+  const burstSizes = $derived(new Map(bursts.map((burst) => [rowOf(burst[0]), burst.length])));
+  const chosen = $derived(listed.find((one) => rowOf(one) === chosenRow));
   /** How it is looked at: the same for the next one picked. */
   let look = $state<Look>({ mode: "view", against: "now", asText: false });
 
   /** What each version held: it never changes, so each is read once. */
   const contents = new Map<string, Promise<Payload>>();
-  const readVersion = (transaction: string) => {
-    const known = contents.get(transaction);
+  const readVersion = (version: HistoryVersion) => {
+    const row = rowOf(version);
+    const known = contents.get(row);
     if (known) return known;
-    const reading = workspace.at(entry, transaction);
-    contents.set(transaction, reading);
-    reading.catch(() => contents.delete(transaction));
+    const reading = workspace.at(entry, version.transaction, version.kept);
+    contents.set(row, reading);
+    reading.catch(() => contents.delete(row));
     return reading;
   };
 
@@ -187,7 +188,7 @@
   $effect(() => {
     if (!open) return;
     untrack(() => {
-      chosenTransaction = undefined;
+      chosenRow = undefined;
       openedBursts = {};
       contents.clear();
       void read(false);
@@ -198,7 +199,7 @@
     restoringTransaction = version.transaction;
     failure = undefined;
     try {
-      const { settled } = await workspace.restore(entry, version.transaction);
+      const { settled } = await workspace.restore(entry, version.transaction, version.kept);
       const answer = await settled;
       if (answer.rejected) {
         failure = `That version was not put back: ${answer.reason}`;
@@ -267,17 +268,17 @@
           </p>
         {/if}
 
-        {#each listed as version (version.transaction)}
+        {#each listed as version (rowOf(version))}
           {@const change = changeIn(version)}
-          {@const others = openedBursts[version.transaction] ? 0 : (burstSizes.get(version.transaction) ?? 1) - 1}
+          {@const others = openedBursts[rowOf(version)] ? 0 : (burstSizes.get(rowOf(version)) ?? 1) - 1}
           <button
             type="button"
             class="hover:bg-muted/60 aria-[current=true]:bg-muted flex w-full flex-col gap-1 rounded-md px-3 py-2 text-left"
-            aria-current={version.transaction === chosenTransaction}
+            aria-current={rowOf(version) === chosenRow}
             data-region="version"
             data-standing={version.standing}
             data-transaction={version.transaction}
-            onclick={() => (chosenTransaction = version.transaction)}
+            onclick={() => (chosenRow = rowOf(version))}
           >
             <span class="flex w-full items-center gap-2">
               <span class="min-w-0 flex-1 truncate text-xs">{when(version)}</span>
@@ -317,7 +318,7 @@
               type="button"
               class="text-muted-foreground hover:text-foreground px-3 pb-1 text-xs underline-offset-2 hover:underline"
               data-region="show-saves"
-              onclick={() => (openedBursts[version.transaction] = true)}
+              onclick={() => (openedBursts[rowOf(version)] = true)}
             >
               {others === 1 ? "and a save" : `and ${others} saves`} in the two minutes before
             </button>
@@ -377,7 +378,8 @@
   who saved it; a refusal and an unsent write are the reader's own, and name
   nobody. Nor does merged typing. A reader's own saves that were kept beside the
   file are listed, and said to be that. A save the server was
-  sent more than once is listed once, as what became of it. A version is drawn
+  sent more than once is listed once, as what became of it, and one whose id is
+  somebody else's version is listed beside that, each with its own text. A version is drawn
   as its file is, read-only, and compared with the older one on the left; the
   drawn files are decks, since Monaco (`TextView.svelte`) needs a page.
 -->
@@ -453,6 +455,29 @@
     }
     expect(h.listVersions().map(([transaction]) => transaction)).toEqual(["TAKEN", "REFUSED", "V-1"]);
     expect(document.querySelector('[data-transaction="TAKEN"]')?.getAttribute("data-standing")).toBe("applied");
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}
+
+{#snippet whatWasKeptUnderAnotherSIdIsListedBesideTheirs(
+  History: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const taken = h.workspaceWithATakenId()}
+  <div bind:this={pocket.panel}>
+    <History workspace={taken.workspace} entry="E-1" path="words.cards" open={true} />
+  </div>
+  {test(async ({ expect, user, waitFor }) => {
+    await waitFor(() => expect(h.listVersions()).toEqual([["X", "typing", null], ["X", "typing", "by bob@example.edu"]]));
+    h.pickRow(1);
+    await waitFor(() => expect(h.titlesIn("preview")).toEqual(["Theirs"]), { timeout: 10_000 });
+    h.pickRow(0);
+    await waitFor(() => expect(h.titlesIn("preview")).toEqual(["Mine"]), { timeout: 10_000 });
+    h.press("restore");
+    await waitFor(() => expect(taken.restored).toEqual([["X", "K-1"]]));
     await user.keyboard("{Escape}");
     await h.sleep(300);
   })}

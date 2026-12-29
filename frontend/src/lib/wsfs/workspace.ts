@@ -240,13 +240,13 @@ export const connect = (options: Options): Workspace => {
    * the STREAM, and those are applied by definition -- they cannot be sitting
    * in this queue.
    */
-  const readAt: Workspace["at"] = async (entry, version) => {
-    const queuedItem = queue.find(version);
+  const readAt: Workspace["at"] = async (entry, version, kept) => {
+    const queuedItem = kept ? undefined : queue.find(version);
     if (queuedItem?.content !== undefined) {
       const text = await outbox.textOf(queuedItem, queue, bytes);
       return { kind: "text", text };
     }
-    return transport.content(workspace, entry, version);
+    return transport.content(workspace, entry, version, kept);
   };
 
   const rescuer = rescueAndRecovery({ workspace, keptUnder, transport, timing: options.timing });

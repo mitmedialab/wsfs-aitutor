@@ -96,6 +96,32 @@ export const VERSIONS_BESIDE: HistoryVersion[] = [
   { transaction: "D-1", at: at("2026-12-18T10:01:00Z"), standing: "draft", origin: "typing", kind: "text", size: 4, why: null, saved_by: null },
 ];
 
+/**
+ * A file with a version of somebody else's under the id of a save of the reader's,
+ * which was refused for that and is kept for them. What was read, and put back.
+ */
+export const workspaceWithATakenId = () => {
+  const held: Record<string, string> = { X: deckText("Theirs"), "K-1": deckText("Mine") };
+  const restored: unknown[][] = [];
+  const versions: HistoryVersion[] = [
+    { transaction: "X", kept: "K-1", at: at("2026-12-18T10:02:00Z"), standing: "refused", origin: "typing", kind: "text", size: 4, why: "that id is already in use" },
+    { transaction: "X", at: at("2026-12-18T10:01:00Z"), standing: "applied", origin: "typing", kind: "text", size: 6, why: null, saved_by: "bob@example.edu" },
+  ];
+  const workspace = {
+    history: async () => ({ versions, more: false, hasServerAnswered: true }),
+    read: async () => ({ kind: "text", text: "now" }),
+    at: async (_: string, transaction: string, kept?: string | null) => ({ kind: "text", text: held[kept ?? transaction] }),
+    restore: async (_: string, ...what: unknown[]) => {
+      restored.push(what);
+      return { settled: Promise.resolve({ rejected: false }) };
+    },
+  } as unknown as Workspace;
+  return { workspace, restored };
+};
+
+/** Pick a row by its place, where two have one transaction. */
+export const pickRow = (at: number) => document.querySelectorAll<HTMLElement>('[data-region="version"]')[at]?.click();
+
 /** Each version listed that the file never was, as `[transaction, what became of it, why, that in full]`. */
 export const listStandings = () =>
   [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].flatMap((row) => {

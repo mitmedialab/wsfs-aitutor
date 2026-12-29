@@ -85,15 +85,24 @@ export const mergeHistory = (
  * it refused one, and a save that goes out again as its page goes (`rescue.ts`)
  * can be refused then, for overtaking the one in front of it, and be refused
  * again or taken on the next visit: several rows, one transaction.
+ *
+ * NOT WHAT THE SERVER KEPT FOR ITS READER UNDER THE ID OF SOMEBODY ELSE'S VERSION
+ * (SYNCING.md, rule 18): that is another text, and is listed beside it. The server
+ * leaves out what became a version of the reader's own.
  */
 export const listOnce = (versions: HistoryVersion[]): HistoryVersion[] => {
   const taken = new Set(versions.filter((one) => one.standing === "applied").map((one) => one.transaction));
-  const listed = new Set<Transaction>();
-  return versions.filter(({ transaction, standing }) => {
-    if (listed.has(transaction) || (taken.has(transaction) && standing !== "applied")) return false;
-    return listed.add(transaction);
+  const listed = { version: new Set<Transaction>(), other: new Set<Transaction>() };
+  return versions.filter(({ transaction, standing, kept }) => {
+    const isVersion = standing === "applied";
+    const alike = listed[isVersion ? "version" : "other"];
+    if (alike.has(transaction) || (!isVersion && taken.has(transaction) && !kept)) return false;
+    return alike.add(transaction);
   });
 };
+
+/** What tells a row of a history from every other: two may have one transaction. */
+export const rowOf = ({ transaction, kept }: Pick<HistoryVersion, "transaction" | "kept">) => kept ?? transaction;
 
 /**
  * What the file said before `version` was written: the newest one below it

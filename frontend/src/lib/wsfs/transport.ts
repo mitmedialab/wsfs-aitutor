@@ -111,12 +111,13 @@ export type Transport = {
     options?: { keepalive?: boolean; isWanted?: IsWanted },
   ) => Promise<Response>;
   /**
-   * A file's content: as it stands, or at `version`.
+   * A file's content: as it stands, or at `version`. Or what the server `kept`
+   * for whoever asks and did not make a version, by the row that keeps it.
    *
    * Bytes whose row is kept and whose blob is gone come back with
    * `missing: true` rather than as an error.
    */
-  content: (workspace: Id, entry: Id, version?: Version) => Promise<Payload>;
+  content: (workspace: Id, entry: Id, version?: Version, kept?: Id | null) => Promise<Payload>;
   /**
    * Upload bytes under their sha256, before a write names them.
    *
@@ -768,8 +769,8 @@ export const http = (
       );
     },
 
-    content: async (workspace, entry, version) => {
-      const query = version === undefined ? "" : `?content=${version}`;
+    content: async (workspace, entry, version, kept) => {
+      const query = kept ? `?kept=${kept}` : version === undefined ? "" : `?content=${version}`;
       return readPayload(
         await send(`${workspaces(workspace)}/entries/${entry}/content${query}`),
       );
@@ -1107,6 +1108,8 @@ declare namespace http {
        * with the newest instead.
        */
       [args: [call: "content at a version"], expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/content?content=V-1">],
+      /** What was kept is asked for by the row that keeps it: by its id alone it may be somebody else's version. */
+      [args: [call: "what was kept"], expected: GetRequest<"/wsfs/workspaces/WS-1/entries/E-1/content?kept=K-1">],
       /**
        * History is paged by `before`, encoded, and `limit`; the server clamps
        * the limit to 1-100 and pages by time rather than offset so that rows
