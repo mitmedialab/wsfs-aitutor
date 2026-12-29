@@ -264,7 +264,9 @@ export const judgingServer = (starters: Record<string, string>) => {
   const judge = (request: SubmittedRequest, by: string): Response => {
     const { op, transaction, id } = request;
     if (op === "snapshot") {
-      const known = (request as SnapshotRequest).entries.filter((one) => files.has(one.id));
+      const { entries } = request as SnapshotRequest;
+      if (entries.length === 0) return { rejected: true, reason: "a snapshot of nothing describes nothing" };
+      const known = entries.filter((one) => files.has(one.id));
       if (known.length === 0) {
         snapshotsOfNothing.add(transaction);
         return { rejected: true, reason: "none of the entries named are in this workspace" };
