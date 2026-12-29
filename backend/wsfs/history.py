@@ -43,13 +43,15 @@ def _build_occurrence(transaction: UUID, offset: int | None, accepted_at: dateti
 
 
 def _standing(reason: str) -> Standing:
-    """A draft and a refusal share a table and mean opposite things.
+    """A draft and a refusal share a table and mean opposite things. A save
+    kept beside the file (`Refusal.NOT_SEEN`) is a draft too: nobody declined
+    it, and it is not what the file says.
 
     One is the system declining; the other is a client asking to keep work it
     could not share. Telling a user the second was "refused" would report
     their own caution as a failure.
     """
-    return Standing.DRAFT if reason == Refusal.NOT_SHARED else Standing.REFUSED
+    return Standing.DRAFT if reason in (Refusal.NOT_SHARED, Refusal.NOT_SEEN) else Standing.REFUSED
 
 
 async def _list_applied_versions(
@@ -115,9 +117,12 @@ async def _mine(
     """Each transaction once, as it was answered last: what was refused may be
     asked again, and done then, and that is in the logs.
 
-    NOT THE SAVES KEPT BESIDE THE FILE (`Refusal.NOT_SEEN`). Two people who type
-    at once each make many, and what they typed is in the file with the rest.
-    They are kept for whoever names them, a snapshot above all.
+    THE SAVES KEPT BESIDE THE FILE TOO (`Refusal.NOT_SEEN`), as drafts that say
+    why. Two people who type at once each make many, and what they typed is in
+    the file with the rest. But while the documents' host is away, or a write
+    waits for it, they are all there is of what their author did: minutes of
+    work that no version in the file's history shows. Only their author is
+    shown them, like everything here.
     """
     versions: list[Version] = []
     for table in REFUSED_CONTENT:
@@ -126,7 +131,6 @@ async def _mine(
             col(table.entry_id) == entry_id,
             col(table.workspace_id) == workspace_id,
             col(table.user_id) == user_id,
-            col(table.reason) != Refusal.NOT_SEEN,
             ~exists().where(
                 col(later.transaction) == col(table.transaction),
                 col(later.entry_id) == entry_id,

@@ -175,7 +175,7 @@ Meanwhile, in the browser that was typed in:
    |---|---|
    | `content` | the text on screen, all of it, whoever typed it |
    | `document` | the name of the document it was typed in |
-   | `content_version` | the newest version of the file that this document is known to have |
+   | `content_version` | the newest version of the file that is known to be in this document (rule 2), or the save before, while that has no answer |
    | `update` | the characters the backend isn't known to have (`#beyond`), whoever typed them |
    | `origin` | what the save was made for |
 
@@ -198,16 +198,28 @@ Meanwhile, in the browser that was typed in:
    in one transaction:
    - If `content_version` is the head, and no write from outside waits, the text
      is a new version, and the head.
-   - Otherwise the text is kept beside the file (`_keep_beside`).
-   - Either way the update is kept for the host (`documents.hand_in`).
+   - So it is when the save names an older version and its text is the head's,
+     to the letter. The host made a version of what somebody typed before
+     their own save of it arrived: theirs is their version of the same text.
+   - Otherwise the text is kept beside the file (`_keep_beside`). Its author,
+     and nobody else, finds it in the file's history as a draft that says why.
+   - Either way the update is kept for the host (`documents.hand_in`), and the
+     document says that the host owes it a look (`documents.owe`,
+     `wsfs_documents.owed_since`).
 8. Once that is committed, `Submission.commit` tells the host of the save
-   (`pull`). **The host hears of every save,** even one that brings nothing new.
+   (`pull`). **The host comes for every save,** even one that brings nothing new.
    A page can hear of a version by the workspace's stream before its words have
    come by the websocket. What it saves then names the head and lacks those
    words. The host answers a `pull` by storing its document once more, and then
-   the file says what everybody typed. Nobody waits for that. A `pull` that
-   doesn't arrive is made up for: the host asks what is waiting as it starts and
-   every 30 seconds (`LiveDocuments.sweep`).
+   the file says what everybody typed. Nobody waits for that. **A `pull` only
+   saves time.** That the host owes the document a look is stored in the
+   transaction that made it so: with every save, every undelete, every write
+   from outside, and every store of the host's own while people type. Only a
+   store with nobody typing and nothing waiting pays it. The host asks for all
+   it owes as it starts and every 30 seconds (`LiveDocuments.sweep`,
+   `GET /internal/documents/waiting`, the one that has waited longest first), so
+   a `pull` that is lost, or that the host fails at, costs that long and nothing
+   else.
 
 So a save needs no host, and never waits for one.
 
@@ -218,9 +230,9 @@ So a save needs no host, and never waits for one.
    [`documents.ts`](hocuspocus/src/documents.ts)). It also stores when the last
    person leaves, and as it is stopped. A store is a `PUT` to
    [`internal_documents.py`](backend/routes/internal_documents.py) of the
-   document's bytes, its text, how far through the waiting updates it has come
-   (`absorbed`), the write from outside that it has now if there is one (`wrote`),
-   and whether nobody is typing (`quiet`).
+   document's bytes, its text, which of the waiting updates those bytes have, each
+   by its key (`absorbed`), the write from outside that they have now if there is
+   one, by its key (`wrote`), and whether nobody is typing (`quiet`).
 10. `hold_document` in `service.py` stores the bytes, and lets go of what they
     have. **What the host sends becomes the head by a rule of its own:**
 
@@ -235,10 +247,14 @@ So a save needs no host, and never waits for one.
     file would lose what somebody just saved or wrote. The answer has all that
     waits. The host takes it in and stores again.
 
-    That version has the origin `merge` and no author.
+    That version has the origin `merge` and no author. Stored again with the
+    same text, as when the first answer was lost, it makes nothing, and
+    everybody is told of that version once more (`_tell_again`).
 
 When one person types alone, their saves are the versions, and the host's text is
-the same: it adds none. When two type at once, one save is the head, another is
+the same: it adds none, unless it is the quicker. Then its version comes first,
+with no author, and the person's save of the same text is a version after it,
+with their name (step 7). When two type at once, one save is the head, another is
 kept beside, and a second after they pause the host's text is the version that has
 both. In between, the head can lack a classmate's words for about a second.
 
@@ -251,9 +267,15 @@ both. In between, the head can lack a classmate's words for about a second.
     beside makes no event: its answer takes it out.
 12. `Room.hear` in
     [`room.svelte.ts`](frontend/src/lib/workspace/room.svelte.ts) notes the
-    version (`RoomStore.hear`). A page that is connected to the host gets the
-    characters from there. A page that isn't asks the backend for the document
-    (`Room.catchUp`).
+    version (`RoomStore.hear`). **To hear of a version is not to have it.** A page
+    that is connected to the host gets the characters from there, and right after
+    them, on the same websocket, a message that says which version the document
+    has all of by now: `{"includes": "<version>"}` (`onStateless` in
+    `collaboration/hocuspocus.ts`, `RoomStore.include`). The host sends one after
+    each store and pull that the backend has answered, and to each page as it
+    comes. If none names the version within a few seconds, the page asks the
+    backend for the document (`Room.catchUp`). A page that isn't connected asks at
+    once.
 
 ### A write from outside
 
@@ -302,8 +324,8 @@ screen says. Nor does an editor show it that opens the file meanwhile:
 its `version` the one before the oldest write that waits.
 
 A page that isn't connected to the host asks for the document again until its
-version is the file's, less and less often (`RoomStore.look`): nobody tells it when
-the host has merged. That holds for a page that can't reach the host though others
+version is the file's, less and less often (`RoomStore.#follow`): nobody tells it
+when the host has merged. That holds for a page that can't reach the host though others
 can. What it has typed it saves once, and not again on the same version, which
 would only be kept beside again. Its toolbar says "Saved, not live" meanwhile.
 
@@ -359,7 +381,10 @@ alone.
 2. **This computer's copy** is read into it (`persist`).
 3. **The seed.** With no copy, and the file still at the version the document is
    named after, the document begins here (`seedOf` in
-   [`seed.ts`](frontend/src/lib/workspace/seed.ts)). Nobody has to be asked. The
+   [`seed.ts`](frontend/src/lib/workspace/seed.ts)). It is given that version's
+   text (`Rooms.seedText`), also while this browser shows something else for the
+   file: a write of its own that waits. If this browser doesn't have that text, the
+   document comes from the backend. Nobody has to be asked. The
    host makes the same characters (`buildSeed` in
    [`seed.ts`](hocuspocus/src/seed.ts)), because both take the client id from the
    document's name. A test on each side holds the same bytes.
@@ -392,8 +417,11 @@ said, whoever had typed it.**
    last word, say), it saves the file there and then. It has the save's id at
    once, and waits for nothing.
 2. `Workspace.snapshot` in [`snapshots.ts`](frontend/src/lib/wsfs/snapshots.ts)
-   names that save, or the newest one still in the outbox, or the version the
-   file is at. It queues the snapshot there and then, in the outbox like anything
+   names that save, or the version that this browser shows for the file. **Which
+   version it shows and what that says is one answer** (`Workspace.shown`), for the
+   editor, for a snapshot and for whoever reads the file. It is what a write of
+   this page's own says as long as that waits and could still be the file's, and
+   what the file is at otherwise. It queues the snapshot there and then, in the outbox like anything
    else, so it outlives an outage and the page. It may reach the server before the
    saves it names. Only the create of a file it names always goes first.
 3. **The server keeps the snapshot as it names things,** also a save that it hasn't
@@ -436,9 +464,9 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, and sends the outbox and whatever is in no save. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Host killed.** | Each browser that has the file open, and the backend, up to the last store, with every save and every write from outside. | The same. | The host starts with what is stored and what waits. Each browser brings what it lacks. |
-| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page counts nothing as stored until the backend has said what it has, and brings the rest (`RoomStore.send`). |
+| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page hears that the file is at a version it was at before, or that its save was kept beside. It counts nothing as stored until the backend has said what it has, and brings the rest, though nobody types again (`RoomStore.hear`, `RoomStore.#hearAnswer`). |
 | **Backend set back to before the file was made.** | The browsers that have it open. | Refused: there is no such file. | Each of those browsers makes the file again from its text, and one file comes of all that (rule 19). |
-| **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one, and says that something is in the file's history (`Rooms.goOnIn`). |
+| **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one. If its screen said something else than the file does now, that text is kept in its author's history, whatever the backend had of it before, and the page says so (`Rooms.goOnIn`, `RoomStore.keepUnless`). |
 | **The file was deleted.** | The host and the backend, for as long as somebody types on. What was on screen is a draft too (`Room.standDown`). | Refused, its text kept, and its characters kept for the host. | The person closes the file. If it is brought back, what was typed since is in it (`_apply_undelete`). |
 | **Bytes were written over the text.** | The file. What was on screen is kept as a draft (`Room.standDown`). | Refused, and its text kept. | Final. The person closes the file. |
 
@@ -499,16 +527,26 @@ also breaks the backend in eight ways and checks that it notices
 2. **A save is the head only if it names the head, and nothing from outside waits to
    be merged.** Whoever had not seen what the file says would otherwise take out
    what they never saw. It is no failure for its author, and nobody is told of one.
+   (One whose text is the head's takes nothing out, and is a version whatever it
+   names.)
+   **And a page names only a version that it knows to be in its document**
+   (`RoomStore.#proof`). Three things prove that: the backend's answer for the
+   document, the host's message that the document includes the version, and the
+   answer that a save of the page's own became one. To hear of a version proves
+   nothing, connected or not. So while two people type, some saves are kept beside
+   that would have been the head, and the host's text follows a second later.
    *Tests:* `test_the_head_is_the_newest_that_knew_the_one_before` (`documents.py`),
    `test_nobody_s_save_is_what_the_file_says_while_a_write_waits`
    (`outside_writes.py`),
    `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
    `connect.save.KeptBeside` (`mutations.ts`), `Room.TypedAtOnce`
-   (`room.svelte.ts`).
+   (`room.svelte.ts`), `RoomStore.SavedSoonAfterSomebodyElse` and
+   `RoomStore.OnASilentConnection` (`room-store.ts`).
 3. **A snapshot names what was on screen,** a classmate's last word included, and
    nothing else is ever shown for it.
    *Tests:* `createSnapshotTaker.NamesTheScreen` (`snapshot.ts`), and
-   `e2e/browser/snapshot-on-screen.mjs`. With no connection, or if the page dies:
+   `e2e/browser/snapshot-on-screen.mjs`. While a write or a draft of this page's own
+   waits: `connect.snapshot.NothingHidden` (`snapshots.ts`). With no connection, or if the page dies:
    `connect.snapshot.WithNoConnection` (`snapshots.ts`). From two tabs:
    `persistenceMechanism.SavesOfTwoTabs` (`indexed.ts`). Before the save arrives:
    `test_a_snapshot_names_what_was_on_screen_before_that_save_arrives`
@@ -517,26 +555,36 @@ also breaks the backend in eight ways and checks that it notices
 ### The document
 
 4. **A document has a name, and characters of two documents never meet.** The name
-   is the version it began at, and whoever begins it makes the same characters. It
+   is the version it began at, and whoever begins it makes the same characters,
+   which are that version's and never those of a write that waits here
+   (`Rooms.seedText`). It
    is part of the room's name and of the browser's copy's (`copyName` in
    `collaborator.ts`), and is said in every save. **The backend refuses a save and
    a store of another document** (`_is_of_its_document`; `load_document` and
    `store_document` in `main.py`). That check alone keeps the file from ever
    saying its text twice, whatever a browser does. A browser that learns of
    another document merges nothing: it goes on in the new one, and keeps what it
-   had and the file doesn't in the author's history (`Rooms.goOnIn`).
+   had and the file doesn't in the author's history (`Rooms.goOnIn`). Which
+   document a file has comes with every version the stream tells of (`applyWrite` in
+   `confirmed.ts`).
    *Tests:* `seedOf.SameAsHocuspocus` (`workspace/seed.ts`), `seed.test.ts`
    (the host), `test_everybody_begins_a_document_with_the_same_characters`,
    `test_two_who_begin_a_document_at_once_have_the_same` and
    `test_a_document_ends_with_the_text_and_later_text_begins_another`
    (`documents.py`), `test_a_document_that_ends_takes_nothing_with_it`
    (`protocol.py`), `Room.AnotherDocument` and `Room.AnotherDocumentForAll`
-   (`room.svelte.ts`), `persist.AnotherDocument` (`collaborator.ts`).
+   (`room.svelte.ts`), `persist.AnotherDocument` (`collaborator.ts`),
+   `Rooms.OpenedOnAWaitingWrite`, `Rooms.OpenedAfterOthersBegan` and
+   `Rooms.ReopenedWithNoDisk` (`rooms.ts`), `RoomStore.BackAtAnotherDocument`
+   (`room-store.ts`), `applyEvent.WriteInADocument` (`confirmed.ts`).
 5. **What a browser hands in is stored with its save, and let go of only once the
    host's stored bytes have it.** One transaction has the text and the update.
-   `documents.store` deletes the updates up to `absorbed` and the one write
-   `wrote`, and only together with a state that is newer than the one it has. An
-   `absorbed`, however high, lets no write go.
+   `documents.store` deletes the updates that `absorbed` names and the one write
+   that `wrote` names, each by its key, and only together with a state that is
+   newer than the one it has. `absorbed` lets no write go, and a key of nothing
+   that waits lets nothing go. A document is loaded with its bytes and what
+   waits in one statement (`documents.read`), so what is listed is not in the
+   bytes.
    *Tests:* `test_a_save_needs_no_host` (`saves.py`),
    `test_what_browsers_brought_waits_until_the_host_says_it_has_it`,
    `test_only_what_is_newer_is_stored` and
@@ -546,8 +594,11 @@ also breaks the backend in eight ways and checks that it notices
 6. **The host's text becomes a version only when it has all that was saved and
    written, and that version is nobody's.** `hold_document` makes none while
    anything waits, and `LiveDocuments.#store` stores again at once. **And the host
-   hears of every save,** so that one that lacks something doesn't stay the head.
-   *Tests:* `test_what_is_typed_is_a_version_once_it_is_quiet_and_is_nobodys`,
+   comes for every save,** so that one that lacks something doesn't stay the head:
+   told or not, it owes that (`owed_since`, flow step 8).
+   *Tests:* `test_a_save_that_brings_nothing_is_come_for_though_the_host_never_heard_of_it`,
+   `test_what_was_stored_while_people_typed_is_come_for_when_the_host_died_and_they_left`,
+   `test_what_was_typed_in_a_deleted_file_is_come_for_once_it_is_back`, `test_what_is_typed_is_a_version_once_it_is_quiet_and_is_nobodys`,
    `test_a_version_the_host_makes_is_a_merge_with_no_author_whoever_it_names`
    (`documents.py`),
    `test_a_page_that_only_heard_of_the_newest_version_takes_nothing_out_of_the_file`
@@ -618,21 +669,27 @@ also breaks the backend in eight ways and checks that it notices
     *Tests:* `SharedTextFile.TypedInOnceItsDocumentIsHere` (`open-file.svelte.ts`),
     `Rooms.OpenedThroughAnOutage` (`rooms.ts`), `Room.ThisMachinesCopy` and
     `Room.OpensAtOnce` (`room.svelte.ts`).
-12. **While the host is away, whatever the document has and the backend hasn't gets
-    saved.** `RoomStore.#stored` is what the backend is known to have. What the
-    document has beyond that is unsaved, whoever typed it, and nothing else decides
-    it. It is worked out each time, so a save that is refused, or that nobody knows
-    the fate of, has nothing to put back. Whoever made an edit saves it, and that
-    alone can leave the file short: a page may die with its typing on a classmate's
-    screen and in no save. So each page looks two to four seconds after the last
-    change, and less and less often after that, up to every 15 to 30 seconds
-    (`RoomStore.look`). It looks for the other way round too: for a version of the
-    file that this document lacks, because it waits for the host. **While the page is connected and the host has all it has,
-    there is nothing to look for:** the host stores it. A page of somebody who may
-    only read saves nothing. It says "Not all in the file" when neither the backend
-    nor the host is known to have something on its screen.
-    *Tests:* `RoomStore.Unsaved` and `RoomStore.AskedWithNoEnd`
-    (`room-store.ts`), `describe.NotInTheFile` (`saved.ts`), `Room.LeftInTheMiddle`,
+12. **Whatever the document has and the backend hasn't gets saved,** by the host
+    while it is there, and by whoever has the file open while it isn't.
+    `RoomStore.#has` is what the backend is known to have: what it last said that it
+    has, and what a save has brought since, once that has its last answer. The first
+    try of a save says nothing if it fails. What the document has beyond that is
+    unsaved, whoever typed it, and nothing else decides it. A backend that was put
+    back to a backup has less than it said, so `#has` is empty from the moment a page
+    has reason to think so until the backend has said again what it has.
+    Whoever made an edit saves it, and that alone can leave the file short: a page
+    may die with its typing on a classmate's screen and in no save. So each page
+    looks two to four seconds after the last change, and less and less often after
+    that, up to every 15 to 30 seconds, **until the file says what is on screen**
+    (`RoomStore.look`). While the page is connected and the host has all it has, that
+    is the host's to do, and the page only looks on: the host may be gone before it
+    has stored it. What the backend refuses is not sent again before something more
+    is typed. A page of somebody who may only read saves nothing.
+    *Tests:* `RoomStore.Unsaved`, `RoomStore.AskedWithNoEnd`,
+    `RoomStore.OutlivesTheService`, `RoomStore.BackAtAnOwnSave`,
+    `RoomStore.AfterAFailedTry`, `RoomStore.Refused`, `RoomStore.Alone` and
+    `RoomStore.WordsOfThisMachine` (`room-store.ts`), `describe.NotInTheFile`
+    (`saved.ts`), `Room.LeftInTheMiddle`,
     `Room.ShutAgainAtOnce`, `Room.ManyType`, `Room.AnotherPagesTyping`,
     `Room.TypedWithNoService`, `Room.AfterTheServerWentBack`, `Room.NoService`,
     `Room.WrittenWhileTwoType`, `Room.SavedOverAWrite`,
@@ -835,8 +892,14 @@ also breaks the backend in eight ways and checks that it notices
   a request carries 64 MB (`isTooLong` in `mutations.ts`).
 - **An update has every deletion there ever was in its document,** as Yjs writes
   one, so a file that was edited in many thousands of places has large ones. One
-  longer than 16 Mi characters of base64 is refused (`LONGEST_UPDATE` in
-  `service.py`). The text is kept.
+  longer than 16 Mi characters of base64, about 12 MB, is refused (`LONGEST_UPDATE`
+  in `service.py`). The page knows that (`MOST_UPDATE` in `mutations.ts`): it doesn't
+  send such a save, and says "Not saved" and why. While the host is there, the file
+  has it from the host.
+- **A backend that is set back to a backup in which the file is at the same version**
+  says nothing that a page could notice. What saves kept beside the file had brought
+  since, and the host hadn't made a version of, is missing there until the host or
+  another save brings it, or the file is opened again.
 - **Somebody who may write to a file, and makes their own updates,** can use
   another person's client id ahead of them. What that person types next is then
   taken for something the document has, and is in their saves and not in the file.
@@ -923,11 +986,20 @@ SELECT entry_id, name, content_version FROM wsfs_heads WHERE workspace_id = '<id
 2. Is the text missing on the screen, or was it missing when the file was run,
    handed in or opened elsewhere? The first is about the document, the second about
    the file.
-3. What did the toolbar say? "Synced" is said only when the server or the host has
-   answered for everything on screen
-   ([`saved.ts`](frontend/src/lib/workspace/saved.ts)). "Not saved yet" means that
-   they hadn't, "Saved, not live" that the host was away, and "Not all in the
-   file" that they may only read it, and see something that was never saved.
+3. What did the toolbar say? What it says is worked out in
+   [`saved.ts`](frontend/src/lib/workspace/saved.ts), and shown by `SyncState.svelte`:
+
+   | It says | What was true |
+   |---|---|
+   | Synced | The backend had answered for everything on screen, or the host had it, which gives it to the backend within seconds. |
+   | Saving | Something on screen was not known to have reached either, for less than five seconds. |
+   | Not saved yet | The same, for longer. The page goes on trying by itself. |
+   | Not saved | The backend refused what is on screen, or it was more than one save can carry. Nothing sends it again before something more is typed. |
+   | Saved, not live | Everything on screen had reached the backend. The host had been out of reach for five seconds, so others see it late. |
+   | Syncing | The file was just opened. Its document wasn't here yet, and nobody could type. |
+   | Catching up | The page was asking the backend for what it missed. Or, for somebody who may only read, something on screen wasn't known to be in the file, for less than five seconds. |
+   | Not all in the file | They may only read, and see something that is not known to be in the file. |
+   | Not syncing | The file was deleted, or bytes were written over it. What is typed is kept in its history. |
 4. Was a second tab, a second computer or a second person in the file? Did the
    tutor or a program write it?
 5. Is the tab, or that browser on that computer, still there? **If so, don't let
@@ -1067,6 +1139,11 @@ lose or double text, or make a snapshot say what nobody saw.
   version it is named after.
 - **Saving a text made ready beforehand,** or waiting before the text is read. A
   save says what is on screen at the moment it is asked for.
+- **Naming the newest version that a page has heard of** in a save, since the page is
+  connected and will have it in a moment. In that moment the save takes out of the
+  file what somebody else just wrote, in the name of somebody who never saw it.
+- **Beginning a document with what this browser shows,** since that is nearly always
+  the version it is named after.
 - **Leaving out a save because its text was saved before,** or because the host
   has the characters. A snapshot may be about to name it.
 - **Binding the editor before there is a document,** to show it sooner. The

@@ -24,7 +24,9 @@ from database.models.workspace_subscription import WorkspaceSubscription
 from database.root import db
 from database.sqlmodel_utils.management import create_tables_for_models
 from routes.auth import create_access_token
+from wsfs import history
 from wsfs import models as wsfs
+from wsfs.contract import Refusal
 from wsfs.blobs import digest_of
 from wsfs.main import place
 from wsfs.minted import mint
@@ -228,7 +230,7 @@ async def test_a_page_is_read_from_the_files_own_index_already_in_order(
         await connection.rollback()
 
 
-async def test_nothing_is_listed_twice_and_a_save_kept_beside_not_at_all(
+async def test_nothing_is_listed_twice_and_a_save_kept_beside_is_its_author_s_draft(
     test_session: TestSession,
     test_client: TestClient,
     test_student: TestStudent,
@@ -282,6 +284,7 @@ async def test_nothing_is_listed_twice_and_a_save_kept_beside_not_at_all(
     _, answer = await me.submit(**late)
     assert answer["rejected"] is False and not answer.get("draft")
 
+    page: dict[str, Any] = {}
     for size in (1, 2, 100):
         shown: list[tuple[str, str]] = []
         before: dict[str, str] = {}
@@ -296,9 +299,19 @@ async def test_nothing_is_listed_twice_and_a_save_kept_beside_not_at_all(
         assert shown == [
             (late["transaction"], "applied"),
             (stale["transaction"], "refused"),
+            (beside["transaction"], "draft"),
             (str(second), "applied"),
             (str(first), "applied"),
         ]
+    # Their own save that was kept beside the file says why it is no version,
+    # and nobody else is shown it.
+    [kept] = [one for one in page["versions"] if one["transaction"] == beside["transaction"]]
+    assert (kept["why"], kept["saved_by"], kept["origin"]) == (Refusal.NOT_SEEN, None, "typing")
+    classmate = await User(email=f"history-classmate-{uuid4().hex}@example.edu").create(test_session)
+    async with db.session() as session:
+        theirs, _ = await history.of_entry(session, test_workspace.id, entry, classmate.id, None, 100)
+    assert beside["transaction"] not in {str(one.transaction) for one in theirs}
+    assert late["transaction"] in {str(one.transaction) for one in theirs}
     assert await me.text_of(entry, UUID(beside["transaction"])) == "beside\n"
 
 

@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlmodel import col, desc, select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -77,9 +77,14 @@ async def _refused_write(
     Newest of its transaction, which matters only for a request re-sent after
     a dropped connection: refused twice, two rows, and the one this client was
     holding when it gave up is the later.
+
+    OF WHOEVER SPENT THE ID FIRST. Somebody else who presents it afterwards is
+    refused (`service._is_somebody_else_s`), and what they sent is kept as
+    every refusal is, under the same id. That must not be what the id reads
+    back as: a snapshot of the first names it.
     """
     for table in REFUSED_CONTENT:
-        row = (
+        rows = (
             await session.exec(
                 select(table)
                 .where(
@@ -87,11 +92,11 @@ async def _refused_write(
                     col(table.transaction) == content_id,
                     col(table.entry_id) == entry_id,
                 )
-                .order_by(desc(col(table.timestamp)))
+                .order_by(col(table.timestamp), col(table.id))
             )
-        ).first()
-        if row is not None:
-            return row
+        ).all()
+        if rows:
+            return [row for row in rows if row.user_id == rows[0].user_id][-1]
     return None
 
 

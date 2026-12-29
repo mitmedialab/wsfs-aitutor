@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import update
 from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from conftest import TestSession
 from database.models.user import User
@@ -26,7 +27,7 @@ from routes.filesystems import Access
 from utils.base58 import encode_uuid
 from wsfs import documents, limits, main
 from wsfs.backend import get_backend
-from wsfs.contract import Acknowledgment, Delete, Event, InitializeRequest, Refusal, Rejection, SeenVersions
+from wsfs.contract import Acknowledgment, Delete, Event, InitializeRequest, Refusal, Rejection, Save, SeenVersions, Undelete
 from wsfs.host import name_room
 from wsfs.minted import mint
 from wsfs.models import DocumentUpdate, FileDocument, Origin, TextContent
@@ -51,12 +52,13 @@ async def _row(entry: UUID) -> FileDocument | None:
         return await session.get(FileDocument, entry)
 
 
-async def _updates(entry: UUID) -> list[int]:
+async def _updates(entry: UUID) -> list[str]:
+    """The keys of what waits, oldest first."""
     async with db.session() as session:
         rows = await session.exec(
-            select(DocumentUpdate.id).where(col(DocumentUpdate.entry_id) == entry).order_by(col(DocumentUpdate.id))
+            select(DocumentUpdate.key).where(col(DocumentUpdate.entry_id) == entry).order_by(col(DocumentUpdate.id))
         )
-        return [id for id in rows if id is not None]
+        return [str(key) for key in rows]
 
 
 async def _load(entry: UUID, name: UUID) -> tuple[int, Any]:
@@ -66,7 +68,7 @@ async def _load(entry: UUID, name: UUID) -> tuple[int, Any]:
 
 def _says(text: str, revision: int, **more: Any) -> dict[str, Any]:
     state = b64encode(f"a state that says {text!r}".encode()).decode()  # nobody here reads it
-    return {"state": state, "text": text, "revision": revision, "quiet": True, "absorbed": None, **more}
+    return {"state": state, "text": text, "revision": revision, "quiet": True, "absorbed": [], **more}
 
 
 async def _store(entry: UUID, name: UUID, says: dict[str, Any]) -> tuple[int, Any]:
@@ -82,7 +84,7 @@ async def test_a_file_has_a_document_once_somebody_opens_it(world: World) -> Non
     second = await world.write("two\n")
     assert await _row(world.entry) is None and world.host.pulls == [], "a program's file is just text"
 
-    stored = {"state": None, "seed": "two\n", "revision": 0, "updates": []}
+    stored = {"state": None, "seed": "two\n", "revision": 0, "updates": [], "includes": str(second)}
     assert await _load(world.entry, second) == (200, stored)
     row = await _row(world.entry)
     assert row is not None and (row.name, row.state, row.revision) == (second, None, 0)
@@ -176,9 +178,9 @@ async def test_a_file_from_windows_begins_with_line_feeds_and_is_not_changed_by_
 async def test_only_what_is_newer_is_stored(world: World) -> None:
     first = await world.create_file("one\n")
     _ = await _load(world.entry, first)
-    assert await _store(world.entry, first, _says("five\n", 5)) == (200, {"updates": []})
+    assert (await _store(world.entry, first, _says("five\n", 5)))[1]["updates"] == []
     for late in (4, 5):
-        assert await _store(world.entry, first, _says("late\n", late)) == (200, {"updates": []})
+        assert (await _store(world.entry, first, _says("late\n", late)))[1]["updates"] == []
         row = await _row(world.entry)
         assert row is not None and row.revision == 5 and row.state == b"a state that says 'five\\n'"
     assert await world.text() == "five\n"
@@ -197,20 +199,23 @@ async def test_what_browsers_brought_waits_until_the_host_says_it_has_it(world: 
         ada.type(line)
         await ada.save()
     ids = await _updates(world.entry)
-    assert len(ids) == 3 and ids == sorted(ids)
+    assert len(ids) == 3
     waiting = (await _load(world.entry, first))[1]["updates"]
-    assert [(one["id"], one["user"]) for one in waiting] == [(id, str(ada.user)) for id in ids]
+    assert [one["key"] for one in waiting] == ids and "user" not in waiting[0]
+    assert [one["id"] for one in waiting] == sorted(one["id"] for one in waiting)
     everything = open_document(build_seed(first, "one\n"), *(b64decode(one["update"]) for one in waiting))
     assert text_of(everything) == "one\ntwo\nthree\nfour\n"
 
-    _, answer = await _store(world.entry, first, _says("one\ntwo\n", 1, absorbed=ids[0]))
-    assert [one["id"] for one in answer["updates"]] == ids[1:]
-    assert await _updates(world.entry) == ids[1:]
+    # By key, and in no order: the one in the middle may be the one it has.
+    _, answer = await _store(world.entry, first, _says("one\nthree\n", 1, absorbed=[ids[1], str(uuid4())]))
+    assert [one["key"] for one in answer["updates"]] == [ids[0], ids[2]]
+    assert await _updates(world.entry) == [ids[0], ids[2]]
     # What comes too late lets go of nothing: what is stored may not have it.
-    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 1, absorbed=ids[2]))
-    assert answer["updates"] == [] and await _updates(world.entry) == ids[1:]
+    # Everything that waits is listed, whatever it named.
+    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 1, absorbed=ids))
+    assert [one["key"] for one in answer["updates"]] == [ids[0], ids[2]] == await _updates(world.entry)
     assert await world.text() == "one\ntwo\nthree\nfour\n", "no quiet version while something waits"
-    _ = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 2, absorbed=ids[2]))
+    _ = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 2, absorbed=ids))
     assert await _updates(world.entry) == []
 
 
@@ -334,8 +339,7 @@ async def test_the_host_finds_what_it_was_not_told_of(world: World) -> None:
     async with db.session() as session:
         await session.exec(update(DocumentUpdate).values(created=now() - timedelta(seconds=6)))
         await session.commit()
-    waiting = [{"entry": str(world.entry), "name": str(first)}]
-    assert (await world.host.ask("GET", "waiting")).json() == waiting
+    assert await _owed(world) == [first]
 
     seen = SeenVersions(
         name_version=first, parent_version=first, deleted_version=first, content_version=(await world.read())[0]
@@ -343,6 +347,195 @@ async def test_the_host_finds_what_it_was_not_told_of(world: World) -> None:
     gone = Delete(transaction=mint(), id=world.entry, seen_versions=seen)
     assert isinstance(await world.submit(gone), Acknowledgment)
     assert (await world.host.ask("GET", "waiting")).json() == [], "a deleted file's is asked for by an undelete"
+
+
+async def _owed(world: World, *, aged: bool = False) -> list[UUID]:
+    """The documents of the file that the host is to come for, by what it is
+    told when it asks. `aged`: after everything has waited for a while."""
+    if aged:
+        long_ago = now() - timedelta(seconds=6)
+        async with db.session() as session:
+            await session.exec(update(DocumentUpdate).values(created=long_ago))
+            await session.exec(
+                update(FileDocument).where(col(FileDocument.owed_since).is_not(None)).values(owed_since=long_ago)
+            )
+            await session.commit()
+    listed = (await world.host.ask("GET", "waiting")).json()
+    assert [one["since"] for one in listed] == sorted(one["since"] for one in listed), "the oldest first"
+    return [UUID(one["name"]) for one in listed if one["entry"] == str(world.entry)]
+
+
+async def test_a_save_that_brings_nothing_is_come_for_though_the_host_never_heard_of_it(world: World) -> None:
+    """The document says what a classmate typed, and the file said so too. A
+    page that heard of that version and never got its words saves what it
+    shows: the file says less than the document now, and no update waits. The
+    host was not told. It owes the document a look all the same."""
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("adas\n")
+    ada.sync()
+    await world.rest()
+    head, text = await world.read()
+    assert text == "one\nadas\n" and await _owed(world, aged=True) == [], "all is paid"
+
+    world.host.acts = False
+    behind = Save(transaction=mint(), id=world.entry, document=first, content_version=head, content="one\n", update="AAA=")
+    assert isinstance(await world.submit(behind), Acknowledgment)
+    assert await world.text() == "one\n" and await _updates(world.entry) == []
+    assert await _owed(world) == [], "the host may be on its way"
+    assert await _owed(world, aged=True) == [first]
+
+    world.host.acts = True
+    await world.host.sweep()
+    assert await world.text() == "one\nadas\n"
+    assert await _owed(world, aged=True) == []
+
+
+async def test_what_was_stored_while_people_typed_is_come_for_when_the_host_died_and_they_left(world: World) -> None:
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("typed\n")
+    ada.sync()
+    assert await world.host.store(await world.room(), quiet=False) == 200
+    world.host.restart()
+    ada.close()
+    assert await world.text() == "one\n" and await _updates(world.entry) == []
+    assert await _owed(world) == [] and await _owed(world, aged=True) == [first]
+
+    await world.host.sweep()
+    assert await world.text() == "one\ntyped\n" and await _owed(world, aged=True) == []
+
+
+async def test_a_store_while_people_type_puts_off_being_asked(world: World) -> None:
+    """The host that says so has the document open. It is asked only once it
+    has been silent for a while."""
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("typed\n")
+    ada.sync()
+    room = await world.room()
+    assert await world.host.store(room, quiet=False) == 200
+    assert await _owed(world, aged=True) == [first]
+    assert await world.host.store(room, quiet=False) == 200
+    assert await _owed(world) == []
+    # A store that is too late pays nothing, nor one with something waiting.
+    path, says = world.host.say(room, quiet=True)
+    assert (await world.host.ask("PUT", path, json=says | {"revision": 1})).status_code == 200
+    assert await _owed(world, aged=True) == [first]
+
+
+async def test_what_was_typed_in_a_deleted_file_is_come_for_once_it_is_back(world: World) -> None:
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    gone = Delete(transaction=mint(), id=world.entry, seen_versions=seen)
+    assert isinstance(await world.submit(gone), Acknowledgment)
+    ada.type("typed\n")
+    ada.sync()
+    assert await world.host.store(await world.room()) == 200
+    assert await world.text() == "one\n" and await _owed(world, aged=True) == [], "nothing of a deleted file is a version"
+
+    world.host.is_away = True  # it is not told
+    assert isinstance(await world.submit(Undelete(transaction=mint(), id=world.entry)), Acknowledgment)
+    world.host.is_away = False
+    assert await world.text() == "one\n"
+    assert await _owed(world) == [] and await _owed(world, aged=True) == [first]
+
+    await world.host.sweep()
+    assert await world.text() == "one\ntyped\n" and await _owed(world, aged=True) == []
+
+
+async def test_a_document_is_loaded_as_it_was_at_one_moment(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Loading takes no lock. A store that lets a write go between two
+    statements of it would hand the host that write beside a state that has
+    it, to be made of the document twice."""
+    world.host.acts = False
+    first = await world.create_file("one\n")
+    _ = await _load(world.entry, first)
+    _ = await world.write("one\ntwo\n")
+    [write] = await _updates(world.entry)
+    statements = 0
+    read = AsyncSession.execute
+
+    async def read_and_store_meanwhile(self: AsyncSession, *given: Any, **named: Any) -> Any:
+        nonlocal statements
+        result = await read(self, *given, **named)
+        statements += 1
+        if statements == 1:
+            monkeypatch.setattr(AsyncSession, "execute", read)
+            assert (await _store(world.entry, first, _says("one\ntwo\n", 7, quiet=False, wrote=write)))[0] == 200
+        return result
+
+    async with db.session() as session:
+        monkeypatch.setattr(AsyncSession, "execute", read_and_store_meanwhile)
+        document = await documents.read(session, get_backend().schema.text, world.entry, first)
+    assert document is not None and statements == 1
+    assert (document.revision, [str(one.key) for one in document.updates]) in ((0, [write]), (7, []))
+
+
+async def test_the_host_is_told_which_version_the_document_includes(world: World) -> None:
+    """...once it has what is stored and every update listed with that: the
+    newest, unless a write waits, and then the one before the oldest write."""
+    world.host.acts = False
+    first = await world.create_file("one\n")
+    assert (await _load(world.entry, first))[1]["includes"] == str(first)
+    ada = await Browser(world).open()
+    ada.type("two\n")
+    await ada.save()
+    saved = (await world.read())[0]
+    loaded = (await _load(world.entry, first))[1]
+    assert (loaded["includes"], len(loaded["updates"])) == (str(saved), 1), "its words are in the update listed"
+
+    written = await world.write("one\ntwo\nthree\n")
+    again = await world.write("one\ntwo\nthree\nfour\n")
+    update, write, later = await _updates(world.entry)
+    assert (await _load(world.entry, first))[1]["includes"] == str(saved)
+    _, answer = await _store(world.entry, first, _says("one\ntwo\n", 1, absorbed=[update]))
+    assert answer["includes"] == str(saved) and (await world.read())[0] == again
+    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\n", 2, quiet=False, wrote=write))
+    assert answer["includes"] == str(written), "the write after it waits"
+    assert (await _store(world.entry, first, _says("late\n", 1)))[1]["includes"] == str(written)
+    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\n", 3, quiet=False, wrote=later))
+    assert answer["includes"] == str(again) == (await _load(world.entry, first))[1]["includes"]
+    # The version that a store makes is the one it answers with.
+    _, answer = await _store(world.entry, first, _says("one\ntwo\nthree\nfour\nfive\n", 4))
+    merged, text = await world.read()
+    assert text.endswith("five\n") and answer["includes"] == str(merged) != str(again)
+
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=merged)
+    gone = Delete(transaction=mint(), id=world.entry, seen_versions=seen)
+    assert isinstance(await world.submit(gone), Acknowledgment)
+    assert (await _load(world.entry, first))[1]["includes"] is None
+    assert (await _store(world.entry, first, _says("six\n", 5)))[1]["includes"] is None
+
+
+async def test_the_host_s_version_is_told_of_again_when_it_stores_the_same_once_more(world: World) -> None:
+    """Its store was committed and the answer lost: nobody heard of the version
+    then. It stores again, which makes nothing, and everybody is told."""
+    _ = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("typed\n")
+    ada.sync()
+    world.streams_lag = True
+    room = await world.room()
+    assert await world.host.store(room) == 200
+    version, text = await world.read()
+    assert text == "one\ntyped\n"
+    while not world.queue.empty():  # as if it had never been said
+        _ = world.queue.get_nowait()
+    assert await world.host.store(room) == 200
+    await world.tell()
+    assert [(event.type, event.transaction) for event in ada.told] == [(Event.WRITE, version)]
+    assert (await world.read())[0] == version, "and no second version"
+    # Not of somebody's own save, which was answered and told of then.
+    await ada.save()
+    saved = (await world.read())[0]
+    ada.told.clear()
+    while not world.queue.empty():
+        _ = world.queue.get_nowait()
+    assert await world.host.store(room) == 200
+    await world.tell()
+    assert ada.told == [] and (await world.read())[0] == saved
 
 
 async def test_the_host_finds_a_write_it_could_not_merge(world: World) -> None:
@@ -354,15 +547,12 @@ async def test_the_host_finds_a_write_it_could_not_merge(world: World) -> None:
     _ = await _load(world.entry, first)
     world.host.restart()
     written = await world.write("one\ntwo\n")
-    assert await _updates(world.entry) != [] and (await world.host.ask("GET", "waiting")).json() == []
-    async with db.session() as session:
-        await session.exec(update(DocumentUpdate).values(created=now() - timedelta(seconds=6)))
-        await session.commit()
-    assert (await world.host.ask("GET", "waiting")).json() == [{"entry": str(world.entry), "name": str(first)}]
+    assert await _updates(world.entry) != [] and await _owed(world) == []
+    assert await _owed(world, aged=True) == [first]
 
     world.host.merges = True
     await world.host.settle(name_room(world.entry, first))
-    assert await _updates(world.entry) == [] and (await world.host.ask("GET", "waiting")).json() == []
+    assert await _updates(world.entry) == [] and await _owed(world, aged=True) == []
     assert await world.room_text() == await world.text() == "one\ntwo\n"
     assert (await world.read())[0] == written
 
@@ -373,11 +563,11 @@ async def test_the_host_finds_a_write_it_could_not_merge(world: World) -> None:
     ada.type("three\n")
     await ada.save()
     [brought] = await _updates(world.entry)
-    again = _says("one\ntwo\n", row.revision, quiet=False, absorbed=brought, wrote=brought)
-    assert await _store(world.entry, first, again) == (200, {"updates": []})
-    assert await _updates(world.entry) == [brought], "nothing newer was stored, and no update is let go as a write"
-    _, answer = await _store(world.entry, first, {**again, "revision": row.revision + 1, "absorbed": None})
-    assert [one["id"] for one in answer["updates"]] == [brought]
+    again = _says("one\ntwo\n", row.revision, quiet=False, absorbed=[brought], wrote=brought)
+    assert [one["key"] for one in (await _store(world.entry, first, again))[1]["updates"]] == [brought]
+    assert await _updates(world.entry) == [brought], "nothing newer was stored, so nothing is let go"
+    _, answer = await _store(world.entry, first, {**again, "revision": row.revision + 1, "absorbed": []})
+    assert [one["key"] for one in answer["updates"]] == [brought], "no update is let go as a write"
 
 
 async def test_a_host_started_again_goes_on_from_what_is_stored(world: World) -> None:
@@ -437,7 +627,7 @@ async def test_the_host_is_told_what_a_write_changes_in_what_the_document_says_n
     )
     assert (await _merge(world, "\U0001f389 one\ntwo\nthree\n", first, written))[1] == {"edits": []}, "it is there"
     assert (await _merge(world, "x", first, written, secret="not the host's"))[0] == 401
-    assert [one["id"] for one in (await _load(world.entry, first))[1]["updates"]] == [waiting[0]["id"]]
+    assert [one["key"] for one in (await _load(world.entry, first))[1]["updates"]] == [waiting[0]["key"]]
     assert await world.text() == "\U0001f389 one\r\ntwo\r\nthree\r\n"
 
 
@@ -458,6 +648,7 @@ async def test_a_write_that_can_not_be_read_is_let_go_and_stays_a_version(world:
     world.host.acts = False
     first = await world.create_file("one\n")
     ada = await Browser(world).open()
+    assert await world.host.store(await world.room(), quiet=False) == 200  # or it could not be loaded again at all
     written = await world.write("one\ntwo\n")
     async with db.engine.begin() as connection:
         # What it was written over no longer measures what it says it did.
@@ -576,6 +767,6 @@ async def test_a_document_is_asked_for_by_name(world: World) -> None:
     await ada.save()
     async with db.session() as session:
         assert await documents.read(session, Workspaces().text, world.entry, uuid4()) is None
-        assert await documents.list_updates(session, world.entry, uuid4(), after=0) == []
+        assert await documents.list_updates(session, world.entry, uuid4()) == []
         stored = await documents.read(session, Workspaces().text, world.entry, document)
     assert stored is not None and len(stored.updates) == 1

@@ -33,18 +33,22 @@ import random
 import re
 from base64 import b64decode
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
-from sqlmodel import col, delete
+from sqlalchemy import func
+from sqlmodel import col, delete, select
 
 from conftest import TestSession, TestStudent, TestWorkspace
+from database.root import db
+from routes import internal_documents
 from wsfs import documents, service, stream
-from wsfs.contract import Acknowledgment, Operation, Refusal, TextBody, Write
+from wsfs.contract import Acknowledgment, Delete, Operation, Refusal, Save, SeenVersions, TextBody, Undelete, Write
 from wsfs.merge import Change
 from wsfs.minted import mint
-from wsfs.models import DocumentUpdate
+from wsfs.models import DocumentUpdate, Waiting
 
 from .open_files import Browser, Disk, Lost, World, make_world
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
@@ -98,6 +102,9 @@ class _History:
             self.host_asks_what_waits: 1, self.host_stores_late: 1, self.host_can_merge_or_not: 1,
             self.crash: 2, self.leave_the_machine: 1, self.lose_the_stream: 2, self.open_a_second_tab: 1,
             self.restart: 1, self.lose_the_queue: 1, self.begin_again: 2 if self.begins_again else 0,
+            self.host_is_typed_in_or_not: 1, self.host_fails_to_ask: 1, self.save_nothing_new_unheard: 2,
+            self.delete_and_bring_back_unheard: 1, self.save_unheard: 2,
+            self.write_before_the_host_can_merge: 1,
         }  # fmt: skip
         for _ in range(STEPS):
             [step] = self.random.choices([*steps], weights=[*steps.values()])
@@ -252,6 +259,19 @@ class _History:
         finally:
             self.aborts.next = None
 
+    async def write_before_the_host_can_merge(self) -> None:
+        """A program writes, the host can't ask what that changes, and
+        somebody saves meanwhile: the host stores what they brought with the
+        write still waiting."""
+        merges, self.host.merges = self.host.merges, False
+        try:
+            await self.write()
+            tab = self.random.choice(self.tabs)
+            self.type_in(tab)
+            _ = await self.save_in(tab)
+        finally:
+            self.host.merges = merges
+
     async def begin_again(self) -> None:
         """The file is a picture for a moment, and then text once more."""
         document, text = await self.world.document(), await self.world.text()
@@ -298,6 +318,73 @@ class _History:
     async def host_does_as_told_or_not(self) -> None:
         self.host.acts = not self.host.acts
 
+    async def host_is_typed_in_or_not(self) -> None:
+        """What it stores when it is told to come isn't quiet meanwhile."""
+        self.host.is_typed_in = not self.host.is_typed_in
+
+    async def host_fails_to_ask(self) -> None:
+        """The next time it is told to come, it can't reach the backend."""
+        self.host.fails_to_ask = True
+
+    async def save_unheard(self) -> None:
+        """A page that has lost the host is typed in and saves, and the host is
+        not told: what it brought waits, and the host may store before it
+        comes for that."""
+        tab = self.random.choice(self.tabs)
+        tab.leave()
+        self.type_in(tab)
+        acts, self.host.acts = self.host.acts, False
+        try:
+            _ = await self.save_in(tab)
+        finally:
+            self.host.acts = acts
+
+    async def save_nothing_new_unheard(self) -> None:
+        """A page that has sent the host everything saves what it shows, and
+        the host is not told: nothing waits for it, and the file may say less
+        than the document now."""
+        tab = self.random.choice(self.tabs)
+        if not tab.is_live or self.host.is_away:
+            return
+        tab.sync()
+        save = Save(
+            transaction=mint(),
+            id=self.world.entry,
+            document=tab.document,
+            content_version=tab.since,
+            content=tab.text(),
+            update="AAA=",
+        )
+        acts, self.host.acts = self.host.acts, False
+        try:
+            _ = await self.world.submit(save)
+        finally:
+            self.host.acts = acts
+
+    async def delete_and_bring_back_unheard(self) -> None:
+        """The file is deleted, the host stores what was typed in it, and it
+        comes back without the host being told."""
+        async with db.session() as session:
+            node = await self.world.backend.schema.tree.node(session, self.world.workspace, self.world.entry)
+        assert node is not None and node.content_version is not None
+        seen = SeenVersions(
+            name_version=node.name_version,
+            parent_version=node.parent_version,
+            deleted_version=node.deleted_version,
+            content_version=node.content_version,
+        )
+        acts, self.host.acts = self.host.acts, False
+        try:
+            gone = Delete(transaction=mint(), id=self.world.entry, seen_versions=seen)
+            assert isinstance(await self.world.submit(gone), Acknowledgment)
+            for room in [] if self.host.is_away else list(self.host.rooms):
+                _ = await self.host.store(room)
+            back = Undelete(transaction=mint(), id=self.world.entry)
+            assert isinstance(await self.world.submit(back), Acknowledgment)
+        finally:
+            self.host.acts = acts
+        await self.world.tell()
+
     async def host_asks_what_waits(self) -> None:
         if not self.host.is_away:
             await self.host.sweep()
@@ -309,7 +396,19 @@ class _History:
     # -- the end --
 
     async def settle_down(self) -> None:
-        self.host.is_away, self.host.acts, self.host.merges, self.host.dies_before_showing = False, True, True, False
+        self.host.is_away, self.host.merges, self.host.dies_before_showing = False, True, False
+        self.host.is_typed_in = self.host.fails_to_ask = False
+        # It is told nothing from here on, and nothing it has open is stored by
+        # itself: all that it does is ask what it owes, and come for that.
+        self.host.acts = False
+        # WHAT THE HOST OWES IS STORED. Whatever was lost on the way to it, and
+        # whenever it died: once it has asked and come, the file says what is
+        # stored of its document, before any page saves again.
+        await self.host.sweep()
+        await self.world.tell()
+        assert await self.world.stored() == documents.line_feeds(await self.world.text()), (
+            "the host asked what it owes, and the file doesn't say what is stored of its document"
+        )
         self.others += self.tabs
         self.tabs = [await Browser(self.world, disk).open() for disk in self.disks]
         for _ in range(2):
@@ -317,7 +416,7 @@ class _History:
                 await tab.save()
                 tab.sync()
             await self.host.sweep()
-            await self.world.rest()
+            await self.world.tell()
         text = await self.world.text()
         for tab in [*self.tabs, *self.others]:
             was_live = tab.is_live
@@ -383,6 +482,8 @@ async def run_history(
         await commit(self)
 
     monkeypatch.setattr(service.Submission, "commit", commit_or_abort)
+    # Whatever the host owes, it is told of the moment it asks.
+    monkeypatch.setattr(internal_documents, "MISSED", timedelta(days=-1))
 
     async def run(seed: int, *, begins_again: bool = False) -> None:
         STAND_IN.reset()
@@ -421,6 +522,14 @@ def _forget_what_was_typed_when_a_program_writes(patch: pytest.MonkeyPatch) -> N
     patch.setattr(service, "merge", replaced)
 
 
+def _owe_the_host_nothing(patch: pytest.MonkeyPatch) -> None:
+    """As it was: the host is told once, and nothing says so if it never heard."""
+
+    async def nothing(*_: Any, **__: Any) -> None: ...
+
+    patch.setattr(documents, "owe", nothing)
+
+
 def _keep_nothing_browsers_bring(patch: pytest.MonkeyPatch) -> None:
     """Only the text of each save, and the host is sure to have the rest."""
 
@@ -433,7 +542,14 @@ def _let_go_of_what_the_host_has_not_got(patch: pytest.MonkeyPatch) -> None:
     store = documents.store
 
     async def store_and_forget(*given: Any, **named: Any) -> bool:
-        return await store(*given, **{**named, "absorbed": 2**62})
+        stored = await store(*given, **named)
+        if stored:
+            await given[0].exec(
+                delete(DocumentUpdate).where(
+                    col(DocumentUpdate.entry_id) == given[1], col(DocumentUpdate.kind) == Waiting.UPDATE
+                )
+            )
+        return stored
 
     patch.setattr(documents, "store", store_and_forget)
 
@@ -444,12 +560,14 @@ def _let_a_write_go_with_what_browsers_brought(patch: pytest.MonkeyPatch) -> Non
     store = documents.store
 
     async def store_and_let_go(session: Any, entry: Any, **named: Any) -> bool:
+        absorbed = [*named.get("absorbed", ())]
+        newest = (
+            await session.exec(select(func.max(col(DocumentUpdate.id))).where(col(DocumentUpdate.key).in_(absorbed)))
+        ).one()
         stored = await store(session, entry, **named)
-        if stored and named.get("absorbed") is not None:
+        if stored and newest is not None:
             await session.exec(
-                delete(DocumentUpdate).where(
-                    col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.id) <= named["absorbed"]
-                )
+                delete(DocumentUpdate).where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.id) <= newest)
             )
         return stored
 
@@ -502,7 +620,11 @@ def _take_saves_of_another_document(patch: pytest.MonkeyPatch) -> None:
     patch.setattr(service, "decline", decline_and_take)
 
 
+NOTICED_WITHIN = int(os.environ.get("PROTOCOL_NOTICES", "40"))
+"""How many histories each break gets to be noticed in."""
+
 BREAKS: list[Callable[[pytest.MonkeyPatch], None]] = [
+    _owe_the_host_nothing,
     _forget_what_was_typed_when_a_program_writes,
     _keep_nothing_browsers_bring,
     _let_go_of_what_the_host_has_not_got,
@@ -522,6 +644,6 @@ async def test_it_notices(
 ) -> None:
     broken(monkeypatch)
     with pytest.raises(AssertionError) as noticed:
-        for seed in range(40):
+        for seed in range(NOTICED_WITHIN):
             await run_history(seed, begins_again=broken is _take_saves_of_another_document)
     print(noticed.value)

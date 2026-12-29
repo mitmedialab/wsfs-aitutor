@@ -8,7 +8,9 @@ generation of the rooms: a document is named for the version it began at, and it
 room goes by that. No page keeps typing as a draft until its room opens, so none
 says that a draft got out (`cleared`). What is written whole over a file that
 has a document waits beside the updates, as the two versions it lies between,
-until the host has made it of the document (`kind`, `base`, `after`).
+until the host has made it of the document (`kind`, `base`, `after`). A
+document says since when the host owes it a look (`owed_since`), so that a
+message to the host that is lost costs time and nothing else.
 
 Every version, and every text or bytes kept beside a file or refused, says where
 it came from (`origin`). The ones made before this say nothing, and the check
@@ -71,12 +73,15 @@ def upgrade() -> None:
     sa.Column('name', sa.Uuid(), nullable=False),
     sa.Column('state', sa.LargeBinary(), nullable=True),
     sa.Column('revision', sa.BigInteger(), nullable=False),
+    sa.Column('owed_since', sa.TIMESTAMP(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_documents_entry_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('entry_id', name=op.f('wsfs_documents_pkey'))
     )
+    op.create_index('ix_wsfs_documents_owed', 'wsfs_documents', ['owed_since'], unique=False, postgresql_where=sa.text('owed_since IS NOT NULL'))
     op.create_table('wsfs_document_updates',
     sa.Column('created', sa.TIMESTAMP(timezone=True), nullable=False),
     sa.Column('id', sa.BigInteger(), nullable=False),
+    sa.Column('key', sa.Uuid(), nullable=False),
     sa.Column('entry_id', sa.Uuid(), nullable=False),
     sa.Column('name', sa.Uuid(), nullable=False),
     sa.Column('kind', sa.Enum('update', 'write', name='waiting', native_enum=False), nullable=False),
@@ -91,7 +96,8 @@ def upgrade() -> None:
     ),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_document_updates_entry_id_fkey'), ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], name=op.f('wsfs_document_updates_user_id_fkey'), ondelete='RESTRICT'),
-    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_document_updates_pkey'))
+    sa.PrimaryKeyConstraint('id', name=op.f('wsfs_document_updates_pkey')),
+    sa.UniqueConstraint('key', name=op.f('wsfs_document_updates_key_key'))
     )
     op.create_index('ix_wsfs_document_updates_whose', 'wsfs_document_updates', ['entry_id', 'id'], unique=False)
     for table in _REFUSED:

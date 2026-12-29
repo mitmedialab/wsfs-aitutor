@@ -72,15 +72,18 @@ class HandedIn(BaseModel):
     """What waits for the host to make it of a document (`models.DocumentUpdate`)."""
 
     id: int
+    """Rising: the order to take them in."""
+    key: UUID
+    """What the host names it by when it stores a state that has it."""
     kind: Waiting = Waiting.UPDATE
     update: str | None = None
     """Of an `update`: a Yjs update, in base64, that a browser brought with a save."""
     base: UUID | None = None
+    """Of a `write`: the version that it was written over."""
     after: UUID | None = None
-    """Of a `write`: the version that was written whole over the file, and the
-    one it replaced. The host asks what that changes in the document as it is
-    now (`POST /internal/merge`)."""
-    user: UUID
+    """Of a `write`: the version that was written whole over the file. The host
+    asks what that changes in the document as it is now (`POST
+    /internal/merge`)."""
 
 
 class StoredDocument(BaseModel):
@@ -92,6 +95,10 @@ class StoredDocument(BaseModel):
     """While there is no `state`: the text it begins with."""
     revision: int
     updates: list[HandedIn]
+    includes: UUID | None = None
+    """The newest version of the file's text that the document includes, once
+    it has `state` and every update listed here (`documents.find_included`).
+    Null for a deleted file."""
 
 
 class PlacedEdit(BaseModel):
@@ -148,8 +155,10 @@ class Host:
 
 @final
 class Errands:
-    """What the host is told, which nobody waits for. A pull that doesn't reach
-    it isn't tried again: the host asks what is waiting."""
+    """What the host is told, which nobody waits for. A pull only saves time,
+    and one that doesn't reach it isn't tried again: that the host owes the
+    document a look is stored with what made it so (`documents.owe`), and the
+    host asks for all it owes until it owes nothing."""
 
     def __init__(self, host: IHost, *, pauses: Sequence[float] = (2, 10, 30)) -> None:
         self._host = host

@@ -413,7 +413,6 @@ class Browser:
             content_version=self.since,
             content=self.text(),
             update=b64encode(update).decode(),
-            live=self.is_live and not self.has_unsent,
         )
         self.has_unsaved = False
         self.had[save.transaction] = self.doc.get_state()

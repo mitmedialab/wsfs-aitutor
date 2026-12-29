@@ -30,6 +30,7 @@ from wsfs.contract import (
     Rejection,
     Save,
     SeenVersions,
+    TextBody,
     Undelete,
     Write,
 )
@@ -215,8 +216,9 @@ async def test_a_save_sent_again_is_done_once(me: _Client, test_client: TestClie
     """Beside the file too: by then its author may have seen the newest
     version, and it must not become what the file says."""
     entry, first = await me.create("main.py", "one\n")
-    for since in (first, first):  # the second is behind
-        save = _say(entry, first, since, "one\ntwo\n", transaction=str(mint()), update=b"\x01\x02\x03")
+    STAND_IN.acts = False  # these saves are texts alone, and the host would say that they aren't in the document
+    for since, text in ((first, "one\ntwo\n"), (first, "one\n2\n")):  # the second is behind
+        save = _say(entry, first, since, text, transaction=str(mint()), update=b"\x00\x00")
         _, answer = await me.submit(**save)
         for _ in range(2):
             _, again = await me.submit(**save)
@@ -224,7 +226,7 @@ async def test_a_save_sent_again_is_done_once(me: _Client, test_client: TestClie
         reply = (await test_client.post(f"{me.at}/initialize", headers=[me.header], json={"outbox": [save]})).json()
         assert reply["applied_transactions"] == [save["transaction"]]
         assert reply["beside_transactions"] == ([save["transaction"]] if answer.get("draft") else [])
-        assert await me.text_of(entry, UUID(save["transaction"])) == "one\ntwo\n"
+        assert await me.text_of(entry, UUID(save["transaction"])) == text
     assert len((await test_session.exec(select(wsfs.TextContent))).all()) == 2
     assert len((await test_session.exec(select(wsfs.RefusedText))).all()) == 1
 
@@ -339,8 +341,8 @@ async def test_the_host_comes_for_what_it_may_not_have(world: World):
     assert world.host.pulls == [room] * 2
     behind.since = first
     behind.has_unsent = False
+    behind.type("four\n")
     save = behind.capture()
-    assert save.live is True
     answer = await world.submit(save)
     assert isinstance(answer, Acknowledgment) and answer.draft
     assert world.host.pulls == [room] * 3, "whoever is behind is put together with the rest at once"
@@ -360,7 +362,7 @@ async def test_a_page_that_only_heard_of_the_newest_version_takes_nothing_out_of
     onlooker.told.clear()
     onlooker.since = await world.content_version()
     save = onlooker.capture()
-    assert (save.content, save.live, save.update) == ("a", True, "AAA=")
+    assert (save.content, save.update) == ("a", "AAA=")
     answer = await world.submit(save)
     assert isinstance(answer, Acknowledgment) and not answer.draft
     assert await world.text() == "a theirs" == await world.room_text()
@@ -557,10 +559,11 @@ async def test_a_save_and_a_write_say_where_they_came_from_whatever_becomes_of_t
     beside, answer = await me.submit(**_say(entry, written, written, "a save by somebody behind\n", origin=origin))
     assert answer == {"rejected": False, "draft": True}
 
-    # A new file is a write of the whole of it. History leaves out what is kept beside.
+    # A new file is a write of the whole of it. Their own save kept beside is in their history too.
     assert await _origins(me, entry) == {
-        str(applied): origin, str(draft): origin, str(refused): origin, str(written): origin, str(first): "write"
-    }
+        str(beside): origin, str(applied): origin, str(draft): origin, str(refused): origin, str(written): origin,
+        str(first): "write",
+    }  # fmt: skip
     assert await _kept(entry) == {one: wsfs.Origin(origin) for one in (beside, refused, draft)}
 
 
@@ -570,7 +573,9 @@ async def test_a_browser_that_does_not_say_is_typing_when_it_saves_and_writing_w
     written, _ = await me.write(entry, first, "a write\n")
     saved, _ = await me.submit(**_say(entry, written, written, "a save\n"))
     beside, _ = await me.submit(**_say(entry, written, written, "another\n"))
-    assert await _origins(me, entry) == {str(saved): "typing", str(written): "write", str(first): "write"}
+    assert await _origins(me, entry) == {
+        str(beside): "typing", str(saved): "typing", str(written): "write", str(first): "write"
+    }
     assert await _kept(entry) == {beside: wsfs.Origin.TYPING}
 
 
@@ -585,3 +590,74 @@ async def test_no_browser_says_what_is_the_servers_to_say(me: _Client, origin: s
             answer = await me.client.post(f"{me.at}/{path}", headers=[me.header], json=sent)
             assert answer.status_code == 422, answer.text
     assert await _origins(me, entry) == {str(first): "write"} and await _kept(entry) == {}
+
+
+async def test_somebody_alone_whom_the_host_overtook_has_their_name_on_what_they_typed(world: World):
+    """They stop typing, and the host makes a version of it before their own
+    save arrives. Theirs names the version before, and says to the letter what
+    the file says: it is their version, and not kept beside."""
+    first = await world.create_file("one\n")
+    world.streams_lag = True
+    student = await Browser(world).open()
+    student.type("two\n")
+    student.sync()
+    await world.rest()
+    merged, text = await world.read()
+    assert text == "one\ntwo\n" and merged != first
+
+    save = student.capture().model_copy(update={"origin": wsfs.Origin.RUN})
+    assert save.content_version == first
+    for _ in range(2):  # and sent again, it is done once
+        answer = await world.submit(save)
+        assert isinstance(answer, Acknowledgment) and not answer.draft
+    assert await world.read() == (save.transaction, "one\ntwo\n") and await world.beside() == []
+    async with get_backend().database.reading() as session:
+        rows = (await session.exec(select(wsfs.TextContent).order_by(col(wsfs.TextContent.position)))).all()
+    assert [(row.user_id, row.origin) for row in rows[1:]] == [(None, wsfs.Origin.MERGE), (world.user, wsfs.Origin.RUN)]
+    await world.rest()
+    assert (await world.read())[0] == save.transaction, "the host has nothing to add"
+
+    # Anything else than the file's text is behind, as it always was.
+    late = Save(transaction=mint(), id=world.entry, document=first, content_version=first, content="one\n", update="AAA=")
+    answer = await world.submit(late)
+    assert isinstance(answer, Acknowledgment) and answer.draft
+    # And while a write waits for the host, so is the file's own text.
+    world.host.merges = False
+    written = await world.write("one\ntwo\nthree\n")
+    same = late.model_copy(update={"transaction": mint(), "content": "one\ntwo\nthree\n"})
+    answer = await world.submit(same)
+    assert isinstance(answer, Acknowledgment) and answer.draft and (await world.read())[0] == written
+
+
+async def test_an_id_that_somebody_else_spent_is_nobodys_to_use(world: World, test_session: TestSession):
+    """A save kept beside the file is read back by its id, and a snapshot names
+    it by that. A classmate who sends a save under the same id is refused, and
+    what they sent is not what the id says."""
+    from database.models.user import User
+
+    classmate = (await User(email=f"classmate-{mint().hex}@example.edu").create(test_session)).id
+    first = await world.create_file("one\n")
+    _ = await Browser(world).open()
+    world.host.acts = False
+    second = await world.write("one\ntwo\n")
+    mine = Save(transaction=mint(), id=world.entry, document=first, content_version=first, content="mine\n", update="AAA=")
+    answer = await world.submit(mine)
+    assert isinstance(answer, Acknowledgment) and answer.draft
+
+    forged = mine.model_copy(update={"content_version": second, "content": "theirs\n"})
+    world.host.acts = True
+    await world.host.settle(await world.room())  # no write waits, and a save that names the newest is the file's
+    for _ in range(2):
+        answer = await world.submit(forged, user=classmate)
+        assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+        assert await world.read_version(mine.transaction) == "mine\n"
+    assert (await world.read())[0] == second
+    draft = Write(
+        transaction=mine.transaction, id=world.entry, content_version=second, content=TextBody(content="theirs\n"), draft=True
+    )
+    answer = await world.submit(draft, user=classmate)
+    assert isinstance(answer, Rejection) and answer.reason == Refusal.ID_TAKEN, answer
+    assert await world.read_version(mine.transaction) == "mine\n"
+    # Their own, sent again, is answered as it was.
+    answer = await world.submit(mine)
+    assert isinstance(answer, Acknowledgment) and answer.draft

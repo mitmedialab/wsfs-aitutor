@@ -28,6 +28,16 @@ stores that (`store`, `wrote`). Until then nobody's save becomes what the file
 says (`service._apply_save`): a page that has not got the write would put the
 old text back.
 
+WHAT THE HOST OWES A DOCUMENT is a fact here, and not a message on its way
+(`FileDocument.owed_since`, `owe`). The file may say something that the host
+has not looked at, or the document something that is no version yet: after a
+save became what the file says, after an undelete, after a write from outside,
+and after the host stored while people were typing. It is said in the
+transaction that makes it so, and unsaid only when the host stores what the
+document says once nobody is typing, with nothing waiting (`settle`). The host
+is told at once too (`host.Errands`), which only saves time: it asks for what
+it owes (`list_waiting`) until it owes nothing.
+
 Everything here that writes is asked in a transaction that holds the
 workspace's lock (`stream.Positions`).
 """
@@ -36,12 +46,15 @@ from __future__ import annotations
 
 import re
 from base64 import b64encode
-from collections.abc import Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy import func, literal_column
+from sqlalchemy import select as select_columns
 from sqlalchemy import update as change
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -67,10 +80,12 @@ def line_feeds(text: str) -> str:
 
 @dataclass(frozen=True)
 class WaitingDocument:
-    """A document with updates that the host has not said it has."""
+    """A document that the host owes a look (`list_waiting`)."""
 
     entry: UUID
     name: UUID
+    since: datetime
+    """How long it has: the oldest of what waits for it."""
 
 
 async def find_name(session: AsyncSession, entry: UUID) -> UUID | None:
@@ -139,25 +154,114 @@ async def read(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> St
 
     Raises `text.DamagedText` for one that is still the text it began with, when
     that can't be read."""
-    # Before the state: loading takes no lock, and what is stored in between lets
-    # go of updates that only its own state has.
-    updates = await list_updates(session, entry, name, after=0)
+    # In ONE statement, which sees one moment: loading takes no lock. Read apart,
+    # a store in between gives either a state without updates that it let go of,
+    # or a write that waits beside a state that has it, which the host would
+    # then make of the document a second time. So whatever is listed here is
+    # not in this state.
     row = (
-        await session.exec(
-            select(FileDocument.state, FileDocument.revision).where(
-                col(FileDocument.entry_id) == entry, col(FileDocument.name) == name
+        await session.execute(
+            select_columns(
+                col(FileDocument.state),
+                col(FileDocument.revision),
+                _WAITING_WITH_IT,
+                _OLDEST_WRITE_WITH_IT,
+                col(Head.content_version),
+                col(Head.deleted),
             )
+            .join(Head, col(Head.entry_id) == col(FileDocument.entry_id))
+            .where(col(FileDocument.entry_id) == entry, col(FileDocument.name) == name)
         )
     ).first()
     if row is None:
         return None
-    state, revision = row
+    state, revision, waiting, behind, newest, is_deleted = row
     return StoredDocument(
         state=None if state is None else b64encode(state).decode(),
         seed=await read_seed(session, text, entry, name) if state is None else None,
         revision=revision,
-        updates=updates,
+        updates=[
+            HandedIn.model_validate(one | {"update": one["update"] and one["update"].replace("\n", "")})
+            for one in waiting
+        ],
+        includes=None if is_deleted else behind or newest,
     )
+
+
+async def find_included(session: AsyncSession, entry: UUID) -> UUID | None:
+    """The newest version of the file's text that its document includes, once
+    that has what is stored of it and every update that waits: the version
+    before the oldest write that waits, and the file's newest when none does.
+    None for a deleted file.
+
+    WHY THAT ONE. Every version is made by a save, by the host, or by a write
+    from outside. A save hands in all that its author's document had beyond
+    their last save, so its words are in what is stored or in an update that
+    waits. The host's version is its own state. A write waits as a row until
+    the host has made it of the document, and the versions after it are not
+    included until then.
+
+    The one thing this can't know: what a page got from the host by websocket,
+    saved as part of its text, and the host died before storing. Its author's
+    page has it and brings it back; until then the document lacks a few
+    seconds of somebody else's typing that the newest version has."""
+    behind = await find_oldest_write(session, entry)
+    row = (
+        await session.exec(select(Head.content_version, Head.deleted).where(col(Head.entry_id) == entry))
+    ).first()
+    if row is None or row[1]:
+        return None
+    return behind or row[0]
+
+
+_OLDEST_WRITE_WITH_IT = (
+    select(DocumentUpdate.base)
+    .where(
+        col(DocumentUpdate.entry_id) == col(FileDocument.entry_id),
+        col(DocumentUpdate.name) == col(FileDocument.name),
+        col(DocumentUpdate.kind) == Waiting.WRITE,
+    )
+    .order_by(col(DocumentUpdate.id))
+    .limit(1)
+    .correlate(FileDocument)
+    .scalar_subquery()
+)
+"""`find_oldest_write`, of the document of the row it is read with."""
+
+
+_WAITING_WITH_IT = (
+    select(
+        func.coalesce(
+            func.json_agg(
+                aggregate_order_by(
+                    func.json_build_object(
+                        "id",
+                        col(DocumentUpdate.id),
+                        "key",
+                        col(DocumentUpdate.key),
+                        "kind",
+                        col(DocumentUpdate.kind),
+                        "update",
+                        func.encode(col(DocumentUpdate.update), "base64"),  # with line ends, which `read` takes out
+                        "base",
+                        col(DocumentUpdate.base),
+                        "after",
+                        col(DocumentUpdate.after),
+                    ),
+                    col(DocumentUpdate.id),
+                )
+            ),
+            literal_column("'[]'::json"),
+        )
+    )
+    .where(
+        col(DocumentUpdate.entry_id) == col(FileDocument.entry_id), col(DocumentUpdate.name) == col(FileDocument.name)
+    )
+    .correlate(FileDocument)
+    .scalar_subquery()
+)
+"""Everything that waits for the document of the row it is read with, oldest
+first, as `HandedIn` says it."""
 
 
 async def read_seed(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> str:
@@ -176,26 +280,22 @@ async def is_any_waiting(session: AsyncSession, entry: UUID) -> bool:
     return rows.first() is not None
 
 
-async def list_updates(session: AsyncSession, entry: UUID, name: UUID, *, after: int) -> list[HandedIn]:
-    """What waits that the host has not said it has, oldest first: every write,
-    and what browsers brought after `after`."""
+async def list_updates(session: AsyncSession, entry: UUID, name: UUID) -> list[HandedIn]:
+    """Everything that waits for the host to say that its state has it, oldest
+    first: what browsers brought, and every write."""
     rows = await session.exec(
         select(DocumentUpdate)
-        .where(
-            col(DocumentUpdate.entry_id) == entry,
-            col(DocumentUpdate.name) == name,
-            (col(DocumentUpdate.id) > after) | (col(DocumentUpdate.kind) == Waiting.WRITE),
-        )
+        .where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.name) == name)
         .order_by(col(DocumentUpdate.id))
     )
     return [
         HandedIn(
             id=row.id,
+            key=row.key,
             kind=row.kind,
             update=None if row.update is None else b64encode(row.update).decode(),
             base=row.base,
             after=row.after,
-            user=row.user_id,
         )
         for row in rows
         if row.id is not None
@@ -203,14 +303,20 @@ async def list_updates(session: AsyncSession, entry: UUID, name: UUID, *, after:
 
 
 async def store(
-    session: AsyncSession, entry: UUID, *, state: bytes, revision: int, absorbed: int | None, wrote: int | None = None
+    session: AsyncSession,
+    entry: UUID,
+    *,
+    state: bytes,
+    revision: int,
+    absorbed: Collection[UUID] = (),
+    wrote: UUID | None = None,
 ) -> bool:
     """Store what the host says the document is now, and let go of what that
-    has: the updates up to `absorbed`, and the one write `wrote`. `absorbed` is
-    how far the host has come with what browsers brought and lets no write go,
-    whatever its id: a write is in the state only once the host says so by
-    name. Nothing of it when something newer is stored, which may not have
-    them. Answers whether it was stored."""
+    has, each by its key: the updates `absorbed`, and the one write `wrote`.
+    `absorbed` lets no write go, nor `wrote` an update: a write is in the state
+    only once the host says so as a write. A key of nothing that waits lets
+    nothing go. Nothing of it when something newer is stored, which may not
+    have them. Answers whether it was stored."""
     changed = await session.execute(
         change(FileDocument)
         .where(col(FileDocument.entry_id) == entry, col(FileDocument.revision) < revision)
@@ -220,11 +326,11 @@ async def store(
     )
     if changed.first() is None:
         return False
-    if absorbed is not None:
+    if absorbed:
         await session.exec(
             delete(DocumentUpdate).where(
                 col(DocumentUpdate.entry_id) == entry,
-                col(DocumentUpdate.id) <= absorbed,
+                col(DocumentUpdate.key).in_(absorbed),
                 col(DocumentUpdate.kind) == Waiting.UPDATE,
             )
         )
@@ -232,25 +338,67 @@ async def store(
         await session.exec(
             delete(DocumentUpdate).where(
                 col(DocumentUpdate.entry_id) == entry,
-                col(DocumentUpdate.id) == wrote,
+                col(DocumentUpdate.key) == wrote,
                 col(DocumentUpdate.kind) == Waiting.WRITE,
             )
         )
     return True
 
 
-async def list_waiting(session: AsyncSession, older_than: timedelta) -> Sequence[WaitingDocument]:
-    """The documents with anything that has waited so long, which the host must
-    have missed: what browsers brought, or a write alone (the host puts down a
-    document nobody has open though a write of it could not be merged, and
-    counts on this to load it again). Not those of deleted files: an undelete asks for them."""
-    rows = await session.exec(
-        select(DocumentUpdate.entry_id, DocumentUpdate.name)
-        .join(Head, col(Head.entry_id) == col(DocumentUpdate.entry_id))
-        .where(col(DocumentUpdate.created) < now() - older_than, col(Head.deleted).is_(False))
-        .distinct()
+async def owe(session: AsyncSession, entry: UUID, *, afresh: bool = False) -> None:
+    """The host owes the file's document a look from now on, if it didn't
+    already. `afresh` when it is the host that says so, by storing while people
+    type: it has the document open, and isn't to be asked for it until it has
+    been silent for a while. Nothing for a file with no document."""
+    since = now()
+    await session.execute(
+        change(FileDocument)
+        .where(col(FileDocument.entry_id) == entry)
+        .values(owed_since=since if afresh else func.coalesce(col(FileDocument.owed_since), since))
+        .execution_options(synchronize_session=False)
     )
-    return [WaitingDocument(entry=entry, name=name) for entry, name in rows]
+
+
+async def settle(session: AsyncSession, entry: UUID) -> None:
+    """The host owes the document nothing: it has just stored what it says with
+    nobody typing and nothing waiting, and the caller makes that what the file
+    says."""
+    await session.execute(
+        change(FileDocument)
+        .where(col(FileDocument.entry_id) == entry, col(FileDocument.owed_since).is_not(None))
+        .values(owed_since=None)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def list_waiting(session: AsyncSession, older_than: timedelta) -> list[WaitingDocument]:
+    """The documents that the host has owed a look for so long, which it must
+    have missed being told of, or was told and failed: those with something
+    waiting (what browsers brought, a write), and those that are owed
+    (`owe`). The one that has waited longest first. Not those of deleted
+    files: nothing they say is a version until an undelete, which says that it
+    is owed."""
+    before = now() - older_than
+    with_rows = await session.exec(
+        select(DocumentUpdate.entry_id, DocumentUpdate.name, func.min(col(DocumentUpdate.created)))
+        .join(Head, col(Head.entry_id) == col(DocumentUpdate.entry_id))
+        .where(col(Head.deleted).is_(False))
+        .group_by(col(DocumentUpdate.entry_id), col(DocumentUpdate.name))
+        .having(func.min(col(DocumentUpdate.created)) < before)
+    )
+    owed = await session.exec(
+        select(FileDocument.entry_id, FileDocument.name, FileDocument.owed_since)
+        .join(Head, col(Head.entry_id) == col(FileDocument.entry_id))
+        .where(col(FileDocument.owed_since) < before, col(Head.deleted).is_(False))
+    )
+    oldest: dict[tuple[UUID, UUID], datetime] = {}
+    for entry, name, since in (*with_rows, *owed):
+        assert since is not None
+        oldest[entry, name] = min(since, oldest.get((entry, name), since))
+    return [
+        WaitingDocument(entry=entry, name=name, since=since)
+        for (entry, name), since in sorted(oldest.items(), key=lambda one: one[1])
+    ]
 
 
 async def list_of_workspace(session: AsyncSession, workspace: UUID) -> list[tuple[UUID, UUID]]:

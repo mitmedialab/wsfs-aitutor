@@ -305,8 +305,8 @@ async def test_nobody_s_save_is_what_the_file_says_while_a_write_waits(world: Wo
 
 
 async def test_what_browsers_brought_after_a_write_does_not_let_it_go(world: World) -> None:
-    """The host has come as far as the update, whose id is the higher. The write
-    is not in what it stores."""
+    """The host has the update, which came after the write. The write is not in
+    what it stores."""
     _ = await world.create_file("one\n")
     student = await Browser(world).open()
     world.host.merges = False
@@ -319,14 +319,14 @@ async def test_what_browsers_brought_after_a_write_does_not_let_it_go(world: Wor
 
     room = await world.room()
     assert await world.host.store(room, quiet=True) == 200
-    assert world.host.rooms[room].absorbed is not None, "it has the update"
     assert await _waiting(world) == [Waiting.WRITE]
     assert await world.text() == "one\ntwo\n", "and nothing it says is a version while the write waits"
-    # Nor by a number that names it as something browsers brought.
+    # Nor by naming it as something browsers brought.
     async with db.session() as session:
-        [write] = (await session.exec(select(DocumentUpdate.id).where(col(DocumentUpdate.entry_id) == world.entry))).all()
+        [key] = (await session.exec(select(DocumentUpdate.key).where(col(DocumentUpdate.entry_id) == world.entry))).all()
+    write = str(key)
     path, says = world.host.say(room, quiet=True)
-    assert (await world.host.ask("PUT", path, json=says | {"absorbed": 2**40})).status_code == 200
+    assert (await world.host.ask("PUT", path, json=says | {"absorbed": [write]})).status_code == 200
     assert await _waiting(world) == [Waiting.WRITE] and await world.text() == "one\ntwo\n"
     # A stale store that names it lets nothing go either.
     stale = says | {"revision": 1, "wrote": write}
@@ -346,7 +346,8 @@ async def test_bytes_written_over_a_write_that_waits_end_the_document_and_what_w
     room = await world.room()
     path, says = world.host.say(room, quiet=False)
     async with db.session() as session:
-        [write] = (await session.exec(select(DocumentUpdate.id).where(col(DocumentUpdate.entry_id) == world.entry))).all()
+        [key] = (await session.exec(select(DocumentUpdate.key).where(col(DocumentUpdate.entry_id) == world.entry))).all()
+    write = str(key)
     await _write_bytes(world)
     assert await _waiting(world) == [] and await world.find_document() is None
     # The host, which was working on it, is told that the document is over.

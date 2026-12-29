@@ -34,8 +34,9 @@ import re
 from base64 import b64decode
 from dataclasses import dataclass, field, replace
 from itertools import count, islice
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterator, Sequence
 from typing import Any, cast, final
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import bindparam, literal, union_all
@@ -1032,7 +1033,9 @@ async def _apply_undelete(submission: Submission, request: Undelete) -> Outcome:
     )
     if (name := await documents.find_name(submission.session, node.id)) is not None:
         # What was typed while it was deleted: nothing of that is a version yet,
-        # and the host makes one of it once it has stored it again.
+        # and the host makes one of it once it has stored it again. It owes
+        # that from now on, whether or not it hears of it here.
+        await documents.owe(submission.session, node.id)
         submission.told.pulls.add(name_room(node.id, name))
     return Outcome(
         Acknowledgment(), await _announce(submission, placed_rows, back_rows)
@@ -1104,8 +1107,8 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
 
     Of a file with a document, the change they made is to be made in that too.
     It waits for the host as the two versions it lies between
-    (`documents.wait_for_merge`), and the host is told to come. Until it has,
-    nobody's save becomes what the file says (`_apply_save`). Bytes end the
+    (`documents.wait_for_merge`), and the host owes the document a look
+    (`documents.owe`) and is told to come. Until it has, nobody's save becomes what the file says (`_apply_save`). Bytes end the
     document, and what waited for it."""
     node, body = await _live(submission, request), request.content
     session = submission.session
@@ -1123,6 +1126,7 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
             await documents.wait_for_merge(
                 session, node.id, name, base=node.content_version, after=row.id, user=submission.user
             )
+            await documents.owe(session, node.id)
             submission.told.pulls.add(room)
         else:
             _ = await documents.end(session, node.id)
@@ -1176,6 +1180,13 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     what the file says from now on if they had seen all of what it says so far.
     Otherwise it is kept beside the file (`_keep_beside`).
 
+    THEY HAD SEEN ALL OF IT TOO WHEN THEIR TEXT IS THE FILE'S, to the letter,
+    though the save names an older version. Somebody who types alone and stops
+    is overtaken by the host, which makes a version of what they typed before
+    their own save of it arrives. That version has no author. Theirs comes
+    after it, says the same, and is theirs: a version is what one person saw
+    at one moment, and this is what they saw.
+
     KEPT BESIDE TOO WHILE A WRITE WAITS for the host to make it of the document
     (`documents.wait_for_merge`), whatever version the save names: its author's
     page may have heard of the write and not have its words, and would put the
@@ -1192,14 +1203,15 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     update = _read_update(request)
     if update is None:
         return await decline(submission, request, Refusal.NOT_AN_UPDATE)
-    is_newest = request.content_version == node.content_version and (
-        await documents.find_oldest_write(session, node.id) is None
-    )
-    if is_newest:
-        try:
-            standing = await submission.text.at(session, node.id, node.content_position)
-        except DamagedText:
+    is_behind = request.content_version != node.content_version
+    is_waited_for = await documents.find_oldest_write(session, node.id) is not None
+    try:
+        standing = await submission.text.at(session, node.id, node.content_position)
+    except DamagedText:
+        if not (is_behind or is_waited_for):
             return await decline(submission, request, Refusal.UNREADABLE)
+        standing = None  # kept beside, which is to the letter whatever the file is
+    if not is_waited_for and standing is not None and (not is_behind or request.content == standing):
         row = TextContent(
             entry_id=node.id,
             size=size_of(request.content),
@@ -1214,14 +1226,19 @@ async def _apply_save(submission: Submission, request: Save) -> Outcome:
     await documents.hand_in(session, node.id, request.document, update, submission.user)
     # Of every save, even one that brought nothing: its author's page may have
     # heard of a version whose words it never got, and says that it knows it.
-    # The host stores after a pull, and then the file says what everybody typed.
+    # So the document may say more than the file does now, and the host owes it
+    # a look: it stores, and then the file says what everybody typed. Told at
+    # once as well, to save time.
+    await documents.owe(session, node.id)
     submission.told.pulls.add(name_room(node.id, request.document))
     return outcome
 
 
 LONGEST_UPDATE = 16 * 2**20
-"""The most characters `Save.update` may have. Whoever typed all of a course's
-text in one go is far below that."""
+"""The most characters `Save.update` may have, as it is sent: 16,777,216
+characters of base64, which are at most 12,582,912 bytes of the Yjs update
+itself. A browser holds a save to the same number, counted in the same thing.
+Whoever typed all of a course's text in one go is far below that."""
 
 
 def _read_update(request: Save) -> bytes | None:
@@ -1264,8 +1281,8 @@ async def hold_document(
     text: str,
     revision: int,
     quiet: bool,
-    absorbed: int | None,
-    wrote: int | None = None,
+    absorbed: Collection[UUID] = (),
+    wrote: UUID | None = None,
 ) -> Outcome | None:
     """Store what the host says the file's document is, which the file has.
 
@@ -1279,7 +1296,15 @@ async def hold_document(
     every update it was handed, which is what it answers for.
 
     That version is a merge (`Origin.MERGE`) and has no author: it was on
-    nobody's screen when it was made."""
+    nobody's screen when it was made.
+
+    WHAT IT OWES (`documents.owe`). Stored while people type, the document
+    says what is no version yet, and the host owes it a quiet store, which it
+    may die before. A quiet one with nothing waiting pays everything.
+
+    A REPLAY when the file says this already and it was the host that made it
+    so: its last store may have been committed and never answered, and then
+    nobody heard of that version (`main._tell_again`)."""
     session = submission.session
     if not await documents.store(
         session, entry_id, state=state, revision=revision, absorbed=absorbed, wrote=wrote
@@ -1287,15 +1312,21 @@ async def hold_document(
         return None
     node = await submission.node(entry_id)
     assert node is not None and node.content_version is not None, "only a file that holds text has a document"
-    if not quiet or node.deleted or await documents.is_any_waiting(session, entry_id):
+    if not quiet:
+        await documents.owe(session, entry_id, afresh=True)
         return None
+    if node.deleted or await documents.is_any_waiting(session, entry_id):
+        return None
+    await documents.settle(session, entry_id)
     try:
         standing = await submission.text.at(session, entry_id, node.content_position)
     except DamagedText as damage:
         _log.error("entry %s: what its document says can't be made a version: %s", entry_id, damage)
         return None
     if text == line_feeds(standing):
-        return None
+        newest = await session.get(TextContent, node.content_version)
+        is_its_own = newest is not None and newest.origin is Origin.MERGE
+        return Outcome(Acknowledgment(), is_replay=True) if is_its_own else None
     row = TextContent(
         id=minted.mint(),
         user_id=None,
@@ -1476,6 +1507,33 @@ async def _is_kept_already(submission: Submission, request: Save) -> bool:
     return (await submission.session.exec(kept.limit(1))).first() is not None
 
 
+async def _is_somebody_else_s(submission: Submission, request: SubmittedRequest) -> bool:
+    """Whether somebody else has spent this id on a text or on bytes that were
+    kept and never became what a file says: a save kept beside, a draft, a
+    refused write.
+
+    An id spent by anybody is spent. Such a text is read back by its id
+    (`resolve.resolve_content`), and a snapshot names it by that. What becomes
+    a version under the same id is read first: one member of a workspace could
+    make another's snapshot say something its author never saw.
+
+    Whoever spent it FIRST has it. What a second person sent under it is kept
+    too, as every refusal is, and must not turn the first away when their own
+    request comes again."""
+    first: tuple[datetime, UUID] | None = None
+    for table in REFUSED_CONTENT:
+        kept = (
+            select(table.timestamp, table.user_id)
+            .where(col(table.transaction) == request.transaction)
+            .order_by(col(table.timestamp), col(table.id))
+            .limit(1)
+        )
+        found = (await submission.session.exec(kept)).first()
+        if found is not None and (first is None or found[0] < first[0]):
+            first = found
+    return first is not None and first[1] != submission.user
+
+
 async def _is_minted_elsewhere(submission: Submission, request: Create) -> bool:
     """An entry id already in use.
 
@@ -1521,6 +1579,8 @@ async def _keep_beside(submission: Submission, request: Write | Save, why: str) 
 async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
     if isinstance(request, (Snapshot, Execute)):
         return await _record(submission, request)
+    if isinstance(request, (Save, Write, Create)) and await _is_somebody_else_s(submission, request):
+        return await decline(submission, request, Refusal.ID_TAKEN)
     if _asks_to_be_kept(request):
         return await keep_draft(submission, cast(Write, request))
     replay = await _find_earlier_outcome(submission, request)

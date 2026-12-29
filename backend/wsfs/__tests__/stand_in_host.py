@@ -12,6 +12,8 @@ of its own (`hocuspocus/test/`).
 
 from __future__ import annotations
 
+import asyncio
+
 import re
 import time
 from base64 import b64decode, b64encode
@@ -60,7 +62,7 @@ async def put_together(entry: UUID, text: str) -> UUID:
         text=text,
         revision=1 if held is None else held.revision + 1,
         quiet=True,
-        absorbed=None,
+        absorbed=(),
     )
     await backend.errands.wait_until_done()
     return await head()
@@ -117,9 +119,10 @@ def make_edits(doc: Doc[Any], edits: Sequence[PlacedEdit]) -> None:
 class _Room:
     doc: Doc[Any]
     revision: int
-    absorbed: int | None = None
-    """The newest of what browsers brought that the document has."""
-    wrote: set[int] = field(default_factory=set[int])
+    absorbed: set[UUID] = field(default_factory=set[UUID])
+    """What browsers brought that the document has, and that still waited when
+    it last heard: each by its key."""
+    wrote: set[UUID] = field(default_factory=set[UUID])
     """The writes it has made of the document and stored."""
 
 
@@ -142,6 +145,12 @@ class StandInHost:
     """Whether it can ask what a write changes. Otherwise the write waits."""
     took: dict[UUID, list[bytes]] = field(default_factory=dict[UUID, list[bytes]])
     """What it had of each document whenever it was killed."""
+    is_typed_in: bool = False
+    """Somebody is typing: what it stores when it is told to come isn't quiet."""
+    _one_at_a_time: dict[str, asyncio.Lock] = field(default_factory=dict[str, asyncio.Lock])
+    fails_to_ask: bool = False
+    """The next time it is told to come, it can't reach the backend, once. It
+    asks before anything else, for a document it has open too."""
 
     def restart(self) -> None:
         """What it hadn't stored is gone."""
@@ -158,7 +167,10 @@ class StandInHost:
         self._answer()
         self.pulls.append(room)
         if self.acts:
-            await self.settle(room)
+            if self.fails_to_ask:
+                self.fails_to_ask = False
+                raise HostAway("it could not ask for the document")
+            await self.settle(room, quiet=not self.is_typed_in)
 
     async def close(self, room: str, user: UUID | None) -> None:
         self._answer()
@@ -195,16 +207,35 @@ class StandInHost:
             _ = await self._take_in(room, document.updates)
         return self.rooms.get(room)
 
+    async def come(self, room: str) -> _Room | None:
+        """Ask for what waits, of a document it has open too: it was told to,
+        and what it remembers says nothing of what came since."""
+        if room not in self.rooms:
+            return await self.load(room)
+        entry, name = read_room(room)
+        answer = await self.ask("GET", f"{entry}/{name}")
+        if answer.status_code in (404, 409):
+            _ = self.rooms.pop(room, None)
+            return None
+        assert answer.status_code == 200, answer.text
+        _ = await self._take_in(room, StoredDocument.model_validate_json(answer.content).updates)
+        return self.rooms.get(room)
+
     async def store(self, room: str, *, quiet: bool = True) -> int:
-        """Answers with the status."""
+        """Answers with the status, which is that it was stored or that the
+        document is over. Anything else is a fault of the backend's."""
         path, body = self.say(room, quiet=quiet)
         answer = await self.ask("PUT", path, json=body)
         if answer.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
-        elif answer.status_code == 200:
-            updates = [HandedIn.model_validate(one) for one in answer.json()["updates"]]
-            if await self._take_in(room, updates) and room in self.rooms:
-                return await self.store(room, quiet=quiet)
+            return answer.status_code
+        assert answer.status_code == 200, f"the host's store was answered {answer.status_code}: {answer.text}"
+        updates = [HandedIn.model_validate(one) for one in answer.json()["updates"]]
+        if room in self.rooms:
+            # What it named and is listed no more was let go with this state.
+            self.rooms[room].absorbed &= {one.key for one in updates}
+        if await self._take_in(room, updates) and room in self.rooms:
+            return await self.store(room, quiet=quiet)
         return answer.status_code
 
     def say(self, room: str, *, quiet: bool) -> tuple[str, dict[str, Any]]:
@@ -216,14 +247,19 @@ class StandInHost:
             "text": text_of(live.doc),
             "revision": self._next(live),
             "quiet": quiet,
-            "absorbed": live.absorbed,
+            "absorbed": [str(key) for key in sorted(live.absorbed)],
+            "wrote": None,
         }
 
-    async def settle(self, room: str) -> None:
-        """Come for what waits, and store what the document says once nobody types."""
-        live = await self.load(room)
-        if live is not None:
-            _ = await self.store(room)
+    async def settle(self, room: str, *, quiet: bool = True) -> None:
+        """Come for what waits, and store what the document says: once nobody
+        types, unless it is told that somebody does."""
+        async with self._one_at_a_time.setdefault(room, asyncio.Lock()):
+            # As the host does: told twice at once, the second would find a
+            # write still waiting that the first is making of the document.
+            live = await self.come(room)
+            if live is not None:
+                _ = await self.store(room, quiet=quiet)
 
     async def sweep(self) -> None:
         for one in (await self.ask("GET", "waiting")).json():
@@ -256,18 +292,19 @@ class StandInHost:
         order (`_write`). Answers whether the document was given anything."""
         live, given = self.rooms[room], False
         for one in waiting:
-            if one.kind is Waiting.UPDATE and (live.absorbed is None or one.id > live.absorbed):
+            if one.kind is Waiting.UPDATE and one.key not in live.absorbed:
                 assert one.update is not None
                 live.doc.apply_update(b64decode(one.update))
-                live.absorbed, given = one.id, True
+                live.absorbed.add(one.key)
+                given = True
         for one in waiting:
-            if one.kind is Waiting.WRITE and one.id not in live.wrote and self.rooms.get(room) is live:
+            if one.kind is Waiting.WRITE and one.key not in live.wrote and self.rooms.get(room) is live:
                 given = await self._write(room, live, one) or given
         return given
 
     async def _write(self, room: str, live: _Room, write: HandedIn) -> bool:
         """Make of the document what a writer made of the file, exactly once
-        whatever happens to this host on the way (CONTRACT.md, D4).
+        whatever happens to this host on the way.
 
         The edits are made in a copy, which is stored with the write's name
         (`wrote`). Only when that is answered are they in the document that
@@ -302,21 +339,22 @@ class StandInHost:
                 "text": text_of(copy),
                 "revision": self._next(live),
                 "quiet": False,
-                "absorbed": live.absorbed,
-                "wrote": write.id,
+                "absorbed": [str(key) for key in sorted(live.absorbed)],
+                "wrote": str(write.key),
             },
         )
         if stored.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
             return False
-        if stored.status_code != 200 or any(one["id"] == write.id for one in stored.json()["updates"]):
+        assert stored.status_code == 200, f"the host's store was answered {stored.status_code}: {stored.text}"
+        if any(one["key"] == str(write.key) for one in stored.json()["updates"]):
             return False
         if self.dies_before_showing:
             self.dies_before_showing = False
             self.restart()
             return False
         live.doc.apply_update(copy.get_update(live.doc.get_state()))
-        live.wrote.add(write.id)
+        live.wrote.add(write.key)
         return True
 
     @staticmethod

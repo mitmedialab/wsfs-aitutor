@@ -8,7 +8,7 @@ OpenAPI that the frontend's client is generated from.
 from __future__ import annotations
 
 from base64 import b64decode
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -43,18 +43,22 @@ class StoreRequest(BaseModel):
     """Above that of every state before it."""
     quiet: bool
     """Nobody is typing: what it says is to be what the file says."""
-    absorbed: int | None = None
-    """The newest of what browsers brought (`HandedIn.id`) that `state` has.
-    It lets go of updates only, never of a write, whatever its id."""
-    wrote: int | None = None
-    """The one write (`HandedIn.id`, kind `write`) that `state` has, as the
+    absorbed: list[UUID] = []
+    """What browsers brought that `state` has, each by its key
+    (`HandedIn.key`). It lets go of updates only, never of a write."""
+    wrote: UUID | None = None
+    """The one write (`HandedIn.key`, kind `write`) that `state` has, as the
     answer of `POST /internal/merge` made it. It is let go in the transaction
     that stores this state."""
 
 
 class StoreAnswer(BaseModel):
     updates: list[HandedIn]
-    """What waits: every write, and what browsers brought since `absorbed`."""
+    """Everything that waits after this store, oldest first."""
+    includes: UUID | None = None
+    """The newest version of the file's text that the document includes once it
+    has what was stored and every update listed here, after whatever this
+    store made (`documents.find_included`). Null for a deleted file."""
 
 
 class MergeRequest(BaseModel):
@@ -76,15 +80,20 @@ class MergeAnswer(BaseModel):
 class Waiting(BaseModel):
     entry: UUID
     name: UUID
+    since: datetime
+    """Since when the host has owed the document a look."""
 
 
 # Before the routes below, whose paths it would otherwise be taken for.
 @router.get("/waiting")
 async def list_waiting(backend: Backend = Depends(backend_dependency)) -> list[Waiting]:
-    """The documents with something waiting that the host has not come for."""
+    """The documents that the host owes a look and has not come for, the one
+    that has waited longest first: those with something waiting, and those
+    whose document may say what is no version yet (`documents.owe`). The host
+    loads each if need be and stores it, quietly once nobody types."""
     async with backend.database.reading() as session:
         waiting = await documents.list_waiting(session, MISSED)
-    return [Waiting(entry=one.entry, name=one.name) for one in waiting]
+    return [Waiting(entry=one.entry, name=one.name, since=one.since) for one in waiting]
 
 
 @router.get("/{entry_id}/{name}")
@@ -114,13 +123,14 @@ async def store(
     `origin: merge` and no author. Who typed is not asked: a `user` in the
     body is ignored.
 
-    A WRITE IS LET GO BY NAME (`wrote`), with the state that has it, and by
-    nothing else. No version is made while any write waits. A `wrote` that
-    names nothing waiting lets nothing go and is answered like any other: its
+    WHAT WAITS IS LET GO BY KEY, with the state that has it, and by nothing
+    else: updates by `absorbed`, a write by `wrote`. No version is made while
+    anything waits after that. A key that names nothing waiting lets nothing
+    go and is answered like any other: its
     first answer was lost. When the document has ended meanwhile (bytes were
     written over the file), this is the 404 or 409 above."""
     try:
-        updates = await store_document(
+        updates, includes = await store_document(
             backend,
             entry_id,
             name,
@@ -135,7 +145,7 @@ async def store(
         raise HTTPException(404, "no such file of text")
     except OtherDocument:
         raise HTTPException(409, "the file has another document")
-    return StoreAnswer(updates=updates)
+    return StoreAnswer(updates=updates, includes=includes)
 
 
 @merge_router.post("/merge")

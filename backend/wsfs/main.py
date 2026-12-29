@@ -32,6 +32,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Iterable,
     Mapping,
     Sequence,
@@ -1469,20 +1470,24 @@ async def store_document(
     text: str,
     revision: int,
     quiet: bool,
-    absorbed: int | None,
-    wrote: int | None = None,
-) -> list[HandedIn]:
+    absorbed: Collection[UUID] = (),
+    wrote: UUID | None = None,
+) -> tuple[list[HandedIn], UUID | None]:
     """Store what the host says of the file's document (`service.hold_document`,
     which says the rule: still the file's document, a newer revision, nothing
     waiting that it has not absorbed). A version this makes is a merge and has
-    no author. `wrote` is the one write (`HandedIn.id`) that this state has,
-    which is let go with it. Answers what waits that it hasn't got: every
-    write, and what browsers brought since. Raises
+    no author. `absorbed` are the updates (`HandedIn.key`) that this state has
+    and `wrote` the one write, which are let go with it. Answers everything
+    that waits after that. Told again of the newest version when the file says
+    this already by the host's own doing (`_tell_again`): the answer to the
+    store that made it so may have been lost, and the events with it. With
+    that, the newest version that the document includes once it has all of
+    those (`documents.find_included`), after whatever this store made. Raises
     `NotText` and `OtherDocument`."""
     async with backend.database.reading() as session:
         file = await _find_text_file(session, entry_id)
 
-    async def store_within() -> tuple[list[HandedIn], list[CommittedEvent]]:
+    async def store_within() -> tuple[tuple[list[HandedIn], UUID | None], list[CommittedEvent]]:
         async with open_submission(backend, controller, NOBODY) as submission:
             held = await documents.find_name(submission.session, entry_id)
             if held != name:
@@ -1497,9 +1502,14 @@ async def store_document(
                 absorbed=absorbed,
                 wrote=wrote,
             )
-            waiting = await documents.list_updates(submission.session, entry_id, name, after=absorbed or 0)
+            waiting = await documents.list_updates(submission.session, entry_id, name)
+            events = [] if outcome is None else outcome.events
+            if outcome is not None and outcome.is_replay and not events:
+                events = await _tell_again(backend, submission)
+            await submission.session.flush()
+            includes = await documents.find_included(submission.session, entry_id)
             await submission.commit()
-            return waiting, [] if outcome is None else outcome.events
+            return (waiting, includes), events
 
     async with hold_controller(backend, file.workspace) as controller:
         return await controller.submit(store_within)
@@ -1557,9 +1567,6 @@ async def open_document(
         async with backend.database.reading() as session:
             file = await _find_text_file(session, entry_id)
             name = await documents.find_name(session, entry_id) or file.version
-            # Read before the document: if the host merges a write in between,
-            # the document has more than is said of it, never less.
-            behind = await documents.find_oldest_write(session, entry_id)
         if file.workspace != workspace_id or file.deleted:
             raise NotText
         document = await load_document(backend, entry_id, name)
@@ -1567,7 +1574,8 @@ async def open_document(
         raise HTTPException(404, "no such file of text in this workspace")
     return OpenedDocument(
         document=name,
-        version=behind or file.version,
+        # Read with the document, in one statement (`documents.read`).
+        version=document.includes or file.version,
         seed=document.seed,
         updates=[*filter(None, [document.state]), *filter(None, (one.update for one in document.updates))],
     )

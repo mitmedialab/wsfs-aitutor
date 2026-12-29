@@ -365,10 +365,6 @@ class Save(TransactionRequest):
     """A Yjs update, in base64: all that the author's document has beyond their
     last save that was answered, whoever typed it. More than that does no harm.
     Nobody here reads it: it waits for the host."""
-    live: bool = False
-    """Nothing reads this: the host is told of every save. A browser says here
-    whether it is connected to the host and has nothing unsent."""
-
     origin: StatedOrigin | None = None
     """What made the browser save (`Origin`): a pause in `typing`, a `run`, a
     `question` for the tutor, or `leaving` the file. Absent is `typing`. Kept with the version, and
@@ -709,12 +705,14 @@ class Version(BaseModel):
 
     why: str | None = None
     """The refusal's reason, for a version the system declined. Null for a
-    draft, whose reason is always the same one and is already its standing."""
+    draft that its author asked to have kept. `Refusal.NOT_SEEN` for a draft
+    that is a save kept beside the file: what its author's screen said, when
+    the file had moved on or a write waited for the documents' host."""
 
     saved_by: str | None = None
     """Who saved it, as the host shows a person (`watch.People`), for a
     version the workspace accepted. Null for a draft or a refusal, which are
-    always the reader's own, when the host can't say, and for a version with
+    always the reader's own and shown to nobody else, when the host can't say, and for a version with
     no author (`origin` is `merge`)."""
 
     origin: Origin | None = None

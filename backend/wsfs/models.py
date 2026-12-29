@@ -45,7 +45,7 @@ from abc import ABC as IsAbstractClass
 import enum
 from datetime import datetime
 from typing import Any, ClassVar, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, CheckConstraint, Index, LargeBinary, UniqueConstraint, TIMESTAMP
 from sqlalchemy.sql.schema import SchemaItem
@@ -677,6 +677,17 @@ class FileDocument(name_table("documents"), table=True):
     revision: int = Field(default=0, sa_type=BigInteger, nullable=False)
     """Which state that is. The host's, and rising: what it says of an older one
     comes too late."""
+    owed_since: datetime | None = Field(
+        default=None, sa_type=TIMESTAMP(timezone=True), nullable=True  # pyright: ignore[reportArgumentType]
+    )
+    """Since when the document may say something that the file doesn't, or the
+    file something that the host has not looked at: the host owes it a look,
+    and a quiet store (`documents.owe`, `documents.settle`). Null when the
+    host's last store was quiet, had everything, and nothing happened since."""
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
+        Index("ix_wsfs_documents_owed", "owed_since", postgresql_where=text("owed_since IS NOT NULL")),
+    )
 
 
 class Waiting(str, enum.Enum):
@@ -700,7 +711,9 @@ class DocumentUpdate(name_table("document_updates"), table=True):
     made of the file. Their texts are in the versions, and not here."""
 
     id: int | None = Field(default=None, sa_type=BigInteger, primary_key=True)
-    """Rising, so that the host can say how far it has come."""
+    """Rising: the order they came in, which is the order the host takes them in."""
+    key: ID = Field(default_factory=uuid4, nullable=False, unique=True)
+    """What the host calls it by, when it says that its state has it."""
     entry_id: ID = Field(foreign_key="wsfs_entries.id", ondelete="CASCADE", nullable=False)
     name: ID = Field(nullable=False)
     """The document it is of (`FileDocument.name`)."""
