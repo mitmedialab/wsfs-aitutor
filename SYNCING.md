@@ -301,11 +301,42 @@ A program, the tutor and *Restore* have a text, and the version they read it at.
 - **Bytes over a text** end the document and all that waited for it
   (`documents.end`), and everybody is put out of its room.
 
-**A program that runs on a person's page** writes in one of two ways. A text for a
-file that is open in a tab there goes into its document, as typing does
-(`override.ts`), and is done at once. Anything else is a `Write`, and the program
-waits for what the backend says of it **in the end** (`makeChange` in
-[`adapters/index.ts`](frontend/src/lib/wsfs/adapters/index.ts)). It is never told
+**A program that runs on a person's page** has files of its own for each run
+(`filesystem` in [`adapters/kernel.ts`](frontend/src/lib/wsfs/adapters/kernel.ts)),
+in every language. What it reads is what the page shows: a file's document, if the
+file is open in a tab there and its document is here, and otherwise the version in
+`Workspace.shown`.
+
+**A write of its takes out only what the program had read.** A read answers a text
+together with the version that says it, and the run notes that for each file. Its own
+write is what it has read from then on. Then:
+
+- **The file is open in a tab there:** what the program changed of the text it read is
+  changed in the document (`override.ts`), as typing is, and is done at once. It is
+  worked out by whole lines (`mergeLines` in
+  [`delta.ts`](frontend/src/lib/wsfs/delta.ts)). What was typed since stays. A line
+  that both changed is there twice, as each has it (rule 8).
+- **It isn't open there:** the write is a `Write`, and names the version the program
+  read. If somebody has changed the file since, the backend refuses it (rule 17), and
+  the next write as well, until the program reads the file again. A newer version that
+  says the same counts as read.
+- **The program has not read it.** To ask how large a file is, or to open it with
+  `open(path, "w")`, counts as having seen the version it was at then. A file that the
+  program hasn't seen even so isn't written: a C++ program ran without it, say, since
+  it is too large, or it couldn't be read when the program looked. What a Python
+  program wrote is kept as a draft. For the others the terminal says why, and nothing
+  is kept.
+
+**"It can't be read now" is never said as "there is no such file".** A program that
+hears that begins the file anew. Whether there is a file is known from the tree alone.
+If its text isn't here, the program waits for it, however long the backend is busy or
+out of reach (`readInTheEnd` in
+[`adapters/index.ts`](frontend/src/lib/wsfs/adapters/index.ts)). If the backend says
+that it can't be read, Python gets an `OSError`, and the terminal says why. A C, C++ or
+Go program is given all files as it starts: it runs without that one.
+
+For a `Write`, the program waits for what the backend says of it **in the end**
+(`makeChange`, in the same file). It is never told
 "failed" of a write that may still be made, nor "done" of one that was refused:
 
 - **The backend is busy or out of reach:** the program waits, with no limit, and
@@ -313,7 +344,11 @@ waits for what the backend says of it **in the end** (`makeChange` in
   waits for (`holding.ts`).
 - **The backend refuses:** the program gets a `PermissionError`, and the terminal
   says why. What it wrote is in the file's History.
-- **Stop** gives up on the write (`Workspace.withdraw`). A request that was already
+- **Stop** gives up on the write (`Workspace.withdraw`), and on a read. Whoever makes a
+  file system for a program has to say how its waits are ended (`Hold`, and `onStop` of
+  both kernels), and the types require it. A C, C++ or Go program's files are written
+  one after another once it has ended. Stop ends that too: no other file is written,
+  and the terminal names each. A request that was already
   sent when Stop is pressed is left alone, and may still land. After that this page
   sends nothing more of the write: not from the queue, and not as the next try of a
   request that was turned away (`IsWanted` in `transport.ts`). The terminal says that
@@ -511,9 +546,9 @@ who else has it, and how each state ends.
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, and sends the outbox and whatever is in no save. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
 | **Host killed.** | Each browser that has the file open, and the backend, up to the last store, with every save and every write from outside. | The same. | The host starts with what is stored and what waits. Each browser brings what it lacks. |
-| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page hears that the file is at a version it was at before, or that its save was kept beside. It counts nothing as stored until the backend has said what it has, and brings the rest, though nobody types again (`RoomStore.hear`, `RoomStore.#hearAnswer`). It asks also when its connection was cut and the file is at any other version since. Also while the host is there, and whatever the host says of that version, before or after: the host has it all, and doesn't know that the backend hasn't (`RoomStore.look`). |
+| **Backend set back** to a backup. | The browsers, for what was typed since. | Kept beside, since the version it names is unknown. | The page hears that the file is at a version it was at before, or that its save was kept beside. Or its connection was cut, and the file is at any other version since. It counts nothing as stored then until the backend has said what it has, and brings the rest, though nobody types again (`RoomStore.hear`, `RoomStore.#hearAnswer`). If the page goes or the file is closed meanwhile, it saves what it has: what was typed there in any case, and what others typed if the file is known to lack it. Also while the host is there, and whatever the host says of that version, before or after: the host has it all, and doesn't know that the backend hasn't (`RoomStore.look`). |
 | **Backend set back to before the file was made.** | The browsers that have it open. | Refused: there is no such file. | Each of those browsers makes the file again from its text, and one file comes of all that (rule 19). |
-| **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one. If its screen said something else than the file does now, that text is kept in its author's history, whatever the backend had of it before, and the page says so (`Rooms.goOnIn`, `RoomStore.keepUnless`). |
+| **The file has another document.** Bytes were written over the text and then text again, or a backup from before the document was put back. | The file. What this browser had, and the file doesn't say, is in its author's history. | Refused, and its text kept. | The page goes on in the new one. If its screen said something else than the file does now, that text is kept in this person's history, whatever the backend had of it before. The page says so if any of it was typed there, or on this computer before. A room that had shown nothing yet keeps nothing (`Rooms.goOnIn`, `RoomStore.keepUnless`). |
 | **The file was deleted.** | The host and the backend, for as long as somebody types on. What was on screen is saved once more (`Room.standDown`). | Refused, its text kept, and its characters kept for the host (`_hand_in_for_later`), whether or not the host is there. | The app closes the tab. If the file is brought back, what was typed around the deletion is in it (`_apply_undelete`). |
 | **Bytes were written over the text.** | The file. What was on screen is kept as a draft (`Room.standDown`). | Refused, and its text kept. | Final. The person closes the file. |
 
@@ -627,6 +662,7 @@ also breaks the backend in eight ways and checks that it notices
    `persist.HandedOver` (`collaborator.ts`),
    `Rooms.OpenedOnAWaitingWrite`, `Rooms.OpenedAfterOthersBegan` and
    `Rooms.ReopenedWithNoDisk` (`rooms.ts`), `RoomStore.BackAtAnotherDocument`,
+   `RoomStore.OverBeforeAnythingIsTyped`,
    `RoomStore.OnAnOldCopy`, `RoomStore.LeftBehind`
    (`room-store.ts`), `applyEvent.WriteInADocument` (`confirmed.ts`).
 5. **What a browser hands in is stored with its save, and let go of only once the
@@ -723,12 +759,22 @@ also breaks the backend in eight ways and checks that it notices
     `Room.OpensAtOnce` (`room.svelte.ts`).
 12. **Whatever the document has and the backend hasn't gets saved,** by the host
     while it is there, and by whoever has the file open while it isn't.
-    `RoomStore.#has` is what the backend is known to have: what it last said that it
+    `RoomStore.#known` is what the backend is known to have: what it last said that it
     has, and what a save has brought since, once that has its last answer. The first
     try of a save says nothing if it fails. What the document has beyond that is
     unsaved, whoever typed it, and nothing else decides it. A backend that was put
-    back to a backup has less than it said, so `#has` is empty from the moment a page
+    back to a backup has less than it said, so nothing is known from the moment a page
     has reason to think so until the backend has said again what it has.
+    **There is no second account.** Which of this person's own typing (`#own`) is
+    still theirs to save comes from the same: it is with the backend or it isn't. A
+    save kept beside the file has brought it there, and the host's version of it is
+    nobody's typing. `#known.inFile` is the part that the file was seen to say, or that
+    a save which became a version had. It decides only what a save says it was made for.
+    A page that goes, or a file that is closed, leaves behind what was typed there and
+    isn't known to be with the backend. Of what others typed it leaves only what the
+    file is known to lack, and only if the host can't be counted on for it: it lacks
+    something itself, or the backend hasn't said what it has, or lacks what it once
+    said it has.
     Whoever made an edit saves it, and that alone can leave the file short: a page
     may die with its typing on a classmate's screen and in no save. So each page
     looks two to four seconds after the last change, and less and less often after
@@ -745,7 +791,8 @@ also breaks the backend in eight ways and checks that it notices
     *Tests:* `RoomStore.Unsaved`, `RoomStore.AskedWithNoEnd`,
     `RoomStore.OutlivesTheService`, `RoomStore.OfOwnSaves`,
     `RoomStore.BackAtAnOwnSave`, `RoomStore.BackAroundASave`,
-    `RoomStore.BackAsTheServiceSaysSo`, `RoomStore.LookingOn`, `RoomStore.BroughtBack`,
+    `RoomStore.BackAsTheServiceSaysSo`, `RoomStore.BackAtWhatNobodyHeardOf`,
+    `RoomStore.LookingOn`, `RoomStore.BroughtBack`,
     `RoomStore.BackUnderTheService`, `RoomStore.BackBeforeAWrite`,
     `RoomStore.WhereSomethingIsMissing`,
     `RoomStore.AfterAFailedTry`, `RoomStore.Refused`, `RoomStore.Alone` and
@@ -843,24 +890,41 @@ also breaks the backend in eight ways and checks that it notices
 
 17. **A write is judged by what it was made from.** It names the version its
     writer read, and is refused unless the file is still at it (`_cas` in
-    `service.py`). A merge that came after is a newer version like any other. One
+    `service.py`). A program names the one it had read, however long ago
+    (`madeFrom` of `Workspace.write`), never the one that the file is at as it writes. A merge that came after is a newer version like any other. One
     made on top of a save that was kept beside is out of date too, and says which version
     that save was typed on.
     *Tests:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
     `test_a_write_over_what_people_have_typed_in_since_is_out_of_date`
     (`outside_writes.py`), `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
-    (`saves.py`), `connect.ownSaves.AfterASaveBeside` (`workspace.ts`).
+    (`saves.py`), `connect.ownSaves.AfterASaveBeside` (`workspace.ts`),
+    `openFilesOverride.BesideAClassmate` (`override.ts`),
+    `filesystem.Unreadable` (`adapters/kernel.ts`), `mergeLines.LosesNothing`
+    (`delta.ts`).
 18. **Each is applied once, however often it is sent.** `adjudicate` in
     `service.py` looks for its transaction first, among the versions and among the
     saves kept beside.
     *Test:* `test_a_save_sent_again_is_done_once` (`saves.py`).
-    **An id is its first sender's, and nobody else puts anything under it.** A
-    version is read back by its id, and so is what was refused or kept beside: a
-    snapshot names either. Everybody in a workspace hears the ids of versions. So
-    `_spent_on` in `service.py` is the one answer to whose an id is, among the
-    versions and everything kept; somebody else who sends it is refused
-    (`ID_TAKEN`) and only that they tried is stored (`wsfs_taken_ids`), nothing
-    they sent. Its owner's own request, sent again, is answered as it was.
+    **An id is whoever named it first's, and nobody else puts anything under
+    it.** A version is read back by its id, and so is what was refused or kept
+    beside: a snapshot names either. Everybody in a workspace hears the ids of
+    versions, and can read the ids that a snapshot names. `find` in
+    [`spent.py`](backend/wsfs/spent.py) is the one answer to whose an id is:
+    whoever first sent a request under it that was applied, refused or kept
+    beside, or took a snapshot that names it as a version the workspace didn't
+    have yet (a snapshot may arrive before the save it names). It is read from
+    those rows, and there is no table of owners.
+    - **Written:** somebody else who sends the id is refused (`ID_TAKEN`), and
+      only that they tried is stored (`wsfs_taken_ids`), nothing they sent.
+      `refusals.record` sees to that, which every row that is kept comes
+      through, whoever refused the request and whether or not it was judged.
+    - **Read:** `refusals.find_kept`, for the reconstruction and for a version
+      read by its id, gives only a row that the id's owner sent.
+    - **What an id says, it goes on saying.** The first thing kept under it is
+      what it reads back as. A save or a draft that was kept beside, sent
+      again, is answered as it was and nothing more is kept. A request that
+      was refused may be sent again and applied, if it says what was kept
+      (`refusals.says_what_was_kept`); otherwise it is `ID_TAKEN`.
     *Tests:* `spent_ids.py`.
     **Everybody hears of it, though its author got no answer.** A commit can land
     and its answer be lost. When the write is sent again, the streams are given
@@ -873,7 +937,8 @@ also breaks the backend in eight ways and checks that it notices
     (`makeChange`).
     *Tests:* `makeChange.InTheEnd`, `makeChange.Stopped` and
     `makeChange.StoppedBetweenTries` (`adapters/index.ts`),
-    `EMFS.Puts` and `EMFS.Refused` (`emscripten-fs.ts`).
+    `cppRunnerFor.EndsWhileTheBackendIsAway` (`kernels.ts`),
+    `EMFS.Puts`, `EMFS.Refused` and `EMFS.Unreadable` (`emscripten-fs.ts`).
 19. **A file the backend lost is made again, once.** A backup from before it was
     made was put back. Everybody who has it open makes it again
     (`createLostAgain` in `workspace.ts`), under the file's own id. So the first of
@@ -972,6 +1037,9 @@ also breaks the backend in eight ways and checks that it notices
   version, it is in the file's history.
 - **A line that somebody is typing in as a program writes the same line** may be
   there twice, once as each has it (rule 8).
+- **A program that writes a file again and again without reading it** gets a
+  `PermissionError` from the moment somebody else changes the file, if it isn't open in
+  a tab on that page. Each text it writes after that is in the file's History alone.
 - **A long file isn't sent in a request that outlives its page.** Browsers take
   64 KB of those from a page, and a save has the whole text and an update. One of
   60,000 bytes or more is sent the ordinary way as the page goes
@@ -1249,7 +1317,12 @@ lose or double text, or make a snapshot say what nobody saw.
   binding makes the editor say what the document says, which is nothing yet. The
   editor is on screen already, on the file's text, to be read.
 - **Merging a write from outside into the document here,** since the browser has
-  both versions. Every browser would do it, each with its own characters.
+  both versions. Every browser would do it, each with its own characters. (What a
+  program on this page writes is this page's alone, and comes from nowhere else.)
+- **Having a program's write name the newest version,** so that it isn't refused. It
+  would take out what somebody wrote since the program read the file, and say that
+  the program had seen it.
+- **Answering a program that a file isn't there** because its text couldn't be fetched.
 - **Taking what somebody else typed for something the backend has,** while the host
   is away. It would be lost with a classmate's page that died.
 - **Dropping a write from the outbox when it is answered.** It stays until the

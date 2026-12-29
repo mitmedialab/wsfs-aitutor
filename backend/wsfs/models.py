@@ -428,7 +428,7 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
     folding an entry's history and a subscriber replaying it must be unable to
     see these rows -- which they are, by being in different tables, rather
     than by remembering to filter. Dedup reads them for whose an id is
-    (`service._spent_on`), and for nothing of what it was spent on.
+    (`spent.find`), and for nothing of what it was spent on.
 
     NO FOREIGN KEY on `entry_id`. A refused CREATE names an entry that was
     never created, and a constraint would make the one case most worth
@@ -883,6 +883,13 @@ class SnapshotDifference(name_table("snapshot_differences"), table=True):
     parent_version: ID | None = Field(default=None, nullable=True)
     deleted_version: ID | None = Field(default=None, nullable=True)
     content_version: ID | None = Field(default=None, nullable=True)
+
+    __table_args__: ClassVar[tuple[SchemaItem, ...]] = tuple(
+        Index(f"ix_wsfs_snapshot_differences_{named}", named, postgresql_where=text(f"{named} IS NOT NULL"))
+        for named in ("name_version", "parent_version", "deleted_version", "content_version")
+    )
+    """Each is looked up by, for whose an id is: a version named here that
+    isn't spent yet is its snapshot's author's from then on (`spent`)."""
 
 
 class Execution(ActedRow, name_table("executions"), table=True):

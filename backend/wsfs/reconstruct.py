@@ -69,13 +69,16 @@ class _PropertyRows:
     def at(self, token: UUID | None, entry: UUID) -> Any | None:
         """Applied first.
 
-        A token can be in both only if a client spent one id twice and the
-        second attempt landed -- and what the filesystem HOLDS is the one that
-        landed, so that is the one a reconstruction shows.
+        A token is in both when a request that was refused was sent again and
+        landed. The two say the same, and what the filesystem HOLDS is the one
+        that landed, so that is the one a reconstruction shows.
 
-        AND ALWAYS ITS AUTHOR'S. An id is its first sender's, applied or kept,
-        and nothing anybody else sends under it is kept there
-        (`service._spent_on`): a classmate cannot change what a snapshot says.
+        AND ALWAYS ITS OWNER'S. An id is whoever named it first's (`spent`).
+        Nothing anybody else sends under it is applied or kept, and a kept row
+        that is not its owner's is not read (`refusals.find_kept`): a classmate
+        cannot change what a snapshot says. Nor can its owner afterwards: what
+        was kept first is what is read, and is applied later only if it says
+        the same (`refusals.says_what_was_kept`).
 
         ONLY A ROW OF THE ENTRY ASKED ABOUT. A snapshot may name any id at all
         (`records.differences_in`), and another file's version is nothing that
