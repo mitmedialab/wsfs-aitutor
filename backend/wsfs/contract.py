@@ -42,7 +42,7 @@ from utils.storable import storable, with_whole_characters
 from .models import Origin, Type
 
 StatedOrigin = Literal[
-    Origin.TYPING, Origin.RUN, Origin.QUESTION, Origin.LEAVING, Origin.WRITE, Origin.RESTORE
+    Origin.TYPING, Origin.RUN, Origin.QUESTION, Origin.LEAVING, Origin.RESCUE, Origin.WRITE, Origin.RESTORE
 ]
 """The origins a request may state. `tutor`, `program` and `merge` are the
 server's to say: a request stating one is not a request (422), and none of its
@@ -369,8 +369,10 @@ class Save(TransactionRequest):
     Nobody here reads it: it waits for the host."""
     origin: StatedOrigin | None = None
     """What made the browser save (`Origin`): a pause in `typing`, a `run`, a
-    `question` for the tutor, or `leaving` the file. Absent is `typing`. Kept with the version, and
-    with the text when it is kept beside the file or refused."""
+    `question` for the tutor, or `leaving` the file; `rescue` when the page
+    saves what the document had and the file lacked, which others typed. Absent
+    is `typing`. Kept with the version, and with the text when it is kept
+    beside the file or refused."""
 
 
 class SeenEntry(BaseModel):

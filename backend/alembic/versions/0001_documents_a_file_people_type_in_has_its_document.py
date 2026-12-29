@@ -46,7 +46,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 _CONTENT = ('wsfs_text_content', 'wsfs_blob_content', 'wsfs_refused_text_content', 'wsfs_refused_blob_content')
 
-_ORIGINS = ('typing', 'run', 'question', 'leaving', 'write', 'restore', 'tutor', 'program', 'merge')
+_ORIGINS = ('typing', 'run', 'question', 'leaving', 'rescue', 'write', 'restore', 'tutor', 'program', 'merge')
 
 
 _REFUSED = (

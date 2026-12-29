@@ -121,7 +121,7 @@ class Type(str, enum.Enum):
 class Origin(str, enum.Enum):
     """Where a version came from: what was happening when it was made.
 
-    A browser says the first six of its own (`contract.Save.origin`,
+    A browser says the first seven of its own (`contract.Save.origin`,
     `contract.Write.origin`). The last three are the server's to say, and no
     request may claim them."""
 
@@ -133,6 +133,10 @@ class Origin(str, enum.Enum):
     """A person asked the tutor something."""
     LEAVING = "leaving"
     """A person closed the file, or the page."""
+    RESCUE = "rescue"
+    """A page saved what the document had and the file lacked: words that
+    others typed, or nobody known, left there when their page and the
+    documents' host died. Its author saw it and need not have typed any of it."""
     WRITE = "write"
     """A person wrote the whole file: an upload, a paste into a file that
     isn't open, a new file."""

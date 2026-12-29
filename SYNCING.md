@@ -373,6 +373,7 @@ without one (`build_origin_check` in `models.py`).
 | `run` | the person ran a file | the browser: `submitSnapshot` in [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts) |
 | `question` | the person asked the tutor something | the same |
 | `leaving` | the file or the page was closed | the browser: `SharedTextFile`, `RoomStore.rescue` |
+| `rescue` | a page saved what the document had and the file lacked, typed by others or by nobody known (rule 12). The version is the saver's all the same: it is what their page showed | the browser |
 | `write` | a person wrote the whole file: an upload, a new file, a program that ran on their page | the browser. A write that doesn't say, and a create, are this. The backend, for the files somebody asks it to add (`add_files` in `main.py`) |
 | `restore` | an earlier version was brought back | the browser: `restore` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) |
 | `tutor` | the tutor wrote it | the backend: `FolderWriter` in `backend/llms/tutor/mounts.py` |

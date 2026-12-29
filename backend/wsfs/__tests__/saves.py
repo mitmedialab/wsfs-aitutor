@@ -524,7 +524,7 @@ async def test_a_write_whose_commit_got_no_answer_is_told_to_everybody(
 
 # -- where a version came from --
 
-STATED = ["typing", "run", "question", "leaving", "write", "restore"]
+STATED = ["typing", "run", "question", "leaving", "rescue", "write", "restore"]
 """What a browser may say of its own (`contract.StatedOrigin`)."""
 
 THE_SERVERS = ["tutor", "program", "merge"]
@@ -577,6 +577,19 @@ async def test_a_browser_that_does_not_say_is_typing_when_it_saves_and_writing_w
         str(beside): "typing", str(saved): "typing", str(written): "write", str(first): "write"
     }
     assert await _kept(entry) == {beside: wsfs.Origin.TYPING}
+
+
+async def test_a_save_of_what_others_typed_says_so_and_is_its_sender_s_all_the_same(me: _Client, test_student: TestStudent):
+    """A page saves what the document had and the file lacked when the host and
+    whoever typed it are gone. It is what that page showed, so it is that
+    person's version, and `rescue` says that they need not have typed it."""
+    entry, first = await me.create("main.py", "begun\n")
+    saved, answer = await me.submit(**_say(entry, first, first, "begun\na classmate's\n", origin="rescue"))
+    assert answer == {"rejected": False, "draft": False}
+    assert (await _origins(me, entry))[str(saved)] == "rescue"
+    async with get_backend().database.reading() as session:
+        row = await session.get_one(wsfs.TextContent, saved)
+    assert row.origin is wsfs.Origin.RESCUE and row.user_id == test_student.id
 
 
 @pytest.mark.parametrize("origin", THE_SERVERS + ["anything else"])
