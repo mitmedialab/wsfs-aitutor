@@ -4,6 +4,7 @@
  * `lib/`). Imported by `files.ts` and `kernel.ts` as types only.
  */
 import { onTestFinished } from "vitest";
+import { ID_TAKEN } from "../contract";
 import { http, Refusal } from "../transport";
 import { connectToFake } from "../workspace.harness";
 import { provider } from "./files";
@@ -70,7 +71,7 @@ export const kernel = async () => {
   return { ...result, requestOps: requests.map((one) => one.op), takenPaths };
 };
 
-type Ruling = "taken" | "refused" | "turned away";
+type Ruling = "taken" | "refused" | "the id is taken" | "turned away";
 type Change = "write" | "bytes" | "create" | "folder" | "move" | "delete";
 
 /**
@@ -92,6 +93,7 @@ export const changeFromAProgram = async (
     answer: () => {
       const ruling = isBack ? "taken" : rulings[Math.min(tries++, rulings.length - 1)];
       if (ruling === "turned away") throw new Error("busy");
+      if (ruling === "the id is taken") return { rejected: true, reason: ID_TAKEN };
       return ruling === "refused" ? { rejected: true, reason: "content was already updated", version: "V-9" } : { rejected: false };
     },
   });

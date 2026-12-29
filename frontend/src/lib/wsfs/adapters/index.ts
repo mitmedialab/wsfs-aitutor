@@ -1,4 +1,4 @@
-import { ALREADY_WRITTEN, ENTRY_UNKNOWN, ID_TAKEN, type Version } from "../contract";
+import { ALREADY_WRITTEN, ENTRY_UNKNOWN, type Version } from "../contract";
 import { jitter } from "../loop";
 import { LostBytes } from "../outbox";
 import { NotReached, Refusal } from "../transport";
@@ -23,7 +23,7 @@ export type Hold = (wait: Wait) => () => void;
 /** Why the server refused a change, for whoever's program made it. */
 const sayRefusal = (what: string, isText: boolean, reason: string) => {
   const why = reason === ALREADY_WRITTEN ? "somebody else had changed it" : reason;
-  const isKept = isText && reason !== ENTRY_UNKNOWN && reason !== ID_TAKEN;
+  const isKept = isText && reason !== ENTRY_UNKNOWN;
   return `${what}: ${why}.${isKept ? " What was written is in the file's History." : ""}`;
 };
 
@@ -164,6 +164,10 @@ declare namespace makeChange {
       [
         args: ["write", ["refused"]],
         expected: { told: `main.py was not saved: somebody else had changed it. ${Kept}`; sent: 1; waits: ["save main.py", "over"]; left: false },
+      ],
+      [
+        args: ["write", ["the id is taken"]],
+        expected: { told: `main.py was not saved: that id is already in use. ${Kept}`; sent: 1; waits: ["save main.py", "over"]; left: false },
       ],
       [
         args: ["write", ["turned away", "refused"]],
