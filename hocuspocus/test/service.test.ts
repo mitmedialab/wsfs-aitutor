@@ -1226,7 +1226,11 @@ test("two hosts that live and take turns lose nothing of each other's: one that 
   await until("stored", () => backend.text === "ada one\n");
   await storeAsAnother("33333333-3333-4333-8333-33333333abcd", "theirs ");
   assert.equal(backend.kept, "theirs ada one\n");
+  const stores = backend.stores.length;
   ada.type(ada.text().length, "more\n");
+  // The first store of hers that is taken has theirs in it: there is no moment at which the newest lacks it.
+  await until("taken", () => backend.stores.length > stores);
+  assert.deepEqual([backend.kept, backend.stores.at(stores)?.text], ["theirs ada one\nmore\n", "theirs ada one\nmore\n"]);
   await until("both", () => backend.kept === "theirs ada one\nmore\n" && backend.text === backend.kept && ada.text() === backend.kept);
   await storeAsAnother("33333333-3333-4333-8333-33333333abce", "again ");
   ada.type(ada.text().length, "end\n");

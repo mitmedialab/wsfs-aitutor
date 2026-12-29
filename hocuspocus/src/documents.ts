@@ -720,6 +720,24 @@ export class LiveDocuments {
     if (this.#stage === "finished" || document.isDestroyed || (!this.#isUnstored(document) && making === undefined)) return;
     clearTimeout(kept.again);
     kept.again = undefined;
+    if (kept.isSuperseded) {
+      // THE BACKEND TOOK ANOTHER FOR THE DOCUMENT'S LOADER: another loaded it, or its database
+      // was put back to a day before this did. This process is alive and has the document, so
+      // it says so, and stores. (One that died can't, which is the point of the name.)
+      // BEFORE ANYTHING OF THE STORE IS SAID: what whoever loaded it meanwhile stored goes into
+      // the document first, as what anybody typed does, and so into this store. Described
+      // before, the store would be the newest without it, and could be a version without it.
+      try {
+        const claimed = (kept.lists += 1);
+        const listed = await this.#backend.load(readRoom(document.name), kept.loader);
+        if (document.isDestroyed) return;
+        kept.isSuperseded = false;
+        if (listed.state !== null) Y.applyUpdate(document, decode(listed.state), MADE_HERE);
+        this.#takeIn(document, listed, claimed);
+      } catch (problem) {
+        return this.#failed(document, kept, problem);
+      }
+    }
     const isQuiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
     // With a write from outside, the copy that has it is stored, and all the document says besides:
     // what was typed since, and the updates that are named below.
@@ -742,18 +760,6 @@ export class LiveDocuments {
     const { changes } = kept;
     const startedAt = Date.now();
     try {
-      if (kept.isSuperseded) {
-        // THE BACKEND TOOK ANOTHER FOR THE DOCUMENT'S LOADER: its database was put back to
-        // a day before this was loaded. This process is alive and has the document, so it
-        // says so, and stores. (One that died can't, which is the point of the name.)
-        const claimed = (kept.lists += 1);
-        const listed = await this.#backend.load(readRoom(document.name), kept.loader);
-        kept.isSuperseded = false;
-        // What whoever loaded it meanwhile stored goes into the document first, as what anybody
-        // typed does: this store would else be the newest, and theirs gone.
-        if (listed.state !== null) Y.applyUpdate(document, decode(listed.state), MADE_HERE);
-        this.#takeIn(document, listed, claimed);
-      }
       // Counted as it is asked: after the list above, which it is newer than.
       const asked = (kept.lists += 1);
       const listed = await this.#backend.store(readRoom(document.name), what);
@@ -782,13 +788,18 @@ export class LiveDocuments {
       if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0 || kept.owes) this.#storeSoon(document, isQuiet);
       if (kept.writes.size > 0) void this.#merge(document).catch(() => undefined);
     } catch (problem) {
-      kept.isSuperseded ||= problem instanceof Refusal && problem.reason === "superseded";
-      if (problem instanceof Refusal && problem.reason !== "away" && problem.reason !== "superseded") return this.#end(document);
-      kept.failures += 1;
-      const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (kept.failures - 1));
-      kept.again = setTimeout(() => this.#storeSoon(document, true), wait);
-      throw problem;
+      return this.#failed(document, kept, problem);
     }
+  }
+
+  /** A store that was not taken is tried again, later each time, unless the backend wants none of this document. */
+  #failed(document: Document, kept: Kept, problem: unknown): void {
+    kept.isSuperseded ||= problem instanceof Refusal && problem.reason === "superseded";
+    if (problem instanceof Refusal && problem.reason !== "away" && problem.reason !== "superseded") return this.#end(document);
+    kept.failures += 1;
+    const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (kept.failures - 1));
+    kept.again = setTimeout(() => this.#storeSoon(document, true), wait);
+    throw problem;
   }
 
   /** Have it stored by Hocuspocus, which puts it down afterwards if nobody has it open. */
