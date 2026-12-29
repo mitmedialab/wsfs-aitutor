@@ -20,7 +20,7 @@ const LONGEST_MS = 5_000;
 const AGAIN_MS = 2_000;
 /** How long a page takes a connection that says nothing for one that is up (`SILENCE_MS` in `collaboration/hocuspocus.ts`). */
 const SILENCE_MS = 30_000;
-/** The most it leaves between two tries (`LONGEST_WAIT_MS` there), and how long it is let in for at a time (`TOKEN_LIFETIME` in the backend). */
+/** The most it leaves between two tries (`LONGEST_WAIT_MS` there), and how long it is let in for at a time (`TOKEN_SECONDS` in the backend). */
 const LONGEST_WAIT_MS = 15_000;
 const TOKEN_MS = 600_000;
 

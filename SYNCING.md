@@ -1040,7 +1040,8 @@ SELECT transaction, user_id, origin, timestamp, size, reason, presented_version
  WHERE entry_id = '<file>' ORDER BY timestamp;
 -- Its document, and what the host hasn't said it has: what browsers brought
 -- (`update`), and what was written from outside (`write`, from `base` to `after`).
-SELECT name, revision, length(state) FROM wsfs_documents WHERE entry_id = '<file>';
+-- `owed_since`: since when the host has owed it a look, also with nothing waiting.
+SELECT name, revision, length(state), owed_since FROM wsfs_documents WHERE entry_id = '<file>';
 SELECT id, name, kind, user_id, created, length(update), base, after FROM wsfs_document_updates
  WHERE entry_id = '<file>' ORDER BY id;
 ```
@@ -1053,7 +1054,7 @@ transaction: `GET /wsfs/workspaces/<id>/entries/<file>/content?content=<transact
 |---|---|---|
 | A version has the missing text and a later one doesn't | Somebody or something took it out, and the later version's `user_id`, `origin` and time say who, and why it was made. Restore the earlier version. | Who made the later one. A save takes out what its author's page deleted, or what somebody else's did before. |
 | The same, in a whiteboard, notebook or other JSON file, and it is a whole item | Its author removed it, or a browser settling the text took it with something else that was removed. | Rules 14 and 15 |
-| No version has it, a save kept beside does | Two people typed at once, and what both make never became a version. | Whether something waits in `wsfs_document_updates`: then the host hasn't come for it, or can't be reached. Its log says. |
+| No version has it, a save kept beside does | Two people typed at once, and what both make never became a version. | Whether something waits in `wsfs_document_updates`, or the document has an `owed_since`: then the host hasn't come for it, or can't be reached. Its log says. |
 | No version has it, a refused row does | A program's write came after another; or a save was refused, because its author may only read or the file was deleted. | The row's `reason` |
 | Only a draft has it | The file was deleted, or bytes were written over it, or it got another document, as somebody typed. The person's History of the file has it. | `Room.standDown`, `Rooms.goOnIn` |
 | Nothing on the server has it | It never left the browser | That browser's outbox and its copy of the document |
