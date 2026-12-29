@@ -1,7 +1,8 @@
 <!--
   @component
   A dialog listing what one file has said, newest first -- unsent work, then
-  the server's versions, drafts and refusals. Each says where it came from
+  the server's versions, and the reader's own drafts, refusals and saves that
+  were kept beside the file. Each says where it came from
   (typing, a run, a question to the tutor), and each that the server took who
   saved it and how much it added or took away. Pick one to see it
   as the file is seen, compare it with the file now or with another version,
@@ -20,7 +21,9 @@
    * not only what the server accepted: their own unsent writes come first,
    * because a user asking where their work went is usually asking about
    * exactly those, and their drafts and refusals are in it too -- a refusal
-   * is the one place a lost compare-and-swap leaves what they typed.
+   * is the one place a lost compare-and-swap leaves what they typed. So are
+   * their saves that were kept beside the file, marked as that: what their
+   * screen said while somebody else had changed the file, and the file never did.
    *
    * RESTORING IS A NEW WRITE, and the dialog says so rather than calling it
    * an undo. Nothing is rewound: the version restored from is still in this
@@ -36,7 +39,7 @@
   import { Button } from "../components/ui/button";
   import * as Dialog from "../components/ui/dialog";
   import VersionPane from "./VersionPane.svelte";
-  import { nameOrigin, nameSaver, standingLabels, when, type Look } from "./versions";
+  import { explainStanding, nameOrigin, nameSaver, nameStanding, when, type Look } from "./versions";
   import { untrack } from "svelte";
   import type Self from "./History.svelte";
   import type { Test } from "../../../suede.sweater-vest/dsl.import.meta.vitest";
@@ -239,8 +242,9 @@
         History of <span class="font-mono text-sm">{path}</span>
       </Dialog.Title>
       <Dialog.Description>
-        Everything this file has said, newest first — including your own unsent
-        and unaccepted writes. Pick one to see what it held, or to compare it
+        Everything this file has said, newest first — and what only you had:
+        your own changes that were not sent yet, not accepted, or kept beside
+        the file. Pick one to see what it held, or to compare it
         with the file now; putting it back is a new change, not an undo.
       </Dialog.Description>
       {#if failure}
@@ -287,17 +291,17 @@
                 </span>
               {/if}
             </span>
-            {#if version.standing !== "applied"}
-              <Badge variant={version.standing === "refused" ? "destructive" : "outline"}>{standingLabels[version.standing]}</Badge>
+            {#if nameStanding(version)}
+              <Badge variant={version.standing === "refused" ? "destructive" : "outline"} data-region="standing">{nameStanding(version)}</Badge>
             {/if}
             {#if version.why}
-              <span class="text-muted-foreground w-full truncate text-xs">{version.why}</span>
+              <span class="text-muted-foreground w-full truncate text-xs" data-region="why" title={explainStanding(version)}>{version.why}</span>
             {/if}
             {#if nameOrigin(version) || nameSaver(version)}
               <!-- Where it came from, and who saved it, as the app shows a
                    person. Only a version the workspace took names anybody: an
-                   unsent write, a draft and a refusal are always the reader's
-                   own, and merged typing is nobody's. -->
+                   unsent write, a draft (one kept beside the file too) and a refusal
+                   are always the reader's own, and merged typing is nobody's. -->
               <span class="text-muted-foreground flex w-full gap-1 text-xs">
                 {#if nameOrigin(version)}
                   <span class="shrink-0" data-region="origin">{nameOrigin(version)}</span>
@@ -371,7 +375,8 @@
 <!--
   TESTS. Each version says where it came from, and each the workspace took names
   who saved it; a refusal and an unsent write are the reader's own, and name
-  nobody. Nor does merged typing. A save the server was
+  nobody. Nor does merged typing. A reader's own saves that were kept beside the
+  file are listed, and said to be that. A save the server was
   sent more than once is listed once, as what became of it. A version is drawn
   as its file is, read-only, and compared with the older one on the left; the
   drawn files are decks, since Monaco (`TextView.svelte`) needs a page.
@@ -393,6 +398,38 @@
       ["M-1", "merged typing", null],
       ["V-2", null, "by bob@example.edu"],
       ["V-1", null, "by ada@example.edu"],
+    ]);
+    await user.keyboard("{Escape}");
+    await h.sleep(300);
+  })}
+{/snippet}
+
+{#snippet whatWasKeptBesideTheFileSaysSo(
+  History: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  <div bind:this={pocket.panel}>
+    <History workspace={h.workspace(h.VERSIONS_BESIDE)} entry="E-1" path="main.py" open={true} />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.sleep(100);
+    // Two saves of a few seconds are one row, though the tutor wrote between them.
+    expect(h.listVersions()).toEqual([
+      ["M-1", "merged typing", null],
+      ["B-2", "typing", null],
+      ["V-1", "tutor", "for ada@example.edu"],
+      ["D-1", "typing", null],
+    ]);
+    expect(h.listStandings()).toEqual([
+      [
+        "B-2",
+        "kept beside the file",
+        "somebody else had changed the file",
+        "Somebody else had changed the file. This is what your screen said, kept for you. It did not become a version of the file.",
+      ],
+      ["D-1", "kept here", null, null],
     ]);
     await user.keyboard("{Escape}");
     await h.sleep(300);

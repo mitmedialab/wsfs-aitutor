@@ -42,8 +42,7 @@ export type Rename = Schemas["Rename"];
 export type Reparent = Schemas["Reparent"];
 export type Move = Schemas["Move"];
 export type Write = Schemas["Write"];
-/** Without `live`, which the server takes and reads nowhere. */
-export type Save = Omit<Schemas["Save"], "live">;
+export type Save = Schemas["Save"];
 export type SnapshotRequest = Schemas["Snapshot"];
 export type ExecutionRequest = Schemas["Execute"];
 export type SeenEntry = Schemas["SeenEntry"];
@@ -111,6 +110,9 @@ export const UNSOUND = "the version presented was never issued";
 
 /** What a save is answered that was typed in a document the file no longer has (`Save.document`): another was made of its text. */
 export const OTHER_DOCUMENT = "the file has another document now";
+
+/** Why a save is in its author's history as a draft that nobody asked for (`Version.why`): it was kept beside the file. */
+export const NOT_SEEN = "somebody else had changed the file";
 
 /** What anything is answered that names an entry the server doesn't have, and so has no history of. */
 export const ENTRY_UNKNOWN = "no such entry";

@@ -2,7 +2,7 @@
  * What `history.ts`'s tests call: one file's queue and the server's account
  * of it, merged, reduced to what a reader sees. Imported as a type only.
  */
-import type { Origin, Version_ } from "./contract";
+import { NOT_SEEN, type Origin, type Version_ } from "./contract";
 import { enqueue, write } from "./fixtures.harness";
 import { gatherBursts, mergeHistory, versionBefore, type HistoryVersion } from "./history";
 
@@ -52,7 +52,7 @@ export const whatCameBefore = () => {
   ) as { queued: string | null; "V-3": string | null; refused: string | null; draft: string | null; "V-1": string | null };
 };
 
-type Save = [name: string, seconds: number, size: number, by?: string, standing?: "applied" | "refused", origin?: Origin];
+type Save = [name: string, seconds: number, size: number, by?: string, standing?: "applied" | "refused" | "draft" | "beside", origin?: Origin];
 
 /** The rows `saves`, oldest first, are listed as: the names in each. */
 export const gatherSaves = (saves: Save[]) => {
@@ -61,7 +61,8 @@ export const gatherSaves = (saves: Save[]) => {
     ([transaction, seconds, size, by = "ada", standing = "applied", origin = "typing"]) =>
       ({
         transaction,
-        standing,
+        standing: standing === "beside" ? "draft" : standing,
+        why: standing === "beside" ? NOT_SEEN : null,
         origin,
         kind: "text",
         size,

@@ -10,7 +10,7 @@
  * there were two places to look.
  */
 import type { Id, Standing, Transaction, Version_ } from "./contract";
-import { isSave, isWrite, type SubmittedRequest } from "./contract";
+import { isSave, isWrite, NOT_SEEN, type SubmittedRequest } from "./contract";
 import { readMintTime } from "./minted";
 import type { Entry } from "./outbox";
 
@@ -103,6 +103,12 @@ export const listOnce = (versions: HistoryVersion[]): HistoryVersion[] => {
 export const versionBefore = (versions: HistoryVersion[], version: HistoryVersion): HistoryVersion | undefined =>
   versions.slice(versions.indexOf(version) + 1).find((one) => one.standing === "applied");
 
+/**
+ * Whether it is a save of the reader's own that was kept beside the file: what
+ * their screen said, as somebody else had changed the file. Nobody else's are listed.
+ */
+export const isBeside = ({ standing, why }: Pick<HistoryVersion, "standing" | "why">) => standing === "draft" && why === NOT_SEEN;
+
 /** How long one row of a history may stand for, from its first save to its last. */
 const BURST = 2 * 60_000;
 
@@ -121,25 +127,35 @@ const isLoss = (before: number | null, after: number | null) =>
  * went: it is the version a history is most often opened for. So does
  * everything that is not a save: unsent work, a draft and a refusal are each
  * somebody's only copy.
+ *
+ * SAVES KEPT BESIDE THE FILE ARE GATHERED AMONG THEMSELVES, past the versions
+ * between them, and those past them. When two type at once they alternate, and
+ * each would be a row of its own.
  */
 export const gatherBursts = (versions: HistoryVersion[]): HistoryVersion[][] => {
   const bursts: HistoryVersion[][] = [];
+  /** The burst that the next version may belong to, and the next save kept beside. */
+  let open: { version?: HistoryVersion[]; beside?: HistoryVersion[] } = {};
   const time = (one: HistoryVersion) => new Date(one.at.accepted_at ?? Number.NaN).getTime();
   for (const version of versions) {
-    const burst = bursts.at(-1);
+    const row = version.standing === "applied" ? "version" : isBeside(version) ? "beside" : undefined;
+    const burst = row && open[row];
     const [newest, after] = [burst?.[0], burst?.at(-1)];
     const isMore =
       newest !== undefined &&
       after !== undefined &&
-      after.standing === "applied" &&
-      version.standing === "applied" &&
       after.kind === version.kind &&
       after.saved_by === version.saved_by &&
       after.origin === version.origin &&
       time(newest) - time(version) <= BURST &&
       !isLoss(version.size, after.size);
-    if (isMore) burst!.push(version);
-    else bursts.push([version]);
+    if (isMore) {
+      burst!.push(version);
+      continue;
+    }
+    const begun = [version];
+    bursts.push(begun);
+    open = row ? { ...open, [row]: begun } : {};
   }
   return bursts;
 };
@@ -207,6 +223,12 @@ declare namespace gatherBursts {
       [args: [saves: [["a", 0, 10], ["ran", 1, 12, "ada", "applied", "run"], ["c", 2, 14]]], expected: ["c", "ran", "a"]],
       /** what the server refused stands alone */
       [args: [saves: [["a", 0, 10], ["no", 1, 12, "ada", "refused"], ["c", 2, 14]]], expected: ["c", "no", "a"]],
+      /** so does a draft that somebody asked for */
+      [args: [saves: [["a", 0, 10], ["kept", 1, 12, "ada", "draft"], ["c", 2, 14]]], expected: ["c", "kept", "a"]],
+      /** typed at once with a classmate: one row of what became the file's, one of what was kept beside it */
+      [args: [saves: [["a", 0, 10], ["x", 1, 12, "", "beside"], ["b", 2, 14], ["y", 3, 16, "", "beside"], ["c", 4, 18]]], expected: ["c b a", "y x"]],
+      /** what was kept beside before a lot of it went is listed */
+      [args: [saves: [["x", 0, 200, "", "beside"], ["y", 1, 20, "", "beside"], ["z", 2, 25, "", "beside"]]], expected: ["z y", "x"]],
     ]
   >;
 }

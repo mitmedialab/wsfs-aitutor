@@ -1,7 +1,7 @@
 /** What the History dialog and its pane both say about a version. */
 import { localize } from "../wsfs/minted";
 import type { Origin } from "../wsfs/contract";
-import type { HistoryVersion } from "../wsfs/history";
+import { isBeside, type HistoryVersion } from "../wsfs/history";
 
 /** How versions are being looked at, kept while the dialog goes from one to the next. */
 export type Look = {
@@ -27,12 +27,21 @@ export const when = (one: HistoryVersion) => {
   return one.at.accepted_at === null ? "just now" : new Date(one.at.accepted_at).toUTCString().slice(0, 25);
 };
 
-export const standingLabels: Record<HistoryVersion["standing"], string> = {
+const standingLabels: Record<HistoryVersion["standing"], string | undefined> = {
   queued: "not sent yet",
-  applied: "saved",
+  applied: undefined,
   draft: "kept here",
   refused: "not accepted",
 };
+
+/** What became of one that isn't a version of the file. Nothing, of one that is. */
+export const nameStanding = (one: HistoryVersion): string | undefined => (isBeside(one) ? "kept beside the file" : standingLabels[one.standing]);
+
+/** Why it isn't a version of the file, in full where there is more to say than the server does. */
+export const explainStanding = (one: HistoryVersion): string | undefined =>
+  isBeside(one)
+    ? "Somebody else had changed the file. This is what your screen said, kept for you. It did not become a version of the file."
+    : (one.why ?? undefined);
 
 /** Where a version came from, in a word or two. */
 export const originLabels: Record<Origin, string> = {
@@ -59,7 +68,7 @@ export const nameSaver = ({ origin, saved_by }: HistoryVersion): string | undefi
 
 /** A version in a line: when, what became of it if the file never said it, where it came from, and whose it is. */
 export const describeVersion = (one: HistoryVersion) =>
-  [when(one), one.standing === "applied" ? undefined : standingLabels[one.standing], nameOrigin(one), nameSaver(one)].filter(Boolean).join(", ");
+  [when(one), nameStanding(one), nameOrigin(one), nameSaver(one)].filter(Boolean).join(", ");
 
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
@@ -79,6 +88,8 @@ declare namespace describeVersion {
       [args: [{ saved_by: "ada" }], expected: "by ada"],
       [args: [{ standing: "queued"; origin: "leaving" }], expected: "not sent yet, leaving"],
       [args: [{ standing: "refused"; origin: "question" }], expected: "not accepted, question"],
+      [args: [{ standing: "draft"; origin: "typing" }], expected: "kept here, typing"],
+      [args: [{ standing: "draft"; why: "somebody else had changed the file"; origin: "typing"; saved_by: null }], expected: "kept beside the file, typing"],
     ]
   >;
 }

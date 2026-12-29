@@ -102,7 +102,10 @@ once.
 - **Kept beside the file.** What becomes of a save whose author had not seen the
   head, and of any save while a write from outside waits to be merged. It is answered `{"rejected": false, "draft": true}`, can be read by its id
   like a version, and never becomes what the file says.
-  A file's History leaves it out ([`history.py`](backend/wsfs/history.py)).
+  Its author, and nobody else, finds it in the file's History, as "kept beside the
+  file" ([`history.py`](backend/wsfs/history.py), `nameStanding` in
+  [`versions.ts`](frontend/src/lib/workspace/versions.ts)). A few in a row are one
+  line there (`gatherBursts` in [`history.ts`](frontend/src/lib/wsfs/history.ts)).
 - **Update.** The characters a save carries. The backend keeps them
   (`wsfs_document_updates`) until the host says that it has them.
 - **Write from outside.** A whole text, for a file that is written from outside its
@@ -1008,8 +1011,7 @@ SELECT entry_id, name, content_version FROM wsfs_heads WHERE workspace_id = '<id
 
 **Then look at the file's versions.** Saving never changes or removes one, so
 most questions end here. The file's History shows them, with the reader's own
-drafts and refused writes among them. It leaves out the saves that were kept
-beside the file. For everybody's, and for those:
+drafts, refused writes and saves kept beside the file among them. For everybody's:
 
 ```sql
 -- `timestamp` is when the server stored it; `made`, read from the id, is when

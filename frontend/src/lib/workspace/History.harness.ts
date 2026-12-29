@@ -87,6 +87,23 @@ export const workspaceWithSavesSentTwice = () => {
   } as unknown as Workspace;
 };
 
+/** What becomes of a student's saves while a write waits for the documents' host, between two versions of others; and a draft they were given when a file was deleted. */
+export const VERSIONS_BESIDE: HistoryVersion[] = [
+  { transaction: "M-1", at: at("2026-12-18T10:02:30Z"), standing: "applied", origin: "merge", kind: "text", size: 6, why: null },
+  { transaction: "B-2", at: at("2026-12-18T10:02:20Z"), standing: "draft", origin: "typing", kind: "text", size: 5, why: "somebody else had changed the file", saved_by: null },
+  { transaction: "V-1", at: at("2026-12-18T10:02:10Z"), standing: "applied", origin: "tutor", kind: "text", size: 3, why: null, saved_by: "ada@example.edu" },
+  { transaction: "B-1", at: at("2026-12-18T10:02:00Z"), standing: "draft", origin: "typing", kind: "text", size: 4, why: "somebody else had changed the file", saved_by: null },
+  { transaction: "D-1", at: at("2026-12-18T10:01:00Z"), standing: "draft", origin: "typing", kind: "text", size: 4, why: null, saved_by: null },
+];
+
+/** Each version listed that the file never was, as `[transaction, what became of it, why, that in full]`. */
+export const listStandings = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].flatMap((row) => {
+    const standing = row.querySelector('[data-region="standing"]')?.textContent?.trim();
+    const why = row.querySelector<HTMLElement>('[data-region="why"]');
+    return standing === undefined ? [] : [[row.dataset.transaction, standing, why?.textContent?.trim() ?? null, why?.title ?? null]];
+  });
+
 /** Each version listed, as `[transaction, where it came from, who saved it]`: null where it says neither. */
 export const listVersions = (): [string | undefined, string | null, string | null][] =>
   [...document.querySelectorAll<HTMLElement>('[data-region="version"]')].map((row) => [
