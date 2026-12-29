@@ -696,7 +696,9 @@ export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own
   };
   if (how === "their own is saved, and the page goes") page.type("mine\n");
   if (how === "their own is kept beside, and the page goes") {
-    // Both at once: one of them is a version. The service makes one of both, and the classmate types on and on.
+    // Both at once, and theirs gets there last: it is kept beside. The service makes a version of both, and the classmate types on and on.
+    const { submit } = page.client.transport;
+    page.client.transport.submit = async (...given) => (await wait(300), submit(...given));
     classmate.type("at once\n", { at: 0 });
     page.type("mine\n");
     for (let n = 0; n < 12; n += 1) {
@@ -712,7 +714,8 @@ export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own
   if (how !== "a fetch fails") classmate.room()!.send();
   await pass(60_000);
   const by = server.authorsOf("f").slice(1);
-  return { by: how.includes("beside") ? [...new Set(by)] : by, kept: server.keptBy("looks on") };
+  // How many versions the service made of both, and of what the classmate typed, depends on when it was asked.
+  return { by: how.includes("beside") ? [...new Set(by)].filter((one) => one !== "nobody") : by, kept: server.keptBy("looks on") };
 };
 
 /**
