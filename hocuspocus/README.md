@@ -61,6 +61,27 @@ and what that model answers, to the backend's own shapes
 ([`test/backend-shapes.json`](test/backend-shapes.json), which the backend
 writes and a test of its own keeps current).
 
+## With the real backend
+
+The tests above have a model of the backend. [`seam/seam.mjs`](seam/seam.mjs)
+runs this service against the real one, with no browser and no Docker: pages
+that are the provider browsers join with, saves as a page sends them, writes
+from outside, and both processes killed at random and started again. It needs
+`poetry` with the backend's packages installed, and a Postgres in which it may
+make the database `wsfs_seam` (it drops one an earlier run left).
+
+```bash
+SEAM_DB_HOST=127.0.0.1:5432 SEAM_DB_USER=postgres SEAM_DB_PASSWORD=postgres node seam/seam.mjs
+SEAM_SEED=7 SEAM_ROUNDS=10 node seam/seam.mjs   # other afternoons, and more of them
+```
+
+Three rounds take about half a minute. It ends with "nothing wrong", or with
+what was and where the two logs are: a word that is not in the file once, a
+save that doesn't read back to the letter, a page told it has a version it
+lacked, or a file that never came to rest. [`seam/backend.py`](seam/backend.py)
+starts the backend for it, with a made-up class and two routes of its own. It
+is run by hand and not by CI, which has no Postgres for it.
+
 ## How it is doing
 
 `GET /health` answers without being asked who asks, always with all of this.
