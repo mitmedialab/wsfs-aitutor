@@ -22,15 +22,11 @@ for (const kb of (process.env.SIZES ?? "2,200").split(",").map(Number)) {
   const browser = await launch();
   try {
     // Nothing of theirs is routed: a page's own requests, as they are.
-    const { people, ask, entry, stored } = await classmates(browser, `cost${kb}`, ["ada", "ben", "cyd"], { isCuttable: false, height: 1000 });
+    const { people, stored, write } = await classmates(browser, `cost${kb}`, ["ada", "ben", "cyd"], { isCuttable: false, height: 1000 });
     const [ada, ...others] = people;
     // Not by `insertText`, which goes in as typing: 50 kB took 43 s, and 200 kB the tab. A paste of that takes no time.
     const row = "# a line of forty characters, and no more\n";
-    const v7 = (at) => at.toString(16).padStart(12, "0").replace(/^(.{8})(.{4})$/, "$1-$2") + crypto.randomUUID().slice(13).replace(/^-4/, "-7");
-    const { content_version } = (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry);
-    const content = { type: "text", content: row.repeat(Math.round((kb * 1000) / row.length)) };
-    const answer = await ask("transactions", { op: "write", transaction: v7(Date.now()), id: entry, content_version, content });
-    if (answer.rejected) throw new Error(`the text was refused: ${JSON.stringify(answer)}`);
+    await write(() => row.repeat(Math.round((kb * 1000) / row.length)));
     const isSame = async () => {
       const text = await stored();
       // As far down as the window goes: what is typed is at the top.

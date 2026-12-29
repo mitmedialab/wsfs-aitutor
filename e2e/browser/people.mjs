@@ -27,8 +27,12 @@ const BACKEND = /\/backend\//;
 export const ways = async (context) => {
   const cut = { service: "", backend: false };
   const sockets = new Set();
+  const refused = [];
   await context.routeWebSocket(SERVICE, (page) => {
-    if (cut.service === "closed") return void page.close({ code: 1001 });
+    if (cut.service === "closed") {
+      refused.push(Date.now());
+      return void page.close({ code: 1001 });
+    }
     const server = page.connectToServer();
     sockets.add([page, server]);
     page.onMessage((message) => cut.service || server.send(message));
@@ -36,6 +40,8 @@ export const ways = async (context) => {
   });
   await context.route(BACKEND, (route) => (cut.backend ? route.abort("connectionfailed") : route.fallback()));
   return {
+    /** When a socket was refused. */
+    refused,
     service: (how) => {
       cut.service = how;
       if (how === "silent") return;
@@ -49,6 +55,9 @@ export const ways = async (context) => {
     backend: (is) => (cut.backend = is),
   };
 };
+
+/** A transaction's id: the time, and then anything (UUID version 7). */
+const mint = () => Date.now().toString(16).padStart(12, "0").replace(/^(.{8})(.{4})$/, "$1-$2") + crypto.randomUUID().slice(13).replace(/^-4/, "-7");
 
 /** The link the Share button hands out, read off the popover it opens. */
 const shareLink = async (page) => {
@@ -98,10 +107,11 @@ export const openTheFile = async (page) => {
  * `names`, each signed in, enrolled and with the first one's file open. With
  * `isCuttable`, each has a `network` (`ways`); vite's own socket is held open,
  * or a page would reload by itself after a cut. With `isRecorded`, each page
- * keeps all it showed and every update of its document. `sent` has every
+ * keeps all it showed and every update of its document. `prepare` is given each
+ * context before a page is opened in it. `sent` has every
  * transaction a page asked for, by its id.
  */
-export const classmates = async (browser, prefix, names, { isCuttable = true, isRecorded = false, height = 2600 } = {}) => {
+export const classmates = async (browser, prefix, names, { isCuttable = true, isRecorded = false, height = 2600, prepare = undefined } = {}) => {
   const run = Date.now().toString(36);
   const people = [];
   let link = `/app/?activity=${ACTIVITY}`;
@@ -110,6 +120,7 @@ export const classmates = async (browser, prefix, names, { isCuttable = true, is
     const context = await browser.newContext({ viewport: { width: 1500, height }, ignoreHTTPSErrors: true });
     if (isRecorded) await context.addInitScript(() => (window.__record = true));
     const network = isCuttable ? await ways(context) : undefined;
+    await prepare?.(context);
     if (isCuttable) await context.routeWebSocket(/localhost:5173\/\?token/, () => {});
     const person = { name, email, context, network, sent: new Map(), errors: [] };
     const page = (person.page = await context.newPage());
@@ -151,7 +162,23 @@ export const classmates = async (browser, prefix, names, { isCuttable = true, is
   };
   const entry = (await ask("initialize", { outbox: [] })).entries.find((one) => one.name === FILE).id;
   const stored = async () => (await ask(`entries/${entry}/content`)).content ?? "";
-  return { people, ask, entry, stored };
+  /**
+   * Write the file whole, from outside its document, as an upload does: `change`
+   * is given what the file says now. Somebody may have saved between the two, and
+   * then the write is refused, so it is read and written again.
+   */
+  const write = async (change) => {
+    for (let tries = 1; ; tries++) {
+      const { content_version } = (await ask("initialize", { outbox: [] })).entries.find((one) => one.id === entry);
+      const { content } = await ask(`entries/${entry}/content?content=${content_version}`);
+      try {
+        return void (await ask("transactions", { op: "write", transaction: mint(), id: entry, content_version, content: { type: "text", content: change(content ?? "") } }));
+      } catch (reason) {
+        if (tries === 20 || !reason.message.includes(": 409 ")) throw reason;
+      }
+    }
+  };
+  return { people, ask, entry, stored, write };
 };
 
 const instance = process.env.DEV_ID ?? "";
@@ -186,4 +213,19 @@ export const typeOn = (person, isOver) => {
       await person.page.waitForTimeout(Math.random() < 0.25 ? 1500 : 150);
     }
   })();
+};
+
+/** What is wrong with a text, as far as each person's lines go: nothing, if each is there once and in order. `others` are lines that nobody typed. */
+export const wrongWith = (text, people, others = []) => {
+  const all = (text ?? "").split("\n");
+  const wrong = people.flatMap(({ name, rows }) => {
+    const got = all.filter((row) => row.startsWith(`# ${name}`) && !row.endsWith("starts"));
+    if (JSON.stringify(got) === JSON.stringify(rows)) return [];
+    const missing = rows.filter((row) => !got.includes(row));
+    const twice = rows.filter((row) => got.filter((one) => one === row).length > 1);
+    return [`${name}: ${got.length} of ${rows.length} lines; missing ${JSON.stringify(missing.slice(0, 5))}, twice ${JSON.stringify(twice.slice(0, 5))}`];
+  });
+  const known = new Set(["", ...others, ...people.flatMap(({ name, rows }) => [`# ${name} starts`, ...rows])]);
+  const strange = all.filter((row) => !known.has(row));
+  return [...wrong, ...(strange.length ? [`lines nobody typed: ${JSON.stringify(strange.slice(0, 5))}`] : [])].join("; ");
 };

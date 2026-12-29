@@ -19,7 +19,7 @@
  */
 import { launch } from "./agent.mjs";
 import { check, finish, until } from "./collab.mjs";
-import { backendIsBack, classmates, container, docker, screen, storedDocument, typeOn, wait } from "./people.mjs";
+import { backendIsBack, classmates, container, docker, screen, storedDocument, typeOn, wait, wrongWith } from "./people.mjs";
 
 if (process.env.DEV_ID === undefined) throw new Error("say which stack's containers to stop: DEV_ID=<id> (empty for the one with no id)");
 const HOST = container("hocuspocus");
@@ -54,21 +54,6 @@ const outages = {
     ada.network.backend(false);
     ada.network.service("");
   },
-};
-
-/** What is wrong with a text, as far as each person's lines go: nothing, if each is there once and in order. */
-const wrongWith = (text, people) => {
-  const all = (text ?? "").split("\n");
-  const wrong = people.flatMap(({ name, rows }) => {
-    const got = all.filter((row) => row.startsWith(`# ${name}`) && !row.endsWith("starts"));
-    if (JSON.stringify(got) === JSON.stringify(rows)) return [];
-    const missing = rows.filter((row) => !got.includes(row));
-    const twice = rows.filter((row) => got.filter((one) => one === row).length > 1);
-    return [`${name}: ${got.length} of ${rows.length} lines; missing ${JSON.stringify(missing.slice(0, 5))}, twice ${JSON.stringify(twice.slice(0, 5))}`];
-  });
-  const known = new Set(["", ...people.flatMap(({ name, rows }) => [`# ${name} starts`, ...rows])]);
-  const strange = all.filter((row) => !known.has(row));
-  return [...wrong, ...(strange.length ? [`lines nobody typed: ${JSON.stringify(strange.slice(0, 5))}`] : [])].join("; ");
 };
 
 const play = async (name) => {

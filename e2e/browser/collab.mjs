@@ -72,7 +72,10 @@ export const session = async (prefix, { tabs = 2, browser, activity = "week-1-py
   for (let n = 0; n < tabs; n++) {
     const page = await enter(context, { email, activity });
     const name = String.fromCharCode(65 + n);
-    page.on("pageerror", (error) => errors.push(`${name}: ${error.message}`));
+    page.on("pageerror", (error) => {
+      errors.push(`${name}: ${error.message}`);
+      if (process.env.STACKS) console.log(`        ${new Date().toISOString()} ${name}: ${error.stack}`);
+    });
     pages.push(page);
   }
   await pages[0].waitForTimeout(2500);

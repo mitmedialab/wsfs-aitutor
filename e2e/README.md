@@ -225,6 +225,19 @@ path, and the bytes, for a file of 2 kB and one of 200 kB.
 SAVES=10 SIZES=2,200 node e2e/browser/save-cost.mjs
 ```
 
+`browser/outside-writes.mjs` writes the file whole from outside, as an upload or
+a program does, while classmates type in it: with the documents' host up, stopped,
+and killed just after the write. Every line typed and every write has to be there
+once. It also counts what a page asks for while a write waits for the host
+(`waiting`), and how soon a page that can't reach the host shows a write
+(`blocked`), also to somebody who may only read (`reader`). `FAULT` puts a fault in
+the page's own code as it is served, and one of those three should then fail.
+
+```bash
+DEV_ID=<id> node e2e/browser/outside-writes.mjs
+ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
+```
+
 `browser/restore-while-typing.mjs` puts an older version back, from History, while
 two others type in the file: with the documents' host there (`up`), and with it
 stopped before the restore and started 20 s after (`away`). The restored text is
