@@ -60,8 +60,9 @@ export class FakeBackend {
    * - "refuses": it answers 401, as with another secret;
    * - "other": the file has another document;
    * - "deleted": the file is, so what is stored makes no version.
+   * - "damaged": the file's starting text can't be read, so its document can't begin: 404, and it waits for good;
    */
-  mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" | "stranger" = "here";
+  mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" | "stranger" | "damaged" = "here";
   /** While "locked": the one kind of question that waits ("PUT"), if not all do. */
   lockedFor?: string;
   /** How often it was asked anything. */
@@ -125,7 +126,8 @@ export class FakeBackend {
         this.merged.push(body);
         return this.#merge(body as unknown as { text: string; after: string }, say);
       }
-      if (this.mood === "other") return say(409);
+      if (this.mood === "other") return say(409, { detail: "the file has another document" });
+      if (mood === "damaged" && (request.url ?? "").startsWith(`/internal/documents/${ENTRY}/${NAME}`)) return say(404, { detail: "its document can't begin: its starting text can't be read" });
       const { pathname, searchParams } = new URL(request.url ?? "", "http://backend");
       const other = this.others.get(pathname);
       if (other !== undefined) {
@@ -134,7 +136,7 @@ export class FakeBackend {
         other.isOwed &&= !body.quiet;
         return say(200, { updates: [], includes: null });
       }
-      if (pathname !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
+      if (pathname !== `/internal/documents/${ENTRY}/${NAME}`) return say(404, { detail: "no such file of text" });
       this.asks.push(request.method as string);
       if (body === undefined) {
         // Asked under no name, it only reads.
@@ -145,7 +147,7 @@ export class FakeBackend {
         return say(200, document);
       }
       // Only of whoever loaded it last, before anything else is asked of the store.
-      if (body.loader !== this.loader) return (this.superseded += 1), say(412);
+      if (body.loader !== this.loader) return (this.superseded += 1), say(412, { detail: "another host has loaded the document since" });
       // One that is not newer stores nothing and lets nothing go.
       const isNewer = body.revision > this.revision && this.onStore?.(body) !== "stale";
       if (isNewer && this.#keep(body) === "silent") return request.socket.destroy();
@@ -304,6 +306,9 @@ export class World {
   readonly backend = new FakeBackend();
   readonly #leave: (() => void)[] = [];
   #url = "";
+  get backendUrl(): string {
+    return this.#url;
+  }
 
   start = async () => {
     this.#url = await this.backend.start();

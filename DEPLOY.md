@@ -727,7 +727,8 @@ database started later than it did.
   documents' host never got,** or `health.sh` shows some "missing earlier
   characters". Every save is stored, and is in the file's History. But what several
   people type in that file is no version until those characters come. The host's
-  log names the file once, with the time:
+  log names the file once, with the time at which this run of the host first
+  saw it:
 
   ```bash
   ./backend/cli/prod-compose.sh logs -t hocuspocus | grep -E 'rests on characters that are missing|it is whole again'
@@ -743,7 +744,11 @@ database started later than it did.
   ) t JOIN users u ON u.id = t.user_id GROUP BY u.email ORDER BY 2 DESC;
   ```
 
-  Ask whoever typed there at the time in the log to open the file again, in the
+  If the host has not been restarted since that line (`docker inspect -f
+  '{{.State.StartedAt}}'` on its container says when it started), the time in the
+  log is when it began: ask whoever typed there at that time. If it has, the
+  time is only when the host was started, and the file may have been like this
+  long before: ask everybody the query lists. Each is to open the file again, in the
   same browser on the same computer: that browser has the characters, and hands
   them in by itself. The log then says `it is whole again`. If that browser's copy
   is gone, copy what the file should say into a new file and delete this one.

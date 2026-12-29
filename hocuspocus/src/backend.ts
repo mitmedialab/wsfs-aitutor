@@ -60,8 +60,11 @@ export type Store = {
  */
 export class Refusal {
   readonly reason: "other-document" | "not-text" | "not-allowed" | "away" | "superseded";
-  constructor(reason: Refusal["reason"]) {
+  /** What the backend said as it refused, in its own words, if it was the backend. */
+  readonly said?: string;
+  constructor(reason: Refusal["reason"], said?: string) {
     this.reason = reason;
+    if (said !== undefined) this.said = said;
   }
 }
 
@@ -150,9 +153,10 @@ export class Backend {
     // way (a proxy, a page that asks for a sign-in), or is a 500, its own trouble
     // with one question: neither says the backend is there.
     const isOwn = OWN.includes(answer.status) && (answer.headers.get("content-type") ?? "").startsWith("application/json");
-    const said = isOwn && answer.ok ? await answer.json().catch(() => undefined) : undefined;
+    const said = isOwn ? await answer.json().catch(() => undefined) : undefined;
     if (said === undefined) await answer.body?.cancel().catch(() => undefined);
     const isHeard = isOwn && (!answer.ok || said !== undefined);
+    const why = `${answer.status}: ${(said as { detail?: unknown } | undefined)?.detail ?? "no reason given"}`;
     this.refuses = isHeard && answer.status === 401;
     this.isAway = (!isHeard && answer.status !== 500) || this.refuses;
     if (isHeard && !this.refuses) this.answeredAt = Date.now();
@@ -162,9 +166,9 @@ export class Backend {
     }
     if (answer.ok) return said as T;
     if (answer.status === 410 && under === "/internal") return null as T;
-    if (answer.status === 409) throw new Refusal("other-document");
-    if (answer.status === 412) throw new Refusal("superseded");
-    if (answer.status === 404) throw new Refusal("not-text");
+    if (answer.status === 409) throw new Refusal("other-document", why);
+    if (answer.status === 412) throw new Refusal("superseded", why);
+    if (answer.status === 404) throw new Refusal("not-text", why);
     console.error(`backend: ${method} ${path}: ${answer.status}`);
     throw new Refusal("away");
   }

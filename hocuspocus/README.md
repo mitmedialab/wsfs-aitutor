@@ -80,8 +80,19 @@ Three rounds take about half a minute. It ends with "nothing wrong", or with
 what was and where the two logs are: a word that is not in the file once, a
 save that doesn't read back to the letter, a page told it has a version it
 lacked, or a file that never came to rest. [`seam/backend.py`](seam/backend.py)
-starts the backend for it, with a made-up class and two routes of its own. It
-is run by hand and not by CI, which has no Postgres for it.
+starts the backend for it, with a made-up class and two routes of its own. CI
+runs one round of each of three seeds after the backend's suite, in the job
+that has the Postgres (`.github/workflows/test.yml`); more rounds are run by
+hand.
+
+## Stopping it
+
+Told to stop (SIGTERM), it stores every document that is unstored, for 20
+seconds at most, and then says in its log which it could not: `<room>: NOT
+STORED before the end`. The 20 seconds end when they end, also while a store
+waits for a backend that doesn't answer, so the line is always said before
+whoever stops it (compose, after 30 seconds) ends it. Browsers that have such a
+file open bring back what it had.
 
 ## Who can reach it
 
@@ -101,7 +112,7 @@ It answers 200 when `why` is null and 503 when it is anything else.
 | Field | |
 |---|---|
 | `ok` | `why` is null. |
-| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. Only an answer of its own counts: one of the statuses its internal routes give (200, 401, 404, 409, 410, 422), said as JSON. A 403 or a page from a proxy on the way is silence, and the log says what answered. `owed`: the oldest of what the next eight fields count is 300 seconds old or more. |
+| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. Only an answer of its own counts: one of the statuses its internal routes give (200, 401, 404, 409, 410, 412, 422), said as JSON. A 403 or a page from a proxy on the way is silence, and the log says what answered. `owed`: the oldest of what the next eight fields count is 300 seconds old or more. |
 | `documents`, `connections` | Documents open, and connections to them. |
 | `unstored`, `oldestUnstoredSeconds` | Documents that say something the backend was not given yet, and for how long the oldest has. While people type that is a few seconds. |
 | `unmerged`, `oldestUnmergedSeconds` | Open documents with a write from outside that is not merged into them, and for how long the oldest has. |
@@ -178,8 +189,10 @@ noted it to make it too: a page that read the first one's document from the
 backend would bring its characters, and the words would be there twice. The
 revision doesn't keep it out: the next process has stored nothing yet, so the
 dead one's is the newest. A process that lives and is refused (the database
-was put back to a day before it loaded the document) asks for the document
-again under its name, which makes it the loader, and stores.
+was put back to a day before it loaded the document, or another process
+loaded it) asks for the document again under its name, which makes it the
+loader, takes into its document what is stored there by then, and stores:
+nothing of either is lost.
 
 A document that was put down is never stored again, and nothing is taken into
 it: an answer of the backend that comes after that is asked for again, of the

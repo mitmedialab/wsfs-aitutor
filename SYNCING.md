@@ -715,7 +715,8 @@ also breaks the backend in eight ways and checks that it notices
 7. **The host puts no document down that the backend hasn't stored.** A store that
    fails is tried again, after a second and then up to every 30
    (`beforeUnloadDocument` and `#store` in `documents.ts`). As it is stopped it
-   stores all of them, for 20 seconds at most. A document it loads with bytes is
+   stores all of them, for 20 seconds at most, whatever store is under way when
+   they end (`finish`), and then names in its log each that it could not. A document it loads with bytes is
    stored once as `quiet`, since whoever stored them may have died before they
    were a version.
    *Tests* (`service.test.ts`): "while the backend is away nothing is put down, and
@@ -1263,6 +1264,8 @@ The host's (`./backend/cli/prod-compose.sh logs hocuspocus`):
 | `…: write … can't be read by the backend, and is let go` | A version is damaged. The write is in the file's history, and not in its document. |
 | `…: update … can't be read, and is left out` | Bytes that are no Yjs update. The text saved with them is kept. |
 | `…: the file has another document, or is no text any more` | Everybody in that room was put out, and goes on in the other document. |
+| `…: the backend won't hand over its document (404: …)` | The backend refused to give the host a file's document, with the reason it gave. Said once per file. If `alert.sh` says files wait for the host, this is one of them, and the backend's log has more under the file's id (`entry …: its document can't begin: …` is a file whose starting text is damaged). |
+| `…: an update in it rests on characters that are missing, as this process first saw now …` | DEPLOY.md, "When something is wrong". The time is when this run of the host saw it, not when it began. |
 | `…: NOT STORED before the end` | The host was stopped while the backend didn't answer. Browsers that have the file open bring it back. |
 
 Caddy's log (`backend/caddy_logs`) has every request, and shares its

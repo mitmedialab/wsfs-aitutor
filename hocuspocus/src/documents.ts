@@ -229,6 +229,8 @@ export class LiveDocuments {
    * not open.
    */
   #incomplete = new Map<string, { since: number; missed: number }>();
+  /** What the backend last said as it would not hand a document over, by room, while it won't: said in the log once. */
+  #refused = new Map<string, string>();
   #sweeping?: Promise<void>;
   readonly #startedAt = Date.now();
   /** "finishing": nobody types any more. "finished": nothing is stored any more, for the next process may have the documents. */
@@ -310,8 +312,15 @@ export class LiveDocuments {
     this.#owed.delete(room);
     try {
       await this.#pull(room);
+      this.#refused.delete(room);
     } catch (problem) {
       // Another document's, or no text's: there is nothing to come back for.
+      // SAID ONCE, WITH THE BACKEND'S REASON: a file it lists as waiting and won't hand over
+      // (its starting text is damaged, say) waits for good, and only the backend's log says more.
+      if (problem instanceof Refusal && problem.said !== undefined && this.#refused.get(room) !== problem.said) {
+        this.#refused.set(room, problem.said);
+        console.warn(`${room}: the backend won't hand over its document (${problem.said}). If it goes on waiting, the backend's log says why, under the file's id (the first 36 characters).`);
+      }
       if (!(problem instanceof Refusal && problem.reason !== "away") && this.#stage === "running") {
         const failures = (before?.failures ?? 0) + 1;
         const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (failures - 1));
@@ -341,6 +350,7 @@ export class LiveDocuments {
       one.missed = this.#listed.has(room) || this.hocuspocus.documents.has(room) ? 0 : one.missed + 1;
       if (one.missed >= 2) this.#incomplete.delete(room);
     }
+    for (const room of this.#refused.keys()) if (!this.#listed.has(room)) this.#refused.delete(room);
     const next = this.#listed.keys();
     const see = async () => {
       for (const room of next) await this.pull(room).catch(() => undefined);
@@ -404,15 +414,24 @@ export class LiveDocuments {
     for (const { again } of this.#owed.values()) clearTimeout(again);
     this.#owed.clear();
     this.hocuspocus.closeConnections();
+    // THE TIME IS UP WHEN IT IS UP, whatever is under way: a store waits for the backend longer
+    // than whoever stops this process waits for it, and what is not stored must be said before.
+    let end = () => {};
+    const isOver = new Promise<"over">((resolve) => {
+      const timer = setTimeout(() => resolve("over"), graceMs);
+      end = () => clearTimeout(timer);
+    });
     const finishOne = async (document: Document) => {
       while (this.#isUnstored(document)) {
-        const isStored = await document.saveMutex.runExclusive(() => this.#store(document)).then(() => true, () => false);
-        if (Date.now() >= endsAt) break;
-        if (!isStored) await new Promise((resolve) => setTimeout(resolve, this.#timing.againMs / 2));
+        const store = document.saveMutex.runExclusive(() => this.#store(document)).then(() => true, () => false);
+        const isStored = await Promise.race([store, isOver]);
+        if (isStored === "over" || Date.now() >= endsAt) break;
+        if (!isStored) await Promise.race([new Promise((resolve) => setTimeout(resolve, this.#timing.againMs / 2)), isOver]);
       }
       return this.#isUnstored(document) ? [document.name] : [];
     };
     const lost = (await Promise.all([...this.hocuspocus.documents.values()].map(finishOne))).flat();
+    end();
     this.#stage = "finished";
     for (const document of this.hocuspocus.documents.values()) {
       clearTimeout(this.#keptOf(document).again);
@@ -478,7 +497,8 @@ export class LiveDocuments {
       if (this.#incomplete.delete(document.name)) console.warn(`${document.name}: what was missing has come, and it is whole again`);
     } else if (!this.#incomplete.has(document.name)) {
       this.#incomplete.set(document.name, { since: Date.now(), missed: 0 });
-      console.warn(`${document.name}: an update in it rests on characters that are missing; no version is made of it until they come`);
+      // The time of this line is when this process saw it, which is when it began only if the process was running then.
+      console.warn(`${document.name}: an update in it rests on characters that are missing, as this process first saw now (it may have begun before this process started); no version is made of it until they come`);
     }
   }
 
@@ -729,6 +749,9 @@ export class LiveDocuments {
         const claimed = (kept.lists += 1);
         const listed = await this.#backend.load(readRoom(document.name), kept.loader);
         kept.isSuperseded = false;
+        // What whoever loaded it meanwhile stored goes into the document first, as what anybody
+        // typed does: this store would else be the newest, and theirs gone.
+        if (listed.state !== null) Y.applyUpdate(document, decode(listed.state), MADE_HERE);
         this.#takeIn(document, listed, claimed);
       }
       // Counted as it is asked: after the list above, which it is newer than.

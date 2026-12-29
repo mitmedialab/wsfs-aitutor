@@ -76,7 +76,7 @@ else
         wrong unstored "the documents' host has not been able to store $unstored open files for $oldest seconds: what is typed in them is in people's pages and its memory only (./backend/cli/prod-compose.sh logs hocuspocus says why)"
     fi
     if [ "$unmerged_for" -ge "$late" ] || [ "$waiting_for" -ge "$late" ]; then
-        wrong unmerged "$((unmerged > waiting ? unmerged : waiting)) files have waited $((unmerged_for > waiting_for ? unmerged_for : waiting_for)) seconds for the documents' host to merge what was typed or written in them: it is stored, and the files or the open pages don't say it yet (./backend/cli/prod-compose.sh logs hocuspocus says why)"
+        wrong unmerged "$((unmerged > waiting ? unmerged : waiting)) files have waited $((unmerged_for > waiting_for ? unmerged_for : waiting_for)) seconds for the documents' host to merge what was typed or written in them: it is stored, and the files or the open pages don't say it yet (./backend/cli/prod-compose.sh logs hocuspocus names each file the backend won't hand over, and for those ./backend/cli/prod-compose.sh logs backend says why, under the file's id)"
     fi
     if [ "$incomplete_for" -ge "$late" ]; then
         wrong incomplete "$incomplete files hold something typed after characters that the documents' host never got, for $incomplete_for seconds: every save is stored, and what several people type there isn't put together until somebody who typed there as that began opens the file again in the same browser (which files, and who: DEPLOY.md, \"When something is wrong\")"

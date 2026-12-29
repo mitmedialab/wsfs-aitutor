@@ -5,7 +5,7 @@ import * as Y from "yjs";
 
 import { buildSeed, CONTENT } from "../src/seed.ts";
 import type { Health } from "../src/documents.ts";
-import { encode, ENTRY, NAME, ROOM, textOf, until, wait, World, type FakeBackend } from "./people.ts";
+import { encode, ENTRY, NAME, ROOM, SECRET, textOf, until, wait, World, type FakeBackend } from "./people.ts";
 
 let world: World;
 let backend: FakeBackend;
@@ -234,8 +234,9 @@ test("stopped while somebody types, what they had typed is a version, at the fir
   const ada = await open("ada");
   ada.type(0, "last ");
   await until("sent", ada.isSent);
-  assert.deepEqual(await world.service.stop(0), []);
-  assert.equal(backend.versions.at(-1), "last one\n");
+  const stores = backend.stores.length;
+  assert.deepEqual(await world.service.stop(300), []);
+  assert.deepEqual([backend.versions.at(-1), backend.stores.length - stores], ["last one\n", 1]);
 });
 
 test("what an earlier process stored and didn't live to make a version of is made one as the file is opened", async () => {
@@ -1205,6 +1206,78 @@ test("a process that was stopped with a question under way asks nothing more onc
   const { asked } = backend;
   await wait(400);
   assert.equal(backend.asked, asked);
+});
+
+/** What another host that is alive does: it loads the document, and stores it with something of its own in it. */
+const storeAsAnother = async (loader: string, what: string) => {
+  const at = `${world.backendUrl}/internal/documents/${ENTRY}/${NAME}`;
+  const headers = { authorization: `Bearer ${SECRET}`, "content-type": "application/json" };
+  const { state, revision } = (await (await fetch(`${at}?loader=${loader}`, { headers })).json()) as { state: string; revision: number };
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, new Uint8Array(Buffer.from(state, "base64")));
+  doc.getText(CONTENT).insert(0, what);
+  const store = { state: encode(Y.encodeStateAsUpdate(doc)), text: textOf(doc), revision: Math.max(revision + 1, Date.now() * 1000), quiet: true, absorbed: [], wrote: null, loader };
+  assert.equal((await fetch(at, { method: "PUT", headers, body: JSON.stringify(store) })).status, 200);
+};
+
+test("two hosts that live and take turns lose nothing of each other's: one that is refused takes in what the other stored", async () => {
+  const ada = await open("ada");
+  ada.type(0, "ada ");
+  await until("stored", () => backend.text === "ada one\n");
+  await storeAsAnother("33333333-3333-4333-8333-33333333abcd", "theirs ");
+  assert.equal(backend.kept, "theirs ada one\n");
+  ada.type(ada.text().length, "more\n");
+  await until("both", () => backend.kept === "theirs ada one\nmore\n" && backend.text === backend.kept && ada.text() === backend.kept);
+  await storeAsAnother("33333333-3333-4333-8333-33333333abce", "again ");
+  ada.type(ada.text().length, "end\n");
+  await until("both again", () => backend.kept === "again theirs ada one\nmore\nend\n" && backend.text === backend.kept && ada.text() === backend.kept);
+});
+
+test("stopped while the backend never answers, it says what was not stored when its time is up, and not when the backend would have been given up on", async () => {
+  const ada = await open("ada");
+  backend.mood = "silent";
+  ada.type(0, "typed ");
+  await wait(150);
+  const began = Date.now();
+  const lost = await world.service.stop(200);
+  assert.deepEqual([lost, Date.now() - began < 500], [[ROOM], true]);
+});
+
+test("a file whose document the backend won't begin is named in the log once, with what the backend said", async () => {
+  const said: string[] = [];
+  const { warn } = console;
+  console.warn = (...all: unknown[]) => void said.push(all.join(" "));
+  // (The sweep as it starts forgets what it said of files that wait no more.)
+  await world.service.documents.sweep();
+  try {
+    backend.mood = "damaged";
+    for (let n = 0; n < 3; n += 1) await world.service.documents.pull(ROOM).catch(() => undefined);
+    backend.mood = "here";
+    await world.service.documents.pull(ROOM);
+    backend.mood = "damaged";
+    await world.service.documents.pull(ROOM).catch(() => undefined);
+  } finally {
+    console.warn = warn;
+  }
+  const lines = said.filter((line) => line.includes(ROOM) && line.includes("its starting text can't be read"));
+  // Once, and once more after it was well in between.
+  assert.equal(lines.length, 2, said.join("\n"));
+  assert.match(lines[0] as string, /404/);
+});
+
+test("the log says that a document is known not to be whole since this process saw it", async () => {
+  const said: string[] = [];
+  const { warn } = console;
+  console.warn = (...all: unknown[]) => void said.push(all.join(" "));
+  try {
+    await open("ada");
+    halfHandedIn();
+    await world.service.documents.pull(ROOM);
+    await until("known", () => world.service.documents.say().incomplete === 1);
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(said.filter((line) => line.includes("rests on characters that are missing") && line.includes("as this process first saw")).length, 1, said.join("\n"));
 });
 
 const upgrade = (host: string) =>
