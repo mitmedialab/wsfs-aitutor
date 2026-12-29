@@ -143,6 +143,11 @@ shapes down again for the host's tests, which are held to them
 
 `scripts/__tests__/backend_shapes.py` fails where that was forgotten.
 
+The backend and the documents' host are run together, without Docker, by
+`node seam/seam.mjs` in `hocuspocus/`
+([hocuspocus/README.md](../hocuspocus/README.md#with-the-real-backend)). It
+needs a Postgres and is run by hand.
+
 **To change a table,** change its model, then run:
 
 ```bash
