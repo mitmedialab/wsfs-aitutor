@@ -414,6 +414,10 @@ async def test_a_save_under_an_id_that_was_applied_for_a_classmate_is_kept_for_i
     assert await world.text() == "theirs\n"
     assert await world.read_version(save.transaction) == save.content
     assert await world.read_version(save.transaction, user=classmate) == "theirs\n"
+    # It is the version the file is at, and a page reads what the file says by it: to everybody the same.
+    assert (await world.read())[0] == save.transaction
+    for reads in (world.user, classmate):
+        assert await world.read_version(save.transaction, user=reads, beside=False) == "theirs\n"
     assert await _seen(world, content_version=save.transaction) == (None, save.content, [])
     assert await _seen(world, classmate, content_version=save.transaction) == (None, "theirs\n", [])
     assert await _seen(world, Reader(), content_version=save.transaction) == (None, "theirs\n", [])

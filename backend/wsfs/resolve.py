@@ -28,18 +28,24 @@ async def resolve_content(
     entry_id: UUID,
     content_id: UUID | None,
     user: UUID | None,
+    *,
+    beside: bool = False,
 ) -> Any:
     """The write a content token names to `user`, who is asking.
 
     A client holds `content_version` in its metadata and fetches with it
     directly -- the token IS the write, so there is nothing to translate.
 
-    THEIR OWN FIRST, and nobody else's that was not applied
-    (`spent.Reader.reads`): what they sent under the token, applied or kept,
-    and failing that the version of the file that anybody had applied. So a
-    token that was applied for a classmate, and under which the asker's own
-    save was kept, reads to each of them as what they sent. A draft is read
-    back by its author alone, as the file's history lists it to nobody else.
+    THE FILE'S VERSION FIRST: a token that was applied names that version to
+    everybody, whoever sent it, and a page reads what the file says by it.
+    Failing that, what the asker had kept under it, and nobody else's: a draft
+    is read back by its author alone, as the file's history lists it to
+    nobody else.
+
+    `beside` ASKS FOR THEIR OWN FIRST (`spent.Reader.reads`), which differs
+    in one case: the token was applied for somebody else, and the asker's own
+    save under it was kept. Their history and their snapshot mean the save,
+    and the file's metadata means the version.
     """
     entry = await session.get(Entry, entry_id)
     in_workspace = entry is not None and entry.workspace_id == workspace_id
@@ -54,7 +60,7 @@ async def resolve_content(
         if content_row is not None and content_row.entry_id != entry_id:
             content_row = None
 
-    if content_id is not None:
+    if content_id is not None and (beside or content_row is None):
         content_row = Reader(user=user).reads(
             content_row, await _refused_write(session, workspace_id, entry_id, content_id, user)
         )

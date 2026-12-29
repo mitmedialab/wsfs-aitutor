@@ -164,9 +164,12 @@ export interface paths {
          * Read Content
          * @description Omitting `content` asks for the entry's newest.
          *
-         *     A `content` that was not applied reads back only what the caller sent
-         *     under it themselves (`resolve_content`): somebody else's draft is not
-         *     read by its id, as it is not listed in the file's history.
+         *     A `content` that was applied is that version of the file, to everybody.
+         *     One that was not reads back only what the caller sent under it themselves
+         *     (`resolve_content`): somebody else's draft is not read by its id, as it is
+         *     not listed in the file's history. `beside` asks for what the caller had
+         *     kept under it even where the id was applied for somebody else: a row of
+         *     their history that was kept beside the file is read so.
          */
         get: operations["read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get"];
         put?: never;
@@ -1981,6 +1984,7 @@ export interface operations {
         parameters: {
             query?: {
                 content?: string | null;
+                beside?: boolean;
             };
             header?: never;
             path: {

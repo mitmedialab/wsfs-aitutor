@@ -343,7 +343,7 @@
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/content": {
       "get": {
         "summary": "Read Content",
-        "description": "Omitting `content` asks for the entry's newest.\n\nA `content` that was not applied reads back only what the caller sent\nunder it themselves (`resolve_content`): somebody else's draft is not\nread by its id, as it is not listed in the file's history.",
+        "description": "Omitting `content` asks for the entry's newest.\n\nA `content` that was applied is that version of the file, to everybody.\nOne that was not reads back only what the caller sent under it themselves\n(`resolve_content`): somebody else's draft is not read by its id, as it is\nnot listed in the file's history. `beside` asks for what the caller had\nkept under it even where the id was applied for somebody else: a row of\ntheir history that was kept beside the file is read so.",
         "operationId": "read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
         "parameters": [
           {
@@ -381,6 +381,16 @@
                 }
               ],
               "title": "Content"
+            }
+          },
+          {
+            "name": "beside",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Beside"
             }
           }
         ],

@@ -953,8 +953,9 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
       got here: a page learns of another person's version from the server, so
       one applied later is not what its taker saw, and reads as not here.
       So a classmate can neither change nor supply what a snapshot says.
-      The routes that read by id (`/content?content=`, `/reconstruction`)
-      read as the caller.
+      `/reconstruction` reads as the caller. `/content?content=` gives the
+      file's version first, which is what a page reads the file by, and the
+      caller's own kept row first only when asked `beside=true`.
     - **What an id says to somebody, it goes on saying.** A save or a draft
       that was kept beside, sent again, is answered as it was and nothing more
       is kept. A request that was refused may be sent again and applied, if

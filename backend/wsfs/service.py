@@ -1592,8 +1592,8 @@ async def _record(
         return Outcome(Acknowledgment())  # a replay after a dropped response
     if recorded is not None:
         # Somebody else's, or another workspace's: not theirs to be told it is
-        # recorded, when nothing of what they sent is. Their page sends it
-        # under an id of its own.
+        # recorded, when nothing of what they sent is. A page drops it and
+        # says so in its console (`sayIfDropped` in `snapshots.ts`).
         return Outcome(Rejection(reason=Refusal.ID_TAKEN, version=None))
 
     tree = submission.schema.tree

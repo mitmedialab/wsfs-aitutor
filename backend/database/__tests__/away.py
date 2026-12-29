@@ -117,9 +117,9 @@ async def test_a_connection_lost_in_the_middle_of_a_read_is_told_to_come_back(
     url = f"{me.at}/entries/{entry}/content"
     real = wsfs_main.resolve_content
 
-    async def lose_it_first(schema: object, session: AsyncSession, *args: object):
+    async def lose_it_first(schema: object, session: AsyncSession, *args: object, **more: object):
         await session.execute(text("SELECT pg_terminate_backend(pg_backend_pid())"))
-        return await real(schema, session, *args)  # pyright: ignore[reportArgumentType]
+        return await real(schema, session, *args, **more)  # pyright: ignore[reportArgumentType]
 
     monkeypatch.setattr(wsfs_main, "resolve_content", lose_it_first)
     answer = await test_client.get(url, headers=[me.header])

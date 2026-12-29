@@ -171,13 +171,16 @@ class World:
             )
             return [(row.reason, await refusals.text_of(session, Workspaces().text, row)) for row in rows]
 
-    async def read_version(self, version: UUID, *, user: UUID | None = None) -> str:
-        """By its id, as a snapshot names it: what the file said, or what
-        whoever asks had kept beside it."""
+    async def read_version(self, version: UUID, *, user: UUID | None = None, beside: bool = True) -> str:
+        """By its id, as a snapshot or a history names it: what whoever asks
+        sent under it, or the version of the file that it is. Not `beside`: as
+        a page reads the version that the file is at."""
         schema = Workspaces()
         async with db.session() as session:
             try:
-                row = await resolve_content(schema, session, self.workspace, self.entry, version, user or self.user)
+                row = await resolve_content(
+                    schema, session, self.workspace, self.entry, version, user or self.user, beside=beside
+                )
             except HTTPException as missing:
                 raise AssertionError(f"nothing is kept of {version}") from missing
             if isinstance(row, RefusedText):
