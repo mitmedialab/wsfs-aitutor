@@ -113,9 +113,10 @@ export const describe = (facts: Facts, now: number): State => {
   if (!facts.isOpen) return OPENING;
   if (isLate(facts.unansweredSince)) return LATE;
   if (facts.unansweredSince !== undefined) return SAVING;
+  // Before catching up, which is tried again and again for as long as that lasts.
+  if (isLate(facts.cutOffSince) && !isLate(facts.notInFileSince)) return CUT_OFF;
   if (!facts.isCaughtUp) return CATCHING_UP;
   if (isLate(facts.notInFileSince)) return NOT_IN_FILE;
-  if (isLate(facts.cutOffSince)) return CUT_OFF;
   return SYNCED;
 };
 
@@ -147,6 +148,7 @@ declare namespace describe {
       [args: [{ isCaughtUp: false }], result: "Catching up"],
       [args: [{ cutOffFor: 1_000 }], result: "Synced"],
       [args: [{ cutOffFor: 5_000 }], result: "Saved, not live"],
+      [args: [{ cutOffFor: 60_000; isCaughtUp: false }], result: "Saved, not live"],
       [args: [{ cutOffFor: 60_000; unansweredFor: 1_000 }], result: "Saving"],
       [args: [{ cutOffFor: 60_000; unansweredFor: 60_000 }], result: "Not saved yet"],
       [args: [{ replacedBy: null; unansweredFor: 60_000 }], result: "Not syncing"],

@@ -4,7 +4,9 @@
  * unless it follows the version the file is at, and each one applied comes back on
  * the stream. A save is kept to the letter, as a version if it follows the one the
  * file is at and beside the file otherwise. A file's document is bytes to it: only
- * Hocuspocus reads one (`Host`), and says what it says.
+ * Hocuspocus reads one (`documents`), and says what it says. What is written whole
+ * over a file that has one is a version at once, and waits for Hocuspocus to make
+ * the same change in the document; until it has, every save is kept beside the file.
  *
  * `workspace.harness.ts` has the simpler one, which accepts everything, and so
  * can't tell a write made from the wrong version.
@@ -14,26 +16,30 @@ import { lineFeeds } from "../line-ends";
 import { seedOf } from "../workspace/seed";
 import { fromBase64, toBase64 } from "./bytes";
 import { ID_TAKEN, OTHER_DOCUMENT, type ExecutionRequest, type Metadata, type OpenedDocument, type Origin, type Response, type Save, type SnapshotRequest, type StreamEvent, type SubmittedRequest, type Write } from "./contract";
-import { deltaBetween, editsFor } from "./delta";
+import { deltaBetween, editsFor, type Edit } from "./delta";
 import type { StreamListener, Transport } from "./transport";
 
 type Version = { id: string; text: string; by: string; origin: Origin; mime?: string };
-/** `state`: none while it is still as it began. `waiting`: what browsers handed in and Hocuspocus has not said it has. */
-type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: { id: number; update: Uint8Array }[] };
+/**
+ * What Hocuspocus has not said it has of a document: what a browser handed in, or
+ * that the version `after` was written whole over `base`.
+ */
+export type Waiting = { id: number; since: number } & ({ kind: "update"; update: Uint8Array } | { kind: "write"; base: string; after: string });
+type WaitingWrite = Extract<Waiting, { kind: "write" }>;
+/** `state`: none while it is still as it began. */
+type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: Waiting[] };
 type File = { id: string; name: string; versions: Version[]; row?: Row };
 type Listening = { listener: StreamListener; isHeld: boolean };
 
 /** What Hocuspocus is given of a document that it doesn't have open. `isUntouched`: it is still as it began. */
-export type Loaded = { state: Uint8Array; isUntouched: boolean; revision: number; updates: Row["waiting"] };
-/** What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is to say so. */
-export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean };
-/** Hocuspocus, as the server asks things of it. */
-export type Host = {
-  /** Make this change in the document: what the text is to say, given what it says. Nothing, if it can't be reached. */
-  edit: (entry: string, document: string, loaded: Loaded, change: (says: string) => string) => Omit<Said, "quiet"> | undefined;
-  /** There is something in the server for it to take in. */
-  pull: (entry: string, document: string) => void;
-};
+export type Loaded = { state: Uint8Array; isUntouched: boolean; revision: number; updates: Waiting[] };
+/**
+ * What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is
+ * to say so. `absorbed`: the last update it has. `wrote`: the one write that it has.
+ */
+export type Said = { state: Uint8Array; text: string; revision: number; absorbed: number; quiet: boolean; wrote: number | null };
+/** Hocuspocus, as the server tells things to it: there is something for it to take in. */
+export type Host = { pull: (entry: string, document: string) => void };
 
 export const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
@@ -41,18 +47,21 @@ const AT = { minted_at: null, offset: null, accepted_at: "2026-01-01T00:00:00Z" 
 const NOTHING = toBase64(new Uint8Array([0, 0]));
 /** Whose a version is that Hocuspocus made of what everybody typed. */
 const NOBODY = "nobody";
+/** How long something waits before Hocuspocus must have missed being told of it, in ms. */
+const MISSED_MS = 5_000;
 
-/** Make the document say `text`, by the lines in which it says something else. */
-export const say = (doc: Y.Doc, text: string) =>
+export const makeEdits = (doc: Y.Doc, edits: Edit[]) =>
   doc.transact(() => {
     const shared = doc.getText("content");
-    for (const edit of editsFor(deltaBetween(shared.toString(), lineFeeds(text))))
+    for (const edit of edits)
       if ("insert" in edit) shared.insert(edit.at, edit.insert);
       else shared.delete(edit.at, edit.remove);
   });
+const updatesIn = (waiting: Waiting[]) => waiting.flatMap((one) => (one.kind === "update" ? [one.update] : []));
+/** The document with what browsers handed in, and without what was written whole over the file and waits. */
 export const documentFrom = ({ state, updates }: Loaded): Y.Doc => {
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, Y.mergeUpdates([state, ...updates.map(({ update }) => update)]));
+  Y.applyUpdate(doc, Y.mergeUpdates([state, ...updatesIn(updates)]));
   return doc;
 };
 
@@ -82,16 +91,6 @@ const merged = (says: string, base: string, next: string): string => {
   return without(says.slice(0, at), 0) + next.slice(first, next.length - last) + without(says.slice(at), at);
 };
 
-/** Hocuspocus for a test that isn't about it: it has nothing open, and does as it is asked. */
-const plainHost: Host = {
-  edit: (_entry, _document, loaded, change) => {
-    const doc = documentFrom(loaded);
-    say(doc, change(doc.getText("content").toString()));
-    return { state: Y.encodeStateAsUpdate(doc), text: doc.getText("content").toString(), revision: loaded.revision + 1, absorbed: loaded.updates.at(-1)?.id ?? 0 };
-  },
-  pull: () => {},
-};
-
 /** A workspace with these files. Each one's id is its name after `E-`. */
 export const judgingServer = (starters: Record<string, string>) => {
   const files = new Map<string, File>();
@@ -108,7 +107,6 @@ export const judgingServer = (starters: Record<string, string>) => {
   const streams = new Set<Listening>();
   /** All that was announced. A token is how much of it the snapshot shows, and its stream begins there. */
   const announced: StreamEvent[] = [];
-  let host = plainHost;
   let count = 0;
 
   const named = (name: string) => [...files.values()].find((one) => one.name === name)!;
@@ -137,22 +135,72 @@ export const judgingServer = (starters: Record<string, string>) => {
     if (head(file).mime) return undefined;
     return (file.row ??= { name: head(file).id, seed: head(file).text, revision: 0, waiting: [] });
   };
+  const oldestWrite = (row: Row) => row.waiting.find((one): one is WaitingWrite => one.kind === "write");
   const loadedFrom = (row: Row): Loaded => ({ state: row.state ?? seedOf(row.name, row.seed), isUntouched: row.state === undefined, revision: row.revision, updates: [...row.waiting] });
-  const take = (row: Row, { state, revision, absorbed }: Omit<Said, "quiet">) => {
-    if (revision > row.revision) Object.assign(row, { state, revision });
-    row.waiting = row.waiting.filter(({ id }) => id > absorbed);
+  /** Hocuspocus, as it asks things of the server (`/internal` in the real one). */
+  const documents = {
+    load: (entry: string, document: string): Loaded | "over" => {
+      const file = files.get(entry);
+      const row = file && (file.row !== undefined || head(file).id === document) ? rowOf(file) : undefined;
+      return row?.name === document ? loadedFrom(row) : "over";
+    },
+    /** What the write that made `after` of `base` changes in the document, which says `text` now. Nothing is written. */
+    merge: (entry: string, { text, base, after }: { text: string; base: string; after: string }): Edit[] | "over" => {
+      const [before, written] = [base, after].map((id) => files.get(entry)?.versions.find((one) => one.id === id && !one.mime));
+      if (before === undefined || written === undefined) return "over";
+      return editsFor(deltaBetween(text, merged(text, lineFeeds(before.text), lineFeeds(written.text))));
+    },
+    /**
+     * Store what it says, and let go of what that has. Nothing of it, if something
+     * newer is stored. Answers what waits: every write, and what browsers handed
+     * in since. No version is made of it while anything waits.
+     */
+    put: (entry: string, document: string, { state, text, revision, absorbed, quiet, wrote }: Said): Waiting[] | "over" => {
+      const file = files.get(entry);
+      const row = file?.row;
+      if (file === undefined || row?.name !== document) return "over";
+      if (revision > row.revision) {
+        Object.assign(row, { state, revision });
+        row.waiting = row.waiting.filter(({ kind, id }) => (kind === "update" ? id > absorbed : id !== wrote));
+        if (quiet && row.waiting.length === 0 && text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text, by: NOBODY, origin: "merge" });
+      }
+      return row.waiting.filter(({ kind, id }) => kind === "write" || id > absorbed);
+    },
+    /** What it must have missed being told of. */
+    waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.some(({ since }) => Date.now() - since > MISSED_MS) ? [{ entry: id, document: row.name }] : [])),
   };
 
-  /** Text written from outside the document: made in it too, if the file has one. False: Hocuspocus is away. */
-  const writeText = (file: File, id: string, text: string, by: string, origin: Origin): boolean => {
-    if (file.row === undefined) return append(file, { id, text, by, origin }), true;
-    const base = lineFeeds(head(file).text);
-    const said = host.edit(file.id, file.row.name, loadedFrom(file.row), (says) => merged(says, base, lineFeeds(text)));
-    if (said === undefined) return false;
-    take(file.row, said);
+  /**
+   * Hocuspocus for a test that isn't about it, which has nothing open. What was
+   * written whole it makes in the document, as soon as it is told, and the file
+   * says what comes of it. What browsers hand in stays with the server.
+   */
+  let host: Host = {
+    pull: (entry, document) => {
+      for (;;) {
+        const loaded = documents.load(entry, document);
+        const write = loaded === "over" ? undefined : loaded.updates.find((one): one is WaitingWrite => one.kind === "write");
+        if (loaded === "over" || write === undefined) return;
+        const doc = documentFrom(loaded);
+        const says = () => doc.getText("content").toString();
+        const edits = documents.merge(entry, { ...write, text: says() });
+        if (edits !== "over") makeEdits(doc, edits);
+        const absorbed = loaded.updates.findLast(({ kind }) => kind === "update")?.id ?? 0;
+        documents.put(entry, document, { state: Y.encodeStateAsUpdate(doc), text: says(), revision: loaded.revision + 1, absorbed, quiet: true, wrote: write.id });
+      }
+    },
+  };
+  /** Once this is committed. Nobody waits for that. */
+  const tellHost = (file: File) => {
+    const { row } = file;
+    if (row) setTimeout(() => host.pull(file.id, row.name), 20);
+  };
+
+  /** Text written whole over the file: a version at once, whoever can be reached. If the file has a document, that has yet to be given it. */
+  const writeText = (file: File, id: string, text: string, by: string, origin: Origin): void => {
+    file.row?.waiting.push({ id: (count += 1), since: Date.now(), kind: "write", base: head(file).id, after: id });
     append(file, { id, text, by, origin });
-    if (said.text !== lineFeeds(text)) append(file, { id: nextId(file), text: said.text, by: NOBODY, origin: "merge" });
-    return true;
+    tellHost(file);
   };
 
   /** Each snapshot it has, and which version of each file it names: also one it never got. */
@@ -194,12 +242,13 @@ export const judgingServer = (starters: Record<string, string>) => {
       if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
       const row = file.row === undefined && head(file).id !== document ? undefined : rowOf(file);
       if (row?.name !== document) return keepBeside(text), { rejected: true, reason: OTHER_DOCUMENT };
-      if (update !== NOTHING) row.waiting.push({ id: (count += 1), update: fromBase64(update) });
-      const isNext = content_version === head(file).id;
+      if (update !== NOTHING) row.waiting.push({ id: (count += 1), since: Date.now(), kind: "update", update: fromBase64(update) });
+      // While a write waits, whatever it names: its page may have heard of that and not have its words.
+      const isNext = content_version === head(file).id && oldestWrite(row) === undefined;
       if (isNext) append(file, { id: transaction, text, by, origin: originOf(request) });
       else keepBeside(text, false);
       // Whatever it says: its page may not have seen all of the version it was made on.
-      setTimeout(() => host.pull(id, document), 20);
+      tellHost(file);
       return isNext ? { rejected: false } : { rejected: false, draft: true };
     }
     if (op !== "write") throw new Error(`not judged here: ${op}`);
@@ -208,7 +257,7 @@ export const judgingServer = (starters: Record<string, string>) => {
     if (draft) return keepBeside(text), { rejected: false, draft: true };
     if (file === undefined) return keepBeside(text), { rejected: true, reason: "no such entry" };
     if (content_version !== head(file).id) return keepBeside(text), { rejected: true, reason: "content was already updated", version: head(file).id };
-    if (!writeText(file, transaction, text, by, originOf(request))) throw new Error("503");
+    writeText(file, transaction, text, by, originOf(request));
     return { rejected: false };
   };
 
@@ -250,8 +299,9 @@ export const judgingServer = (starters: Record<string, string>) => {
         const file = files.get(id);
         const row = file && rowOf(file);
         if (row === undefined) throw new Error("404");
-        const updates = [...(row.state ? [row.state] : []), ...row.waiting.map(({ update }) => update)].map(toBase64);
-        return { document: row.name, version: head(file!).id, seed: row.state ? null : row.seed, updates };
+        const updates = [...(row.state ? [row.state] : []), ...updatesIn(row.waiting)].map(toBase64);
+        // The newest version that this has all of: only Hocuspocus can put a write in it.
+        return { document: row.name, version: oldestWrite(row)?.base ?? head(file!).id, seed: row.state ? null : row.seed, updates };
       },
       follow: (_: string, token: string, listener: StreamListener) => {
         const one = { listener, isHeld };
@@ -286,27 +336,10 @@ export const judgingServer = (starters: Record<string, string>) => {
     origins,
     snapshots,
     runs,
-    /** Hocuspocus, as it asks things of the server (`/internal/documents` in the real one). */
-    documents: {
-      load: (entry: string, document: string): Loaded | "over" => {
-        const file = files.get(entry);
-        const row = file && (file.row !== undefined || head(file).id === document) ? rowOf(file) : undefined;
-        return row?.name === document ? loadedFrom(row) : "over";
-      },
-      /** Answers what it has not taken in yet. */
-      put: (entry: string, document: string, said: Said): Row["waiting"] | "over" => {
-        const file = files.get(entry);
-        if (file?.row?.name !== document) return "over";
-        take(file.row, said);
-        const isWhole = file.row.waiting.length === 0 && file.row.revision === said.revision;
-        if (said.quiet && isWhole && said.text !== lineFeeds(head(file).text)) append(file, { id: nextId(file), text: said.text, by: NOBODY, origin: "merge" });
-        return [...file.row.waiting];
-      },
-      waiting: () => [...files.values()].flatMap(({ id, row }) => (row?.waiting.length ? [{ entry: id, document: row.name }] : [])),
-    },
+    documents,
     useHost: (one: Host) => void (host = one),
     /** What waits for Hocuspocus has an update among it that nobody can read. */
-    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), update: new Uint8Array([1, 1]) }),
+    spoil: (name: string) => void rowOf(named(name))!.waiting.push({ id: (count += 1), since: Date.now(), kind: "update", update: new Uint8Array([1, 1]) }),
     text: (name: string) => head(named(name)).text,
     versions: (name: string) => named(name).versions.map((one) => one.text),
     versionIds: (name: string) => named(name).versions.map((one) => one.id),
@@ -340,7 +373,9 @@ export const judgingServer = (starters: Record<string, string>) => {
       append(file, { id: nextId(file), text: "", by: "classmate", origin: "program", mime });
     },
     names: () => [...files.values()].map((one) => one.name),
-    /** A program writes the file. False: it couldn't, and was told so. */
-    store: (name: string, text: string): boolean => writeText(named(name), nextId(named(name)), text, "classmate", "program"),
+    /** How many writes from outside its document has yet to be given. */
+    writesWaiting: (name: string) => named(name).row?.waiting.filter(({ kind }) => kind === "write").length ?? 0,
+    /** A program writes the file. */
+    store: (name: string, text: string): void => writeText(named(name), nextId(named(name)), text, "classmate", "program"),
   };
 };

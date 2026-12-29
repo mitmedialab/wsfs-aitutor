@@ -12,6 +12,10 @@
  * the letter, whatever became of it, since that is what a snapshot names. Only a
  * page that is killed takes one with it, if it was made in that last moment.
  *
+ * LOOKED AT IN THE MIDDLE TOO, whenever everything has been back for a minute: what
+ * goes wrong is often put right by the next thing that anybody does, and nobody may
+ * do anything next.
+ *
  * `isMadeAgain`: and the file gets another document now and then, or is gone
  * from the backend, and is made again by whoever has it open. Nothing is
  * there twice then either. What was in no save by then is in its author's
@@ -41,6 +45,8 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
   const { server, service } = world;
   const alive = new Set<string>();
   const gone = new Set<string>();
+  const did: string[] = [];
+  const wrong: string[] = [];
   let number = 0;
   const word = () => {
     const made = `<${(number += 1)}>`;
@@ -89,10 +95,7 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       if (next() < 0.7) page.room()!.send();
     }],
     // At the end: before a word, it would share that one's bracket, and go with it.
-    [2, "a program writes", () => {
-      const made = word();
-      if (!server.store("f", `${world.file()}\n# ${made}`)) alive.delete(made);
-    }],
+    [2, "a program writes", () => server.store("f", `${world.file()}\n# ${word()}`)],
     [2, "the service goes, or comes back", () => service.away(!service.isAway)],
     [2, "the backend goes, or comes back", () => world.backendAway(next() < 0.4, pages())],
     [2, "the service is killed, and starts again", () => service.kill()],
@@ -100,6 +103,17 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       const room = pick(places).page.room();
       if (room) service.silence(room.doc);
     }],
+    // It hears of that by its stream, and takes what it saves, as a run does, for the newest.
+    [3, "a page saves over a version whose words it hasn't been sent", async () => {
+      const [page, other] = [pick(ready()), pick(ready())];
+      if (!page || !other || page === other) return;
+      service.silence(page.room()!.doc);
+      other.type(word());
+      await pass(next() * 2_000);
+      if (page.room()?.ready && !page.room()!.isClosing) page.room()!.send("run");
+      if (next() < 0.5) await rest();
+    }],
+    [1, "a minute's rest", () => rest()],
     [2, "kill a page", async () => {
       const place = pick(places);
       place.page.kill();
@@ -136,13 +150,43 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
       world.backendAway(false, pages());
       await pass(15_000);
     }]);
+  /** What isn't as it has to be, once everything has been back for a while. */
+  const findWrong = (): string[] => {
+    const file = world.file();
+    const found = wordsIn(file);
+    const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));
+    const kept = isMadeAgain ? wordsIn([...server.refused, ...copies].join("\n")) : [];
+    /** The page may have been killed before a save of its was in the outbox. */
+    const wentWithItsPage = (at: number, killedAt = Infinity) => killedAt - at <= TO_THE_OUTBOX_MS;
+    return [
+      ...[...world.saves.values()].filter(({ said, screen }) => said !== screen).map(() => "a save isn't what its author saw"),
+      ...[...world.saves].filter(([transaction, { said, at, page }]) => server.everHad.get(transaction) !== said && !wentWithItsPage(at, page.killedAt)).map(([transaction]) => `no such save ${transaction}`),
+      ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
+      ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
+      ...(new Set(found).size === found.length ? [] : ["said twice"]),
+      // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
+      // And not of somebody who may only read, who may be alone in one and can't bring it up.
+      ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.says("E-f", page.room()?.document ?? "") !== file).map(() => "a document says something else"),
+      ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
+      ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
+    ];
+  };
+  const calm = async (ms: number) => {
+    service.away(false);
+    world.backendAway(false, pages());
+    await pass(ms);
+  };
+  /** Everything is back, and nobody does anything. */
+  const rest = async () => {
+    await calm(75_000);
+    wrong.push(...findWrong().map((what) => `${what}, after step ${did.length}`));
+  };
   const total = steps.reduce((sum, [weight]) => sum + weight, 0);
 
   for (const place of places) await comeBack(place);
-  const did: string[] = [];
   const log: unknown[] = [];
   const began = Date.now();
-  for (let n = 0; n < STEPS; n += 1) {
+  for (let n = 0; n < STEPS && wrong.length === 0; n += 1) {
     let at = next() * total;
     const [, name, step] = steps.find(([weight]) => (at -= weight) < 0)!;
     did.push(name);
@@ -151,28 +195,9 @@ const spendAnAfternoon = async (seed: number, isMadeAgain: boolean): Promise<str
     await pass(next() * 500);
   }
 
-  service.away(false);
-  world.backendAway(false, pages());
-  await pass(180_000);
-  if (process.env.TRACE) (await import("node:fs")).writeFileSync(process.env.TRACE, JSON.stringify({ log, versions: server.versionIds("f").map((id, n) => [id, server.versions("f")[n]]), end: { file: world.file(), shared: world.shared(), head: server.versionIds("f").at(-1), documentName: server.documentName("f"), pages: places.map(({ page, by, readonly }) => ({ by, readonly, says: page.says(), document: page.room()?.document, ready: page.room()?.ready, live: page.room()?.isLive, hasAll: page.room()?.hasAll, caughtUp: page.room()?.isCaughtUp, unsaved: page.room()?.unsavedSince(), closing: page.room()?.isClosing, replacement: page.room()?.replacement })) }, saves: [...world.saves].map(([id, one]) => [id, one.at - began, one.page.killedAt && one.page.killedAt - began, one.said, one.screen, server.everHad.get(id)]) }, null, 1));
-  const file = world.file();
-  const found = wordsIn(file);
-  const copies = places.flatMap(({ machine }) => [...machine.copies.values()].map((copy) => copy.getText("content").toString()));
-  const kept = isMadeAgain ? wordsIn([...server.refused, ...copies].join("\n")) : [];
-  /** The page may have been killed before a save of its was in the outbox. */
-  const wentWithItsPage = (at: number, killedAt = Infinity) => killedAt - at <= TO_THE_OUTBOX_MS;
-  const wrong = [
-    ...[...world.saves.values()].filter(({ said, screen }) => said !== screen).map(() => "a save isn't what its author saw"),
-    ...[...world.saves].filter(([transaction, { said, at, page }]) => server.everHad.get(transaction) !== said && !wentWithItsPage(at, page.killedAt)).map(([transaction]) => `no such save ${transaction}`),
-    ...[...alive].filter((one) => !found.includes(one) && !kept.includes(one)).map((one) => `lost ${one}`),
-    ...[...gone].filter((one) => found.includes(one) && !isMadeAgain).map((one) => `back ${one}`),
-    ...(new Set(found).size === found.length ? [] : ["said twice"]),
-    // Of the document that the page has: if the file got another after the last save, nobody has been told yet.
-    // And not of somebody who may only read, who may be alone in one and can't bring it up.
-    ...places.filter(({ readonly }) => !readonly).map(({ page }) => page).filter((page) => service.says("E-f", page.room()?.document ?? "") !== file).map(() => "a document says something else"),
-    ...pages().filter((page) => page.says() !== file).map(() => "a page says something else"),
-    ...pages().filter((page) => page.room()?.unsavedSince() !== undefined).map(() => "a page says it is unsaved"),
-  ];
+  await calm(180_000);
+  wrong.push(...findWrong());
+  if (process.env.TRACE) (await import("node:fs")).writeFileSync(process.env.TRACE, JSON.stringify({ log, versions: server.versionIds("f").map((id, n) => [id, server.versions("f")[n]]), wrong, end: { file: world.file(), shared: world.shared(), head: server.versionIds("f").at(-1), documentName: server.documentName("f"), pages: places.map(({ page, by, readonly }) => ({ by, readonly, says: page.says(), document: page.room()?.document, ready: page.room()?.ready, live: page.room()?.isLive, hasAll: page.room()?.hasAll, caughtUp: page.room()?.isCaughtUp, unsaved: page.room()?.unsavedSince(), closing: page.room()?.isClosing, replacement: page.room()?.replacement })) }, saves: [...world.saves].map(([id, one]) => [id, one.at - began, one.page.killedAt && one.page.killedAt - began, one.said, one.screen, server.everHad.get(id)]) }, null, 1));
   for (const page of pages()) page.kill();
   return wrong.map((what) => `afternoon ${seed}: ${what}`).concat(wrong.length ? did.join(", ") : []);
 };

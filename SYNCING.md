@@ -297,6 +297,12 @@ screen says. Nor does an editor show it that opens the file meanwhile:
 `open_document` in `main.py` answers the document as it is stored, and as
 its `version` the one before the oldest write that waits.
 
+A page that isn't connected to the host asks for the document again until its
+version is the file's, less and less often (`RoomStore.look`): nobody tells it when
+the host has merged. That holds for a page that can't reach the host though others
+can. What it has typed it saves once, and not again on the same version, which
+would only be kept beside again. Its toolbar says "Saved, not live" meanwhile.
+
 **A write that can't be read any more,** because its version is damaged, is answered
 410. The host lets go of it without making anything of it, and its log says so. The
 next version says what the document does, without the write. The write stays in the
@@ -421,7 +427,7 @@ who else has it, and how each state ends.
 |---|---|---|---|
 | **Not open yet.** The backend hasn't answered, and this computer has neither a copy nor the document's first text. The editor shows the file's text and takes no typing. (A whiteboard or notebook says "Opening…".) | The file. | | The document comes. |
 | **Live.** The ordinary state. | The host. The file is at most about two seconds behind. | Becomes the head, or is kept beside. | |
-| **Host away, backend here.** | This browser, and the backend, which has each save's text and characters. Others see it when it is saved. | The same. If it was kept beside, the page takes in what the backend has and saves again, and that says what both make (`RoomStore.look`). If something was written from outside meanwhile, the file says that, and every save is kept beside. | The provider reconnects by itself. The host takes in what waited, writes from outside too. |
+| **Host away, backend here.** | This browser, and the backend, which has each save's text and characters. Others see it when it is saved. | The same. If it was kept beside, the page takes in what the backend has and saves again, and that says what both make (`RoomStore.look`). If something was written from outside meanwhile, the file says that, every save is kept beside, and none is sent twice. | The provider reconnects by itself. The host takes in what waited, writes from outside too. |
 | **Backend away, host here.** | The host, and each browser. | Waits in the outbox, tried again after half a second, up to every 30. | The saves land in their order. The host tries its store again until it is taken, and puts no document down before that. |
 | **Both away.** | This browser: the document, IndexedDB and the outbox. | Waits in the outbox. | The same. If the tab was closed, the next visit opens the file on this computer's copy, and sends the outbox and whatever is in no save. |
 | **Tab closed in the middle of sending.** | Whatever had it as the page went: see below. | Sent once more by `rescue`. | The next page to open the workspace on that computer finishes it. |
@@ -616,15 +622,17 @@ also breaks the backend in eight ways and checks that it notices
     alone can leave the file short: a page may die with its typing on a classmate's
     screen and in no save. So each page looks two to four seconds after the last
     change, and less and less often after that, up to every 15 to 30 seconds
-    (`RoomStore.look`). **While the page is connected and the host has all it has,
+    (`RoomStore.look`). It looks for the other way round too: for a version of the
+    file that this document lacks, because it waits for the host. **While the page is connected and the host has all it has,
     there is nothing to look for:** the host stores it. A page of somebody who may
     only read saves nothing. It says "Not all in the file" when neither the backend
     nor the host is known to have something on its screen.
     *Tests:* `RoomStore.Unsaved` and `RoomStore.AskedWithNoEnd`
     (`room-store.ts`), `describe.NotInTheFile` (`saved.ts`), `Room.LeftInTheMiddle`,
     `Room.ShutAgainAtOnce`, `Room.ManyType`, `Room.AnotherPagesTyping`,
-    `Room.TypedWithNoService`, `Room.AfterTheServerWentBack`, `Room.NoService` and
-    `Room.HeardAfterAnOutage` (`room.svelte.ts`),
+    `Room.TypedWithNoService`, `Room.AfterTheServerWentBack`, `Room.NoService`,
+    `Room.WrittenWhileTwoType`, `Room.SavedOverAWrite`,
+    `Room.WrittenBesideAPageAlone` and `Room.HeardAfterAnOutage` (`room.svelte.ts`),
     `Rooms.ClosedWithSomethingUnsaved`, `Rooms.OpenWhatNobodySaved` and
     `Rooms.OpenAfterTypingOffline` (`rooms.ts`).
 13. **Only what differs is written into a document,** however much text lies

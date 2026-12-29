@@ -54,11 +54,13 @@ export class RoomStore {
 
   /** The newest version of the file that is known to be in this document: what a save says that it was typed on. */
   #since: contract.Version | undefined;
-  /** The version the file is at, as far as anybody here heard. */
-  #head: contract.Version | undefined;
   readonly #own = new Set<contract.Transaction>();
-  /** The last save isn't what the file says, and Hocuspocus isn't there to see to it. */
-  #isBeside = false;
+  /**
+   * What the last save said that it was typed on, if that save was kept beside the
+   * file and Hocuspocus isn't there to see to it. Saved on the same version once
+   * more, it would only be kept beside once more.
+   */
+  #besideOn: contract.Version | undefined;
 
   /** When the document last took in what neither the server nor this machine's copy may have. */
   #changedAt: number | undefined;
@@ -70,8 +72,23 @@ export class RoomStore {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, update);
     this.#stored = Y.snapshot(doc);
-    this.#since = this.#head = version;
-    this.#lookSoon();
+    this.#since = version;
+    this.#lookSoon(this.#isBehind ? this.#nextWait() : undefined);
+  }
+
+  /** The version the file is at, as far as anybody here heard. */
+  get #head(): contract.Version | null {
+    return this.room.rooms.token(this.room.entry);
+  }
+
+  /**
+   * The server has a version that is not in what it hands over of the document: one
+   * that was written whole over the file, which only Hocuspocus can put in. It has to
+   * be asked again, for nobody says when that has been done.
+   */
+  get #isBehind(): boolean {
+    const head = this.#head;
+    return !this.room.isLive && head !== null && head !== this.#since && !this.#own.has(head);
   }
 
   /**
@@ -80,7 +97,6 @@ export class RoomStore {
    * tells it about as soon as the server does.
    */
   hear(version: contract.Version): boolean {
-    this.#head = version;
     if (this.#own.has(version) || version === this.#since) return false;
     if (!this.room.isLive) return true;
     this.#since = version;
@@ -116,19 +132,36 @@ export class RoomStore {
     this.#timer = setTimeout(() => this.look(), wait * (1 + Math.random()));
   }
 
+  /** Longer each time, until something changes. */
+  #nextWait(): number {
+    return Math.min(QUIET_MS * 2 ** this.#looks, LONGEST_ASK_MS);
+  }
+
   /**
    * WHILE HOCUSPOCUS IS AWAY, see to it that the server has all that this
    * document has, and that the file says so: what a page that died had typed and
-   * not saved, and what two people typed at once. Otherwise that is Hocuspocus's
-   * to do, and there is nothing to look for.
+   * not saved, and what two people typed at once. And that this document has what
+   * the file says. Otherwise that is Hocuspocus's to do, and there is nothing to
+   * look for.
    */
   look(): void {
     const { room } = this;
-    if (!room.ready || room.replacement !== undefined || room.isClosing || room.rooms.readonly) return;
+    if (!room.ready || room.replacement !== undefined || room.isClosing) return;
     if (room.hasAll) {
-      this.#isBeside = false;
+      this.#besideOn = undefined;
       return;
     }
+    const isBehind = this.#isBehind && room.isCaughtUp;
+    const isUnsaved = !room.rooms.readonly && this.#saveWhatIsLeft();
+    if (isBehind) void room.catchUp();
+    if (!isUnsaved && !isBehind) return;
+    this.#looks += 1;
+    this.#lookSoon(this.#nextWait());
+  }
+
+  /** Save what the server lacks, or the file, unless a save is on its way. Answers whether there is any such thing, or may be. */
+  #saveWhatIsLeft(): boolean {
+    const { room } = this;
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
     // Answered, then, though its first try failed and nobody here was told: the server has its text.
@@ -136,12 +169,11 @@ export class RoomStore {
       this.#said = this.#sent.typed.text;
       this.#sent = undefined;
     }
-    const isWaiting = isOnItsWay || !room.isCaughtUp;
-    const isUnsaved = this.#isBeside || this.#beyond() !== undefined;
-    if (!isWaiting && !isUnsaved) return;
-    if (!isWaiting && this.#refused?.text !== room.text.toString()) this.send();
-    this.#looks += 1;
-    this.#lookSoon(Math.min(QUIET_MS * 2 ** this.#looks, LONGEST_ASK_MS));
+    if (isOnItsWay || !room.isCaughtUp) return true;
+    const isNotInFile = this.#besideOn !== undefined && this.#besideOn !== this.#since;
+    if (!isNotInFile && this.#beyond() === undefined) return false;
+    if (this.#refused?.text !== room.text.toString()) this.send();
+    return true;
   }
 
   /** Since when there has been something here that nobody else is known to have, and no save is on its way with. */
@@ -195,11 +227,11 @@ export class RoomStore {
           return;
         }
         this.#refused = undefined;
-        this.#isBeside = answer.draft === true;
-        if (!this.#isBeside || room.isLive) this.#stored = together(this.#stored, sent.had);
-        if (!this.#isBeside) return;
+        this.#besideOn = answer.draft ? typed.since : undefined;
+        if (!answer.draft || room.isLive) this.#stored = together(this.#stored, sent.had);
+        if (!answer.draft) return;
         // Typed on something older than the file: Hocuspocus says what both make, or the next save does, on what the file says now.
-        if (room.isLive) this.#since = this.#head;
+        if (room.isLive) this.#since = this.#head ?? this.#since;
         else {
           /**
            * The file isn't at what this page took it to be at, and nobody is here

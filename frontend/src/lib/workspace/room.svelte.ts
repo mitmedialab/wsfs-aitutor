@@ -355,6 +355,7 @@ import type {
   allGoOnInAnotherDocument,
   becomeBytes,
   goOnInAnotherDocument,
+  hearOfAWriteAlone,
   leaveAfterTyping,
   leaveInTheMiddle,
   openAFileFromWindows,
@@ -366,6 +367,7 @@ import type {
   readAlone,
   restoreAVersion,
   saveOverAVersionNotSeen,
+  saveOverAWrite,
   shutAgainAtOnce,
   typeAfterTheServerWentBack,
   typeAtOnceWithNoService,
@@ -373,6 +375,7 @@ import type {
   watchAClassmate,
   watchManyType,
   workWithNoService,
+  writeWhileTwoType,
 } from "./room.harness";
 
 declare namespace Room {
@@ -381,20 +384,66 @@ declare namespace Room {
    * somebody who may only read too, and everybody sees every version as it is
    * made. A save has only what was typed, not what the backend sent. The document
    * has it all once the service is back, and that is no reason for another
-   * version. Only a program has to wait for the service, and is told so.
+   * version. What a program writes meanwhile is a version at once, and is in the
+   * document, and on everybody's screen, once the service is back.
    */
   export type NoService = Expect<
     Invoke<typeof workWithNoService, []>,
     "=",
     {
-      isWritten: false;
       file: "a\nmine\ntheirs\nlast\nwritten\n";
       meanwhile: ["a\nmine\ntheirs\n", "a\nmine\ntheirs\n", "a\nmine\ntheirs\n"];
       isOnlyItsOwn: true;
       document: "a\nmine\ntheirs\nlast\nwritten\n";
       isEverywhere: true;
-      versions: ["a\n", "a\nmine\n", "a\nmine\ntheirs\n", "a\nmine\ntheirs\nlast\n", "a\nmine\ntheirs\nlast\nwritten\n"];
+      versions: ["a\n", "a\nmine\n", "a\nmine\ntheirs\n", "a\nmine\ntheirs\nwritten\n", "a\nmine\ntheirs\nlast\nwritten\n"];
     }
+  >;
+
+  /**
+   * WHAT IS WRITTEN WHOLE over a file that two people type in is in it once, and
+   * so is all they type: with the service there, away, or killed before it had
+   * stored the write or right after, before anybody was sent it.
+   */
+  export type WrittenWhileTwoType = Table<
+    typeof writeWhileTwoType,
+    [
+      [args: [{}], expected: WrittenOnce<true>],
+      [args: [{ isAway: true }], expected: WrittenOnce<true>],
+      [args: [{ diesAfter: 80 }], expected: WrittenOnce<true>],
+      [args: [{ diesAfter: 200 }], expected: WrittenOnce<false>],
+    ]
+  >;
+  type WrittenOnce<Waited extends boolean> = { wasWaiting: Waited; file: "a mine mine after theirs theirs after written"; isEverywhere: true; isToTheLetter: true };
+
+  /**
+   * A page that has heard of a write and not been sent it doesn't put back what
+   * was there before. While the service is away it goes on showing what it had,
+   * says that it is saved and not live, has it saved once, and asks for the rest
+   * less and less often.
+   */
+  export type SavedOverAWrite = Table<
+    typeof saveOverAWrite,
+    [
+      [
+        args: [{}],
+        expected: { meanwhile: { page: "late: 2\ntyped\n"; toolbar: "Synced"; saves: 1; asksOften: false }; isPutBack: false; file: "late: 2\ntyped\n"; page: "late: 2\ntyped\n" },
+      ],
+      [
+        args: [{ isAway: true }],
+        expected: { meanwhile: { page: "late: 1\ntyped\n"; toolbar: "Saved, not live"; saves: 1; asksOften: false }; isPutBack: false; file: "late: 2\ntyped\n"; page: "late: 2\ntyped\n" },
+      ],
+    ]
+  >;
+
+  /** Whoever can't reach the service at all sees what was written all the same, once that is in the document. */
+  export type WrittenBesideAPageAlone = Table<
+    typeof hearOfAWriteAlone,
+    [
+      [args: [{}], expected: { file: "a written"; page: "a written"; isSaved: true }],
+      [args: [{ readonly: true }], expected: { file: "a written"; page: "a written"; isSaved: true }],
+      [args: [{ isTyping: true }], expected: { file: "a typed written"; page: "a typed written"; isSaved: true }],
+    ]
   >;
 
   /**
