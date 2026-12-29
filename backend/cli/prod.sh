@@ -293,7 +293,7 @@ if answers; then
         read -r _ _ _ _ why _ <<<"$said"
         trouble="is not well: $why"
     fi
-    echo "The backend answers, but the documents' host $trouble ($(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1)): nobody sees what others type. Its log:" >&2
+    echo "The backend answers, but the documents' host $trouble ($(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1)): people see each other's typing late. Its log:" >&2
     docker logs --tail 60 "$AI_TUTOR_HOCUSPOCUS_CONTAINER" >&2 || true
     echo "To go back to the version before, if there was one: ./backend/cli/prod.sh --previous" >&2
     exit 1

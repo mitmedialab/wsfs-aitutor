@@ -90,6 +90,7 @@ def test_an_alert_that_reached_nobody_is_said_again_at_the_next_run(host: _Host)
         ("3 2 2 400 owed 0 0 0 0 4", "not been able to store 2 open files for 400 seconds"),
         ("3 2 0 0 well 1 130 2 150 4", "2 files have waited 150 seconds"),
         ("3 2 0 0 backend-refuses 0 0 0 0 9", "different values of HOCUSPOCUS_SECRET"),
+        ("0 0 0 0 backend-silent 0 0 0 0 3", None),
         ("3 2 0 0 backend-silent 0 0 0 0 95", "not answered the documents' host for 95 seconds"),
     ],
 )

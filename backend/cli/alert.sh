@@ -61,13 +61,14 @@ elif [[ "$ready" != *'"status":"ready"'* ]]; then
 fi
 
 if ! said="$(documents_say)"; then
-    wrong together "the documents' host doesn't answer, so nobody sees what others type (docker says: $(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1))"
+    wrong together "the documents' host doesn't answer, so people see each other's typing late (docker says: $(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1))"
 else
     read -r _ _ unstored oldest why unmerged unmerged_for waiting waiting_for silent <<<"$said"
     late="$(limit ALERT_UNSTORED_SECONDS 120)"
     case "$why" in
-        backend-refuses) wrong together "the backend refuses the documents' host, so nobody can join a file and what others type isn't stored: the two have different values of HOCUSPOCUS_SECRET (./backend/cli/prod.sh starts both with the one in backend/.env)" ;;
-        backend-silent) wrong together "the backend has not answered the documents' host for $silent seconds (./backend/cli/prod-compose.sh logs hocuspocus says what it asked)" ;;
+        backend-refuses) wrong together "the backend refuses the documents' host, so nobody can join a file, and people see each other's typing late: the two have different values of HOCUSPOCUS_SECRET (./backend/cli/prod.sh starts both with the one in backend/.env)" ;;
+        # It says this from its start until the backend's first answer, some seconds.
+        backend-silent) [ "$silent" -lt 30 ] || wrong together "the backend has not answered the documents' host for $silent seconds (./backend/cli/prod-compose.sh logs hocuspocus says what it asked)" ;;
     esac
     if [ "$oldest" -ge "$late" ]; then
         wrong unstored "the documents' host has not been able to store $unstored open files for $oldest seconds: what is typed in them is in people's pages and its memory only (./backend/cli/prod-compose.sh logs hocuspocus says why)"
