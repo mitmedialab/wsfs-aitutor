@@ -56,6 +56,10 @@ backend (`FakeBackend` in [`test/people.ts`](test/people.ts)), which can be
 away in each way the real one is: it ends the call, answers 503, never answers,
 refuses the secret, loses its answer after it stored, and has its database put
 back to an earlier day.
+[`test/shapes.test.ts`](test/shapes.test.ts) holds what this service sends,
+and what that model answers, to the backend's own shapes
+([`test/backend-shapes.json`](test/backend-shapes.json), which the backend
+writes and a test of its own keeps current).
 
 ## How it is doing
 

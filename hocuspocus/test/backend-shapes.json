@@ -1,0 +1,456 @@
+{
+  "HandedIn": {
+    "$defs": {
+      "Waiting": {
+        "description": "What a row of `DocumentUpdate` is.",
+        "enum": [
+          "update",
+          "write"
+        ],
+        "title": "Waiting",
+        "type": "string"
+      }
+    },
+    "description": "What waits for the host to make it of a document (`models.DocumentUpdate`).",
+    "properties": {
+      "after": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "After"
+      },
+      "base": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Base"
+      },
+      "id": {
+        "title": "Id",
+        "type": "integer"
+      },
+      "key": {
+        "format": "uuid",
+        "title": "Key",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/$defs/Waiting",
+        "default": "update"
+      },
+      "update": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Update"
+      }
+    },
+    "required": [
+      "id",
+      "key"
+    ],
+    "title": "HandedIn",
+    "type": "object"
+  },
+  "MergeAnswer": {
+    "$defs": {
+      "PlacedEdit": {
+        "description": "At `at`, `remove` goes and `insert` comes. Counted in UTF-16 units, as\nYjs and every browser do. What `POST /internal/merge` answers.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "integer"
+          },
+          "insert": {
+            "title": "Insert",
+            "type": "string"
+          },
+          "remove": {
+            "title": "Remove",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "remove",
+          "insert"
+        ],
+        "title": "PlacedEdit",
+        "type": "object"
+      }
+    },
+    "properties": {
+      "edits": {
+        "items": {
+          "$ref": "#/$defs/PlacedEdit"
+        },
+        "title": "Edits",
+        "type": "array"
+      }
+    },
+    "required": [
+      "edits"
+    ],
+    "title": "MergeAnswer",
+    "type": "object"
+  },
+  "MergeRequest": {
+    "properties": {
+      "after": {
+        "format": "uuid",
+        "title": "After",
+        "type": "string"
+      },
+      "base": {
+        "format": "uuid",
+        "title": "Base",
+        "type": "string"
+      },
+      "entry": {
+        "format": "uuid",
+        "title": "Entry",
+        "type": "string"
+      },
+      "text": {
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "required": [
+      "entry",
+      "text",
+      "base",
+      "after"
+    ],
+    "title": "MergeRequest",
+    "type": "object"
+  },
+  "PlacedEdit": {
+    "description": "At `at`, `remove` goes and `insert` comes. Counted in UTF-16 units, as\nYjs and every browser do. What `POST /internal/merge` answers.",
+    "properties": {
+      "at": {
+        "title": "At",
+        "type": "integer"
+      },
+      "insert": {
+        "title": "Insert",
+        "type": "string"
+      },
+      "remove": {
+        "title": "Remove",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "at",
+      "remove",
+      "insert"
+    ],
+    "title": "PlacedEdit",
+    "type": "object"
+  },
+  "StoreAnswer": {
+    "$defs": {
+      "HandedIn": {
+        "description": "What waits for the host to make it of a document (`models.DocumentUpdate`).",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "format": "uuid",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/Waiting",
+            "default": "update"
+          },
+          "update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Update"
+          }
+        },
+        "required": [
+          "id",
+          "key"
+        ],
+        "title": "HandedIn",
+        "type": "object"
+      },
+      "Waiting": {
+        "description": "What a row of `DocumentUpdate` is.",
+        "enum": [
+          "update",
+          "write"
+        ],
+        "title": "Waiting",
+        "type": "string"
+      }
+    },
+    "properties": {
+      "updates": {
+        "items": {
+          "$ref": "#/$defs/HandedIn"
+        },
+        "title": "Updates",
+        "type": "array"
+      }
+    },
+    "required": [
+      "updates"
+    ],
+    "title": "StoreAnswer",
+    "type": "object"
+  },
+  "StoreRequest": {
+    "properties": {
+      "absorbed": {
+        "default": [],
+        "items": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "title": "Absorbed",
+        "type": "array"
+      },
+      "quiet": {
+        "title": "Quiet",
+        "type": "boolean"
+      },
+      "revision": {
+        "title": "Revision",
+        "type": "integer"
+      },
+      "state": {
+        "title": "State",
+        "type": "string"
+      },
+      "text": {
+        "title": "Text",
+        "type": "string"
+      },
+      "wrote": {
+        "anyOf": [
+          {
+            "format": "uuid",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Wrote"
+      }
+    },
+    "required": [
+      "state",
+      "text",
+      "revision",
+      "quiet"
+    ],
+    "title": "StoreRequest",
+    "type": "object"
+  },
+  "StoredDocument": {
+    "$defs": {
+      "HandedIn": {
+        "description": "What waits for the host to make it of a document (`models.DocumentUpdate`).",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "After"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "format": "uuid",
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/Waiting",
+            "default": "update"
+          },
+          "update": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Update"
+          }
+        },
+        "required": [
+          "id",
+          "key"
+        ],
+        "title": "HandedIn",
+        "type": "object"
+      },
+      "Waiting": {
+        "description": "What a row of `DocumentUpdate` is.",
+        "enum": [
+          "update",
+          "write"
+        ],
+        "title": "Waiting",
+        "type": "string"
+      }
+    },
+    "description": "A document as it is stored here.",
+    "properties": {
+      "revision": {
+        "title": "Revision",
+        "type": "integer"
+      },
+      "seed": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Seed"
+      },
+      "state": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "State"
+      },
+      "updates": {
+        "items": {
+          "$ref": "#/$defs/HandedIn"
+        },
+        "title": "Updates",
+        "type": "array"
+      }
+    },
+    "required": [
+      "state",
+      "seed",
+      "revision",
+      "updates"
+    ],
+    "title": "StoredDocument",
+    "type": "object"
+  },
+  "Waiting": {
+    "properties": {
+      "entry": {
+        "format": "uuid",
+        "title": "Entry",
+        "type": "string"
+      },
+      "name": {
+        "format": "uuid",
+        "title": "Name",
+        "type": "string"
+      },
+      "since": {
+        "format": "date-time",
+        "title": "Since",
+        "type": "string"
+      }
+    },
+    "required": [
+      "entry",
+      "name",
+      "since"
+    ],
+    "title": "Waiting",
+    "type": "object"
+  }
+}
