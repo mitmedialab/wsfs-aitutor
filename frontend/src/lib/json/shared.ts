@@ -1,11 +1,15 @@
 /**
- * The structured editor's hands on the shared `Y.Text`: writing, anchoring,
- * undoing -- and noticing when two people changed the same thing at once.
+ * The structured editor's hands on the shared `Y.Text`: writing, anchoring --
+ * and noticing when two people changed the same thing at once.
  */
 import * as Y from "yjs";
 
 import type { Edit } from "./compile";
 import type { Crossings } from "./crossings";
+import type { Span } from "./parse";
+
+/** See {@link write}. */
+export type WriteOptions = { newFirst?: boolean };
 
 /**
  * Apply `edits` as ONE transaction, back to front so earlier offsets stay
@@ -25,7 +29,7 @@ import type { Crossings } from "./crossings";
  * values are typed into by hand as well, against the same characters, and more
  * of those pairs then glue (`settle.harness.ts`'s `everyPair`).
  */
-export const write = (text: Y.Text, edits: Edit[], origin: unknown, { newFirst = false } = {}) => {
+export const write = (text: Y.Text, edits: Edit[], origin: unknown, { newFirst = false }: WriteOptions = {}) => {
   const doc = text.doc;
   if (doc === null) throw new Error("this text is not in a document");
   doc.transact(() => {
@@ -55,31 +59,6 @@ export const resolve = (
   if (text.doc === null) return undefined;
   return Y.createAbsolutePositionFromRelativePosition(position, text.doc)
     ?.index;
-};
-
-/**
- * Undo for ONE structured editor: only what it wrote, one action per step.
- *
- * Tracked by the editor's own origin, so undo never takes back what somebody
- * else did, or what this person typed in Monaco (which has its own). And
- * `captureTimeout: 0`, because Yjs otherwise merges everything written within
- * half a second into one step -- two quick clicks would undo together.
- */
-export const undoerFor = (text: Y.Text, origin: unknown) =>
-  new Y.UndoManager(text, {
-    trackedOrigins: new Set([origin]),
-    captureTimeout: 0,
-  });
-
-/** What `work` writes is one step for `undoer`, in however many writes. */
-export const asOneStep = <T>(undoer: Y.UndoManager, work: () => T): T => {
-  undoer.stopCapturing();
-  undoer.captureTimeout = Infinity;
-  try {
-    return work();
-  } finally {
-    undoer.captureTimeout = 0;
-  }
 };
 
 // -- conflicts ---------------------------------------------------------------------
@@ -139,6 +118,31 @@ export type Item = {
   countable: boolean;
   right: Item | null;
   content: { str?: string };
+};
+
+/** The first item of a text, the others at its `right`. */
+export const firstItem = (text: Y.Text) => (text as unknown as { _start: Item | null })._start;
+
+/** Characters typed in a row, by their identity, `at` so far from where they were looked for. */
+export type Characters = { client: number; clock: number; length: number; at: number };
+
+/** The characters in each of `spans`, which are in order and apart. */
+export const charactersAt = (text: Y.Text, spans: Span[]): Characters[][] => {
+  const found: Characters[][] = spans.map(() => []);
+  let [offset, n] = [0, 0];
+  for (let item = firstItem(text); item !== null && n < spans.length; item = item.right) {
+    if (item.deleted || !item.countable) continue;
+    const end = offset + item.length;
+    // One item can reach into several spans.
+    for (let m = n; m < spans.length && spans[m].offset < end; m++) {
+      const from = Math.max(offset, spans[m].offset);
+      const length = Math.min(end, spans[m].offset + spans[m].length) - from;
+      if (length > 0) found[m].push({ client: item.id.client, clock: item.id.clock + from - offset, length, at: from - spans[m].offset });
+    }
+    offset = end;
+    while (n < spans.length && spans[n].offset + spans[n].length <= offset) n++;
+  }
+  return found;
 };
 
 /**
@@ -273,7 +277,7 @@ export const deleteBuiltOn = (text: Y.Text, runs: Run[]): Edit[] => {
   const all: { item: Item; offset: number }[] = [];
   let offset = 0;
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   ) {
@@ -320,7 +324,7 @@ export const conflictsIn = (text: Y.Text): Conflict[] => {
 
   let offset = 0;
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   ) {
@@ -450,7 +454,7 @@ export const forksIn = (text: Y.Text): Conflict[] => {
   const after = new Map<string, Placement[]>();
   let offset = 0;
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   ) {
@@ -609,7 +613,7 @@ export const seamsIn = (
   let offset = 0;
   let between: Item[] = [];
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   ) {
@@ -750,7 +754,7 @@ export const orphansIn = (text: Y.Text): Conflict[] =>
 export const straysIn = (text: Y.Text, crossings?: Crossings): Conflict[] => {
   const items: Item[] = [];
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   )
@@ -818,7 +822,7 @@ export const edgeSeparatorsIn = (text: Y.Text): Edit[] => {
   const items: { item: Item; offset: number }[] = [];
   let offset = 0;
   for (
-    let item = (text as unknown as { _start: Item | null })._start;
+    let item = firstItem(text);
     item !== null;
     item = item.right
   ) {

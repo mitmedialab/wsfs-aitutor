@@ -34,14 +34,19 @@ once it is quiet (`lib/editors/molecule/tidy.ts`). The rules are `lib/json/settl
 text (its `Policy`).
 
 Nobody's undo takes back a tidy, a settle or anybody else's edit. Each undo
-history tracks only its own writes: a structured editor's (`undoerFor` in
-`lib/json/shared.ts`), the tutor's ("Undo the tutor's change"), and the text
-editor's beside it, whose Ctrl+Z goes through `lib/editors/code/undo.ts` rather
+history has only its own writes: a structured editor's and the tutor's ("Undo
+the tutor's change"), both a `History` (`lib/json/history.ts`), and the text
+editor's beside them, whose Ctrl+Z goes through `lib/editors/code/undo.ts` rather
 than Monaco's own stack, which undoes at stale offsets once anything lands
-above the caret. So what a tidy took out never comes back by an undo. An item
-that somebody has written in since it was added or moved is not taken back
-either, and the editor says so: it would go from around their words, and leave a
-file that no program reads (`StructuredEditor.undo`).
+above the caret. So what a tidy took out never comes back by an undo.
+
+A `History` takes a change back by an edit like any other, and only where the
+text still says what the change left. Where somebody has written there since,
+nothing is written, and the editor says so: otherwise an item would go from
+around their words, or an old number would come back beside their new one. The
+next undo then takes back the change before it. What others wrote anywhere else
+doesn't matter, not even in the item beside it. Redo goes by the same rule.
+The last hundred changes can be taken back.
 
 How Hocuspocus shares a document live is in `COLLABORATION.md` at the top of the
 repository; how a room keeps work through a lost network is in

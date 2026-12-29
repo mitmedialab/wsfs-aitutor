@@ -18,7 +18,7 @@ import { type Edit } from "../../json/compile";
 import { project, walk, type Span } from "../../json/parse";
 import { isTyping, numberRun, overlaps, settlement, within, worthShowing, type Policy } from "../../json/settle";
 import type { Crossings } from "../../json/crossings";
-import { conflictsIn, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict } from "../../json/shared";
+import { conflictsIn, firstItem, forksIn, looksLikeEntry, straysIn, findBurstOrigin, write, type Conflict, type Item } from "../../json/shared";
 import { idsOfRecordsIn, parsesAs, readableRecordsIn, recordsAnywhereIn, type Look } from "./board-file";
 import { isPlain } from "./edits";
 
@@ -91,18 +91,6 @@ const gluedValues = (raw: string) => {
   return out;
 };
 
-/** The parts of a Yjs `Item` read here. */
-type Item = {
-  deleted: boolean;
-  length: number;
-  countable: boolean;
-  right: Item | null;
-  id: { client: number; clock: number };
-  origin: { client: number; clock: number } | null;
-  rightOrigin: { client: number; clock: number } | null;
-  content: { str?: string };
-};
-
 type Piece = ReturnType<typeof livePieces>[number];
 
 /**
@@ -126,7 +114,7 @@ const livePieces = (text: Y.Text, from: number, to: number) => {
   const out: { offset: number; text: string; client: number; afterDeletion: boolean; items: Item[] }[] = [];
   let offset = 0;
   let hasDeletionBefore = false;
-  for (let item = (text as unknown as { _start: Item | null })._start; item !== null && offset < to; item = item.right) {
+  for (let item = firstItem(text); item !== null && offset < to; item = item.right) {
     if (item.deleted) {
       hasDeletionBefore = true;
       continue;

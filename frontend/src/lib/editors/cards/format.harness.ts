@@ -192,9 +192,10 @@ export const undoMove = (by: "tutor" | "person") => {
 /**
  * A card added or moved, somebody else typing in it, and undo pressed: what
  * undo answers, whether everybody has one deck that reads, what the card's
- * back says, and whether a card can still be added.
+ * back says, and whether a card can still be added. `isTypingOn`: they are
+ * still typing, and undo is pressed before the next letter is heard.
  */
-export const undoWhatWasTypedIn = (by: "tutor" | "person", what: "insert" | "move", { isAtOnce = false } = {}) => {
+export const undoWhatWasTypedIn = (by: "tutor" | "person", what: "insert" | "move", { isAtOnce = false, isTypingOn = false } = {}) => {
   const all = people(2);
   const [one, other] = all;
   const added = { id: "n1", front: "New", back: "Yes", hint: "", box: 1, seen: 0, missed: 0, by: "" };
@@ -203,6 +204,7 @@ export const undoWhatWasTypedIn = (by: "tutor" | "person", what: "insert" | "mov
   if (!isAtOnce) settleAll(all);
   perform(other, { type: "!!", card: id, field: "back", at: 0 });
   settleAll(all);
+  if (isTypingOn) perform(other, { type: "m", card: id, field: "back", at: 2 });
   const undone = by === "tutor" ? one.deck.undoTutor() : one.deck.undo();
   settleAll(all);
   const texts = all.map(({ text }) => text.toString());
@@ -213,6 +215,37 @@ export const undoWhatWasTypedIn = (by: "tutor" | "person", what: "insert" | "mov
     back: now(one).cards.find((card) => card.id === id)?.back,
     goesOn: one.deck.edit([{ op: "insert", path: "cards", index: 0, value: { ...added, id: "n2" } }]).ok,
   };
+};
+
+/**
+ * Undo pressed again and again after somebody typed in what the last step
+ * added: what each press answers, which cards are left, and whether the presses
+ * that did nothing wrote anything. With `isRestored`, the card they typed in is
+ * one that was removed and put back by an undo.
+ */
+export const undoPastWhatWasTypedIn = ({ isRestored = false } = {}) => {
+  const all = people(2);
+  const [one, other] = all;
+  const added = { id: "n1", front: "New", back: "Yes", hint: "", box: 1, seen: 0, missed: 0, by: "" };
+  one.deck.edit([{ op: "remove", path: "cards[2]" }]);
+  one.deck.edit([{ op: "insert", path: "cards", index: 0, value: added }]);
+  if (isRestored) {
+    one.deck.edit([{ op: "remove", path: "cards[0]" }]);
+    one.deck.undo();
+  }
+  settleAll(all);
+  perform(other, { type: "!!", card: "n1", field: "back", at: 0 });
+  settleAll(all);
+  let writes = 0;
+  one.doc.on("update", () => writes++);
+  const press = () => {
+    writes = 0;
+    const outcome = one.deck.undo();
+    return `${outcome.ok || outcome.why}, ${writes === 0 ? "nothing written" : "written"}`;
+  };
+  const presses = [press(), press(), press()];
+  settleAll(all);
+  return { presses, cards: now(other).cards.map((card) => `${card.id}: ${card.back}`) };
 };
 
 /** Things one person can do to `START`, covering each kind of act at either end. */

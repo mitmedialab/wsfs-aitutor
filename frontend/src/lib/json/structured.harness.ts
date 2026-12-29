@@ -62,6 +62,21 @@ export const undoesOnlyItsOwn = () => {
   return text.toString();
 };
 
+/** One person's action, then what somebody else makes of the text, then the first one's undo: what it answers, and the text. */
+export const undoAfter = (initial: string, path: Segment[], action: UntargetedAction, then: [find: string, removed: number, typed: string]) => {
+  const [ada, ben] = [textIn(initial), textIn("", 2)];
+  const editor = new StructuredEditor(ada.text, { dialect: "json" });
+  editor.apply(aim(editor, path, action));
+  Y.applyUpdate(ben.doc, Y.encodeStateAsUpdate(ada.doc));
+  const [find, removed, typed] = then;
+  const at = ben.text.toString().indexOf(find);
+  ben.text.insert(at + removed, typed);
+  ben.text.delete(at, removed);
+  Y.applyUpdate(ada.doc, Y.encodeStateAsUpdate(ben.doc));
+  const outcome = editor.undo();
+  return { undone: outcome.ok || outcome.why, text: ada.text.toString() };
+};
+
 /** Every write this editor makes is announced, so that it gets stored; refusals are not. */
 export const announces = () => {
   const { text } = textIn(FILE);

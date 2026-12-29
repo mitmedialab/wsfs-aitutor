@@ -15,7 +15,8 @@
  *   - one settler on the shared text with the format's `Policy`, on every
  *     client with the document open, so what two people did at once settles
  *     the same way everywhere.
- *   - undo of this editor's own writes, and nobody else's.
+ *   - undo of this editor's own writes and, apart from them, of the tutor's,
+ *     and nobody else's (`history.ts`).
  *
  * The format's editor reads `value` (the last value that parsed: a document
  * being fixed in its text still shows) and writes only through here. It
@@ -30,10 +31,11 @@
  */
 import * as Y from "yjs";
 
-import { compile, jsonTextEdit, type Action, type Edit } from "./compile";
+import { jsonTextEdit, type Action, type Edit } from "./compile";
 import { project, valueOf, walk, type Json, type Node, type Projection, type Segment } from "./parse";
 import { Settler, type Policy } from "./settle";
-import { asOneStep, undoerFor, write } from "./shared";
+import type { History } from "./history";
+import { write } from "./shared";
 import { Moves } from "./moves";
 import { StructuredEditor, type Outcome } from "./structured";
 import { follow, followIndex, idAt, nodeAt, parsePath, pathText, pin, unpin, type PathLike, type PinnedPath } from "./paths";
@@ -116,11 +118,10 @@ export class JsonDocument<T> {
   readonly format: Format<T>;
   readonly options: Options;
   readonly structuredEditor: StructuredEditor;
-  /** The tutor's writes: undone on their own, apart from the person's. */
-  readonly tutorOrigin = { tutor: Math.random().toString(36).slice(2) };
   /** What it puts in itself, a comma or a value that is missing: not undone by anybody, and not anybody's typing. */
   readonly #additions = { added: true };
-  #tutorUndo: Y.UndoManager;
+  /** The tutor's writes: undone on their own, apart from the person's. */
+  readonly #tutorHistory: History;
   #settler: Settler | undefined;
   #value: T;
   #listeners = new Set<() => void>();
@@ -138,10 +139,9 @@ export class JsonDocument<T> {
       settles: true,
       newFirst: true,
     });
+    this.#history = this.structuredEditor.history;
     this.#value = this.#read();
-    this.#tutorUndo = undoerFor(text, this.tutorOrigin);
-    this.#tutorUndo.on("stack-item-added", () => this.#tell());
-    this.#tutorUndo.on("stack-item-popped", () => this.#tell());
+    this.#tutorHistory = this.structuredEditor.openHistory("tutor");
     if (!options.readonly && options.settle !== false)
       this.#settler = new Settler(text, {
         judge: (now) => formatJudge(now, format, text),
@@ -168,12 +168,14 @@ export class JsonDocument<T> {
 
   /** Whether there is a change of the tutor's to take back. */
   get canUndoTutor() {
-    return this.#tutorUndo.canUndo();
+    return this.#tutorHistory.canUndo;
   }
 
   /** Take back the tutor's last change, and nothing of anybody else's. */
   undoTutor(): Outcome {
-    return this.structuredEditor.undo(this.#tutorUndo);
+    const outcome = this.structuredEditor.undo(this.#tutorHistory);
+    this.#tell();
+    return outcome;
   }
 
   /**
@@ -197,8 +199,7 @@ export class JsonDocument<T> {
   edit(edits: DocEdit[], by: "person" | "tutor" = "person", lastRead?: string): { ok: boolean; messages: string[] } {
     const messages: string[] = [];
     let ok = true;
-    const origin = by === "tutor" ? this.tutorOrigin : this.structuredEditor.origin;
-    this.#origin = origin;
+    this.#history = by === "tutor" ? this.#tutorHistory : this.structuredEditor.history;
     const lastReadDoc = lastRead === undefined ? undefined : this.#openLastRead(lastRead);
     try {
       for (const one of edits) {
@@ -244,7 +245,7 @@ export class JsonDocument<T> {
         ok &&= outcome.ok;
       }
     } finally {
-      this.#origin = undefined;
+      this.#history = this.structuredEditor.history;
       lastReadDoc?.destroy();
     }
     return { ok, messages };
@@ -273,8 +274,8 @@ export class JsonDocument<T> {
     return followIndex(segments, path, index, this.format.keyedLists, (at) => lastReadDoc.node(at), (at) => this.node(at), how);
   }
 
-  /** Whose writes these are, while `edit` is working for somebody. */
-  #origin: object | undefined;
+  /** Whose writes these are: the person's, but while `edit` is working for the tutor. */
+  #history: History;
 
   /** The document as the format reads it: what the text says, or what it last said when it did not parse. */
   get value(): T {
@@ -300,7 +301,11 @@ export class JsonDocument<T> {
     return this.projection.problems.slice(0, 5).map(({ offset, line, message }) => ({ offset, line, message }));
   }
 
-  /** Hear when `value`, or whether the tutor's change can be undone, changes. Returns the way to stop. */
+  /**
+   * Hear when `value` changes, and when a change of the tutor's was to be taken
+   * back, whether or not it was. Returns the way to stop. `structuredEditor`
+   * tells of every change to the text, also one that `value` doesn't show.
+   */
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -309,8 +314,7 @@ export class JsonDocument<T> {
   /** An empty file becomes an empty document of this format. False if the file has anything in it, or is read-only. */
   begin(): boolean {
     if (this.options.readonly || this.text.toString().trim() !== "") return false;
-    write(this.text, [{ offset: 0, length: 0, content: `${layout(this.format.empty() as Json)}\n` }], this.structuredEditor.origin);
-    this.options.onWrite?.();
+    this.structuredEditor.write([{ offset: 0, length: 0, content: `${layout(this.format.empty() as Json)}\n` }]);
     return true;
   }
 
@@ -336,13 +340,7 @@ export class JsonDocument<T> {
 
   /** Carry out one structured action as the smallest text edit (`compile.ts`), or say why not. */
   apply(action: Action): Outcome {
-    if (this.#origin === undefined || this.#origin === this.structuredEditor.origin) return this.structuredEditor.apply(action);
-    if (this.options.readonly) return { ok: false, why: "this file is read-only" };
-    const compilation = compile(this.text.toString(), action, "json");
-    if (!compilation.ok) return compilation;
-    write(this.text, compilation.edits, this.#origin, { newFirst: true });
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.structuredEditor.apply(action, this.#history);
   }
 
   /** Replace the value at a path: one token for a plain value. */
@@ -388,7 +386,7 @@ export class JsonDocument<T> {
     if (value === undefined) return { ok: false, why: "it is being written" };
     const old = this.#remember(path, list, from);
     // Two writes and one step: undoing the insertion alone would remove the item.
-    const moved = asOneStep(this.#origin === this.tutorOrigin ? this.#tutorUndo : this.structuredEditor.undoer, () => {
+    const moved = this.#history.asOne(() => {
       const removal = this.remove([...path, from]);
       return removal.ok ? this.insert(path, to, value) : removal;
     });
@@ -415,9 +413,7 @@ export class JsonDocument<T> {
     if (raw !== before || !this.format.policy.text?.(node.path, "string")) return this.set(path, next);
     if (node.value === next) return { ok: true };
     const edit = jsonTextEdit(node.offset, before, JSON.stringify(next));
-    write(this.text, [edit], this.#origin ?? this.structuredEditor.origin);
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.structuredEditor.write([edit], this.#history, { newFirst: false });
   }
 
   /** Typing that was going on in an item this client moved, carried into where it went (`moves.ts`). */
@@ -523,7 +519,6 @@ export class JsonDocument<T> {
     clearTimeout(this.#quiet);
     this.#moves?.destroy();
     this.#unsubscribe();
-    this.#tutorUndo.destroy();
     this.#settler?.destroy();
     this.structuredEditor.destroy();
     this.#listeners.clear();

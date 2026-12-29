@@ -9,10 +9,11 @@
  */
 import type * as Y from "yjs";
 
-import { compile, type Action } from "./compile";
+import { compile, type Action, type Edit } from "./compile";
 import { project, walk, type Dialect, type Node, type Projection } from "./parse";
 import { worthShowing as matters } from "./settle";
-import { conflictsIn, keepRun, orphansIn, seamsIn, undoerFor, write, type Conflict, type Run } from "./shared";
+import { History, type Outcome } from "./history";
+import { conflictsIn, keepRun, orphansIn, seamsIn, type Conflict, type Run, type WriteOptions } from "./shared";
 
 /** A conflict worth showing: one that broke something or made a value nobody wrote. */
 export type ShownConflict = Conflict & {
@@ -44,8 +45,7 @@ export type State = {
   canRedo: boolean;
 };
 
-/** Whether an action was done, and if not, why, in words to show. */
-export type Outcome = { ok: true } | { ok: false; why: string };
+export type { Outcome };
 
 /** How a {@link StructuredEditor} reads, writes and tells. */
 export type Options = {
@@ -94,11 +94,8 @@ export class StructuredEditor {
   /** The file's shared text: the one truth. */
   readonly text: Y.Text;
   readonly options: Options;
-  /** This editor's own transactions: what its undo takes back, and nothing else. */
-  readonly origin = { structuredEditor: Math.random().toString(36).slice(2) };
-
-  /** Its undo history. Use `undo` and `redo`, which mind a read-only file. */
-  readonly undoer: Y.UndoManager;
+  /** What this editor wrote, which its undo takes back, and nothing else. */
+  readonly history: History;
 
   #state: State;
   /** The text has changed since `#state` was computed. */
@@ -110,9 +107,7 @@ export class StructuredEditor {
   constructor(text: Y.Text, options: Options) {
     this.text = text;
     this.options = options;
-    this.undoer = undoerFor(text, this.origin);
-    this.undoer.on("stack-item-added", this.#observe);
-    this.undoer.on("stack-item-popped", this.#observe);
+    this.history = this.openHistory("person");
     this.#state = this.#compute(undefined);
     text.observe(this.#observe);
   }
@@ -133,14 +128,17 @@ export class StructuredEditor {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Do what a person asked, if it can be done without breaking anything. */
-  apply(action: Action): Outcome {
+  /** What somebody writes in this text, to be taken back apart from what others do. */
+  openHistory(whose: string): History {
+    return new History(this.text, { history: whose }, () => this.state.projection, { newFirst: this.options.newFirst });
+  }
+
+  /** Do what a person asked, or whoever's `history` it is, if it can be done without breaking anything. */
+  apply(action: Action, history = this.history): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     const compilation = compile(this.text.toString(), action, this.options.dialect);
     if (!compilation.ok) return compilation;
-    write(this.text, compilation.edits, this.origin, this.options);
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.write(compilation.edits, history);
   }
 
   /**
@@ -167,9 +165,7 @@ export class StructuredEditor {
       now.runs.length === 1
         ? run.pieces.map(({ offset, length }) => ({ offset, length, content: this.text.toString().slice(offset, offset + length) }))
         : keepRun(now, run);
-    write(this.text, edits, this.origin);
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.write(edits, this.history, { newFirst: false });
   }
 
   /** Drop every run of a conflict -- what "remove it" means for an orphaned entry. */
@@ -179,51 +175,41 @@ export class StructuredEditor {
       (one) => one.offset === conflict.offset && one.length === conflict.length,
     );
     if (now === undefined) return { ok: false, why: "that has already been settled" };
-    write(
-      this.text,
-      now.runs.flatMap((run) => run.pieces.map(({ offset, length }) => ({ offset, length, content: "" }))),
-      this.origin,
-    );
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.write(now.runs.flatMap((run) => run.pieces.map(({ offset, length }) => ({ offset, length, content: "" }))));
   }
 
   /** Start an empty file off as an object or a list -- the one write with no node to aim at. */
   begin(kind: "object" | "array"): Outcome {
     if (this.options.readonly) return { ok: false, why: "this file is read-only" };
     if (this.text.toString().trim() !== "") return { ok: false, why: "the file is not empty" };
-    write(this.text, [{ offset: 0, length: this.text.length, content: kind === "object" ? "{}" : "[]" }], this.origin);
+    return this.write([{ offset: 0, length: this.text.length, content: kind === "object" ? "{}" : "[]" }]);
+  }
+
+  /** Make `edits` as one step of `history`, and have the file stored. For what has been tried already. */
+  write(edits: Edit[], history = this.history, options?: WriteOptions): Outcome {
+    history.write(edits, options);
     this.options.onWrite?.();
     return { ok: true };
   }
 
-  /**
-   * Take back the last step of this editor's, or of `undoer`'s, a history of
-   * somebody else's writes to the same text. Not where the text would no
-   * longer read: undoing an item somebody has typed in since takes the item
-   * from around their words. The step is then made again, and stays the last.
-   */
-  undo(undoer = this.undoer): Outcome {
-    if (this.options.readonly || !undoer.canUndo()) return { ok: false, why: "nothing to undo" };
-    const reads = () => this.state.projection.root !== undefined && this.state.projection.problems.length === 0;
-    const hasRead = reads();
-    undoer.undo();
-    const isBroken = hasRead && !reads();
-    if (isBroken) undoer.redo();
-    this.options.onWrite?.();
-    return isBroken ? { ok: false, why: "something was written in it since" } : { ok: true };
+  /** Take back the last step of this editor's, or of another `history` of this text. */
+  undo(history = this.history): Outcome {
+    return this.#told(this.options.readonly ? { ok: false, why: "nothing to undo" } : history.undo());
   }
 
   redo(): Outcome {
-    if (this.options.readonly || !this.undoer.canRedo()) return { ok: false, why: "nothing to redo" };
-    this.undoer.redo();
-    this.options.onWrite?.();
-    return { ok: true };
+    return this.#told(this.options.readonly ? { ok: false, why: "nothing to redo" } : this.history.redo());
+  }
+
+  /** A step that couldn't be taken back wrote nothing, and is forgotten. */
+  #told(outcome: Outcome): Outcome {
+    if (outcome.ok) this.options.onWrite?.();
+    else this.#noteChange();
+    return outcome;
   }
 
   destroy() {
     this.text.unobserve(this.#observe);
-    this.undoer.destroy();
     this.#listeners.clear();
   }
 
@@ -238,8 +224,8 @@ export class StructuredEditor {
       projection,
       lastGood,
       conflicts,
-      canUndo: this.undoer.canUndo(),
-      canRedo: this.undoer.canRedo(),
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
     };
   }
 
@@ -303,6 +289,7 @@ import type {
   resolveTwice,
   showsANumberConflict,
   actTogether,
+  undoAfter,
   undoesEach,
   undoesOnlyItsOwn,
 } from "./structured.harness";
@@ -316,6 +303,20 @@ declare namespace StructuredEditor {
     Invoke<typeof undoesOnlyItsOwn, []>,
     "=",
     '{\n  "name": "demo!",\n  "count": 10,\n  "tags": ["a", "b"]\n}'
+  >;
+
+  /**
+   * where somebody else has written since, an undo never leaves a value that
+   * nobody wrote: two numbers in one, or a string's words without the string
+   */
+  export type UndoAfterSomebodyElse = Table<
+    typeof undoAfter,
+    [
+      [args: ['{"ohms": 100}', ["ohms"], { op: "set"; value: 220 }, ["220", 3, "330"]], expected: { undone: "something was written in it since"; text: '{"ohms": 330}' }],
+      [args: ['{"cards": []}', ["cards"], { op: "insert"; index: 0; value: "back" }, ["back", 4, "42"]], expected: { undone: "something was written in it since"; text: '{"cards": ["42"]}' }],
+      [args: ['{"ohms": 100, "volts": 9}', ["ohms"], { op: "set"; value: 220 }, ["9", 1, "12"]], expected: { undone: true; text: '{"ohms": 100, "volts": 12}' }],
+      [args: ['{"name": "lamp"}', ["name"], { op: "set"; value: "lamps" }, ["lamps", 0, "my "]], expected: { undone: "something was written in it since"; text: '{"name": "my lamps"}' }],
+    ]
   >;
 
   /** a write and an undo are announced, so they get stored; a refusal and somebody else's edit are not */
