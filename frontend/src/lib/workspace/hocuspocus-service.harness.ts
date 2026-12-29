@@ -221,12 +221,40 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     return storing;
   };
 
+  /**
+   * The server refused a store, since somebody else was the last to load the document: its
+   * database was put back to a day before this was loaded. This one is alive, and says so.
+   * One that was killed can't. What the other stored is taken in before anything is stored
+   * over it. Whether this has the document now.
+   */
+  const claim = async (live: Live): Promise<boolean> => {
+    if (!live.isSuperseded) return true;
+    const claimed = (live.lists += 1);
+    const loaded = await ask(live, () => documents.load(live.entry, live.document, live.loader));
+    if (loaded === undefined) return false;
+    if (loaded === "over") return end(roomOf(live)), false;
+    live.isSuperseded = false;
+    if (!loaded.isUntouched) Y.applyUpdate(live.doc, loaded.state);
+    takeIn(live, loaded, claimed);
+    return true;
+  };
+
+  /** Tried again by itself. */
+  const storeAgain = (live: Live): void => {
+    if (!isHere(live)) return;
+    clearTimeout(live.timer);
+    live.isTryingAgain = true;
+    live.timer = setTimeout(() => storeAndPutDown(live), AGAIN_MS);
+  };
+
   /** As quiet, once whoever has it open has typed nothing for a while; and with the write that is being made, if one is. */
   const storeNow = async (live: Live): Promise<void> => {
-    const { making } = live;
+    const { making, loader } = live;
     if (!isHere(live) || (!isUnstored(live) && making === undefined)) return;
     clearTimeout(live.timer);
     Object.assign(live, { timer: undefined, dueSince: undefined, isTryingAgain: false });
+    const hasIt = await claim(live).catch((reason) => (storeAgain(live), Promise.reject(reason)));
+    if (!hasIt) return;
     const isQuiet = !isUsed(live) || Date.now() - live.typedAt >= QUIET_MS * 0.9;
     if (making !== undefined) Y.applyUpdate(making.copy, encodedStateOf(live.doc));
     const doc = making?.copy ?? live.doc;
@@ -235,31 +263,16 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     const absorbed = [...live.applied];
     live.owes = false;
     const wrote = making?.key ?? [...live.relisted][0] ?? null;
-    const { loader } = live;
     const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0 && isWhole(live.doc), wrote, loader };
     let left: Listed | "over" | undefined;
-    let asked = 0;
+    const asked = (live.lists += 1);
     try {
-      if (live.isSuperseded) {
-        // The database was put back to a day before this was loaded. This one is alive, and says so. One that was killed can't.
-        const claimed = (live.lists += 1);
-        const loaded = await ask(live, () => documents.load(live.entry, live.document, loader));
-        if (loaded === undefined) return;
-        if (loaded === "over") return end(roomOf(live));
-        live.isSuperseded = false;
-        takeIn(live, loaded, claimed);
-      }
-      asked = live.lists += 1;
       const answer = await ask(live, () => documents.put(live.entry, live.document, said));
       live.isSuperseded = answer === "superseded";
       if (answer === "superseded") throw new Error("another has loaded it since");
       left = answer;
     } catch (reason) {
-      if (isHere(live)) {
-        clearTimeout(live.timer);
-        live.isTryingAgain = true;
-        live.timer = setTimeout(() => storeAndPutDown(live), AGAIN_MS);
-      }
+      storeAgain(live);
       throw reason;
     }
     if (left === undefined) return;
