@@ -12,7 +12,7 @@
  *
  * It fails, with what was wrong, unless at the end of every round:
  *   - every word typed or written is in the file once, on every screen too;
- *   - every save's text reads back to the letter by its id;
+ *   - every save's text reads back to the letter by its id, to whoever made it;
  *   - every version this service said a page has (`includes`) was in that
  *     page's document when it was said;
  *   - a version has no author exactly when this service made it;
@@ -118,9 +118,13 @@ class File {
   async head() {
     return (await sql(`select content_version from wsfs_heads where entry_id='${this.id}'`))[0][0];
   }
-  /** What the file says, or said as the version or save of that id. Undefined if that can't be read. */
-  async text(version) {
-    const answer = await fetch(`${this.path}/entries/${this.id}/content${version ? `?content=${version}` : ""}`, { headers: this.headers("ada") });
+  /**
+   * What the file says, or said as the version or save of that id, as `user`
+   * reads it. Undefined if that can't be read. A save that was kept beside the
+   * file reads only to whoever made it, so a save is read back as its author.
+   */
+  async text(version, user = "ada") {
+    const answer = await fetch(`${this.path}/entries/${this.id}/content${version ? `?content=${version}` : ""}`, { headers: this.headers(user) });
     return answer.ok ? (await answer.json()).content : undefined;
   }
   /** A write of the whole file from outside any page. */
@@ -231,7 +235,7 @@ for (let round = 0; round < rounds; round += 1) {
     const [content, has] = [page.text(), Y.encodeStateVector(page.doc)];
     const update = Buffer.from(page.saved ? Y.encodeStateAsUpdate(page.doc, page.saved) : Y.encodeStateAsUpdate(page.doc)).toString("base64");
     const body = { op: "save", transaction: makeId(), id: file.id, document: file.document, content_version: page.proven, content, update };
-    saves.set(body.transaction, content);
+    saves.set(body.transaction, { content, user: page.user });
     page.saving = page.saving.then(async () => {
       for (;;) {
         const answer = await file.send(body, page.user).catch(() => undefined);
@@ -279,7 +283,7 @@ for (let round = 0; round < rounds; round += 1) {
 
   const text = await file.text();
   for (const word of words) if (text.split(word).length !== 2) wrong.push(["a word is not in the file once", round, word, text.split(word).length - 1]);
-  for (const [id, content] of saves) if ((await file.text(id)) !== content) wrong.push(["a save does not read back to the letter", round, id]);
+  for (const [id, { content, user }] of saves) if ((await file.text(id, user)) !== content) wrong.push(["a save does not read back to the letter", round, id, user]);
   for (const [id, origin, user] of await file.versions()) if ((user === null) !== (origin === "merge")) wrong.push(["a version's author", round, id, origin, user]);
   console.log(`round ${round + 1} of ${rounds}: ${words.length} words, ${saves.size} saves`);
   pages.forEach((page) => page.leave());
