@@ -26,7 +26,7 @@
  * its text is kept in the same way.
  */
 import type { Digest, Store } from "./bytes";
-import { nowhere, type OutboxStore } from "./kept";
+import { collectDigests, nowhere, type OutboxStore } from "./kept";
 import { applyDelta, deltaBetween, type Delta } from "./delta";
 import {
   isSave,
@@ -66,8 +66,12 @@ export const isContent = (request: Pick<SubmittedRequest, "op">): request is Eli
  * simply read off it. It gets filled in when the predecessor LEAVES, because
  * at that moment this delta becomes the only thing that can still read those
  * bytes back, and the byte store would otherwise be told to forget them.
+ *
+ * `through`: the deltas between that and this one, oldest first, of those that left
+ * while they were deltas themselves. One that this tab sends is made whole first, and
+ * another tab may have sent it.
  */
-export type Basis = { after: Transaction; content?: Digest };
+export type Basis = { after: Transaction; content?: Digest; through?: Digest[] };
 
 /**
  * What a write's text was made from: a version the server issued, and on top
@@ -226,13 +230,13 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
    */
   const isReferenced = (digest: Digest) =>
     items.some(
-      (item) => item.content === digest || item.basis?.content === digest,
+      (item) => collectDigests([item]).has(digest),
     );
 
-  const findReleasable = (digests: (Digest | undefined)[]) => {
+  const findReleasable = (digests: Digest[]) => {
     const digestsToRelease: Digest[] = [];
     for (const digest of digests)
-      if (digest !== undefined && !isReferenced(digest) && !digestsToRelease.includes(digest))
+      if (!isReferenced(digest) && !digestsToRelease.includes(digest))
         digestsToRelease.push(digest);
     return digestsToRelease;
   };
@@ -290,7 +294,7 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
         (candidate) => candidate.request.transaction === transaction,
       );
       if (item === undefined) return [];
-      const stale = [item.content, item.basis?.content];
+      const stale = [...collectDigests([item])];
       item.content = content;
       delete item.basis;
       store.recordChange({ entries: [item] });
@@ -299,14 +303,14 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
 
     evict: (transactions, { landed = false } = {}) => {
       const answeredTransactions = new Set(transactions);
-      const stale: (Digest | undefined)[] = [];
+      const stale: Digest[] = [];
       const evictions: Transaction[] = [];
       const amendments = new Set<Entry>();
-      for (let at = items.length - 1; at >= 0; at -= 1) {
-        const item = items[at]!;
+      // Oldest first: each hands on what it was handed.
+      for (const item of [...items]) {
         if (!answeredTransactions.has(item.request.transaction)) continue;
         const made = madeOn(item.request.transaction);
-        items.splice(at, 1);
+        items.splice(items.indexOf(item), 1);
         amendments.delete(item);
         if (made !== undefined)
           for (const one of pointPast(item.request.transaction, made, landed)) amendments.add(one);
@@ -320,18 +324,18 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
           (candidate) => candidate.basis?.after === item.request.transaction,
         );
         /**
-         * Only WHOLE text. An item leaving while it is still a delta itself --
-         * dropped because its own basis was lost, never promoted -- holds an
-         * edit script, and a write handed that as the text to diff against
-         * reads back as its edits applied to the script: a "delete mismatch",
-         * or worse, garbage that happens to apply. Handed nothing, it is
-         * unreadable and says so, and goes the way of the one in front.
+         * An item leaving while it is still a delta itself hands on what THAT was made
+         * from, and its edits as edits. Handed those as the text to diff against, the
+         * write behind it would be its edits applied to a script. If what it was made
+         * from is lost, the one behind is unreadable and says so.
          */
-        if (behind?.basis !== undefined && item.content !== undefined && item.basis === undefined) {
-          behind.basis.content = item.content;
+        if (behind?.basis !== undefined && item.content !== undefined) {
+          behind.basis = item.basis === undefined
+            ? { ...behind.basis, content: item.content }
+            : { ...item.basis, through: [...(item.basis.through ?? []), item.content, ...(behind.basis.through ?? [])] };
           amendments.add(behind);
         }
-        stale.push(item.content, item.basis?.content);
+        stale.push(...collectDigests([item]));
       }
       /**
        * One change, not two. A store told to remove these and separately to
@@ -342,6 +346,39 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
       return findReleasable(stale);
     },
   };
+};
+
+/**
+ * What `rows` say once those that are `gone` are, of all that are written down in a
+ * browser: the ones behind them that have to name something else. A tab amends those in
+ * its own queue, and one behind may be another tab's, which it has never seen.
+ */
+export const amendBehind = (rows: Entry[], gone: { transaction: Transaction; landed: boolean }[]): Entry[] => {
+  const amended = new Map<Transaction, Entry>();
+  const all = queue(rows, {
+    recordChange: ({ entries = [] }) => entries.forEach((entry) => amended.set(entry.request.transaction, entry)),
+    recordAnswers: () => {},
+  });
+  for (const landed of [true, false])
+    all.evict(gone.filter((one) => one.landed === landed).map(({ transaction }) => transaction), { landed });
+  return [...amended.values()].filter(({ request }) => !gone.some(({ transaction }) => transaction === request.transaction));
+};
+
+/**
+ * What has to be written down once more so that `rows` can be read: what each was made
+ * after, if this tab still waits for that (`find`) and it is written down no more. Another
+ * tab sent it and took it out, and this one has yet to hear. Sent again, it is answered
+ * as it was.
+ */
+export const putBackAhead = (rows: Entry[], find: (transaction: Transaction) => Entry | undefined, isWritten: (transaction: Transaction) => boolean): Entry[] => {
+  const back = new Map<Transaction, Entry>();
+  for (const row of rows)
+    for (let one: Entry | undefined = row; one !== undefined; ) {
+      const ahead: Transaction | undefined = one.basis !== undefined && one.basis.content === undefined ? one.basis.after : one.after;
+      one = ahead === undefined || back.has(ahead) || isWritten(ahead) ? undefined : find(ahead);
+      if (one !== undefined) back.set(ahead!, one);
+    }
+  return [...back.values()].reverse();
 };
 
 /**
@@ -375,33 +412,33 @@ export const textOf = async (
   queue: Queue,
   bytes: Store,
 ): Promise<string> => {
-  const storedText = item.content === undefined ? undefined : await bytes.text(item.content);
-  if (storedText === undefined)
-    throw new LostBytes(
-      item.request.transaction,
-      `Queued write ${item.request.transaction} has lost its bytes`,
-    );
-  if (item.basis === undefined) return storedText;
+  const { content, basis } = item;
+  try {
+    return await readText(item, queue, bytes);
+  } catch (reason) {
+    // What is in front of it can leave meanwhile, and it names something else since.
+    if (!(reason instanceof LostBytes) || (item.basis === basis && item.content === content)) throw reason;
+    return textOf(item, queue, bytes);
+  }
+};
 
+const readText = async ({ request, content, basis }: Entry, queue: Queue, bytes: Store): Promise<string> => {
+  const lost = (why: string) => new LostBytes(request.transaction, `Queued write ${request.transaction} ${why}`);
   /**
    * Resolved through the entry the chain names while it is still queued, so a
    * chain three deep unwinds all the way to the whole text at its head. The
-   * digest left behind by an entry that has gone needs no unwinding: nothing
-   * leaves without being promoted first, so those bytes are already whole.
+   * digest left behind by an entry that has gone is whole text, and what came
+   * between that and this is in `through`.
    */
-  const ahead = queue.find(item.basis.after);
-  const before =
-    item.basis.content !== undefined
-      ? await bytes.text(item.basis.content)
-      : ahead === undefined
-        ? undefined
-        : await textOf(ahead, queue, bytes);
-  if (before === undefined)
-    throw new LostBytes(
-      item.request.transaction,
-      `Queued write ${item.request.transaction} is a delta against ` +
-        `${item.basis.after}, which is no longer readable`,
-    );
+  const ahead = basis === undefined || basis.content !== undefined ? undefined : queue.find(basis.after);
+  const storedText = content === undefined ? undefined : await bytes.text(content);
+  if (storedText === undefined) throw lost("has lost its bytes");
+  if (basis === undefined) return storedText;
+
+  const before = ahead !== undefined ? await textOf(ahead, queue, bytes) : basis.content === undefined ? undefined : await bytes.text(basis.content);
+  const deltas = [];
+  for (const digest of basis.through ?? []) deltas.push(await bytes.text(digest));
+  if (before === undefined || deltas.includes(undefined)) throw lost(`is a delta against ${basis.after}, which is no longer readable`);
   /**
    * A basis that does not read the way the delta was made against is as
    * unreadable as one that is missing: said as lost bytes, so the pump drops
@@ -409,13 +446,9 @@ export const textOf = async (
    * whoever asked.
    */
   try {
-    return applyDelta(before, JSON.parse(storedText) as Delta);
+    return [...deltas, storedText].reduce<string>((text, delta) => applyDelta(text, JSON.parse(delta!) as Delta), before);
   } catch (reason) {
-    throw new LostBytes(
-      item.request.transaction,
-      `Queued write ${item.request.transaction} is a delta that does not ` +
-        `apply to ${item.basis.after}: ${(reason as Error).message}`,
-    );
+    throw lost(`is a delta that does not apply to ${basis.after}: ${(reason as Error).message}`);
   }
 };
 
@@ -533,12 +566,14 @@ export const presentQueue = async (
 // Types, run by Vitest through suede.nests (see `vite.config.ts`, and
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
-import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   captureWrites,
   chainOf,
   deltaLeavingUnpromoted,
   evictFromChains,
+  leaveAsDeltas,
+  leaveWhileRead,
   loseBytes,
   replayQueue,
   presentDeltaHead,
@@ -580,7 +615,7 @@ declare namespace queue {
     {
       releasedDigests: ["D-SOLO"];
       handedOverDigest: "D-HEAD";
-      change: { entries: ["TX-TAIL"]; removals: ["TX-HEAD", "TX-SOLO"] };
+      change: { entries: ["TX-TAIL"]; removals: ["TX-SOLO", "TX-HEAD"] };
       remaining: ["TX-TAIL", "TX-SHARES"];
     }
   >;
@@ -628,14 +663,32 @@ declare namespace textOf {
   >;
 
   /**
-   * a delta dropped before it was ever made whole hands the write behind it
-   * nothing -- not its edit script -- so that one is lost bytes too; and a
-   * delta whose basis reads as some other text is lost bytes, not a throw
+   * Another tab may send a chain, so any of it can leave here while it is a delta still.
+   * What stays reads, whichever go, at once or one after another.
+   */
+  export type LeavingAsDeltas = Table<
+    typeof leaveAsDeltas,
+    [
+      [args: [["T-1", "T-2"]], expected: { read: ["one\ntwo\nthree\n", "two\nthree\nfour\n"]; follows: "T-2"; after: "T-3" }],
+      [args: [["T-1", "T-2", "T-3"]], expected: { read: ["two\nthree\nfour\n"]; follows: "T-3"; after: undefined }],
+      [args: [["T-1"], ["T-2"], ["T-3"]], expected: { read: ["two\nthree\nfour\n"]; follows: "T-3"; after: undefined }],
+      [args: [["T-2"]], expected: { read: ["one\n", "one\ntwo\nthree\n", "two\nthree\nfour\n"]; follows: "T-2"; after: "T-3" }],
+      [args: [["T-3"], ["T-2"]], expected: { read: ["one\n", "two\nthree\nfour\n"]; follows: "T-3"; after: undefined }],
+    ]
+  >;
+
+  /** also while it is being read */
+  export type LeavingWhileRead = Expect<Invoke<typeof leaveWhileRead, []>, "=", ["one\ntwo\nthree\n"]>;
+
+  /**
+   * a delta dropped because what it was made from is lost leaves the write behind it
+   * lost bytes too; and a delta whose basis reads as some other text is lost bytes,
+   * not a throw
    */
   export type DeltaLeavingUnpromoted = Expect<
     Invoke<typeof deltaLeavingUnpromoted, []>,
     "=",
-    { handedDigest: undefined; third: "LostBytes"; mismatchedBasis: "LostBytes" }
+    { handedDigest: "NEVER-STORED"; third: "LostBytes"; mismatchedBasis: "LostBytes" }
   >;
 }
 

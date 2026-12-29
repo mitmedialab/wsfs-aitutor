@@ -26,9 +26,9 @@
  * reading a whole outbox and writing back a version that forgot the other's
  * work.
  */
-import type { Digest } from "./bytes";
+import { inMemory, type Digest, type Store } from "./bytes";
 import type { Id, Transaction } from "./contract";
-import type { Entry } from "./outbox";
+import { amendBehind, type Entry } from "./outbox";
 
 /**
  * What a person's unsent work in a workspace is kept under in this browser:
@@ -112,18 +112,22 @@ export const nowhere: OutboxStore = {
  * A `OutboxStore` and a `RestoredOutbox` over ordinary maps.
  *
  * For tests, and for the shape of the thing: the durable implementation does
- * this against IndexedDB and differs in nothing else.
+ * this against IndexedDB and differs in nothing else. So it amends what another tab
+ * wrote behind a row that goes, keeps the bytes that any tab's row names, and gives
+ * nobody the very object that somebody else has.
  */
 export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
   const entries = new Map<Transaction, Entry>(
-    snapshot.entries.map((entry) => [entry.request.transaction, entry]),
+    snapshot.entries.map((entry) => [entry.request.transaction, structuredClone(entry)]),
   );
   const recordedTransactions = new Set<Transaction>(snapshot.answeredTransactions);
 
   const store: OutboxStore = {
-    recordChange: ({ entries: rows = [], removals = [] }) => {
-      for (const entry of rows)
-        entries.set(entry.request.transaction, entry);
+    recordChange: ({ entries: rows = [], removals = [], landed = false }) => {
+      const isOurs = new Set(rows.map(({ request }) => request.transaction));
+      const amended = amendBehind(structuredClone([...entries.values()]), removals.map((transaction) => ({ transaction, landed })));
+      for (const entry of [...amended.filter(({ request }) => !isOurs.has(request.transaction)), ...rows])
+        entries.set(entry.request.transaction, structuredClone(entry));
       for (const transaction of removals) entries.delete(transaction);
     },
     recordAnswers: (transactions) => {
@@ -131,11 +135,22 @@ export const createInMemoryStorage = (snapshot: RestoredOutbox = nothing) => {
     },
   };
 
+  const kept = inMemory();
+  const bytes: Store = {
+    ...kept,
+    forget: async (digests) => {
+      const named = collectDigests(entries.values());
+      await kept.forget([...digests].filter((digest) => !named.has(digest)));
+    },
+  };
+
   return {
     outboxStore: store,
+    /** The payloads that the rows name. */
+    bytes,
     /** What a fresh client would be handed, were it to start now. */
     restoreOutbox: (): RestoredOutbox => ({
-      entries: [...entries.values()],
+      entries: structuredClone([...entries.values()]),
       answeredTransactions: [...recordedTransactions],
     }),
   };
@@ -153,6 +168,7 @@ export const collectDigests = (entries: Iterable<Entry>): Set<Digest> => {
   for (const entry of entries) {
     if (entry.content !== undefined) digests.add(entry.content);
     if (entry.basis?.content !== undefined) digests.add(entry.basis.content);
+    for (const digest of entry.basis?.through ?? []) digests.add(digest);
   }
   return digests;
 };

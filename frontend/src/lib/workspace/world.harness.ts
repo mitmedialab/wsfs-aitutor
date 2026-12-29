@@ -13,7 +13,8 @@ import { onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import { inMemory } from "../wsfs/bytes";
 import { judgingServer } from "../wsfs/judging-server.harness";
-import { createInMemoryStorage } from "../wsfs/kept";
+import { collectDigests, createInMemoryStorage } from "../wsfs/kept";
+import { putBackAhead, type Entry } from "../wsfs/outbox";
 import { connect } from "../wsfs/workspace";
 import { createHocuspocus } from "./hocuspocus-service.harness";
 import type { Room, Persist } from "./room.svelte";
@@ -37,9 +38,10 @@ export const pass = async (ms: number) => {
 const copyInto = (to: Y.Doc, from: Y.Doc) => Y.applyUpdate(to, Y.encodeStateAsUpdate(from));
 
 /** What one computer keeps: the outbox, the bytes, a copy of each document, and whether what that has is known to be elsewhere. */
-export const createMachine = () => ({
-  disk: createInMemoryStorage(), bytes: inMemory(), copies: new Map<string, { entry: string; doc: Y.Doc; isHandedOver: boolean }>(),
-});
+export const createMachine = () => {
+  const disk = createInMemoryStorage();
+  return { disk, bytes: disk.bytes, copies: new Map<string, { entry: string; doc: Y.Doc; isHandedOver: boolean }>() };
+};
 
 export const createWorld = (starters: Record<string, string>) => {
   takeTheClock();
@@ -64,6 +66,19 @@ export const createWorld = (starters: Record<string, string>) => {
     const { outboxStore } = machine.disk;
     /** As `indexed.ts` does: a page has in memory what it put, and the disk has it for the next page. */
     const held = inMemory();
+    const restoredOutbox = machine.disk.restoreOutbox();
+    const rows = new Map(restoredOutbox.entries.map((one) => [one.request.transaction, one]));
+    for (const digest of collectDigests(rows.values())) {
+      const content = await machine.bytes.read(digest);
+      if (content !== undefined) await held.put(content, digest);
+    }
+    /** What it writes behind a row that another tab took out: that goes back, with its bytes. */
+    const putBack = (written: Entry[]): Entry[] => {
+      const isWritten = new Set([...machine.disk.restoreOutbox().entries, ...written].map(({ request }) => request.transaction));
+      const back = putBackAhead(written, (one) => rows.get(one), (one) => isWritten.has(one));
+      for (const digest of collectDigests(back)) void held.read(digest).then((content) => (content !== undefined && page.isAlive ? machine.bytes.put(content, digest) : undefined));
+      return back;
+    };
     const workspace = connect({
       workspace: "WS-1",
       transport,
@@ -72,14 +87,20 @@ export const createWorld = (starters: Record<string, string>) => {
         put: async (content, digest) => (await held.put(content, digest), machine.bytes.put(content, digest)),
         read: async (digest) => (await held.read(digest)) ?? machine.bytes.read(digest),
         text: async (digest) => (await held.text(digest)) ?? machine.bytes.text(digest),
-        // The disk keeps them. Which of them a tab may let go of while another tab's rows name them is `indexed.ts`'s to say, and is tested there.
-        forget: (digests) => held.forget(digests),
+        // The disk keeps what another tab's rows name.
+        forget: async (digests) => (await held.forget(digests), page.isAlive ? machine.bytes.forget(digests) : undefined),
       },
       outboxStore: {
-        recordChange: (change) => void (page.isAlive && outboxStore.recordChange(change)),
+        recordChange: (change) => {
+          if (!page.isAlive) return;
+          const { entries = [], removals = [] } = change;
+          for (const one of entries) rows.set(one.request.transaction, one);
+          for (const one of removals) rows.delete(one);
+          outboxStore.recordChange({ ...change, entries: [...putBack(entries), ...entries] });
+        },
         recordAnswers: (answers) => void (page.isAlive && outboxStore.recordAnswers(answers)),
       },
-      restoredOutbox: machine.disk.restoreOutbox(),
+      restoredOutbox,
     });
     const persist: Persist = {
       documentsOf: (entry) => [...machine.copies].filter(([, one]) => one.entry === entry && !one.isHandedOver).map(([document]) => document),

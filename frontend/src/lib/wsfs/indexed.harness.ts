@@ -148,10 +148,11 @@ export const twoTabs = async () => {
 
 /**
  * One tab lands and takes out a save that another tab has made a second one
- * after, kept as its difference. The other tab hears nothing of it, and both
- * are closed: what the next visit reads of the second.
+ * after, kept as its difference; or makes only once the first is gone
+ * (`isGoneBefore`). The other tab hears nothing of it, and both are closed: what
+ * the next visit reads of the second.
  */
-export const letGoOfWhatAnotherTabNeeds = async () => {
+export const letGoOfWhatAnotherTabNeeds = async ({ isGoneBefore = false }: { isGoneBefore?: boolean } = {}) => {
   disk();
   const writing = await persistenceMechanism("W-1");
   const made = queue([], writing.outboxStore);
@@ -161,10 +162,12 @@ export const letGoOfWhatAnotherTabNeeds = async () => {
   await writing.flush();
   const landing = await persistenceMechanism("W-1");
   const picked = queue(landing.restoredOutbox.entries, landing.outboxStore);
+  const land = async () => (await landing.bytes.forget(picked.evict(["TX-1"], { landed: true })), landing.flush());
+  if (isGoneBefore) await land();
   made.begin(save("TX-2"), made.makingOn("E-1", "V-1"));
   made.capture(save("TX-2"), await writing.bytes.put(encodeDelta("start\n1\n", "start\n1\n2\n")), "TX-1");
   await writing.flush();
-  await landing.bytes.forget(picked.evict(["TX-1"], { landed: true }));
+  if (!isGoneBefore) await land();
   const next = await persistenceMechanism("W-1");
   const left = queue(next.restoredOutbox.entries);
   const item = left.find("TX-2")!;

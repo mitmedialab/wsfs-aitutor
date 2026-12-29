@@ -5,7 +5,7 @@
 import { inMemory } from "./bytes";
 import { create, enqueue, rename, write } from "./fixtures.harness";
 import type { Change, OutboxStore } from "./kept";
-import { encodeDelta, presentQueue, queue, textOf, type Entry } from "./outbox";
+import { encodeDelta, presentQueue, queue, textOf, type ElidedWrite, type Entry } from "./outbox";
 import type { Body, SubmittedRequest } from "./contract";
 
 const request = (item: Entry) => item.request as SubmittedRequest;
@@ -190,10 +190,53 @@ export const presentDeltaHead = async () => {
 };
 
 /**
+ * A chain of four, and another tab sent some of it, so those go from here while they
+ * are deltas still. `gone`: which go, a list at a time. What is left reads, once the
+ * store has let go of what nothing names, and what the last was made from.
+ */
+export const leaveAsDeltas = async (...gone: string[][]) => {
+  const bytes = inMemory();
+  const texts = ["one\n", "one\ntwo\n", "one\ntwo\nthree\n", "two\nthree\nfour\n"];
+  const items: Entry[] = [];
+  for (const [n, text] of texts.entries())
+    items.push({
+      ...write("E-1", `T-${n + 1}`), content: await bytes.put(n === 0 ? text : encodeDelta(texts[n - 1]!, text)),
+      ...(n === 0 ? {} : { basis: { after: `T-${n}` }, after: `T-${n}` }),
+    });
+  const outbox = queue(items);
+  for (const some of gone) await bytes.forget(outbox.evict(some, { landed: true }));
+  const read = [];
+  for (const item of outbox.entries()) read.push(await textOf(item, outbox, bytes).catch((reason: Error) => reason.name));
+  const last = outbox.find("T-4")!;
+  return { read, follows: (last.request as ElidedWrite).content_version, after: last.after };
+};
+
+/**
+ * Those in front leave while the last of three is being read, at every moment there is:
+ * before its first question to the store, its second, and so on. What it reads as, each once.
+ */
+export const leaveWhileRead = async () => {
+  const seen = new Set<string>();
+  for (let moment = 1; moment <= 6; moment += 1) {
+    const kept = inMemory();
+    let asked = 0;
+    let leave = () => {};
+    const bytes = { ...kept, text: async (digest: string) => ((asked += 1) === moment && leave(), kept.text(digest)) };
+    const outbox = queue([
+      { ...write("E-1", "T-1"), content: await kept.put("one\n") },
+      { ...write("E-1", "T-2"), content: await kept.put(encodeDelta("one\n", "one\ntwo\n")), basis: { after: "T-1" } },
+      { ...write("E-1", "T-3"), content: await kept.put(encodeDelta("one\ntwo\n", "one\ntwo\nthree\n")), basis: { after: "T-2" } },
+    ]);
+    leave = () => void kept.forget(outbox.evict(["T-1", "T-2"], { landed: true }));
+    seen.add(await textOf(outbox.find("T-3")!, outbox, bytes).catch((reason: Error) => reason.name));
+  }
+  return [...seen];
+};
+
+/**
  * A chain of three, the head's bytes lost: T-2 is unreadable, and dropped.
- * What T-3 is handed on the way past must not be T-2's delta -- an edit
- * script read as text gives "delete mismatch", or garbage -- so T-3 says it is
- * lost too, as lost bytes, rather than throwing anything else.
+ * T-3 is handed what T-2 was made from, which is lost, so T-3 says it is lost
+ * too, as lost bytes, rather than throwing anything else.
  */
 export const deltaLeavingUnpromoted = async () => {
   const bytes = inMemory();

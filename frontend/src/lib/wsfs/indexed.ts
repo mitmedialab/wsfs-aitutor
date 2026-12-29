@@ -30,7 +30,7 @@ import {
   type Reclamation,
   type Sweepable,
 } from "./reclaim";
-import { queue, type Entry } from "./outbox";
+import { amendBehind, putBackAhead, type Entry } from "./outbox";
 import { hold, release } from "./unsaved";
 
 const DATABASE = "wsfs";
@@ -428,16 +428,28 @@ export const persistenceMechanism = async (
     if (removed.length === 0) return [];
     const rows = (await promisify(store.index(WORKSPACE).getAll(IDBKeyRange.only(workspace)))) as QueuedRow[];
     const isOurs = new Set(batch.map(({ key }) => key));
-    const amended = new Map<string, QueuedRow>();
-    const all = queue(rows.map(({ entry }) => entry), {
-      recordChange: ({ entries = [] }) => entries.forEach((entry) => amended.set(row(entry).key, row(entry))),
-      recordAnswers: () => {},
-    });
-    for (const landed of [true, false]) {
-      const keys = new Set(removed.filter((one) => (one.landed ?? false) === landed).map(({ key }) => key));
-      all.evict(rows.filter(({ key }) => keys.has(key)).map(({ transaction }) => transaction), { landed });
+    const hasLanded = new Map(removed.map(({ key, landed = false }) => [key, landed]));
+    const gone = rows.flatMap(({ key, transaction }) => (hasLanded.has(key) ? [{ transaction, landed: hasLanded.get(key)! }] : []));
+    return amendBehind(rows.map(({ entry }) => entry), gone).map(row).filter(({ key }) => !isOurs.has(key));
+  };
+
+  /**
+   * And the other way around: what this tab wrote behind a row that another tab had
+   * taken out by then. That row goes back, and its bytes, in the same transaction.
+   */
+  const putBackOwn = async (transaction: IDBTransaction, batch: Debt[]): Promise<void> => {
+    const written = batch.flatMap(({ store, value }) => (store === QUEUED_STORE && value !== undefined ? [(value as QueuedRow).entry] : []));
+    if (!written.some(({ basis, after }) => (basis?.after ?? after) !== undefined)) return;
+    const rows = transaction.objectStore(QUEUED_STORE);
+    const keys = new Set(await promisify(rows.index(WORKSPACE).getAllKeys(IDBKeyRange.only(workspace))));
+    const heldRow = (one: Transaction) => held.get(toDebtId({ store: QUEUED_STORE, key: toKey(workspace, one) }))?.value as QueuedRow | undefined;
+    for (const entry of putBackAhead(written, (one) => heldRow(one)?.entry, (one) => keys.has(toKey(workspace, one)))) {
+      rows.put(row(entry));
+      for (const digest of collectDigests([entry])) {
+        const payload = heldBytes(digest);
+        if (payload !== undefined) transaction.objectStore(BYTES).put(payload);
+      }
     }
-    return [...amended.values()].filter(({ key }) => !isOurs.has(key));
   };
 
   const repay = async () => {
@@ -455,6 +467,7 @@ export const persistenceMechanism = async (
           if (value === undefined) into.delete(key);
           else into.put(value);
         }
+        await putBackOwn(transaction, batch.map(([, debt]) => debt));
       } catch (reason) {
         commit.catch(() => undefined);
         transaction.abort();
@@ -1209,6 +1222,12 @@ declare namespace bytesWhileStoring {
     Invoke<typeof letGoOfWhatAnotherTabNeeds, []>,
     "=",
     { text: "start\n1\n2\n"; follows: "TX-1"; after: undefined }
+  >;
+  /** also if it was made after the other was taken out: that one is there again, and is sent once more under its id */
+  export type BehindOneThatIsGone = Expect<
+    Invoke<typeof letGoOfWhatAnotherTabNeeds, [{ isGoneBefore: true }]>,
+    "=",
+    { text: "start\n1\n2\n"; follows: "V-1"; after: "TX-1" }
   >;
   /** bytes another tab stored after a forget was asked are kept: collaborating tabs hold the same text, so the same digest */
   export type ForgetRacingAnotherTab = Expect<Invoke<typeof forgetRacingAnotherTab, []>, "=", { stillThere: true }>;
