@@ -18,11 +18,19 @@ const names = git("-C", root, "ls-tree", "-r", "--name-only", commit, "frontend/
   .split("\n")
   .filter((name) => /\.(ts|tsx|svelte|css)$/.test(name) && !name.endsWith(".d.ts"));
 
-/** `?raw` answers with a module whose default is the file's text. */
+const ask = async (name) => {
+  const answer = await fetch(`${APP}/${name.replace(/^frontend\//, "")}`);
+  return answer.ok && answer.headers.get("content-type")?.includes("javascript") ? answer.text() : undefined;
+};
+/**
+ * `?raw` answers with a module whose default is the file's text. Vite can't
+ * answer that for a component with styles: the text is in its source map.
+ */
 const servedText = async (name) => {
-  const answer = await fetch(`${APP}/${name.replace(/^frontend\//, "")}?raw`);
-  const literal = (await answer.text()).match(/^export default (".*")/m)?.[1];
-  return answer.ok && literal ? JSON.parse(literal) : undefined;
+  const raw = await ask(`${name}?raw`);
+  if (raw !== undefined) return (await import(`data:text/javascript,${encodeURIComponent(raw)}`)).default;
+  const map = (await ask(name))?.match(/sourceMappingURL=data:application\/json;base64,(\S+)/)?.[1];
+  return map && JSON.parse(Buffer.from(map, "base64")).sourcesContent[0];
 };
 const others = [];
 const unread = [];
