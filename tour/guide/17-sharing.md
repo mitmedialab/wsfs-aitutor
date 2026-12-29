@@ -81,11 +81,9 @@ to: answers_staff = is_staff
 DEV_ID=tour ./backend/cli/quicktest.sh backend/routes/__tests__/whose_notes.py
 ```
 
-## Typing together: rooms
+## Typing together
 
-When two people have one file open, each browser has its own copy of the file's Yjs document, and all of them are connected to the **documents' host** ([`hocuspocus/`](hocuspocus/README.md)), a small Node service around [Hocuspocus](https://tiptap.dev/docs/hocuspocus). It serves each open file in a **room**, merges what people type, and sends it on at once with their carets. A second after they pause it hands the document to the backend, which keeps it. Live typing is all it does. Files, their versions and who may open them are the backend's, and that works without the host.
-
-Each browser saves too, through the same outbox as always, and that records what its own person saw ([Saving](#saving)). A write that came from elsewhere (a script, a restore, a tutor's note) is what the file says at once. The host then merges it into the document, so it reaches every screen like anybody's typing.
+Chapters 3 to 13 are about this. In short: each browser has its own copy of an open file's document, and all of them are connected to the **documents' host** ([`hocuspocus/`](hocuspocus/README.md)), which merges what people type and sends it on at once with their carets. That is all the host does. Files, their versions and who may open them are the backend's ([Who has what](#who-has-what)). Two walkthroughs follow the characters: [A keystroke](#keystroke) to a classmate's screen, and [A save](#a-save) to the database. This section has what is left: who is let in, and what happens around the typing.
 
 A browser is let into a room by a token from the backend, which gives one only to somebody who may open that workspace. The token says whether they may type, and it runs out after ten minutes. The host then closes the connection, and the browser has to ask again:
 
@@ -108,34 +106,7 @@ Somebody else can also rename, move or delete the file you have open. Your edito
 
 ### When the host goes away
 
-People stop seeing each other type, and a file they have open doesn't show what the tutor or a program writes to it, though it is written ([COLLABORATION.md](COLLABORATION.md#when-the-host-is-away)). Nothing else stops. A file opens from the backend, is saved to it, and hears from it what others typed and saved. When the host is back, each browser brings what it has, the host takes in what was saved meanwhile, and everything is there once.
-
-A browser needn't even ask before it opens a file that nobody has typed in. The document begins with the file's text, and is named after the version that has it. The host makes the same characters of the same name, so the two are one:
-
-```snippet
-file: frontend/src/lib/workspace/seed.ts
-from: export const seedOf =
-to: };
-mark: doc.clientID
-```
-
-```snippet
-file: hocuspocus/src/seed.ts
-from: export const buildSeed =
-to: };
-mark: doc.clientID
-```
-
-Change one and you must change the other: a test on each side holds the same bytes. The rest of opening a file is this computer's own copy first, and then all that the backend has:
-
-```snippet
-file: frontend/src/lib/workspace/room.svelte.ts
-from: async #open(): Promise<void> {
-to: await this.catchUp();
-mark: await this.#keepAs(known);
-mark: seedOf(known, seed)
-mark: await this.catchUp();
-```
+People go on seeing each other's typing, some seconds late and without carets: it travels with their saves. A file that they have open doesn't show what the tutor or a program writes to it until the host is back and has merged it, though it is written ([COLLABORATION.md](COLLABORATION.md#when-the-host-is-away)). Nothing else changes. Files open, save and run as before. When the host is back, each browser brings what it has, the host takes in what was saved meanwhile, and everything is there once. [When things go wrong](#failures) has the code for this, and [Opening a file](#opening) says why a browser needn't ask the host before it opens one.
 
 ### A tab left open through an update
 
@@ -157,14 +128,14 @@ mark: keepEverythingTyped();
 
 ```run
 DEV_ID=tour ./backend/cli/quicktest.sh backend/utils/__tests__/old_pages.py
-cd frontend && npx vitest run src/lib/workspace/old-page.ts src/lib/workspace/seed.ts
+cd frontend && npx vitest run src/lib/workspace/old-page.ts
 DEV_ID=tour ONLY=closing,cut node e2e/browser/service-away.mjs   # a tab closed right after a key; the host, then the backend, out of reach
 ```
 
-The e2e scripts for typing together open two tabs and type in both at once:
+These open two or more pages and type in all of them:
 
 ```run
-DEV_ID=tour node e2e/browser/typed-at-once.mjs          # two tabs typing in one file
 DEV_ID=tour node e2e/browser/code-cursors.mjs           # each sees the other's caret
-DEV_ID=tour PEOPLE=3 node e2e/browser/storm.mjs         # three tabs, every file kind, random edits
+DEV_ID=tour PEOPLE=3 node e2e/browser/storm.mjs         # three people, every file kind, random edits
+DEV_ID=tour node e2e/browser/snapshots-exact.mjs        # three classmates, cut off now and then; each run's snapshot is what was on screen
 ```

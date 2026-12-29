@@ -79,6 +79,18 @@ to: ]
 
 To try a question of your own, add a scenario and ask it. The script is read again on every request, so no restart is needed. A tool the question was not offered is skipped, which keeps one script working across activities that offer different tools. To talk to a real model instead, stop the tour's stack and run `./dev.sh` with a real `CLAUDE_API_KEY` in `backend/.env`.
 
+## In what order to read this
+
+The first two chapters follow one student through a run and a save, and are the place to begin. After that the guide is in three parts:
+
+| Chapters | What | If you want |
+| --- | --- | --- |
+| [Who has what](#who-has-what) to [Opening a file](#opening) | how typing gets from a key to other screens and to the database | to understand syncing. Read them in order: the first defines the words that the others use |
+| [When things go wrong](#failures) to [Known limits](#limits) | failures, History, running it, the tests, what it doesn't do | to judge it. Each stands by itself |
+| [The tutor](#tutor) to the end | the tutor, structured files, sharing, the teacher's and admin's pages, adding a feature, shipping | to work on that part. In any order |
+
+If you know the app and have come for what is new in syncing, read [Who has what](#who-has-what) first, then [Known limits](#limits), and then the chapters between them.
+
 ## Where things are
 
 | Path | What |

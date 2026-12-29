@@ -9,10 +9,13 @@
 | a backend package | `DEV_ID=tour ./backend/cli/quicktest.sh backend/<package>/` | seconds to a minute |
 | anything in the backend, before you push | `./backend/cli/test.sh -q` | a few minutes, in containers of its own |
 | one frontend module or component | `cd frontend && npx vitest run src/<path>` (add `-t <name>` for one test) | seconds |
-| the documents' host | `cd hocuspocus && npm ci && npm test` | seconds |
+| the documents' host | `cd hocuspocus && npm ci && npm run check && npm test` | under a minute |
+| what the backend and the host say to each other | `cd hocuspocus && node seam/seam.mjs`: both of them, with a real Postgres ([The evidence](#evidence)) | half a minute |
 | the frontend, before you push | `cd frontend && npm run check && npm test` | a couple of minutes |
 | behavior in a real browser | `DEV_ID=tour node e2e/browser/<script>.mjs` with the stack up | 10 seconds to a few minutes |
-| the guide, after moving code it quotes | `tour/demo.sh build` | seconds; fails naming any snippet that no longer matches |
+| anything that this guide quotes | `cd tour && npm ci && npm run check` | seconds; names any snippet that no longer matches |
+
+CI runs all of these on every push but the browser scripts, which are yours to run ([The evidence](#evidence)).
 
 Don't run `test.sh` while a browser script runs. Each `test.sh` run makes and removes a Docker network, and Chrome abandons page loads when that happens.
 
@@ -28,7 +31,7 @@ from: ## Updating
 to: (`backend/utils/frontend.py`).
 ```
 
-Migrations run when the new backend starts. The deploy waits for `/readyz`, which is 200 only when the database answers, a small write to it works, **and** its schema is at the migrations' head:
+Why the documents' host is replaced before the backend is in [Running it](#operating). Migrations run when the new backend starts. The deploy waits until the new host has had an answer from the new backend, and for `/readyz`, which is 200 only when the database answers, a small write to it works, **and** its schema is at the migrations' head:
 
 ```snippet
 file: backend/routes/health.py
@@ -55,7 +58,7 @@ Everything is in `tour/`:
 | `tour/lib/` | the world (course, lab, teacher), and calling the API from Node |
 | `tour/states/` | one script per place you can drop into |
 | `tour/record/` | one Playwright script per video, on a shared `Stage` (pointer, captions, slow moves) |
-| `tour/guide/` | these chapters, in Markdown with `snippet`, `run`, `video` and `branch-diff` blocks |
+| `tour/guide/` | these chapters, in Markdown with `snippet`, `run`, `video`, `branch-diff` and `commit-diff` blocks |
 | `tour/build/` | the build: Shiki for highlighting, every snippet read from the repository |
 
 ```run

@@ -91,9 +91,9 @@ cd frontend && npx vitest run src/lib/workspace/pool.ts       # the pool's rules
 cd frontend && npm test                                       # every frontend test, about a minute and a half
 ```
 
-A failure prints the expected value beside the one the helper returned. About a hundred modules under `frontend/src` test themselves this way. To find them, search for `declare namespace`.
+A failure prints the expected value beside the one the helper returned. About a hundred and forty modules under `frontend/src` test themselves this way. To find them, search for `declare namespace`.
 
-When the run ends, the workspace writes it down. That's not a file write, but a transaction of its own (`execute`), sent through the same outbox as every save. It names the **snapshot** of the files it ran, which is how the tutor can later say "your last run used a different version of stats.py than the one on screen":
+As the run starts, the workspace takes a **snapshot** of the files it is about to run ([A snapshot](#snapshots) follows one). When it ends, the workspace writes the run down. That's not a file write, but a transaction of its own (`execute`), sent through the same outbox as every save. It names the snapshot, which is how the tutor can later say "your last run used a different version of stats.py than the one on screen":
 
 ```snippet
 file: frontend/src/lib/wsfs/snapshots.ts
