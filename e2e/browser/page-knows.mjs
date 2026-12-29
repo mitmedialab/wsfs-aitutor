@@ -20,6 +20,9 @@
  *             runs something: the snapshot names what her screen says
  *   refused   a save is turned away once, and is refused as it is sent again: the
  *             toolbar says that it isn't saved, and never that it is
+ *   rescue    ben's typing reaches ada through the documents' host alone, and then he
+ *             and the host are gone. Her page saves it, and History says that it was
+ *             saved from the shared document, by her. What she types says typing
  *   moment    a file is written whole within 150 ms of a classmate's save, 60 times:
  *             no version of hers after a write lacks what was written
  *   solo      one person types and runs: History has their name and "run", also if
@@ -36,7 +39,7 @@
  */
 import { launch } from "./agent.mjs";
 import { check, finish, openHistory, until } from "./collab.mjs";
-import { classmates, container, docker, editorInFront, noteWhatIsTold, show, textInFront, wait } from "./people.mjs";
+import { classmates, container, docker, editorInFront, noteWhatIsTold, show, storedDocument, textInFront, wait } from "./people.mjs";
 
 const HOST = container("hocuspocus");
 const query = (sql) => docker("exec", container("db"), "psql", "-U", "postgres", "-d", "postgres", "-Atc", sql).trim();
@@ -50,7 +53,9 @@ const FAULTS = {
   snapshot: ["wsfs/snapshots.ts", "shown(metadata.id)?.version ?? null", "queue.newest(metadata.id) ?? shown(metadata.id)?.version ?? null"],
   refused: ["workspace/saved.ts", "if (facts.refusal !== undefined) return describeRefusal(facts.refusal.why);", "if (facts.refusal !== undefined) return SYNCED;"],
   // To hear of a version is to have it.
-  moment: ["workspace/room-store.ts", "if (version === this.#proof || version === this.#included || isOwn) {", "if (true) {\n\t\t\tthis.#proof = version;"],
+  moment: ["workspace/room-store.ts", "this.#missing = isOwn || version === this.#proof ? undefined : version;", "this.#proof = version;\n\t\t\tthis.#missing = undefined;"],
+  // Whoever saves is said to have typed it.
+  rescue: ["workspace/room-store.ts", "? origin : \"rescue\"", "? origin : origin"],
 };
 let planted = 0;
 const plant = async (context) => {
@@ -323,6 +328,49 @@ const scenarios = {
     check(await until(ben.page, async () => (await notes.stored()) === "a\nnot to be saved\nand this is\n", 40_000), "once he may write again, the next key brings all of it", say(await notes.stored()));
     ben.network.service("");
     check(await until(ada.page, async () => areSame(all.people, notes.stored), 40_000), "and both screens say so", await allSaid(all.people, notes.stored));
+  },
+
+  rescue: async (browser, name) => {
+    const all = await enter(browser, name, ["ada", "ben"]);
+    const [ada, ben] = all.people;
+    const notes = await all.create("notes.txt", "a\n");
+    for (const { page } of all.people) await show(page, "notes.txt");
+    await wait(2500);
+    await typeAtEnd(ada.page, "ada was first\n");
+    if (!(await until(ada.page, async () => (await notes.stored()) === "a\nada was first\n" && (await areSame(all.people, notes.stored)), 20_000))) throw new Error("ada's line never got to the file");
+    await wait(6000);
+    const before = (await keptOf(all, notes.entry)).versions.length;
+    // Nothing of ben's gets to the backend, and the host has it for a second before it stores it.
+    ben.network.backend(true);
+    let isUnstored = false;
+    try {
+      await typeAtEnd(ben.page, "by ben alone\n", 5);
+      const isThere = await until(ada.page, async () => (await textInFront(ada.page)).includes("by ben alone"), 10_000);
+      docker("kill", HOST);
+      await ben.context.close();
+      isUnstored = isThere && !(storedDocument(notes.entry).text ?? "").includes("by ben alone") && !(await notes.stored()).includes("by ben alone");
+      if (!isUnstored) throw new Error(`${isThere ? "the host had stored it already" : "it never got to ada"}: nothing is shown by this run`);
+      const isSaved = await until(ada.page, async () => (await notes.stored()) === "a\nada was first\nby ben alone\n", 60_000);
+      check(isSaved, "what only the dead host and a page that is gone had is in the file", say(await notes.stored()));
+      await wait(2000);
+      const { versions } = await keptOf(all, notes.entry);
+      check(versions.length === before + 1 && versions.at(-1).origin === "rescue", "saved once, as a rescue", say(versions.slice(before - 1).map(({ origin, text }) => [origin, text])));
+      await openHistory(ada.page);
+      const rows = await rowsOf(ada.page);
+      console.log(`        History: ${rows.slice(0, 4).map(say).join(" ")}`);
+      check(/saved from the shared document,? by /.test(rows[0] ?? "") && rows[0].includes(ada.email), "History says that it was saved from the shared document, by her", say(rows[0]));
+      await ada.page.keyboard.press("Escape");
+    } finally {
+      docker("start", HOST);
+    }
+    await until(ada.page, async () => (await label(ada.page)) === "synced", 60_000);
+    await typeAtEnd(ada.page, "and this is ada's\n");
+    check(await until(ada.page, async () => (await notes.stored()) === "a\nada was first\nby ben alone\nand this is ada's\n", 30_000), "what she types then is in the file", say(await notes.stored()));
+    await wait(3000);
+    const last = (await keptOf(all, notes.entry)).versions.at(-1);
+    await openHistory(ada.page);
+    const rows = await rowsOf(ada.page);
+    check(last.origin === "typing" && / typing by /.test(rows[0]) && rows[0].includes(ada.email), "and is said to be her typing", say([last.origin, rows[0]]));
   },
 
   moment: async (browser, name) => {

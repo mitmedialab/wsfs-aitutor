@@ -41,7 +41,7 @@ const FAULTS = {
   "saves-again": ["answer.draft === true && typed.since !== this.#proof", "answer.draft === true"],
   "never-waits-longer": ["Math.min(QUIET_MS * 2 ** times, LONGEST_ASK_MS)", "QUIET_MS"],
   "asks-once": ["this.#asks += 1;\n\t\t\tvoid this.room.catchUp();", "this.#asks += 1;"],
-  "reader-never-looks": ["if (this.#missing === undefined || this.room.isClosing) {", "if (this.#missing === undefined || this.room.isClosing || this.room.rooms.readonly) {"],
+  "reader-never-looks": ["if (this.#missing === undefined && !this.#isToAsk || this.room.isClosing) {", "if (this.#missing === undefined && !this.#isToAsk || this.room.isClosing || this.room.rooms.readonly) {"],
   /** In `saved.ts`. */
   "catching-up-first": ["if (isLate(facts.cutOffSince)", "if (!facts.isCaughtUp) return CATCHING_UP;\n\tif (isLate(facts.cutOffSince)"],
 };
