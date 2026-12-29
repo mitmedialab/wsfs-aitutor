@@ -74,7 +74,15 @@ export class FakeBackend {
   /** As it has said where a write goes, before that is heard. */
   onMerge?: () => void;
   /** As it has read what it answers a load, before that is heard. */
-  onLoad?: () => void;
+  onLoad?: () => void | Promise<void>;
+  /** What it last answered when asked where a write goes. */
+  answeredMerge?: unknown;
+  /**
+   * Other files of text with a document, by the path they are asked for at:
+   * each says "other\n", has nothing waiting, and is owed a store until one
+   * comes that is quiet.
+   */
+  readonly others = new Map<string, { room: string; stores: Store[]; isOwed: boolean }>();
   /** As a store that is newer comes: "stale" has it taken for one that is not. */
   onStore?: (store: Store) => "stale" | void;
   /** As it has kept a store, before that is heard. "silent": it never is. */
@@ -99,7 +107,9 @@ export class FakeBackend {
       while (this.mood === "locked" && (this.lockedFor ?? request.method) === request.method) await wait(5);
       if (request.url === "/internal/documents/waiting") {
         this.asks.push("waiting");
-        this.listed = this.isWaiting ? [{ entry: ENTRY, name: NAME, since: new Date(this.#since).toISOString() }] : [];
+        const since = new Date(Math.min(Date.now(), this.#since)).toISOString();
+        const others = [...this.others.values()].filter(({ isOwed }) => isOwed).map(({ room }) => ({ entry: ENTRY, name: room.slice(ENTRY.length + 1), since }));
+        this.listed = [...(this.isWaiting ? [{ entry: ENTRY, name: NAME, since }] : []), ...others];
         return say(200, this.listed);
       }
       if (request.url === "/internal/merge") {
@@ -107,11 +117,18 @@ export class FakeBackend {
         return this.#merge(body as unknown as { text: string; after: string }, say);
       }
       if (this.mood === "other") return say(409);
+      const other = this.others.get(request.url ?? "");
+      if (other !== undefined) {
+        if (body === undefined) return say(200, { state: null, seed: "other\n", revision: 0, updates: [], includes: null });
+        other.stores.push(body);
+        other.isOwed &&= !body.quiet;
+        return say(200, { updates: [], includes: null });
+      }
       if (request.url !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
       this.asks.push(request.method as string);
       if (body === undefined) {
         const { document } = this;
-        this.onLoad?.();
+        await this.onLoad?.();
         return say(200, document);
       }
       // One that is not newer stores nothing and lets nothing go.
@@ -155,7 +172,8 @@ export class FakeBackend {
     }
     const removed = before.slice(at, at + remove);
     this.onMerge?.();
-    return say(200, { edits: [{ at: place, remove: text.startsWith(removed, place) ? remove : 0, insert }] });
+    this.answeredMerge = { edits: [{ at: place, remove: text.startsWith(removed, place) ? remove : 0, insert }] };
+    return say(200, this.answeredMerge);
   }
 
   /** What it answers a load. */
@@ -169,7 +187,9 @@ export class FakeBackend {
    * every update that waits: the one the oldest write that waits replaced, or
    * else what the file says.
    */
-  get includes(): string {
+  get includes(): string | null {
+    // A file that is deleted says nothing.
+    if (this.mood === "deleted") return null;
     const [oldest] = this.waiting.filter((row) => row.kind === "write");
     return oldest === undefined ? this.head : (oldest as unknown as { base: string }).base;
   }
@@ -215,6 +235,13 @@ export class FakeBackend {
     this.waiting.push({ id: (this.#last += 1), key, at: Date.now(), kind: "write", base, after });
     this.owedSince ??= Date.now();
     return key;
+  }
+
+  /** One more file that is owed a store. Answers its room. */
+  addOther(): string {
+    const room = `${ENTRY}-${randomUUID()}`;
+    this.others.set(`/internal/documents/${ENTRY}/${room.slice(ENTRY.length + 1)}`, { room, stores: [], isOwed: true });
+    return room;
   }
 
   /** A save from a screen that lacked something makes the file say `text`: nothing is handed in that its document lacks. */
@@ -268,8 +295,11 @@ export class World {
     await this.serve(0);
     return this;
   };
+  /** How many writes it remembers having made in a document, if not as many as ever. */
+  remembered?: number;
   serve = async (port: number, sweepMs = 60_000) => {
-    this.service = await serve({ port, secret: SECRET, backendUrl: this.#url, timing: TIMING, sweepMs, awayMs: 100, answerMs: 800 });
+    const { remembered } = this;
+    this.service = await serve({ port, secret: SECRET, backendUrl: this.#url, timing: TIMING, sweepMs, awayMs: 100, answerMs: 800, remembered });
   };
 
   /** Somebody opens the file, with what their computer kept of it (`doc`). */

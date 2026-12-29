@@ -14,6 +14,13 @@ beforeEach(async () => {
 });
 afterEach(() => world.stop());
 
+const health = async () => {
+  const answer = await fetch(`http://localhost:${world.service.port}/health`);
+  return { status: answer.status, ...((await answer.json()) as Health) };
+};
+
+const includes = (version: string) => JSON.stringify({ includes: version });
+
 /** Something typed at the end of the file by somebody who couldn't reach this service. */
 const typedAlone = (what: string) => {
   const doc = new Y.Doc();
@@ -544,9 +551,171 @@ test("each store is later than the one before, of an earlier process too", async
   assert.deepEqual(revisions, revisions.toSorted((a, b) => a - b));
 });
 
-// A page is told which version of the file its document has, after the characters of it.
+// A write this service has noted and not made yet, which the backend no longer knows of.
 
-const includes = (version: string) => JSON.stringify({ includes: version });
+test("a write that waits no more and whose versions the backend has no more is forgotten, and the file has versions again", async () => {
+  const ada = await open("ada");
+  const day = backend.day;
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  assert.equal(world.service.documents.say().unmerged, 1);
+  backend.restore(day); // To before the write: it waits no more,
+  backend.merging = "unknown"; // and its versions are gone.
+  ada.type(0, "typed ");
+  await world.service.documents.pull(ROOM);
+  await until("a version", () => backend.text === "typed one\n");
+  await until("told of it", () => ada.heard.includes(includes(backend.head)));
+  assert.equal(world.service.documents.say().unmerged, 0);
+});
+
+test("a write the backend lists though it has no such versions holds up no typing, and is asked about only as it is listed", async () => {
+  const ada = await open("ada");
+  const day = backend.day;
+  backend.merging = "unknown";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  ada.type(0, "typed ");
+  await until("stored", () => backend.kept === "typed one\n");
+  await wait(300);
+  const { merges } = backend;
+  await wait(300);
+  // No version while the backend has it waiting, and nothing is asked again and again.
+  assert.deepEqual([backend.versions, backend.waiting.length, backend.merges], [[], 1, merges]);
+  assert.equal(world.service.documents.say().unmerged, 1);
+  // Then it waits no more, which this service hears in the answer to a store, and from nobody else.
+  backend.restore(day);
+  ada.type(0, "more ");
+  await until("a version", () => backend.text === "more typed one\n");
+  assert.equal(world.service.documents.say().unmerged, 0);
+});
+
+test("a write that waits no more is kept while the backend only fails to say where it goes", async () => {
+  await open("ada");
+  const day = backend.day;
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  await world.service.documents.pull(ROOM);
+  backend.restore(day);
+  for (let n = 0; n < 3; n += 1) await world.service.documents.pull(ROOM);
+  await wait(200);
+  assert.equal(world.service.documents.say().unmerged, 1);
+});
+
+test("an update that rests on characters this service lacks makes no version and no word of one, until they come", async () => {
+  const ada = await open("ada");
+  await until("told where she is", () => ada.heard.length > 0);
+  const theirs = new Y.Doc();
+  Y.applyUpdate(theirs, buildSeed(NAME, backend.seed));
+  theirs.getText(CONTENT).insert(4, "lost ");
+  const [first, had] = [Y.encodeStateAsUpdate(theirs, Y.encodeStateVector(ada.doc)), Y.encodeStateVector(theirs)];
+  theirs.getText(CONTENT).insert(9, "after\n");
+  // Their save is the file's, and only the later half of what they typed was handed in.
+  backend.handIn(Y.encodeStateAsUpdate(theirs, had));
+  backend.saveOver(textOf(theirs));
+  await world.service.documents.pull(ROOM);
+  await wait(400);
+  assert.deepEqual([ada.heard.includes(includes(backend.head)), backend.text, ada.text()], [false, "one\nlost after\n", "one\n"]);
+  assert.ok(backend.stores.every(({ quiet }) => !quiet));
+  backend.handIn(first);
+  await world.service.documents.pull(ROOM);
+  await until("told", () => ada.heard.includes(includes(backend.head)));
+  assert.deepEqual([ada.text(), backend.text], ["one\nlost after\n", "one\nlost after\n"]);
+});
+
+test("after an update that can't be read, no version is said to be in the document", async () => {
+  const ada = await open("ada");
+  await until("told where she is", () => ada.heard.length > 0);
+  ada.heard.length = 0;
+  backend.handIn(new Uint8Array([1, 2, 3]));
+  backend.saveOver("one\nunreadable\n");
+  await world.service.documents.pull(ROOM);
+  await until("let go", () => backend.waiting.length === 0);
+  await wait(300);
+  assert.deepEqual(ada.heard.filter((one) => one !== "update"), []);
+});
+
+test("an older list that is heard after a newer one takes no word back", async () => {
+  const ada = await open("ada");
+  await until("told where she is", () => ada.heard.length > 0);
+  const old = backend.head;
+  // What waits is read, and before that is answered a store makes a version.
+  backend.onLoad = async () => {
+    backend.onLoad = undefined;
+    ada.type(0, "typed ");
+    await until("a version", () => backend.text === "typed one\n");
+    await until("told of it", () => ada.heard.includes(includes(backend.head)));
+  };
+  await world.service.documents.pull(ROOM);
+  await wait(200);
+  assert.notEqual(backend.head, old);
+  assert.equal(ada.heard.filter((one) => one !== "update").at(-1), includes(backend.head));
+});
+
+test("of a file that is deleted no version is said, and none that is no version", async () => {
+  const ada = await open("ada");
+  await until("told where she is", () => ada.heard.length > 0);
+  backend.mood = "deleted";
+  ada.type(0, "typed ");
+  await until("stored", () => backend.kept === "typed one\n");
+  await wait(300);
+  const ben = await open("ben");
+  await wait(100);
+  assert.deepEqual([...ada.heard, ...ben.heard].filter((one) => one !== "update" && one !== includes(backend.head)), []);
+});
+
+test("a write this service made that waits again is let go by a store that nobody asked for", async () => {
+  const ada = await open("ada");
+  const key = backend.write(4, "two\n");
+  const day = backend.day;
+  await world.service.documents.pull(ROOM);
+  await until("merged", () => ada.text() === "one\ntwo\n" && backend.owedSince === null);
+  backend.restore(day);
+  // She types: the answer to that store lists the write again, and nothing else tells this service.
+  ada.type(0, "typed ");
+  await until("let go", () => backend.waiting.length === 0);
+  await until("a version", () => backend.text === "typed one\ntwo\n");
+  assert.deepEqual([backend.merges, backend.stores.filter(({ wrote }) => wrote === key).length], [1, 2]);
+});
+
+test("only so many writes are remembered as made: an older one that waits again is made again", async () => {
+  await world.service.stop();
+  world.remembered = 2;
+  await world.serve(0);
+  const ada = await open("ada");
+  backend.write(4, "two\n");
+  const day = backend.day;
+  backend.write(0, "a ");
+  backend.write(0, "b ");
+  await world.service.documents.pull(ROOM);
+  await until("merged", () => ada.text() === "b a one\ntwo\n" && backend.owedSince === null);
+  // The first of three is forgotten. Put back to when it waited, it is made a second time.
+  backend.restore(day);
+  await world.service.documents.pull(ROOM);
+  await until("made again", () => ada.text() === "b a one\ntwo\ntwo\n" && backend.waiting.length === 0);
+  assert.equal(backend.merges, 4);
+});
+
+test("it is not well once the backend has listed a file as waiting for too long", async () => {
+  await open("ada");
+  backend.merging = "fails";
+  backend.write(4, "two\n");
+  (backend.waiting[0] as { at: number }).at -= 3_000;
+  await world.service.documents.sweep();
+  const { status, why, waiting, oldestWaitingSeconds, oldestUnmergedSeconds } = await health();
+  assert.deepEqual([status, why, waiting, oldestWaitingSeconds, oldestUnmergedSeconds], [503, "owed", 1, 3, 0]);
+});
+
+test("the sweep sees to every file the backend lists, and not only to the first", async () => {
+  const rooms = Array.from({ length: 12 }, () => backend.addOther());
+  await world.service.documents.sweep();
+  assert.equal(world.service.documents.say().waiting, 12);
+  await until("each stored once, quietly", () => [...backend.others.values()].every(({ stores, isOwed }) => stores.length === 1 && !isOwed));
+  await until("put down", () => world.loaded === 0);
+  assert.equal(rooms.length, backend.others.size);
+});
+
+// A page is told which version of the file its document has, after the characters of it.
 
 test("a page that joins is told which version it has, after it has it", async () => {
   const ada = await open("ada");
@@ -822,11 +991,6 @@ test("while the backend has no such versions for a write, what people type is st
   await wait(300);
   assert.deepEqual([backend.asked, backend.waiting.length, world.service.documents.say().unmerged], [asked, 1, 1]);
 });
-
-const health = async () => {
-  const answer = await fetch(`http://localhost:${world.service.port}/health`);
-  return { status: answer.status, ...((await answer.json()) as Health) };
-};
 
 test("it is not well until the backend has answered it, and is as soon as it has", async () => {
   await world.service.stop();

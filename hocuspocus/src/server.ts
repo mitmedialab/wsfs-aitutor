@@ -18,6 +18,8 @@ export type Settings = {
   awayMs?: number;
   /** How long the backend is waited for. */
   answerMs?: number;
+  /** How many writes from outside each document remembers having made. */
+  remembered?: number;
 };
 
 const SWEEP_MS = 30_000;
@@ -55,8 +57,8 @@ const answer = async (documents: LiveDocuments, secret: string, request: Incomin
 };
 
 export const serve = async (settings: Settings): Promise<Service> => {
-  const { port, secret, backendUrl, timing = TIMING, sweepMs = SWEEP_MS, awayMs = AWAY_MS, answerMs } = settings;
-  const documents = new LiveDocuments(new Backend(backendUrl, secret, answerMs), secret, timing);
+  const { port, secret, backendUrl, timing = TIMING, sweepMs = SWEEP_MS, awayMs = AWAY_MS, answerMs, remembered } = settings;
+  const documents = new LiveDocuments(new Backend(backendUrl, secret, answerMs), secret, timing, remembered);
   const { hocuspocus } = documents;
 
   const http: Server = createServer((request, response) => {

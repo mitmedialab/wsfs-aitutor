@@ -89,7 +89,7 @@ test("what is stored, and what is asked of a write, is as the backend has it", a
 });
 
 test("the tests' backend answers as the backend does", async () => {
-  backend.handIn(new Uint8Array([0, 0]));
+  backend.handIn(Y.encodeStateAsUpdate(new Y.Doc()));
   backend.write(4, "two\n");
   const { updates } = backend.document as { updates: unknown[] };
   assert.equal(updates.length, 2);
@@ -100,7 +100,12 @@ test("the tests' backend answers as the backend does", async () => {
   const waiting = await world.service.documents.sweep().then(() => backend.listed);
   assert.equal(waiting.length, 1);
   for (const one of waiting) fits("Waiting", one);
-  fits("MergeAnswer", { edits: [{ at: 0, remove: 0, insert: "" }] });
+  await world.service.documents.pull(ROOM);
+  await until("asked where the write goes", () => backend.answeredMerge !== undefined);
+  fits("MergeAnswer", backend.answeredMerge);
+  backend.mood = "deleted";
+  fits("StoredDocument", backend.document);
+  assert.equal((backend.document as { includes: unknown }).includes, null);
 });
 
 test("no shape here names something the backend's has not", () => {

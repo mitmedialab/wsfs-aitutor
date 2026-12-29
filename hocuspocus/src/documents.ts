@@ -16,8 +16,15 @@
  * NOTHING HERE COUNTS ON THE ORDER OF WHAT WAITS, nor on this process having
  * begun after the backend's database did. Each thing that waits has a key that
  * is never used twice, and is let go by that key alone. So a database that was
- * put back to an earlier day under a process that kept running loses nothing:
- * what it lists again is taken in or named again, and what is new has a new key.
+ * put back to an earlier day under a process that kept running loses nothing
+ * that was typed: what it lists again is taken in or named again, and what is
+ * new has a new key.
+ *
+ * WHAT IT CAN DO IS MAKE A WRITE TWICE. A write from outside that waits again
+ * after the database was put back is made a second time, and the file then has
+ * its words twice, when this process no longer knows that it made it: the
+ * document was put down and loaded since, the process is another one, or it
+ * was made more than a thousand writes of that document ago (`made`).
  */
 import { Hocuspocus, type Document } from "@hocuspocus/server";
 import * as Y from "yjs";
@@ -73,21 +80,28 @@ type Kept = {
   /** How often the backend was asked for what waits. Each list is known by the number it was asked with. */
   lists: number;
   /** The writes from outside that wait to be merged into it, by their keys, the oldest first; and since when any has. */
-  writes: Map<string, Write>;
+  writes: Map<string, Noted>;
   writesSince?: number;
+  /** One of them was forgotten since the last store began: what the document says is owed a version. */
+  owes: boolean;
   /**
    * The oldest of `writes`, made in a copy of the document. It is in nobody's
    * document until the backend has answered that it stored that copy.
    */
   making?: { key: string; copy: Y.Doc };
   /**
-   * The writes that were made in it here, the newest of them: by key, the number
-   * of lists asked for by the time the backend had answered. One of these in a
-   * list asked for earlier is only an old list. In one asked for later, the
-   * backend has it waiting again (`relisted`): its database was put back. It is
-   * in the document already, so it is named again and never merged again.
+   * The writes that were made in it here, the newest of them, by key. One of
+   * these that the backend lists has to be let go (`relisted`), and is in the
+   * document already: it is named again and never merged again. The list may
+   * be an old one, asked for before the write was made, or the backend's
+   * database was put back. Which of the two is not asked: to name a write that
+   * waits no more costs a store and changes nothing.
+   *
+   * ONE THAT IS OLDER THAN THOSE REMEMBERED, and waits again after the database
+   * was put back, is merged a second time, as is one made before the document
+   * was last loaded: the file then has its words twice.
    */
-  made: Map<string, number>;
+  made: Set<string>;
   relisted: Set<string>;
   /** The merging of `writes`, while it goes on: one at a time. */
   merging?: Promise<void>;
@@ -95,11 +109,25 @@ type Kept = {
    * The version of the file that it is known to have every character of, as
    * everybody who has it open was last told, and the number of the list that
    * said so. `lacks`: an update could not be read, so nothing is known any more.
+   * (One that rests on characters that are missing is another matter: `isWhole`.)
    */
   includes?: string;
   toldOf: number;
   lacks: boolean;
 };
+
+/**
+ * A write that is noted: the numbers of the newest list that had it and of the
+ * newest that didn't, and whether the backend said it has no such versions.
+ */
+type Noted = Write & { seenAt: number; missedAt: number; isUnknown: boolean };
+
+/**
+ * Whether a document has all that its updates rest on. An update that came
+ * without what it was typed after is held by Yjs until that comes, and shows
+ * nowhere in the text: the document says less than whoever handed it in saw.
+ */
+const isWhole = ({ store }: Y.Doc) => store.pendingStructs === null && store.pendingDs === null;
 
 /** The first message of y-protocols' sync: what somebody has, to be sent what they lack. */
 const SYNC_STEP_1 = 0;
@@ -169,6 +197,7 @@ export class LiveDocuments {
   readonly hocuspocus: Hocuspocus<Context>;
   readonly #backend: Backend;
   readonly #timing: Timing;
+  readonly #remembered: number;
   readonly #kept = new WeakMap<Document, Kept>();
   /** For each document that is pulled: the pull under way, and the one that comes after it for whoever asked meanwhile. */
   readonly #pulling = new Map<string, { now: Promise<void>; next?: Promise<void> }>();
@@ -181,7 +210,8 @@ export class LiveDocuments {
   /** "finishing": nobody types any more. "finished": nothing is stored any more, for the next process may have the documents. */
   #stage: "running" | "finishing" | "finished" = "running";
 
-  constructor(backend: Backend, secret: string, timing = TIMING) {
+  constructor(backend: Backend, secret: string, timing = TIMING, remembered = MADE_REMEMBERED) {
+    this.#remembered = remembered;
     this.#backend = backend;
     this.#timing = timing;
     this.hocuspocus = new Hocuspocus({
@@ -392,7 +422,8 @@ export class LiveDocuments {
       toldOf: 0,
       lacks: false,
       writes: new Map(),
-      made: new Map(),
+      owes: false,
+      made: new Set(),
       relisted: new Set(),
     };
     this.#kept.set(document, kept);
@@ -431,7 +462,8 @@ export class LiveDocuments {
    * same as once, and whether it was is not known by its place in any order.
    * Each is named to the backend until a store that named it is answered.
    *
-   * A write is noted for `#merge`, once, unless it was made here already.
+   * A write is noted for `#merge`, once, unless it was made here already. One
+   * that was noted and that this list lacks may be gone (`#forget`).
    * Answers how many updates there were. Everybody is told which version the
    * document has by now, if that is known and news (`#tell`).
    */
@@ -441,12 +473,11 @@ export class LiveDocuments {
     for (const row of updates) {
       const { key } = row;
       if (row.kind === "write") {
-        const madeAt = kept.made.get(key);
-        // In a list asked for before it was made, it is no news. In a later one, the backend has it again.
-        if (madeAt !== undefined) {
-          if (asked > madeAt) kept.relisted.add(key);
-        } else if (!kept.writes.has(key)) {
-          kept.writes.set(key, { base: row.base, after: row.after });
+        const noted = kept.writes.get(key);
+        if (kept.made.has(key)) kept.relisted.add(key);
+        else if (noted !== undefined) noted.seenAt = Math.max(noted.seenAt, asked);
+        else {
+          kept.writes.set(key, { base: row.base, after: row.after, seenAt: asked, missedAt: -1, isUnknown: false });
           kept.writesSince ??= Date.now();
         }
         continue;
@@ -461,16 +492,47 @@ export class LiveDocuments {
       kept.applied.add(key);
       taken += 1;
     }
+    const listed = new Set(updates.map(({ key }) => key));
+    for (const [key, noted] of kept.writes) {
+      // The one that is being stored is let go by that store, and may be gone for that reason.
+      if (listed.has(key) || key === kept.making?.key) continue;
+      noted.missedAt = Math.max(noted.missedAt, asked);
+      this.#forget(document, key);
+    }
     // WHAT THE DOCUMENT HAS NOW is what the backend says a document with all of this list has,
-    // unless a write is known here that is not made in it yet, whatever this list says of it.
+    // unless a write is known here that is not made in it yet, whatever this list says of it,
+    // or an update in it rests on something that is missing.
     // The newest list's word stands: also when it is of an older version, after the database was put back.
-    const isKnown = includes !== null && !kept.lacks && kept.writes.size === 0 && asked >= kept.toldOf;
+    const isKnown = includes !== null && !kept.lacks && isWhole(document) && kept.writes.size === 0 && asked >= kept.toldOf;
     if (isKnown && (includes !== kept.includes || asked === 0)) {
       kept.includes = includes;
       kept.toldOf = asked;
       this.#tell(document);
     } else if (isKnown) kept.toldOf = asked;
     return taken;
+  }
+
+  /**
+   * A WRITE THAT WAS NOTED IS FORGOTTEN ONLY ON TWO WORDS OF THE BACKEND: its
+   * newest list has it no more, and it has no such versions of the file (404 to
+   * `merge`). That is a database put back to before the write, under this
+   * process. Whichever comes first, it waits for the other. Either alone is no
+   * reason: a list lacks a write whose store was answered and not heard, and a
+   * backend that only fails to answer still has it.
+   *
+   * Without this no store of the document would ask for a version again, for as
+   * long as anybody had it open.
+   */
+  #forget(document: Document, key: string): boolean {
+    const kept = this.#keptOf(document);
+    const noted = kept.writes.get(key);
+    if (noted === undefined || !noted.isUnknown || noted.missedAt <= noted.seenAt) return false;
+    console.warn(`${document.name}: write ${key} waits no more and the backend has no such versions: forgotten`);
+    kept.writes.delete(key);
+    if (kept.writes.size === 0) kept.writesSince = undefined;
+    kept.owes = true;
+    kept.changes += 1;
+    return true;
   }
 
   /** Merge the writes that wait, if that isn't going on already. It fails with the first that can't be now. */
@@ -502,12 +564,22 @@ export class LiveDocuments {
     const isOpen = () => this.#stage === "running" && !kept.isOver && !document.isDestroyed;
     while (kept.writes.size > 0 && isOpen()) {
       if (kept.making === undefined) {
-        const [key, { base, after }] = first(kept.writes) as [string, Write];
+        const [key, noted] = first(kept.writes) as [string, Noted];
+        const { base, after } = noted;
         // The places the backend answers are in this text, which the copy says at this moment too.
         const text = this.#tidy(document).toString();
         const copy = new Y.Doc();
         Y.applyUpdate(copy, Y.encodeStateAsUpdate(document));
-        const edits = await this.#backend.merge(readRoom(document.name), { text, base, after });
+        const edits = await this.#backend.merge(readRoom(document.name), { text, base, after }).then(
+          (answered) => ((noted.isUnknown = false), answered),
+          (problem: unknown) => {
+            noted.isUnknown = problem instanceof Refusal && problem.reason === "not-text";
+            if (!this.#forget(document, key)) throw problem;
+            return undefined;
+          },
+        );
+        // Forgotten: on with the next.
+        if (edits === undefined) continue;
         if (edits === null) console.warn(`${document.name}: write ${key} can't be read by the backend, and is let go`);
         else copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
         if (!isOpen()) return;
@@ -577,12 +649,15 @@ export class LiveDocuments {
     // what was typed since, and the updates that are named below.
     if (making !== undefined) Y.applyUpdate(making.copy, Y.encodeStateAsUpdate(document, Y.encodeStateVector(making.copy)));
     const absorbed = [...kept.applied];
+    kept.owes = false;
     // One write is let go by a store: the one this has now, or else one the document had already.
     const wrote = making?.key ?? first(kept.relisted) ?? null;
     const what: Store = {
       ...this.#describe(kept, making?.copy ?? document),
-      // The backend makes no version while a write waits: it is not asked for one.
-      quiet: isQuiet && kept.writes.size === 0,
+      // The backend makes no version while a write waits: it is not asked for one. Nor is one
+      // wanted of a document that lacks what an update in it rests on: it would take the words of
+      // whoever handed that in out of the file.
+      quiet: isQuiet && kept.writes.size === 0 && isWhole(document),
       absorbed,
       wrote,
     };
@@ -603,8 +678,8 @@ export class LiveDocuments {
         kept.making = undefined;
         kept.writes.delete(making.key);
         if (kept.writes.size === 0) kept.writesSince = undefined;
-        kept.made.set(making.key, (kept.lists += 1));
-        if (kept.made.size > MADE_REMEMBERED) kept.made.delete(first(kept.made.keys()) as string);
+        kept.made.add(making.key);
+        if (kept.made.size > this.#remembered) kept.made.delete(first(kept.made) as string);
         // What the document says now is owed a version, whether or not this changes it.
         kept.changes += 1;
         Y.applyUpdate(document, Y.encodeStateAsUpdate(making.copy, Y.encodeStateVector(document)), MADE_HERE);
@@ -613,7 +688,7 @@ export class LiveDocuments {
       const isAll = this.#takeIn(document, listed, asked) === 0;
       kept.settled = isQuiet && isAll ? { changes } : undefined;
       kept.failures = 0;
-      if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0) this.#storeSoon(document, isQuiet);
+      if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0 || kept.owes) this.#storeSoon(document, isQuiet);
       if (kept.writes.size > 0) void this.#merge(document).catch(() => undefined);
     } catch (problem) {
       if (problem instanceof Refusal && problem.reason !== "away") return this.#end(document);

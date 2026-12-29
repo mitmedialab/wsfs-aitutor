@@ -96,14 +96,35 @@ same as once. A store names the keys of the updates its document has
 (`absorbed`) and of the one write it has (`wrote`), and the backend lets go
 exactly those. Nothing is let go by its place in an order, and this service
 keeps no count of how far it has got. So when the backend's database is put
-back to an earlier day while this service runs on, nothing is lost: what waits
-again is taken in again or named again, and what is new has a new key, whatever
-id it was given.
+back to an earlier day while this service runs on, nothing that was typed is
+lost: what waits again is taken in again or named again, and what is new has a
+new key, whatever id it was given.
 
-A write is made in a document once. This service remembers the keys of the
-writes it made in each open document (the newest thousand). A write it made
-that the backend lists again is named again in the next store and not merged
-again. A document it loads has no such memory and needs none: the backend
+A write is made in a document once, with one exception. This service
+remembers the keys of the writes it made in each open document (the newest
+thousand). A write it made that the backend lists again is named again in the
+next store and not merged again.
+
+THE EXCEPTION: A WRITE CAN BE MADE TWICE AFTER THE DATABASE WAS PUT BACK to a
+day when it waited. That happens when this service no longer knows it made the
+write: the document was put down and loaded since, the service was started
+again, or the write was made more than a thousand writes of that document ago.
+The file then has the write's words twice
+([SYNCING.md](../SYNCING.md), "A backup made while a write from outside waits").
+
+A write that was noted and not made yet is forgotten only on two words of the
+backend: its newest list has the write no more, and it answers that it has no
+such versions of the file (404 to `POST /internal/merge`). That is a database
+put back to before the write. Either word alone changes nothing: a list lacks a
+write whose store was answered and not heard, and a backend that only fails to
+answer still has it.
+
+An update that was handed in without what it was typed after is held by Yjs
+and shows nowhere in the text. While a document holds such a one, its stores
+ask for no version and no page is told that it has one (below): the file says
+what the person who saved saw, and a version from here would take their words
+out. The backend goes on listing the file as owed, so `/health` says `owed`
+after five minutes if what is missing never comes. A document it loads has no such memory and needs none: the backend
 hands over the document and what waits as they were at one moment, and lets a
 write go in the step that stores the document that has it, so a write that
 waits is not in the document that was handed over.
