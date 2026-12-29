@@ -59,6 +59,7 @@
   import type { CppRunner, KernelPool, SharedTextFile } from "./Workspace.svelte";
   import { RunHistory } from "./runs.svelte";
   import { questions } from "./asking";
+  import { holding, type Show } from "./holding";
   import type Self from "./Runner.svelte";
   import type {
     Test,
@@ -173,6 +174,8 @@
   const history = $derived(runs ?? alone);
 
   let runningJob = $state<{ interrupt: () => void } | undefined>(undefined);
+  /** What the run waits for, when that is the server: a file of its that is not saved yet. */
+  let wait = $state<Parameters<Show>[0]>(undefined);
   /** Stop has been pressed and the run has not ended yet. */
   let isStopping = $state(false);
 
@@ -295,6 +298,8 @@
             }),
         );
 
+        holding.by(kernel, (one) => (wait = one));
+
         /**
          * Held apart from the call rather than written inline: the pool hands
          * over either kernel, and the C++ one has no `update` (it never draws
@@ -340,6 +345,8 @@
            */
           answer("");
           questions.by(kernel, undefined);
+          holding.by(kernel, undefined);
+          wait = undefined;
           runningJob = undefined;
           isStopping = false;
           const outcome = outcomeOf(live, failure);
@@ -609,7 +616,7 @@
         data-ok="running"
       >
         <span>Run {sharedText.executions.length + 1}</span>
-        <span>running…</span>
+        <span>{wait === undefined ? "running…" : `waiting to ${wait.doing} ${wait.path}: the server hasn't answered yet`}</span>
       </div>
       {#each live as output}
         {@render snippets.output.any(output)}

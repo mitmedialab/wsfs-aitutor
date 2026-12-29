@@ -293,6 +293,30 @@ A program, the tutor and *Restore* have a text, and the version they read it at.
 - **Bytes over a text** end the document and all that waited for it
   (`documents.end`), and everybody is put out of its room.
 
+**A program that runs on a person's page** writes in one of two ways. A text for a
+file that is open in a tab there goes into its document, as typing does
+(`override.ts`), and is done at once. Anything else is a `Write`, and the program
+waits for what the backend says of it **in the end** (`makeChange` in
+[`adapters/index.ts`](frontend/src/lib/wsfs/adapters/index.ts)). It is never told
+"failed" of a write that may still be made, nor "done" of one that was refused:
+
+- **The backend is busy or out of reach:** the program waits, with no limit, and
+  goes on when the write lands. After most of a second the terminal says what it
+  waits for (`holding.ts`).
+- **The backend refuses:** the program gets a `PermissionError`, and the terminal
+  says why. What it wrote is in the file's History.
+- **Stop** gives up on the write (`Workspace.withdraw`): it is not sent again. It can
+  still be made if a request with it was on its way already, and if somebody has
+  typed in that file on this page since. The terminal says that it may not have
+  been saved.
+- **The page goes** as the program waits: the write is in the outbox like any other,
+  and the next visit sends it.
+
+`open(path, "w")` is one write, made when the file is closed, with all that was
+written (`emscripten-fs.ts`). Emptying the file first was a write of its own, which
+could land when the one with the text didn't. A file that a program leaves open is
+written when the program ends, unless it was stopped.
+
 **Then the host merges it into the document, exactly once.** For each write that
 waits, the oldest first (`LiveDocuments.#mergeAll` in `documents.ts`):
 
@@ -830,6 +854,11 @@ also breaks the backend in eight ways and checks that it notices
     is behind it reads what it missed from the logs (`follow`).
     *Test:* `test_a_write_whose_commit_got_no_answer_is_told_to_everybody`
     (`saves.py`).
+    **Whoever waits for a write is told what became of it in the end,** and not of a
+    single try: a program on a page, and the editor's own file system
+    (`makeChange`).
+    *Tests:* `makeChange.InTheEnd` and `makeChange.Stopped` (`adapters/index.ts`),
+    `EMFS.Puts` and `EMFS.Refused` (`emscripten-fs.ts`).
 19. **A file the backend lost is made again, once.** A backup from before it was
     made was put back. Everybody who has it open makes it again
     (`createLostAgain` in `workspace.ts`), under the file's own id. So the first of

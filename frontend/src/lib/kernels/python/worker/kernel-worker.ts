@@ -2,6 +2,7 @@ import type { AsyncMemory } from "./async-memory";
 import {
   catchFailures,
   fileSystemMethods,
+  sayFailures,
   type SyncFileSystem,
 } from "./emscripten-fs";
 import { WorkerBridge, type BridgeMessages } from "./bridge";
@@ -91,8 +92,9 @@ const handler = {
       () => bridge.memory.shownCount,
     );
     manager.input = (prompt) => bridge.calls.call("input", "prompt", prompt);
-    manager.syncFs = catchFailures(
-      bridge.calls.facade<SyncFileSystem>("fs", [...fileSystemMethods]),
+    manager.syncFs = sayFailures(
+      catchFailures(bridge.calls.facade<SyncFileSystem>("fs", [...fileSystemMethods])),
+      (reason) => manager.output(make("stream", "err", `${reason}\n`)),
     );
     manager.pyodide = new PyodideInstance({
       globalThisId: data.globalThisId,

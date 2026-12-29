@@ -67,3 +67,72 @@ export const kernel = async () => {
   await overriddenFs.put("main.py", "through the door");
   return { ...result, requestOps: requests.map((one) => one.op), takenPaths };
 };
+
+type Ruling = "taken" | "refused" | "turned away";
+type Change = "write" | "bytes" | "create" | "folder" | "move" | "delete";
+
+/**
+ * A program makes a change, and the server answers the tries at it with `rulings`,
+ * the last of them for ever. What the program was told, how many changes the
+ * server was sent, and what was said of the program's wait. `stopped`: it is
+ * stopped once the first try is over, and the server takes everything after that,
+ * of which only what was sent since is counted.
+ */
+export const changeFromAProgram = async (change: Change, rulings: Ruling[], { stopped = false }: { stopped?: boolean } = {}) => {
+  let tries = 0;
+  let isBack = false;
+  const { workspace, requests, presentations, transport } = await connectToFake({
+    answer: () => {
+      const ruling = isBack ? "taken" : rulings[Math.min(tries++, rulings.length - 1)];
+      if (ruling === "turned away") throw new Error("busy");
+      return ruling === "refused" ? { rejected: true, reason: "content was already updated", version: "V-9" } : { rejected: false };
+    },
+  });
+  const store = transport.store;
+  if (change === "bytes")
+    transport.store = async (...args) => {
+      if (!isBack && rulings[Math.min(tries++, rulings.length - 1)] === "turned away") throw new Error("busy");
+      return store(...args);
+    };
+  const waits: string[] = [];
+  let withdraw: (() => void) | undefined;
+  const fs = filesystem(workspace, undefined, (wait) => {
+    waits.push(`${wait.doing} ${wait.path}`);
+    withdraw = wait.withdraw;
+    return () => void waits.push("over");
+  });
+  let told: string | undefined;
+  const changing = {
+    write: () => fs.put("main.py", "written"),
+    bytes: () => fs.put("main.py", new Uint8Array([0, 255])),
+    create: () => fs.put("new.py", "written"),
+    folder: () => fs.put("made", null),
+    move: () => requireMethod(fs.move, "move")({ from: "main.py", to: "moved.py" }),
+    delete: () => requireMethod(fs.delete, "delete")("main.py"),
+  }[change]();
+  const over = Promise.resolve(changing).then(
+    () => (told = "done"),
+    (reason: Error) => (told = reason.message),
+  );
+  while (tries === 0) await tick(5);
+  await tick(5);
+  const atFirst = told;
+  const since = { requests: stopped ? requests.length : 0, presentations: presentations.length };
+  if (stopped) {
+    withdraw!();
+    await over;
+    isBack = true;
+    workspace.nudge();
+    await tick(1500); // longer than it takes to try again
+  }
+  await over;
+  const asked = [...requests.slice(since.requests), ...presentations.slice(since.presentations).flat()];
+  const sent = new Set(asked.map(({ transaction }) => transaction)).size;
+  return { ...(atFirst === undefined ? { waited: true } : {}), told, sent, waits, left: workspace.unansweredSince("MAIN") !== undefined };
+};
+
+/** The editor writes a file, which the server refuses in the end. */
+export const refuseTheEditor = async () => {
+  const { workspace } = await connectToFake({ answer: () => ({ rejected: true, reason: "content was already updated", version: "V-9" }) });
+  return provider(workspace).write("main.py", "written").then(() => "done", (reason: Error) => reason.message);
+};

@@ -7,7 +7,7 @@
  * -- so imports resolve against what the tree actually holds rather than
  * against whatever was there when the editor mounted.
  */
-import type { FileOverride } from ".";
+import { makeChange, type FileOverride } from ".";
 import { textOf } from "../content";
 import type { Path } from "../paths";
 import type { Workspace } from "../workspace";
@@ -23,7 +23,7 @@ export type FileProvider = {
   paths: () => Iterable<Path>;
   /** The file's text: the override's, if it holds the file, else the workspace's. Rejects for a path that is not a file. */
   read: (path: Path) => Promise<string>;
-  /** Write through the override if it takes it; else write to the workspace and wait for the server's answer. */
+  /** Write through the override if it takes it; else write to the workspace and wait for what the server says in the end. Rejects if it refuses. */
   write: (path: Path, text: string) => Promise<void>;
   /** Be told when a file appears or disappears. Returns the unsubscribe. */
   watch: (listen: Listener) => Unsubscribe;
@@ -68,7 +68,7 @@ export const provider = (
 
   write: async (path, text) => {
     if (await fileOverride?.put(path, text)) return;
-    void (await workspace.write(path, text).settled);
+    await makeChange(workspace, { doing: "save", path, change: () => workspace.write(path, text) });
   },
 
   /**

@@ -100,6 +100,16 @@ export const beginMatplotlibRun = (pyodide: PyodideAPI, liveUpdates: boolean) =>
 export const endMatplotlibRun = (pyodide: PyodideAPI, draw: boolean) =>
   pyodide.runPython(matplotlibHook(`end_run(${draw ? "True" : "False"})`));
 
+/** Close the files with these descriptors, which the program left open. See `close_files.py`. */
+export const closeFiles = (pyodide: PyodideAPI, descriptors: number[]) => {
+  const namespace = pyodide.globals.get("dict")();
+  try {
+    pyodide.runPython(code.closeFiles(descriptors), { globals: namespace });
+  } finally {
+    namespace.destroy();
+  }
+};
+
 export const unloadLocalModules = async (pyodide: PyodideAPI, root: string) => {
   const unloadedModules = await pyodide.runPythonAsync(code.unloadLocalModules(root));
   const report: string = unloadedModules.__str__();

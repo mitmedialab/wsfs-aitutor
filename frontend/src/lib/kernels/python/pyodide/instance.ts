@@ -6,6 +6,7 @@ import {
   patchMatplotlib,
   beginMatplotlibRun,
   endMatplotlibRun,
+  closeFiles,
   unloadLocalModules,
   tryResolveProblematicDependencies,
   loadMsgFilterAndCollectPackages,
@@ -182,6 +183,7 @@ export class PyodideInstance {
   pyodide?: PyodideAPI;
   root?: string;
   private flushStdout?: () => void;
+  private files?: EMFS;
   private plots = false;
 
   constructor(options: {
@@ -218,7 +220,8 @@ export class PyodideInstance {
       console.error("Error creating mount directory in FS", e, root);
     }
 
-    this.pyodide.FS.mount(new EMFS(this.pyodide, manager.syncFs), {}, root);
+    this.files = new EMFS(this.pyodide, manager.syncFs);
+    this.pyodide.FS.mount(this.files, {}, root);
     this.pyodide.registerJsModule("js", this.proxiedGlobalThis);
 
     // Names a program has always found already there; see `patch_matplotlib.py`,
@@ -349,6 +352,20 @@ export class PyodideInstance {
       .runPythonAsync(code, { filename })
       .catch((error) => error);
 
+    const stopped =
+      result instanceof this.pyodide.ffi.PythonError &&
+      result.type === "KeyboardInterrupt";
+
+    // Not after Stop, which has a second to be done: what such a file holds is not saved.
+    const unsavedFiles = this.files?.unsavedFiles() ?? [];
+    if (unsavedFiles.length > 0 && !stopped) {
+      try {
+        closeFiles(this.pyodide, unsavedFiles);
+      } catch (error) {
+        console.warn("could not close the files a program left open", error);
+      }
+    }
+
     /**
      * WHAT THE RUN LEFT ON ITS LAST LINE. A program whose final print has no
      * newline -- `print("abc", end=" ")` -- ends with that text in two places
@@ -381,9 +398,6 @@ export class PyodideInstance {
      * its worker is shut down, and a render can take most of that; the
      * figures are closed without being drawn.
      */
-    const stopped =
-      result instanceof this.pyodide.ffi.PythonError &&
-      result.type === "KeyboardInterrupt";
     try {
       endMatplotlibRun(this.pyodide, !stopped);
     } catch (error) {

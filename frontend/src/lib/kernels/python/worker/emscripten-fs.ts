@@ -9,6 +9,7 @@
 
 import type { PyodideAPI } from "pyodide";
 import type { SyncResult } from "../utils";
+import { InterruptedError } from "./channel";
 import { contents, resizeBytes, type Contents } from "../contents";
 
 /** What is known about a path without reading its contents. */
@@ -22,7 +23,9 @@ export type Entry = {
  *
  * An open file is held whole in the worker and written back with a single
  * `put` when it is closed, so `get` and `put` are called once per open file
- * rather than once per read or write. Python's `flush()` does not reach the
+ * rather than once per read or write. That goes for the emptying in
+ * `open(path, "w")` too: the host is not told of an empty file that the program
+ * is about to fill. Python's `flush()` does not reach the
  * host, and a run that is terminated mid-write never gets to `put` at all.
  */
 export interface SyncFileSystem {
@@ -92,6 +95,27 @@ export const catchFailures = (fs: SyncFileSystem): SyncFileSystem =>
     ]),
   ) as unknown as SyncFileSystem;
 
+/** The operations that change something, which a program can be refused. */
+const changes = ["put", "delete", "move"] as const;
+
+/**
+ * Have `say` told why the host refused a change. Python is told that an
+ * operation failed by a number, which has no room for a reason.
+ */
+export const sayFailures = (fs: SyncFileSystem, say: (reason: string) => void): SyncFileSystem => ({
+  ...fs,
+  ...Object.fromEntries(
+    changes.map((method) => [
+      method,
+      (opts: any) => {
+        const result = (fs[method] as any)(opts) as SyncResult<undefined>;
+        if (!result.ok && !(result.error instanceof InterruptedError)) say(result.error.message);
+        return result;
+      },
+    ]),
+  ),
+});
+
 const convertSyncResult = <T, E>(
   FS: PyodideAPI["FS"],
   ERRNO_CODES: PyodideAPI["ERRNO_CODES"],
@@ -143,7 +167,6 @@ const DIR_MODE = 16895; // 040777
 const FILE_MODE = 33206; // 100666
 const SEEK_CUR = 1;
 const SEEK_END = 2;
-const O_TRUNC = 512;
 
 const methods = (
   {
@@ -178,6 +201,25 @@ const methods = (
     timestamp?: number;
     /** Set while a stream holds contents the host has not been told about. */
     pendingSize?: number;
+    /** The open stream that emptied this file, which the host hears of when it closes. */
+    emptiedBy?: FS.FSStream;
+  };
+
+  /**
+   * Emscripten empties a file (`setattr`) and then opens it, for one
+   * `open(path, "w")`. `emptied` is the file between the two.
+   */
+  let isOpening = false;
+  let emptied: CustomNode | undefined;
+  const open = FS.open.bind(FS);
+  FS.open = (...args: Parameters<typeof open>) => {
+    isOpening = true;
+    try {
+      return open(...args);
+    } finally {
+      isOpening = false;
+      emptied = undefined;
+    }
   };
 
   const isCustomNode = (node: FS.FSNode): node is CustomNode =>
@@ -227,7 +269,8 @@ const methods = (
       logCall("nodeOps.setattr", { node: node.name, attr });
       if (!attr) return;
       if (attr.mode !== undefined) node.mode = attr.mode;
-      if (attr.size !== undefined) truncate(node, attr.size);
+      if (attr.size === 0 && isOpening && FS.isFile(node.mode)) emptied = node;
+      else if (attr.size !== undefined) truncate(node, attr.size);
       if (attr.timestamp !== undefined)
         (node as CustomNode).timestamp = attr.timestamp;
     },
@@ -312,8 +355,8 @@ const methods = (
     return fileData;
   };
 
-  const isTruncating = (stream: FS.FSStream) =>
-    (stream.flags & O_TRUNC) === O_TRUNC;
+  /** Open, and holding what the host has not been told. */
+  const unsavedStreams = new Set<FS.FSStream>();
 
   const grow = (stream: CustomStream, size: number) => {
     if (size > bytesOf(stream).length)
@@ -326,12 +369,17 @@ const methods = (
       const path = realPath(stream.object);
       logCall("streamOps.open", { path, flags: stream.flags });
       if (!FS.isFile(stream.object.mode)) return;
-      const shouldTruncate = isTruncating(stream);
+      const node = stream.object as CustomNode;
+      const isEmptying = emptied === node;
+      if (isEmptying) {
+        node.pendingSize = 0;
+        node.emptiedBy = stream;
+        unsavedStreams.add(stream);
+      }
       Object.assign(stream as CustomStream, {
-        fileData: shouldTruncate ? new Uint8Array() : readBytes(path),
-        dirty: shouldTruncate,
+        fileData: node.emptiedBy === undefined ? readBytes(path) : new Uint8Array(),
+        dirty: isEmptying,
       });
-      if (shouldTruncate) (stream.object as CustomNode).pendingSize = 0;
     },
 
     close: (stream) => {
@@ -342,7 +390,11 @@ const methods = (
         fileData: undefined,
         dirty: false,
       });
-      (stream.object as CustomNode).pendingSize = undefined;
+      const node = stream.object as CustomNode;
+      if (node.emptiedBy === stream) node.emptiedBy = undefined;
+      unsavedStreams.delete(stream);
+      // Unless it is open a second time, and that one holds something still.
+      if (![...unsavedStreams].some((one) => one.object === node)) node.pendingSize = undefined;
       if (dirty && fileData !== undefined) writeBytes(path, fileData);
     },
 
@@ -366,6 +418,7 @@ const methods = (
         pendingSize: fileData.length,
       });
       (stream as CustomStream).dirty = true;
+      unsavedStreams.add(stream);
       return length;
     },
 
@@ -409,6 +462,7 @@ const methods = (
     nodeOps,
     streamOps,
     createNode,
+    unsavedFiles: () => [...unsavedStreams].flatMap(({ fd }) => fd ?? []),
   };
 };
 
@@ -429,6 +483,11 @@ export class EMFS implements Emscripten.FileSystemType {
     );
   }
 
+  /** The descriptors of open files holding what the host has not been told. */
+  unsavedFiles(): number[] {
+    return this.methods.unsavedFiles();
+  }
+
   mount(_: FS.Mount) {
     return this.methods.createNode(null, "/", DIR_MODE);
   }
@@ -441,4 +500,49 @@ export class EMFS implements Emscripten.FileSystemType {
     console.warn("EMFS syncfs called, but not implemented.");
     return;
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`, and
+// `suede.nests/README.md`). Erased like every other type.
+import type { Expect, Invoke, Table } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { runInFiles } from "./emscripten-fs.harness";
+
+declare namespace EMFS {
+  /**
+   * The host hears of a file once, when the program closes it, and never of the
+   * emptying in `open(..., "w")` by itself: that was a save of its own, which could
+   * be made when the one with the text wasn't. A file opened so and not written to
+   * is empty; one that is opened a second time meanwhile reads as empty; and one
+   * that a program never closed is written when it ends.
+   */
+  export type Puts = Table<
+    typeof runInFiles,
+    [
+      [args: [['with open("data.txt", "w") as f: f.write("a\\nb\\n")']], expected: { puts: ['data.txt: "a\\nb\\n"']; says: ['data.txt: "a\\nb\\n"'] }],
+      [args: [['open("data.txt", "w").close()']], expected: { puts: ['data.txt: ""']; says: ['data.txt: ""'] }],
+      [
+        args: [['f = open("data.txt", "w")', 'f.write("new")', 'print([open("data.txt").read(), os.path.getsize("data.txt")])', "f.close()"]],
+        expected: { puts: ['data.txt: "new"']; printed: ["['', 0]"]; says: ['data.txt: "new"'] },
+      ],
+      [args: [['f = open("data.txt", "w")', 'f.write("left open")']], expected: { puts: []; atTheEnd: ['data.txt: "left open"']; says: ['data.txt: "left open"'] }],
+      [
+        args: [['import csv', 'rows = csv.writer(open("data.txt", "w"))', 'rows.writerow([1, 2])']],
+        expected: { puts: []; atTheEnd: ['data.txt: "1,2\\r\\n"']; says: ['data.txt: "1,2\\r\\n"'] },
+      ],
+      [args: [['f = open("data.txt", "w")']], expected: { puts: []; atTheEnd: ['data.txt: ""']; says: ['data.txt: ""'] }],
+      [args: [['with open("data.txt", "a") as f: f.write("more\\n")']], expected: { puts: ['data.txt: "old\\nmore\\n"']; says: ['data.txt: "old\\nmore\\n"'] }],
+      [args: [['os.truncate("data.txt", 0)']], expected: { puts: ['data.txt: ""']; says: ['data.txt: ""'] }],
+      [args: [['with open("data.txt", "w") as f: f.write("one")', 'print(open("data.txt").read())']], expected: { puts: ['data.txt: "one"']; printed: ["one"]; says: ['data.txt: "one"'] }],
+      [args: [['print(open("data.txt").read())']], expected: { puts: []; printed: ["old", ""]; says: ['data.txt: "old\\n"'] }],
+      [args: [['with open("new.txt", "w") as f: f.write("n")']], expected: { puts: ['new.txt: ""', 'new.txt: "n"']; says: ['data.txt: "old\\n"', 'new.txt: "n"'] }],
+    ]
+  >;
+
+  /** A write that the host refuses raises in the program, and the reason, which Python has no room for, is told apart. */
+  export type Refused = Expect<
+    Invoke<typeof runInFiles, [['with open("data.txt", "w") as f: f.write("mine")'], { refuses: "data.txt was not saved" }]>,
+    "=",
+    { puts: ['data.txt: "mine"']; raised: "PermissionError"; told: ["data.txt was not saved"]; says: ['data.txt: "old\\n"'] }
+  >;
 }

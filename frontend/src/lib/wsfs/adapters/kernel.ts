@@ -12,8 +12,8 @@ import type {
 } from "../../kernels/python";
 import type { Metadata } from "../contract";
 import type { Path } from "../paths";
-import type { Workspace } from "../workspace";
-import type { FileOverride } from ".";
+import type { Submission, Workspace } from "../workspace";
+import { makeChange, type FileOverride, type Hold, type Wait } from ".";
 
 const DIRECTORY = { directory: true } as const;
 
@@ -28,12 +28,16 @@ const measureSize = (contents: Contents) =>
  * Reads prefer `fileOverride` (an open document) to stored content. A blob
  * whose bytes the server has lost reads as no file at all, and `stat` answers
  * only from what is already in hand. Writes go through `fileOverride` first,
- * as they do for the editor, and every change waits for the server's answer.
+ * as they do for the editor. Every change waits for what the server says of it in
+ * the end (`makeChange`), and `hold` is told of each wait.
  */
 export const filesystem = (
   workspace: Workspace,
   fileOverride?: FileOverride,
+  hold?: Hold,
 ): FileSystem.CreateReadWrite => {
+  const make = (doing: Wait["doing"], path: Path, change: () => Submission) => makeChange(workspace, { doing, path, change, hold });
+
   const entryAt = (path: Path): Metadata | undefined =>
     workspace.index().at(path);
 
@@ -84,12 +88,7 @@ export const filesystem = (
     },
 
     put: async (path, value) => {
-      // The filesystem's caller waits for the server's answer, because a
-      // script that writes a file and reads it back expects to be told.
-      if (value === null) {
-        await workspace.folder(path).settled;
-        return;
-      }
+      if (value === null) return make("make", path, () => workspace.folder(path));
       /**
        * Through the door first. A script writing a file somebody has open is the
        * commonest way a shared document gets left describing a file that has
@@ -97,12 +96,12 @@ export const filesystem = (
        * than repair afterwards.
        */
       if (typeof value === "string" && (await fileOverride?.put(path, value))) return;
-      await workspace.write(path, value).settled;
+      await make("save", path, () => workspace.write(path, value));
     },
 
-    move: async ({ from, to }) => void (await workspace.move(from, to).settled),
+    move: ({ from, to }) => make("move", from, () => workspace.move(from, to)),
 
-    delete: async (path) => void (await workspace.remove(path).settled),
+    delete: (path) => make("delete", path, () => workspace.remove(path)),
   };
 };
 

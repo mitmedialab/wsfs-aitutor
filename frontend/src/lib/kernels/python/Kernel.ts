@@ -38,6 +38,11 @@ export type Environment = {
    * that is never coming, so this is the only thing that distinguishes them.
    */
   patience?: Patience;
+  /**
+   * The run is being stopped. A call of its that the page hasn't answered yet
+   * never will be of any use to it.
+   */
+  onStop?: () => void;
 };
 
 export namespace Run {
@@ -247,6 +252,7 @@ export default class PythonKernel {
   /** Interrupt the currently executing Python code, if any. */
   interrupt() {
     this.bridge.memory.interrupt();
+    this.environment.onStop?.();
   }
 
   /** Clear the interrupt flag before a new operation starts. */
@@ -261,6 +267,7 @@ export default class PythonKernel {
   kill() {
     if (this.dead) return;
     this.dead = true;
+    this.environment.onStop?.();
     this.worker.terminate();
     this.bridge.dispose();
     this.callbacks.output?.(

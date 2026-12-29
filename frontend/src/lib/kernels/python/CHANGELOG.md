@@ -18,6 +18,22 @@ changes are listed here rather than signaled by a version bump.
   only builds the name of a package as it runs, as in
   `__import__("num" + "py")`, no longer finds numpy there.
 
+- **`open(path, "w")` is one `put`, when the file is closed.** The host used to
+  be told of an empty file first. It could take that and refuse the text, or answer
+  it late, and then had an empty file. A file opened so and not written to is still
+  put, empty. `os.truncate` still puts at once.
+- **A file that a program leaves open is written when the program ends,** as by
+  Python itself (`close_files.py`). It never was, since the kernel's Python goes
+  on. Not after Stop.
+- **A refused `put`, `move` or `delete` says why.** Python is told by a number that
+  has no room for a reason, so the message of the host's error is printed to
+  `stderr` as well.
+
+### Added
+
+- **`Environment.onStop`,** called when a run is stopped, for a host whose answer to
+  a blocked call isn't wanted any more.
+
 ### Fixed
 
 - **A run writes no `__init__.py`.** Putting a folder on `sys.path` wrote an

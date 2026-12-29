@@ -14,6 +14,7 @@ import { Kernel, Output } from "../kernels/python";
 import { CppKernel } from "../kernels/cpp";
 import fs from "../kernels/python/fs";
 import { questions } from "./asking";
+import { holding } from "./holding";
 import { WarmPool } from "./pool";
 
 const ROOT = "/home/pyodide";
@@ -63,8 +64,14 @@ export const kernelPoolFor = (
     create: () => {
       const slot: { kernel?: Kernel } = {};
       slot.kernel = new Kernel({
-        fs: fs.readWrite({ ...filesystem(workspace, override), root: ROOT }),
+        fs: fs.readWrite({
+          ...filesystem(workspace, override, (wait) => holding.begin(slot.kernel, wait)),
+          root: ROOT,
+        }),
         input: (prompt) => questions.ask(slot.kernel, prompt),
+        // A server out of reach, or a person thinking about an answer, is waited for until Stop.
+        patience: { interval: 250, limit: Infinity },
+        onStop: () => holding.withdraw(slot.kernel),
       });
       return slot.kernel;
     },
