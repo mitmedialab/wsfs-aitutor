@@ -60,3 +60,4 @@ digits | e2e/browser/storm.mjs | 1103[5]15245 | The multiplier of the C library'
 digits | COLLABORATION.md | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.
 digits | backend/docker/dev.compose.yml | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.
 digits | backend/docker/y-sweet-server/compose.yml | max-body-size[= ]10000000[0] | The most bytes Y-Sweet takes in one update, 100 MB.
+digits | hocuspocus/test/backend-shapes.json | "exp": 41024[4]4800 | When the example token ends, in seconds since 1970: the first second of 2100. Written by backend/scripts/write_backend_shapes.py; the token is signed with a secret that is in the same file and signs nothing else.

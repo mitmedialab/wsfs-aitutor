@@ -220,14 +220,23 @@ def is_the_host(authorization: str | None) -> bool:
     return authorization is not None and hmac.compare_digest(authorization.encode(), f"Bearer {read_secret()}".encode())
 
 
-def sign_token(room: str, user: UUID, *, writable: bool) -> str:
+def sign_token(
+    room: str, user: UUID, *, writable: bool, secret: str | None = None, expires: int | None = None
+) -> str:
     """What a browser shows the host to join this one room, as this person, and
-    to change it only if `writable`."""
+    to change it only if `writable`. `secret` and `expires` are the
+    environment's and `TOKEN_SECONDS` from now, unless somebody who writes an
+    example down says them (`scripts/write_backend_shapes.py`)."""
     says = json.dumps(
-        {"room": room, "user": str(user), "write": writable, "exp": int(time.time()) + TOKEN_SECONDS}
+        {
+            "room": room,
+            "user": str(user),
+            "write": writable,
+            "exp": int(time.time()) + TOKEN_SECONDS if expires is None else expires,
+        }
     )
     said = _encode(says.encode())
-    return f"{said}.{_encode(hmac.digest(read_secret().encode(), said.encode(), hashlib.sha256))}"
+    return f"{said}.{_encode(hmac.digest((secret or read_secret()).encode(), said.encode(), hashlib.sha256))}"
 
 
 def _encode(data: bytes) -> str:

@@ -478,5 +478,24 @@
     ],
     "title": "Waiting",
     "type": "object"
+  },
+  "examples": {
+    "close": [
+      {
+        "user": null
+      },
+      {
+        "user": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+      }
+    ],
+    "pass": {
+      "exp": 4102444800,
+      "room": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "user": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "write": true
+    },
+    "pull": {},
+    "secret": "test-secret-for-the-shapes-file",
+    "token": "eyJyb29tIjogImFhYWFhYWFhLWFhYWEtNGFhYS04YWFhLWFhYWFhYWFhYWFhYS1iYmJiYmJiYi1iYmJiLTRiYmItOGJiYi1iYmJiYmJiYmJiYmIiLCAidXNlciI6ICJjY2NjY2NjYy1jY2NjLTRjY2MtOGNjYy1jY2NjY2NjY2NjY2MiLCAid3JpdGUiOiB0cnVlLCAiZXhwIjogNDEwMjQ0NDgwMH0.6m3Wrw6FFaLIbAgChlr7Xo9TkzuyMjxNdJh2YzoDhaQ"
   }
 }
