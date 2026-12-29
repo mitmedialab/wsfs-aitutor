@@ -15,28 +15,12 @@
  * may use the stack: whatever that saved would be gone with the earlier one.
  */
 import { launch } from "./agent.mjs";
+import { dump, putBack, tidyUp } from "./backups.mjs";
 import { check, finish, until } from "./collab.mjs";
 import { backendIsBack, classmates, container, docker, editorInFront, show, storedDocument, textInFront, wait } from "./people.mjs";
 
-if (!process.env.DEV_ID) throw new Error("say which stack: DEV_ID=<id>, never the one without a name");
-const [HOST, BACKEND, DB] = ["hocuspocus", "backend", "db"].map(container);
+const [HOST, BACKEND] = ["hocuspocus", "backend"].map(container);
 const say = (value) => JSON.stringify(value);
-const admin = (sql) => docker("exec", DB, "psql", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "template1", "-Atc", sql).trim();
-/** `name` becomes the database that the stack uses, which is called `kept` from then on. Nobody may be connected in between. */
-const swap = (name, kept) => {
-  admin("ALTER DATABASE postgres ALLOW_CONNECTIONS false");
-  admin("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = 'postgres'");
-  for (let tries = 1; ; tries++)
-    try {
-      admin(`ALTER DATABASE postgres RENAME TO ${kept}`);
-      break;
-    } catch (reason) {
-      if (tries === 20) throw reason;
-    }
-  admin(`ALTER DATABASE ${name} RENAME TO postgres`);
-  admin("ALTER DATABASE postgres ALLOW_CONNECTIONS true");
-};
-
 const typeLines = async (person, count) => {
   for (let n = 0; n < count; n++) {
     const row = `${person.name} ${person.rows.length} says so`;
@@ -54,7 +38,6 @@ const goTo = async (page, name, isAtEnd = true) => {
 };
 
 const browser = await launch();
-let isSwapped = false;
 try {
   const { people, create } = await classmates(browser, "backup", ["ada", "ben"], { height: 2600 });
   const [ada, ben] = people;
@@ -68,7 +51,7 @@ try {
   await wait(4000);
   const before = [...ada.rows, ...ben.rows].length;
 
-  docker("exec", DB, "sh", "-c", "dropdb -U postgres --if-exists earlier && pg_dump -Fc -U postgres postgres -f /tmp/earlier.dump && createdb -U postgres -T template0 earlier && pg_restore -U postgres -d earlier /tmp/earlier.dump && rm /tmp/earlier.dump");
+  dump();
   console.log(`        dumped after ${before} lines`);
 
   await Promise.all([typeLines(ada, 5), typeLines(ben, 5)]);
@@ -91,8 +74,7 @@ try {
   await wait(4000);
   const startedAt = docker("inspect", "-f", "{{.State.StartedAt}}", HOST);
   docker("stop", BACKEND);
-  swap("earlier", "present");
-  isSwapped = true;
+  putBack();
   docker("start", BACKEND);
   await backendIsBack();
   const back = Date.now();
@@ -131,15 +113,7 @@ try {
   check(false, "it ran to its end", String(reason?.stack ?? reason).split("\n").slice(0, 3).join(" ").slice(0, 400));
 } finally {
   await browser.close();
-  if (isSwapped) {
-    docker("stop", BACKEND);
-    docker("stop", HOST);
-    swap("present", "earlier");
-    docker("start", BACKEND);
-    docker("start", HOST);
-    await backendIsBack();
-  }
-  docker("start", BACKEND);
-  admin("DROP DATABASE IF EXISTS earlier");
+  tidyUp();
+  await backendIsBack();
 }
 process.exit(finish());

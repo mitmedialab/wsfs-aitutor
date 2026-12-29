@@ -270,6 +270,16 @@ its own database back at the end. Nothing else may use the stack meanwhile:
 DEV_ID=<id> node e2e/browser/backup.mjs
 ```
 
+`browser/incomplete.mjs` puts one back that lacks what a student typed since, while
+what she typed after that is in her outbox, and she doesn't open the files again.
+The host's `/health` then counts them (`incomplete`), and says `owed` after five
+minutes. One is whole again once she opens it in the same browser, and the other is
+no longer counted once it is deleted. Takes about eight minutes, alone on the stack:
+
+```bash
+DEV_ID=<id> node e2e/browser/incomplete.mjs
+```
+
 `browser/restore-while-typing.mjs` puts an older version back, from History, while
 two others type in the file: with the documents' host there (`up`), and with it
 stopped before the restore and started 20 s after (`away`). The restored text is

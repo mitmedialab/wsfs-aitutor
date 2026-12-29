@@ -248,6 +248,23 @@ export const noteWhatIsTold = (page) =>
     }, 40);
   });
 
+/** What the documents' host answers at `/health`: its status, and what it says. */
+export const health = async () => {
+  const port = docker("port", container("hocuspocus"), "1234").trim().split("\n")[0]?.split(":").at(-1);
+  const answer = await fetch(`http://127.0.0.1:${port}/health`);
+  return { status: answer.status, ...(await answer.json()) };
+};
+/** Asks until `is`, for `most` ms. Answers the last thing said, and after how many seconds. */
+export const healthUntil = async (is, most) => {
+  const began = Date.now();
+  for (;;) {
+    const said = await health().catch((reason) => ({ status: 0, why: String(reason) }));
+    const after = (Date.now() - began) / 1000;
+    if (is(said) || after * 1000 > most) return { ...said, after };
+    await wait(250);
+  }
+};
+
 /** Whether the backend answers, whatever it says. */
 const isBackendUp = async () => ((await fetch(`${APP}/backend/dev/login`).catch(() => undefined))?.status ?? 500) < 500;
 export const backendIsBack = async () => {

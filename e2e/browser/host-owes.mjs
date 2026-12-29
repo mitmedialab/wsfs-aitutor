@@ -15,28 +15,11 @@
  */
 import { launch } from "./agent.mjs";
 import { check, finish, until } from "./collab.mjs";
-import { backendIsBack, classmates, container, docker, editorInFront, show, storedDocument, textInFront, wait } from "./people.mjs";
+import { backendIsBack, classmates, container, docker, editorInFront, health, healthUntil, show, storedDocument, textInFront, wait } from "./people.mjs";
 
 if (process.env.DEV_ID === undefined) throw new Error("say which stack's host to stop: DEV_ID=<id>");
 const [HOST, BACKEND] = [container("hocuspocus"), container("backend")];
 const say = (value) => JSON.stringify(value);
-
-/** What `/health` answers: its status, and what it says. */
-const health = async () => {
-  const port = docker("port", HOST, "1234").trim().split("\n")[0]?.split(":").at(-1);
-  const answer = await fetch(`http://127.0.0.1:${port}/health`);
-  return { status: answer.status, ...(await answer.json()) };
-};
-/** Asks until `is`, for `most` ms. Answers the last thing said, and after how many seconds. */
-const healthUntil = async (is, most) => {
-  const began = Date.now();
-  for (;;) {
-    const said = await health().catch((reason) => ({ status: 0, why: String(reason) }));
-    const after = (Date.now() - began) / 1000;
-    if (is(said) || after * 1000 > most) return { ...said, after };
-    await wait(250);
-  }
-};
 
 const scenarios = {
   owed: async (browser) => {
