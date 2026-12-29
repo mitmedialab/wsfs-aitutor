@@ -31,7 +31,9 @@ const createPool = ({
   retryDelayMs = 1_000,
   spare,
   lazy,
+  isUsable,
 }: {
+  isUsable?: (value: StandIn) => boolean;
   spare?: number;
   lazy?: boolean;
   max?: number;
@@ -56,9 +58,18 @@ const createPool = ({
       },
     };
   };
-  const pool = new WarmPool({ create, max, retryDelayMs, spare, lazy });
+  const pool = new WarmPool({ create, max, retryDelayMs, spare, lazy, isUsable });
   onTestFinished(() => void pool.close());
   return { pool, log };
+};
+
+/** The first one breaks while it is kept ready. Which one is handed out, and what was made. */
+export const brokenWhileReady = async () => {
+  const { pool, log } = createPool({ spare: 1, isUsable: ({ n }) => n !== 1 });
+  await drain();
+  const lease = await pool.acquire();
+  await drain();
+  return { leased: lease.value.n, log };
 };
 
 /** A pool of two, warmed, then one resource leased, used and released. */

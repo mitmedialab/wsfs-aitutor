@@ -65,6 +65,13 @@ export namespace FileSystem {
     /** List entries for a directory path. */
     listDirectory: ListDirectory;
     /**
+     * Say whether a path has anything, and whether a directory. Nothing for one that
+     * has none, as `get`. Provide it if reading a file can fail or take long: without
+     * it `stat` is asked, or else the file is read, and one that can't be read keeps
+     * a program from listing its folder, and from every import.
+     */
+    look?: (path: string) => Awaitable<{ directory: boolean } | undefined | null>;
+    /**
      * Describe a path without producing its contents.
      *
      * Only worth providing when size is cheaper to answer than contents:
@@ -121,6 +128,7 @@ export const empty = (root = defaultRoot, log = false): RootedFileSystem => {
   return {
     root,
     get: (opts) => (trace("get", opts), notFound(opts.path)),
+    look: (opts) => (trace("look", opts), notFound(opts.path)),
     stat: (opts) => (trace("stat", opts), notFound(opts.path)),
     put: (opts) => (trace("put", opts), ok(undefined)),
     delete: (opts) => (trace("delete", opts), ok(undefined)),
@@ -188,7 +196,7 @@ export const readOnly = (
   base?: RootedFileSystem,
 ): RootedFileSystem => {
   setDefaults(options);
-  const { get, listDirectory, stat } = options;
+  const { get, listDirectory, look, stat } = options;
   const fallback = base ?? empty(options.root, options.log);
   const at = sanitizer(options);
 
@@ -206,14 +214,21 @@ export const readOnly = (
   };
 
   const measure = measureByReading(reader.get);
+  const describe: RootedFileSystem["stat"] = stat
+    ? (opts) =>
+        awaitables.map(stat(at(opts)), (entry) =>
+          entry ? ok(entry) : measure(opts),
+        )
+    : measure;
   return {
     ...reader,
-    stat: stat
+    stat: describe,
+    look: look
       ? (opts) =>
-          awaitables.map(stat(at(opts)), (entry) =>
-            entry ? ok(entry) : measure(opts),
+          awaitables.map(look(at(opts)), (kind) =>
+            kind ? ok(kind) : fallback.look(opts),
           )
-      : measure,
+      : describe,
   };
 };
 

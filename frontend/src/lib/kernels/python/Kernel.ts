@@ -182,8 +182,17 @@ export default class PythonKernel {
     runEnd: undefined as (() => void) | undefined,
   };
 
-  /** Settles once Pyodide has loaded in the worker. `run` and `load` wait for it themselves. */
+  /**
+   * Settles once Pyodide has loaded in the worker, and rejects if it can't be. `run` and
+   * `load` wait for it themselves.
+   */
   readonly ready: Promise<void>;
+
+  /** Whether it is known that nothing will ever run here: Python couldn't start, or was shut down. */
+  get isBroken() {
+    return this.dead || this.cantStart;
+  }
+  private cantStart = false;
 
   /**
    * How long a run gets to answer an interrupt before its worker is shut down.
@@ -241,18 +250,31 @@ export default class PythonKernel {
       patience: environment.patience,
     };
 
-    this.ready = new Promise((resolve) => {
+    this.ready = new Promise((resolve, reject) => {
+      const fail = (why: string) => {
+        this.cantStart = true;
+        reject(Object.assign(new Error(`Python could not start: ${why}`), { name: "KernelError" }));
+      };
+      // Its code couldn't be fetched, say. Once Python runs, this changes nothing.
+      worker.addEventListener("error", (event) => {
+        if (!hasStarted) fail(event.message || "its code could not be loaded");
+      });
+      let hasStarted = false;
       const onInitializeEnd = (ev: MessageEvent) => {
         if (!ev.data) return;
         const data = ev.data as Kernel.Response;
         if (data.type === "initializeEnd") {
           worker.removeEventListener("message", onInitializeEnd);
+          if (data.failure !== undefined) return fail(data.failure);
+          hasStarted = true;
           resolve();
         }
       };
       worker.addEventListener("message", onInitializeEnd);
       this.post(payload);
     });
+    // Whoever runs something is told. Nobody else has to.
+    this.ready.catch(() => undefined);
   }
 
   /** Interrupt the currently executing Python code, if any. */
@@ -303,6 +325,8 @@ export default class PythonKernel {
         const file = filename ?? defaultPath(this.environment);
         this.post({ type: "load", code, file });
         await loadEnd;
+      } catch {
+        // It can't start, which the run is told.
       } finally {
         completion.resolve();
         resolve();
@@ -361,6 +385,7 @@ export default class PythonKernel {
     let isExecuting = false;
     let isInterrupted = false;
     let shouldExecute = true;
+    const canceled = flatPromise<void>();
 
     /**
      * Once the worker has been asked to run, the interrupt buffer is asked to
@@ -375,6 +400,7 @@ export default class PythonKernel {
     const interrupt = () => {
       if (!isExecuting) {
         shouldExecute = false;
+        canceled.resolve();
         return;
       }
       isInterrupted = true;
@@ -386,9 +412,13 @@ export default class PythonKernel {
 
     const result = new Promise<Output.Specific[]>(async (resolve) => {
       const outputs = new Array<Output.Specific>();
+      const push = (one: Output.Specific) => {
+        outputs.push(one);
+        on?.output?.(one);
+      };
       try {
-        await this.ready;
-        await previous;
+        // Python may take long to start, or for ever.
+        await Promise.race([Promise.all([this.ready, previous]), canceled.promise]);
 
         if (!shouldExecute) return resolve(outputs);
 
@@ -399,8 +429,7 @@ export default class PythonKernel {
             on.update(output as Output.DisplayData, index);
             return;
           }
-          outputs.push(output);
-          on?.output?.(output);
+          push(output);
         };
 
         if (this.dead) throw new Error("This kernel has been shut down");
@@ -425,7 +454,7 @@ export default class PythonKernel {
         await loadEnd;
         await runEnd;
       } catch (e: any) {
-        this.callbacks.output?.(
+        push(
           make("error", {
             ename: e.name,
             evalue: e.message,
@@ -436,7 +465,8 @@ export default class PythonKernel {
         isExecuting = false;
         // It may have written something more on its way out, and not waited for that.
         if (isInterrupted) this.environment.onStop();
-        completion.resolve();
+        // One that was canceled ends before those ahead of it do.
+        void previous.then(() => completion.resolve());
         on?.complete?.(outputs);
         resolve(outputs);
       }
@@ -450,6 +480,7 @@ export default class PythonKernel {
    * run in progress is not told; its `result` never settles.
    */
   dispose() {
+    this.environment.onStop();
     this.worker.terminate();
     this.bridge.dispose();
   }
@@ -534,4 +565,22 @@ export default class PythonKernel {
 
   /** Construct a kernel with the default environment configuration. */
   static readonly Default = () => new PythonKernel(PythonKernel.Environment());
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `Kernel.harness.ts`.
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { runWhereNothingStarts } from "./Kernel.harness";
+
+declare namespace PythonKernel {
+  /** A run ends though its kernel never starts: with the reason, and at once if it is stopped before. */
+  export type NothingStarts = Table<
+    typeof runWhereNothingStarts,
+    [
+      [args: ["can't start"], expected: ["KernelError: Python could not start: no network"]],
+      [args: ["can't be loaded"], expected: ["KernelError: Python could not start: its code could not be loaded"]],
+      [args: ["waits, and is stopped"], expected: []],
+    ]
+  >;
 }

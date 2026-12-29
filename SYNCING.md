@@ -348,8 +348,11 @@ write is what it has read from then on. Then:
   is kept.
 
 **"It can't be read now" is never said as "there is no such file".** A program that
-hears that begins the file anew. Whether there is a file is known from the tree alone.
-If its text isn't here, the program waits for it, however long the backend is busy or
+hears that begins the file anew. Whether there is a file, and whether it is a folder, is
+known from the tree alone (`look` of the file system), and never waits for a text: Python
+asks it of every name in a folder, for every import, so one file that can't be read must
+not stand in the way of the others. A size that can't be had is -1, and no error, since
+`os.path.exists` asks for it. If a file's text isn't here, the program waits for it, however long the backend is busy or
 out of reach (`readInTheEnd` in
 [`adapters/index.ts`](frontend/src/lib/wsfs/adapters/index.ts)). If the backend says
 that it can't be read, Python gets an `OSError`, and the terminal says why. A C, C++ or
@@ -973,7 +976,8 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
       save is in its author's history and not in the file, so it is sent again
       under an id of its own, by the room (`RoomStore`) and by the next visit
       (`recover` in `rescue.ts`). A snapshot or a run that is refused is not
-      sent again.
+      sent again. The History knows a row by what keeps it, or else by its id
+      (`rowOf` in `history.ts`), since two rows may have one id.
     *Tests:* `spent_ids.py`, and `somebody_sends_under_another_s_id` in the
     histories of `protocol.py`. In the page: `RoomStore.IdTaken` and
     `connect.rescue.Again`.

@@ -142,6 +142,11 @@ export const filesystem = (
         .map((entry) => entry.name);
     },
 
+    look: async (path) => {
+      const entry = entryAt(path);
+      return entry && { directory: entry.type === "folder" };
+    },
+
     /**
      * Answered from what is in hand, which is why the prefetch exists. A size can
      * only be measured by reading, so where the text isn't here yet this costs a

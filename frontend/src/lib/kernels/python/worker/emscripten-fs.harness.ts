@@ -16,7 +16,7 @@ const notFound = { ok: false, status: 404, error: new Error("Not found") } as co
  * Run `lines` in a folder that holds `data.txt`, which says "old\n". What the host
  * is asked to put, in order; what the program printed, what it raised and what it
  * was told; and what the files say at the end. `refuses` is what the host answers
- * a put with, and `cantRead` what it answers the program when it asks for `data.txt`. `isKnown`:
+ * a put with, and `cantRead` what it answers the program when it asks what `data.txt` says, or how large it is. `isKnown`:
  * something else in Python had looked at that before the program began, and the host
  * refuses to have it written by one that hasn't looked itself.
  */
@@ -32,6 +32,7 @@ export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown =
   const unread = (path: string) =>
     (looked.add(path), hasBegun && cantRead !== undefined && path === "/data.txt" ? ({ ok: false, status: 500, error: new Error(cantRead) } as const) : undefined);
   const host: SyncFileSystem = {
+    look: ({ path }) => (path === "" || path === "/" ? { ok: true, data: { directory: true } } : files.has(path) ? { ok: true, data: { directory: false } } : notFound),
     get: ({ path }) => unread(path) ?? (files.has(path) ? { ok: true, data: files.get(path)! } : notFound),
     stat: ({ path }) =>
       unread(path) ??

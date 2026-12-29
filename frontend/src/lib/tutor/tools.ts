@@ -59,11 +59,12 @@ const decodeDataUrl = (url: string) => {
  * must never be able to change the student's files, which is exactly what
  * the workspace's kernels are mounted on. Its filesystem is an empty folder
  * in memory. Made the first time `run_python` needs it and kept, so the
- * second figure does not wait for Pyodide again.
+ * second figure does not wait for Pyodide again, unless it couldn't start or was
+ * shut down.
  */
 let kernel: Kernel | undefined;
 const getTutorKernel = () =>
-  (kernel ??= new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(new Map())) })));
+  (kernel = kernel !== undefined && !kernel.isBroken ? kernel : new Kernel(Kernel.Environment({ fs: Kernel.ReadWriteFileSystem(scratch(new Map())) })));
 
 /**
  * A KERNEL FOR ONE RUN, over `files`, gone when the run is: `run_file`'s.

@@ -29,14 +29,24 @@ changes are listed here rather than signaled by a version bump.
   has no room for a reason, so the message of the host's error is printed to
   `stderr` as well. So does a file that can't be read.
 - **Only a 404, or nothing answered, means that there is no such file.** Whatever else
-  `get`, `stat` or `listDirectory` answers or throws raises an I/O error (`EIO`, an
-  `OSError`). `stat` used to say "no such file" for all of it, and a program that asked
-  whether its file was there began it anew. Reading raised a `PermissionError`.
+  `get` or `listDirectory` answers or throws raises an I/O error (`EIO`, an `OSError`).
+  `stat` used to say "no such file" for all of it, and a program that asked whether its
+  file was there began it anew. Now the file is there, and its size is -1. Reading
+  raised a `PermissionError`.
+- **A kernel that can't start says so,** whether Pyodide fails to start or the worker
+  itself can't be loaded. `ready` rejects, and a run ends with a
+  `KernelError`. It used to wait for ever. A run that is stopped before Python has
+  started ends at once, and `dispose` calls `onStop`.
 - **`Environment.onStop` and `onStart` are required.** `Kernel.Environment()` fills
   them in. `onStop` is called once more as a stopped run ends.
 
 ### Added
 
+- **`FileSystem.Read.look`,** which says whether there is anything at a path and
+  whether that is a directory. Python asks it of every name in a folder that it lists,
+  and lists folders to import anything, so a host whose files can fail to be read
+  should answer it from what it knows without reading.
+- **`isBroken`,** whether a kernel is known never to run anything more.
 - **`Environment.onStop`,** called when a run is stopped, for a host whose answer to
   a blocked call isn't wanted any more. **`Environment.onStart`,** called as one
   begins, for a host that remembers what a program has asked for.

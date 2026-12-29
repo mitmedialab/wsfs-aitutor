@@ -36,6 +36,14 @@ export interface SyncFileSystem {
   get(opts: { path: string }): SyncResult<Contents | null>;
 
   /**
+   * Whether there is anything at a path, and whether that is a directory. Python asks
+   * this of every name in a folder that it lists, as it does to import anything. So
+   * NOTHING THAT A FILE SAYS MAY BE NEEDED FOR IT: one file that can't be read would
+   * otherwise keep a program from all the others.
+   */
+  look(opts: { path: string }): SyncResult<Pick<Entry, "directory">>;
+
+  /**
    * Describe a file or directory without transferring its contents.
    */
   stat(opts: { path: string }): SyncResult<Entry>;
@@ -64,6 +72,7 @@ export interface SyncFileSystem {
 
 export const fileSystemMethods = [
   "get",
+  "look",
   "stat",
   "put",
   "delete",
@@ -96,6 +105,9 @@ export const catchFailures = (fs: SyncFileSystem): SyncFileSystem =>
   ) as unknown as SyncFileSystem;
 
 const NOT_FOUND = 404;
+
+/** The size of a file that is there and can't be read. Not 0: a program takes an empty file for one that it may begin. */
+const UNKNOWN_SIZE = -1;
 
 /**
  * Have `say` told why the host refused a change, or couldn't read a file. Python is
@@ -230,15 +242,20 @@ const methods = (
   const isCustomNode = (node: FS.FSNode): node is CustomNode =>
     (node as CustomNode).timestamp !== undefined;
 
-  const modeOf = (entry: Entry) => (entry.directory ? DIR_MODE : FILE_MODE);
+  const modeOf = (entry: Pick<Entry, "directory">) => (entry.directory ? DIR_MODE : FILE_MODE);
 
   /**
    * An open file is only written back when it is closed, so what a stream holds
-   * is more current than what the host would report.
+   * is more current than what the host would report. `os.path.exists` asks for the size
+   * as well, so one that can't be had is no error.
    */
-  const sizeOf = (node: FS.FSNode) =>
-    (node as CustomNode).pendingSize ??
-    answered(custom.stat({ path: realPath(node) })).size;
+  const sizeOf = (node: FS.FSNode) => {
+    const { pendingSize } = node as CustomNode;
+    if (pendingSize !== undefined) return pendingSize;
+    const result = custom.stat({ path: realPath(node) });
+    const isUnknown = !result.ok && result.status !== NOT_FOUND && !(result.error instanceof InterruptedError);
+    return isUnknown ? UNKNOWN_SIZE : answered(result).size;
+  };
 
   const truncate = (node: FS.FSNode, size: number) => {
     if (!FS.isFile(node.mode)) throw new FS.ErrnoError(ERRNO_CODES["EINVAL"]);
@@ -283,7 +300,7 @@ const methods = (
     lookup: (parent, name) => {
       logCall("nodeOps.lookup", { parent: parent.name, name });
       const path = realPath(parent, name);
-      const entry = answered(custom.stat({ path }));
+      const entry = answered(custom.look({ path }));
       return createNode!(parent, name, modeOf(entry), rdev);
     },
 
@@ -566,7 +583,14 @@ declare namespace EMFS {
       [args: [['with open("data.txt", "a") as f: f.write("more\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
       [args: [['with open("data.txt", "w") as f: f.write("starter\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
       [args: [['with open("data.txt", "w") as f: f.write("starter\\n")'], { cantRead: "data.txt can't be read"; isKnown: true }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
-      [args: [['if not os.path.exists("data.txt"): open("data.txt", "x").write("starter\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read", "data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+/** it is there, and is said to be */
+      [args: [['if not os.path.exists("data.txt"): open("data.txt", "w").write("starter\\n")', 'print(os.path.isfile("data.txt"), os.path.getsize("data.txt"))'], { cantRead: "data.txt can't be read" }], expected: { puts: []; printed: ["True -1"]; says: ['data.txt: "old\\n"'] }],
+      /** and nothing else in its folder is any harder to find */
+      [args: [['print(sorted(os.listdir()), [one.is_file() for one in os.scandir()])'], { cantRead: "data.txt can't be read" }], expected: { puts: []; printed: ["['data.txt'] [True]"]; says: ['data.txt: "old\\n"'] }],
+      [
+        args: [['import sys; sys.path.insert(0, os.getcwd())', 'try: import colorsys; print(colorsys.__name__)', 'finally: sys.path.pop(0)'], { cantRead: "data.txt can't be read" }],
+        expected: { puts: []; printed: ["colorsys"]; says: ['data.txt: "old\\n"'] },
+      ],
       [args: [['open("none.txt")'], { cantRead: "data.txt can't be read" }], expected: { raised: "FileNotFoundError"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
     ]
   >;

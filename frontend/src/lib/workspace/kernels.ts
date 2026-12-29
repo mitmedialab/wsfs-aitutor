@@ -46,6 +46,8 @@ export const kernelPoolFor = (
     // workspace could want them) rather than two.
     lazy: true,
     spare: 1,
+    // It started while there was no network, say.
+    isUsable: (kernel) => !kernel.isBroken,
     /**
      * The kernel asks whichever terminal is running it, rather than the
      * browser.

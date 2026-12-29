@@ -12,7 +12,7 @@ export const RUST = /\.rs$/i;
 
 let worker: Worker | undefined;
 let loaded = false;
-const listeners = new Set<(message: FromWorker) => void>();
+const listeners = new Set<(message: FromWorker | "failed") => void>();
 
 const send = (message: ToWorker) => toolchain().postMessage(message);
 
@@ -23,6 +23,13 @@ const toolchain = () => {
     const message = event.data;
     if (message.type === "ready") loaded = true;
     for (const listener of listeners) listener(message);
+  });
+  // Its code couldn't be fetched, say. The next run has another one made.
+  worker.addEventListener("error", () => {
+    if (loaded) return;
+    worker?.terminate();
+    worker = undefined;
+    for (const listener of listeners) listener("failed");
   });
   return worker;
 };
@@ -87,7 +94,8 @@ export const run = ({ files, root, directory, tests, on }: Run) => {
     tests?: TestCounts;
   }>((done) => (resolve = done));
   let compiled = false;
-  const listener = async (message: FromWorker) => {
+  const listener = async (message: FromWorker | "failed") => {
+    if (message === "failed") return finish({ compiled, code: -1, error: "the Rust toolchain could not be loaded" });
     if ("id" in message && message.id !== id) return;
     switch (message.type) {
       case "output":

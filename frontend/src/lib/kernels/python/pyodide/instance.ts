@@ -528,3 +528,17 @@ export class PyodideInstance {
     return x;
   }
 }
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `../Kernel.harness.ts`.
+import type { Expect, Invoke } from "../../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { startOverAnUnreadableFile } from "../Kernel.harness";
+
+declare namespace PyodideInstance {
+  /**
+   * A file that can't be read keeps no kernel from starting. The next one starts while
+   * a program runs, and the Run that was given one that hadn't started never ended.
+   */
+  export type OverAnUnreadableFile = Expect<Invoke<typeof startOverAnUnreadableFile, ["data.txt"]>, "=", "started">;
+}

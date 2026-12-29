@@ -20,8 +20,8 @@ let program: (files: Record<string, Uint8Array>) => Record<string, string> = () 
 class FakeWorker {
   #tell: (event: unknown) => void = () => undefined;
   terminate() {}
-  addEventListener(_: string, listener: (event: unknown) => void) {
-    this.#tell = listener;
+  addEventListener(type: string, listener: (event: unknown) => void) {
+    if (type === "message") this.#tell = listener;
   }
   postMessage(request: CompileRequest | RunRequest) {
     const answer = () => {
@@ -40,7 +40,7 @@ const lastLine = (output: Output.Specific) =>
  * A C++ program writes `one` and `two` as it ends, while the backend is away, and
  * `two` is open in a tab. `isStopped`: its person presses Stop, and types in `two`.
  * Then the backend is back. What the terminal said the program waits for, all that it
- * printed, and what the files say in the end.
+ * had printed as it ended, and what the files say in the end.
  */
 export const endWhileTheBackendIsAway = async (isStopped: boolean) => {
   vi.stubGlobal("Worker", FakeWorker);
@@ -57,11 +57,11 @@ export const endWhileTheBackendIsAway = async (isStopped: boolean) => {
   program = () => ({ one: "1 by the program\n", two: "2 by the program\n" });
   const printed: string[] = [];
   let waitsFor: string | undefined;
-  let job: { result: Promise<unknown>; interrupt: () => void } | undefined;
+  let job: { result: Promise<Output.Specific[]>; interrupt: () => void } | undefined;
   const run = runner.use(async (kernel) => {
     holding.by(kernel, (wait) => (waitsFor = wait && `${wait.doing} ${wait.path}`));
-    job = kernel.run({ code: "int main() {}", path: "main.cpp", on: { output: (one) => void printed.push(lastLine(one)) } });
-    await job.result;
+    job = kernel.run({ code: "int main() {}", path: "main.cpp" });
+    printed.push(...(await job.result).map(lastLine));
   });
   await pass(5_000);
   const waited = waitsFor;

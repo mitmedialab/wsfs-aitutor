@@ -55,7 +55,8 @@ export namespace Kernel {
   };
 
   export type Responses = {
-    initializeEnd: {};
+    /** `failure`: why Python can't start here, if it can't. */
+    initializeEnd: { failure?: string };
     kernel_initialization: {
       kernelId: string;
     };
@@ -102,8 +103,12 @@ const handler = {
       indexURL: data.indexURL,
     });
 
-    await manager.pyodide.init(manager, data.root);
-    manager.postMessage({ type: "initializeEnd" });
+    // The page waits for this, whatever becomes of it.
+    const failure = await manager.pyodide.init(manager, data.root).then(
+      () => undefined,
+      (reason: unknown) => (reason instanceof Error ? reason.message : String(reason)),
+    );
+    manager.postMessage({ type: "initializeEnd", failure });
   },
   onRun: async (
     manager,

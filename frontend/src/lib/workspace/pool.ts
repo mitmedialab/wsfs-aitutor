@@ -7,7 +7,8 @@
  *
  * A resource is never reused: `release()` disposes it, and once disposal has
  * finished the slot is refilled at once — handing the fresh one to the
- * longest-waiting caller, if any. Waiters are served FIFO.
+ * longest-waiting caller, if any. Waiters are served FIFO. One that broke while
+ * it was kept ready is never handed out: another is made once somebody wants it.
  *
  * Each rule is a test at the bottom of this file.
  */
@@ -32,6 +33,8 @@ export interface WarmPoolOptions<T> {
   lazy?: boolean;
   /** Backoff before retrying after a failed `create`. Default 1000ms. */
   retryDelayMs?: number;
+  /** Whether this one can still be handed out. Asked as it would be. Default: always. */
+  isUsable?(value: T): boolean;
   /** Told of every failed `create` or `dispose`. Neither stops the pool. */
   onError?(error: unknown, phase: "create" | "dispose"): void;
 }
@@ -82,6 +85,7 @@ export class WarmPool<T extends DisposableResource> {
   readonly #spare: number;
   #started: boolean;
   readonly #retryDelayMs: number;
+  readonly #isUsable: NonNullable<WarmPoolOptions<T>["isUsable"]>;
   readonly #onError?: WarmPoolOptions<T>["onError"];
 
   #ready: T[] = [];
@@ -100,6 +104,7 @@ export class WarmPool<T extends DisposableResource> {
     this.#spare = Math.max(0, options.spare ?? this.#max);
     this.#started = !options.lazy;
     this.#retryDelayMs = options.retryDelayMs ?? 1000;
+    this.#isUsable = options.isUsable ?? (() => true);
     this.#onError = options.onError;
 
     this.#pump(); // start filling up front, unless lazy
@@ -218,8 +223,12 @@ export class WarmPool<T extends DisposableResource> {
     if (this.#closed || !this.#started) return;
 
     while (this.#ready.length > 0 && this.#waiters.length > 0) {
-      const waiter = this.#waiters.shift()!;
       const value = this.#ready.shift()!;
+      if (!this.#isUsable(value)) {
+        void this.#retire(value);
+        continue;
+      }
+      const waiter = this.#waiters.shift()!;
       this.#inUse++;
       waiter.resolve(value);
     }
@@ -317,6 +326,7 @@ function abortError(signal: AbortSignal): unknown {
 import type { Expect, Invoke } from "../../../suede.nests/dsl.import.meta.vitest.ts";
 import type {
   oneSpare,
+  brokenWhileReady,
   lazyUntilWanted,
   closeWithALeaseOut,
   factoryFails,
@@ -355,6 +365,13 @@ declare namespace WarmPool {
       afterRelease: { ready: 1; creating: 0; inUse: 0; disposing: 0; waiting: 0; alive: 1 };
       log: ["create 1", "create 2", "dispose 1"];
     }
+  >;
+
+  /** One that broke while nobody wanted it is not handed out, and the next one is. */
+  export type BrokenWhileReady = Expect<
+    Invoke<typeof brokenWhileReady, []>,
+    "=",
+    { leased: 2; log: ["create 1", "create 2", "dispose 1", "create 3"] }
   >;
 
   /** A lazy pool makes nothing until it is warmed or asked. */

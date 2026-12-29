@@ -282,6 +282,24 @@
         use: (kernel: Pick<CppKernel, "run">) => Promise<void>,
       ) => Promise<void>;
     };
+    let isOver = false;
+    const end = () => {
+      isOver = true;
+      const outcome = outcomeOf(live, failure);
+      /**
+       * Oldest first, which is the order a log is read in: the newest is
+       * at the bottom, where the eye already is.
+       */
+      sharedText.executions = [
+        ...sharedText.executions,
+        { at, outputs: live, ok: outcome.ok, failure },
+      ];
+      finished = live;
+      live = [];
+      failure = undefined;
+      resolveResult(outcome);
+      onRunEnd?.(outcome);
+    };
     void pool
       .use(async (kernel) => {
         /**
@@ -349,21 +367,14 @@
           wait = undefined;
           runningJob = undefined;
           isStopping = false;
-          const outcome = outcomeOf(live, failure);
-          /**
-           * Oldest first, which is the order a log is read in: the newest is
-           * at the bottom, where the eye already is.
-           */
-          sharedText.executions = [
-            ...sharedText.executions,
-            { at, outputs: live, ok: outcome.ok, failure },
-          ];
-          finished = live;
-          live = [];
-          failure = undefined;
-          resolveResult(outcome);
-          onRunEnd?.(outcome);
+          end();
         }
+      })
+      .catch((reason) => {
+        if (isOver) throw reason;
+        // There was no kernel to be had.
+        failure = reason instanceof Error ? reason.message : String(reason);
+        end();
       })
       .finally(() => (isStarting = false));
   };

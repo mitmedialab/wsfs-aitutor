@@ -184,18 +184,23 @@ export default class CppKernel {
       emit(make("error", { ename, evalue, traceback: [] }));
 
     let stopped = false;
-    let stop = () => {};
+    /** Ends what goes on. Whether the run then still has something to say, and ends by itself. */
+    let stop = (): boolean | void => {
+      emitError("Stopped", "the program was stopped");
+    };
+    /** WHATEVER A RUN WAITS FOR, STOP ENDS IT: a compiler that never comes, too. */
+    let giveUp = () => {};
+    const givenUp = new Promise<void>((resolve) => (giveUp = resolve));
 
-    const result = (async () => {
-      on?.start?.();
+    const work = async () => {
       try {
         const { files, leftOut } = await collect(this.environment.fs, () => stopped);
-        if (stopped || this.disposed) return outputs;
+        if (stopped || this.disposed) return;
         files[path] = bytesOf(code);
 
         if (rust.RUST.test(path)) {
           await this.runRust(code, path, files, tests, emit, (s) => (stop = s), () => stopped);
-          return outputs;
+          return;
         }
 
         if (go.GO.test(path)) {
@@ -207,9 +212,9 @@ export default class CppKernel {
           files[relative] = bytesOf(code);
           if (!go.isLoaded()) text("out", "Loading Go (only needed once)…\n");
           const interpreter = await go.interpreter();
-          if (stopped || this.disposed) return outputs;
+          if (stopped || this.disposed) return;
           await this.execute(interpreter, go.invocation(relative), { files, leftOut }, emit, (s) => (stop = s), () => stopped);
-          return outputs;
+          return;
         }
 
         const language = C.test(path) ? "c" : "c++";
@@ -241,27 +246,31 @@ export default class CppKernel {
             language,
           },
           (fraction) => {
-            if (hasAnnounced || fraction >= 1) return;
+            if (stopped || hasAnnounced || fraction >= 1) return;
             hasAnnounced = true;
             text("out", "Downloading the C++ compiler (only needed once)…\n");
           },
         );
-        if (stopped || this.disposed) return outputs;
+        if (stopped || this.disposed) return;
         if (compilation.log.trim()) text("err", compilation.log);
         if (!compilation.wasm) {
           emitError("CompileError", "the program did not compile");
-          return outputs;
+          return;
         }
         const program = { args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"] };
         await this.execute(compilation.wasm, program, { files, leftOut }, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
-        emitError(
-          "Error",
-          reason instanceof Error ? reason.message : String(reason),
-        );
-      } finally {
-        on?.complete?.(outputs);
+        if (!stopped)
+          emitError(
+            "Error",
+            reason instanceof Error ? reason.message : String(reason),
+          );
       }
+    };
+    const result = (async () => {
+      on?.start?.();
+      await Promise.race([work(), givenUp]);
+      on?.complete?.(outputs);
       return outputs;
     })();
 
@@ -270,7 +279,7 @@ export default class CppKernel {
       interrupt: () => {
         if (stopped) return;
         stopped = true;
-        stop();
+        if (!stop()) giveUp();
         // Not every caller is type-checked (`e2e/browser/run-go.mjs`).
         this.environment.onStop?.();
       },
@@ -282,7 +291,7 @@ export default class CppKernel {
     invocation: Invocation,
     { files, leftOut }: Awaited<ReturnType<typeof collect>>,
     emit: (output: Output.Specific) => void,
-    onStop: (stop: () => void) => void,
+    onStop: (stop: () => boolean | void) => void,
     wasStopped: () => boolean,
   ) {
     return new Promise<void>((resolve) => {
@@ -314,7 +323,7 @@ export default class CppKernel {
       /** The program has ended, and what it wrote is being put into the workspace. */
       let isKeeping = false;
       onStop(() => {
-        if (isKeeping) return; // `keep` hears of it, and says what became of each file first
+        if (isKeeping) return true; // `keep` hears of it, and says what became of each file first
         sayStopped();
         finish();
       });
@@ -353,6 +362,12 @@ export default class CppKernel {
         }
       });
 
+      worker.addEventListener("error", () => {
+        if (wasStopped() || isKeeping) return;
+        emit(make("error", { ename: "Error", evalue: "what runs the program could not be loaded", traceback: [] }));
+        finish();
+      });
+
       worker.postMessage(
         {
           wasm,
@@ -379,7 +394,7 @@ export default class CppKernel {
     files: Record<string, Uint8Array>,
     asTests: boolean,
     emit: (output: Output.Specific) => void,
-    onStop: (stop: () => void) => void,
+    onStop: (stop: () => boolean | void) => void,
     wasStopped: () => boolean,
   ) {
     const relative = path.replace(/^\/+/, "");
@@ -484,4 +499,21 @@ export default class CppKernel {
     this.worker?.terminate();
     this.worker = undefined;
   }
+}
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `CppKernel.harness.ts`.
+import type { Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { runWithNoCompiler } from "./CppKernel.harness";
+
+declare namespace CppKernel {
+  /** Every run ends: with the reason, if there is no compiler to be had, and then the next run asks for one again. And Stop ends one that waits for it. */
+  export type WithNoCompiler = Table<
+    typeof runWithNoCompiler,
+    [
+      [args: ["can't be loaded"], expected: { ended: ["Error: the C++ compiler could not be loaded", "Error: the C++ compiler could not be loaded"]; made: 2 }],
+      [args: ["never answers, and is stopped"], expected: { ended: ["Stopped: the program was stopped", "Stopped: the program was stopped"]; made: 1 }],
+    ]
+  >;
 }

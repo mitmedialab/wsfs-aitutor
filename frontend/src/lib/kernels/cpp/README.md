@@ -19,6 +19,9 @@ rather than this compiler, in the same worker: see `../go/README.md`.
   ends, one after another. It is a snapshot taken at Run time (capped at 500 files /
   32 MB). A file that was left out, or couldn't be read, is not written over: the
   terminal says why. Stop also ends the writing back.
+- **A run always ends.** With an error, if the compiler or what runs the program
+  can't be loaded, and the next run asks for it again. Stop ends one that waits for
+  either (`CppKernel.WithNoCompiler`).
 - **Includes**: workspace headers are visible to `#include`, and sibling `.cpp`
   files without a `main` are compiled and linked in.
 - **End of input**: ctrl+D in the input field, for `while (cin >> x)` loops.

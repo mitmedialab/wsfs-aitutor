@@ -12,7 +12,7 @@ let worker: Worker | undefined;
 let next = 0;
 const pendingCompiles = new Map<
   number,
-  { resolve: (r: Extract<CompileResponse, { type: "result" }>) => void; progress?: (f: number) => void }
+  { resolve: (r: Extract<CompileResponse, { type: "result" }>) => void; reject: (reason: Error) => void; progress?: (f: number) => void }
 >();
 
 const startWorker = () => {
@@ -28,6 +28,13 @@ const startWorker = () => {
       holder.resolve(message);
     }
   });
+  // Its code couldn't be fetched, say. Whoever compiles next has another one made.
+  worker.addEventListener("error", () => {
+    worker?.terminate();
+    worker = undefined;
+    for (const { reject } of pendingCompiles.values()) reject(new Error("the C++ compiler could not be loaded"));
+    pendingCompiles.clear();
+  });
   return worker;
 };
 
@@ -37,15 +44,15 @@ export type CompileResult = { wasm: Uint8Array | null; log: string };
 export const warm = () => {
   void compile(
     { files: { "warm.c": "int main(void){return 0;}" }, sources: ["warm.c"], directory: "", language: "c" },
-  );
+  ).catch(() => undefined);
 };
 
 export const compile = (
   request: Omit<CompileRequest, "id">,
   progress?: (fraction: number) => void,
 ): Promise<CompileResult> =>
-  new Promise((resolve) => {
+  new Promise((resolve, reject) => {
     const id = next++;
-    pendingCompiles.set(id, { resolve: ({ wasm, log }) => resolve({ wasm, log }), progress });
+    pendingCompiles.set(id, { resolve: ({ wasm, log }) => resolve({ wasm, log }), reject, progress });
     startWorker().postMessage({ ...request, id } satisfies CompileRequest);
   });
