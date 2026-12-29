@@ -1397,6 +1397,11 @@ class OtherDocument(Exception):
     """The file's document is not the one that was named."""
 
 
+class NotTheLoader(Exception):
+    """Another host has loaded the document since this one did, or this one
+    never has (`documents.claim`)."""
+
+
 @dataclass(frozen=True)
 class _TextFile:
     workspace: UUID
@@ -1432,15 +1437,23 @@ async def _read_stored(backend: Backend, session: AsyncSession, entry_id: UUID, 
         raise NotText from damage
 
 
-async def load_document(backend: Backend, entry_id: UUID, name: UUID) -> StoredDocument:
+async def load_document(backend: Backend, entry_id: UUID, name: UUID, loader: UUID | None = None) -> StoredDocument:
     """The file's document `name`, which begins now if the file has none and
     says what it did at `name`. Raises `NotText` and `OtherDocument`.
 
-    The workspace is locked only for that: the host may be asked for something
-    by whoever holds it."""
-    async with backend.database.reading() as session:
+    `loader` IS THE HOST THAT LOADS IT, which has the document from now on and
+    is the only one that may store it (`documents.claim`). That is written
+    before the document is read, in one transaction. None for a page that
+    opens the file without the host: it stores nothing here.
+
+    The workspace is locked only for a document that begins: the host may be
+    asked for something by whoever holds it."""
+    async with backend.database.session() as session:
         file = await _find_text_file(session, entry_id)
+        if loader is not None:
+            await documents.claim(session, entry_id, name, loader)
         document = await _read_stored(backend, session, entry_id, name)
+        await session.commit()
     if document is not None:
         return document
     if name != file.version:
@@ -1455,8 +1468,10 @@ async def load_document(backend: Backend, entry_id: UUID, name: UUID) -> StoredD
                 if name != file.version:
                     raise OtherDocument
                 await documents.begin(session, entry_id, name)
-                document = await _read_stored(backend, session, entry_id, name)
-                await session.commit()
+            if loader is not None:
+                await documents.claim(session, entry_id, name, loader)
+            document = await _read_stored(backend, session, entry_id, name)
+            await session.commit()
             assert document is not None
             return document
 
@@ -1466,6 +1481,7 @@ async def store_document(
     entry_id: UUID,
     name: UUID,
     *,
+    loader: UUID,
     state: bytes,
     text: str,
     revision: int,
@@ -1483,7 +1499,8 @@ async def store_document(
     store that made it so may have been lost, and the events with it. With
     that, the newest version that the document includes once it has all of
     those (`documents.find_included`), after whatever this store made. Raises
-    `NotText` and `OtherDocument`."""
+    `NotText` and `OtherDocument`, and `NotTheLoader` for a host that is not
+    the last to have loaded the document (`loader`): nothing is changed then."""
     async with backend.database.reading() as session:
         file = await _find_text_file(session, entry_id)
 
@@ -1492,6 +1509,8 @@ async def store_document(
             held = await documents.find_name(submission.session, entry_id)
             if held != name:
                 raise OtherDocument
+            if not await documents.is_loaded_by(submission.session, entry_id, loader):
+                raise NotTheLoader  # before anything else, and nothing is changed
             outcome = await service.hold_document(
                 submission,
                 entry_id,

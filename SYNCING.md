@@ -90,7 +90,7 @@ once.
   [`models.py`](backend/wsfs/models.py)).
 - **Head.** The newest version: what the file says now.
 - **Document.** The file's Yjs document (`wsfs_documents`: its name, its bytes
-  and their revision). A file that nobody has opened in an editor has none.
+  and their revision, and which host loaded it last). A file that nobody has opened in an editor has none.
 - **Document's name.** The id of the version the document began at.
 - **Seed.** What a document says before anybody types in it: that version's text.
 - **Room.** Where the host serves one document, named `{file}-{document}`
@@ -248,6 +248,7 @@ So a save needs no host, and never waits for one.
     have. **What the host sends becomes the head by a rule of its own:**
 
     - its document is still the file's, by name;
+    - it is the host that loaded the document last (`loader`, below);
     - its `revision` is newer than the one stored;
     - it is `quiet`, and nothing waits that it hasn't got, neither an update nor a
       write from outside;
@@ -257,6 +258,20 @@ So a save needs no host, and never waits for one.
     was handed, not for a screen. While something waits there is no version: the
     file would lose what somebody just saved or wrote. The answer has all that
     waits. The host takes it in and stores again.
+
+    **Only the host that loaded a document last stores it.** A host gives
+    itself an id for each document it loads and says it with every load
+    (`?loader=`) and every store (`loader`). The backend writes down who loaded
+    last (`documents.claim`, `wsfs_documents.loader`) and answers anybody
+    else's store 412, before it looks at anything else, with nothing changed. A
+    host that died with a store on its way, which has a write from outside in
+    it, would otherwise have that taken after the next host loaded the
+    document with the write still waiting, and the write would be in the
+    document twice. A revision can't tell: the dead host's is the newer. A host
+    that is alive and is answered 412 loads again and stores again.
+    *Tests:* `test_a_host_that_another_has_loaded_after_stores_nothing`,
+    `test_a_host_that_has_not_loaded_a_document_stores_nothing_of_it`
+    (`documents.py`).
 
     That version has the origin `merge` and no author. Stored again with the
     same text, as when the first answer was lost, it makes nothing, and
@@ -1199,7 +1214,8 @@ SELECT transaction, user_id, origin, timestamp, size, reason, presented_version
 -- Its document, and what the host hasn't said it has: what browsers brought
 -- (`update`), and what was written from outside (`write`, from `base` to `after`).
 -- `owed_since`: since when the host has owed it a look, also with nothing waiting.
-SELECT name, revision, length(state), owed_since FROM wsfs_documents WHERE entry_id = '<file>';
+-- `loader`: the host that loaded it last, which alone may store it.
+SELECT name, revision, length(state), owed_since, loader FROM wsfs_documents WHERE entry_id = '<file>';
 SELECT id, name, kind, user_id, created, length(update), base, after FROM wsfs_document_updates
  WHERE entry_id = '<file>' ORDER BY id;
 ```

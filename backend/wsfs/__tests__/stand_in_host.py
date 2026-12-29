@@ -21,7 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from secrets import randbits
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from pycrdt import Doc
@@ -53,11 +53,13 @@ async def put_together(entry: UUID, text: str) -> UUID:
     async with backend.database.reading() as session:
         held = await session.get(FileDocument, entry)
     name = (await head()) if held is None else held.name
-    _ = await main.load_document(backend, entry, name)
+    loader = uuid4()
+    _ = await main.load_document(backend, entry, name, loader)
     _ = await main.store_document(
         backend,
         entry,
         name,
+        loader=loader,
         state=b"nobody here reads it",
         text=text,
         revision=1 if held is None else held.revision + 1,
@@ -148,6 +150,10 @@ class StandInHost:
     is_typed_in: bool = False
     """Somebody is typing: what it stores when it is told to come isn't quiet."""
     _one_at_a_time: dict[str, asyncio.Lock] = field(default_factory=dict[str, asyncio.Lock])
+    loader: UUID = field(default_factory=uuid4)
+    """Which host it is, since it was last started: what it shows as it loads a
+    document and as it stores one. The backend takes a store only from the last
+    that loaded."""
     fails_to_ask: bool = False
     """The next time it is told to come, it can't reach the backend, once. It
     asks before anything else, for a document it has open too."""
@@ -157,6 +163,7 @@ class StandInHost:
         for room, live in self.rooms.items():
             self.took.setdefault(read_room(room)[1], []).append(live.doc.get_update())
         self.rooms.clear()
+        self.loader = uuid4()
 
     def reset(self) -> None:
         self.__init__()
@@ -185,8 +192,15 @@ class StandInHost:
     # -- what it asks the backend --
 
     async def ask(self, method: str, path: str, *, secret: str | None = None, **carrying: Any) -> httpx.Response:
-        """`path` is under `/internal/documents/`, or from the root with a "/"."""
+        """`path` is under `/internal/documents/`, or from the root with a "/".
+        It says which host it is wherever one must, unless the caller does."""
         from main import app
+
+        if not path.startswith("/") and path != "waiting":
+            if method == "GET":
+                carrying["params"] = {"loader": str(self.loader)} | carrying.get("params", {})
+            elif "json" in carrying:
+                carrying["json"] = {"loader": str(self.loader)} | carrying["json"]
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://backend") as client:  # pyright: ignore[reportArgumentType]
             said = f"Bearer {read_secret() if secret is None else secret}"
@@ -221,7 +235,7 @@ class StandInHost:
         _ = await self._take_in(room, StoredDocument.model_validate_json(answer.content).updates)
         return self.rooms.get(room)
 
-    async def store(self, room: str, *, quiet: bool = True) -> int:
+    async def store(self, room: str, *, quiet: bool = True, again: bool = True) -> int:
         """Answers with the status, which is that it was stored or that the
         document is over. Anything else is a fault of the backend's."""
         path, body = self.say(room, quiet=quiet)
@@ -229,6 +243,10 @@ class StandInHost:
         if answer.status_code in (404, 409):
             _ = self.rooms.pop(room, None)
             return answer.status_code
+        if answer.status_code == 412 and again:
+            # Another host loaded it meanwhile. One that is alive says that it has it, and stores again.
+            _ = await self.come(room)
+            return await self.store(room, quiet=quiet, again=False) if room in self.rooms else 412
         assert answer.status_code == 200, f"the host's store was answered {answer.status_code}: {answer.text}"
         updates = [HandedIn.model_validate(one) for one in answer.json()["updates"]]
         if room in self.rooms:

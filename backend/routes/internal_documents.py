@@ -18,7 +18,15 @@ from pydantic import BaseModel
 from wsfs import documents
 from wsfs.backend import Backend, backend_dependency
 from wsfs.host import HandedIn, PlacedEdit, StoredDocument, is_the_host
-from wsfs.main import NotText, OtherDocument, Unreadable, load_document, merge_for_host, store_document
+from wsfs.main import (
+    NotText,
+    NotTheLoader,
+    OtherDocument,
+    Unreadable,
+    load_document,
+    merge_for_host,
+    store_document,
+)
 
 MISSED = timedelta(seconds=5)
 """How old something waiting is when the host must have missed being told of it."""
@@ -35,6 +43,9 @@ merge_router = APIRouter(prefix="/internal", dependencies=[Depends(_only_the_hos
 
 
 class StoreRequest(BaseModel):
+    loader: UUID
+    """Which host this is: what it said as it loaded the document. One that is
+    not the last to have loaded it is answered 412, and nothing is changed."""
     state: str
     """The whole document as one Yjs update, in base64."""
     text: str
@@ -97,10 +108,18 @@ async def list_waiting(backend: Backend = Depends(backend_dependency)) -> list[W
 
 
 @router.get("/{entry_id}/{name}")
-async def load(entry_id: UUID, name: UUID, backend: Backend = Depends(backend_dependency)) -> StoredDocument:
-    """404 for what is no file of text, 409 when the file has another document."""
+async def load(
+    entry_id: UUID, name: UUID, loader: UUID, backend: Backend = Depends(backend_dependency)
+) -> StoredDocument:
+    """404 for what is no file of text, 409 when the file has another document.
+
+    `loader` (in the query) is an id that the host gives itself for this
+    document, the same each time it asks while it has it open. The one that
+    asked last has the document, and only it may store it: a host that died
+    with a store on its way changes nothing once another has loaded what it
+    had (`documents.claim`)."""
     try:
-        return await load_document(backend, entry_id, name)
+        return await load_document(backend, entry_id, name, loader)
     except NotText:
         raise HTTPException(404, "no such file of text")
     except OtherDocument:
@@ -113,6 +132,11 @@ async def store(
 ) -> StoreAnswer:
     """Refused as `load` is. One no newer than what is stored changes nothing,
     and is answered like any other.
+
+    412 FROM A HOST THAT IS NOT THE LAST TO HAVE LOADED THE DOCUMENT
+    (`StoreRequest.loader`), before anything else is looked at, and nothing is
+    changed: no state, no version, nothing let go, nothing owed or paid. A host
+    that is alive loads the document again and stores again.
 
     THE HOST'S RULE IS ITS OWN, and is not a person's. What it sends is stored
     when (a) `name` is still the file's document and (b) `revision` is above
@@ -134,6 +158,7 @@ async def store(
             backend,
             entry_id,
             name,
+            loader=body.loader,
             state=b64decode(body.state),
             text=body.text,
             revision=body.revision,
@@ -145,6 +170,8 @@ async def store(
         raise HTTPException(404, "no such file of text")
     except OtherDocument:
         raise HTTPException(409, "the file has another document")
+    except NotTheLoader:
+        raise HTTPException(412, "another host has loaded the document since")
     return StoreAnswer(updates=updates, includes=includes)
 
 

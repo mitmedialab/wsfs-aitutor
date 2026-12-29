@@ -826,3 +826,90 @@ async def test_a_document_is_asked_for_by_name(world: World) -> None:
         assert await documents.list_updates(session, world.entry, uuid4()) == []
         stored = await documents.read(session, Workspaces().text, world.entry, document)
     assert stored is not None and len(stored.updates) == 1
+
+
+# -- only the host that loaded a document last stores it --
+
+
+async def _as(loader: UUID, entry: UUID, name: UUID, says: dict[str, Any] | None = None) -> tuple[int, Any]:
+    """Load the document as this host, or store what it says."""
+    if says is None:
+        answer = await STAND_IN.ask("GET", f"{entry}/{name}", params={"loader": str(loader)})
+    else:
+        answer = await STAND_IN.ask("PUT", f"{entry}/{name}", json=says | {"loader": str(loader)})
+    return answer.status_code, answer.json()
+
+
+async def _all_of(world: World) -> tuple[Any, ...]:
+    """Everything a store may change."""
+    row = await _row(world.entry)
+    assert row is not None
+    return row.state, row.revision, row.owed_since, await _updates(world.entry), await world.read()
+
+
+async def test_a_host_that_another_has_loaded_after_stores_nothing(world: World) -> None:
+    """A host dies with a store on its way that has a write in it. The next one
+    loads the document, with the write still waiting, and will make it of the
+    document itself. If the first one's store were taken then, the write would
+    be in the document twice: in the state, and by the second host's hand."""
+    world.host.acts = False
+    first = await world.create_file("one\n")
+    dead, alive = uuid4(), uuid4()
+    assert (await _as(dead, world.entry, first))[0] == 200
+    _ = await world.write("one\ntwo\n")
+    [key] = await _updates(world.entry)
+    assert [one["key"] for one in (await _as(alive, world.entry, first))[1]["updates"]] == [key]
+    before = await _all_of(world)
+
+    for quiet in (True, False):
+        status, answer = await _as(dead, world.entry, first, _says("one\ntwo\n", 5, wrote=key, quiet=quiet))
+        assert status == 412 and "detail" in answer, answer
+        assert await _all_of(world) == before, "nothing at all is changed"
+
+    status, answer = await _as(alive, world.entry, first, _says("one\ntwo\n", 5, wrote=key))
+    assert status == 200 and answer["updates"] == [] and await _updates(world.entry) == []
+
+
+async def test_a_host_that_loads_again_what_it_loaded_last_changes_nothing(world: World) -> None:
+    first = await world.create_file("one\n")
+    host = uuid4()
+    for _ in range(2):
+        assert (await _as(host, world.entry, first))[0] == 200
+    assert (await _as(host, world.entry, first, _says("one\ntwo\n", 1)))[0] == 200
+    assert (await _as(host, world.entry, first))[0] == 200
+    assert (await _as(host, world.entry, first, _says("one\nthree\n", 2)))[0] == 200
+    assert await world.text() == "one\nthree\n"
+
+
+async def test_a_host_that_has_not_loaded_a_document_stores_nothing_of_it(world: World) -> None:
+    """Not one that nobody has loaded either: a file's document begins with a
+    save, too."""
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    ada = Browser(world)
+    world.tabs.append(ada)
+    await ada._begin(first, first, "one\n")  # pyright: ignore[reportPrivateUsage]
+    ada.type("two\n")
+    await ada.save()
+    before = await _all_of(world)
+    host = uuid4()
+    assert (await _as(host, world.entry, first, _says("forgotten\n", 1)))[0] == 412
+    assert await _all_of(world) == before
+
+    # Once it has loaded it, it does. And one that was turned away says that it has it, and stores again.
+    other = uuid4()
+    assert (await _as(host, world.entry, first))[0] == 200
+    assert (await _as(other, world.entry, first))[0] == 200
+    assert (await _as(host, world.entry, first, _says("one\ntwo\n", 1)))[0] == 412
+    assert (await _as(host, world.entry, first))[0] == 200
+    status, answer = await _as(host, world.entry, first, _says("one\ntwo\n", 1, absorbed=await _updates(world.entry)))
+    assert status == 200 and answer["updates"] == []
+    assert (await _as(other, world.entry, first, _says("one\nlate\n", 9)))[0] == 412
+
+
+async def test_a_host_says_which_it_is_or_is_not_heard(world: World) -> None:
+    first = await world.create_file("one\n")
+    assert (await STAND_IN.ask("GET", f"/internal/documents/{world.entry}/{first}")).status_code == 422
+    _, says = (await _load(world.entry, first))[0], _says("one\n", 1)
+    answer = await STAND_IN.ask("PUT", f"/internal/documents/{world.entry}/{first}", json=says)
+    assert answer.status_code == 422

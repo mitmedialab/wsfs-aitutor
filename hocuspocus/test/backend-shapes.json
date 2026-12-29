@@ -282,6 +282,11 @@
         "title": "Absorbed",
         "type": "array"
       },
+      "loader": {
+        "format": "uuid",
+        "title": "Loader",
+        "type": "string"
+      },
       "quiet": {
         "title": "Quiet",
         "type": "boolean"
@@ -313,6 +318,7 @@
       }
     },
     "required": [
+      "loader",
       "state",
       "text",
       "revision",

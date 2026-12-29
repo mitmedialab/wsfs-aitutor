@@ -689,6 +689,9 @@ class FileDocument(name_table("documents"), table=True):
     file something that the host has not looked at: the host owes it a look,
     and a quiet store (`documents.owe`, `documents.settle`). Null when the
     host's last store was quiet, had everything, and nothing happened since."""
+    loader: ID | None = Field(default=None, nullable=True)
+    """Which host loaded it last, by the id that host gave itself as it began
+    to (`documents.claim`). Only that one may store it. Null until one has."""
 
     __table_args__: ClassVar[tuple[SchemaItem, ...]] = (
         Index("ix_wsfs_documents_owed", "owed_since", postgresql_where=text("owed_since IS NOT NULL")),

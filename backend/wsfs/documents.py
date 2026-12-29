@@ -225,6 +225,44 @@ async def _of_document(session: AsyncSession, entry: UUID, name: UUID | None, *c
     ).first()
 
 
+async def claim(session: AsyncSession, entry: UUID, name: UUID, loader: UUID) -> None:
+    """The host `loader` has the document from now on: it is about to be given
+    what is stored of it, and only it may store it (`is_loaded_by`). Nothing for
+    a document that it has already, or that the file doesn't have.
+
+    WHY ONLY THE LAST THAT LOADED. A host dies with a store on its way that has
+    a write in it (`wrote`). The next host loads the document, finds the write
+    still waiting and will make it of the document with characters of its own.
+    Were the dead one's store taken then, the write would be in the document
+    twice: in the state, and by the second host's hand. A revision can't tell:
+    the dead host's is the newer one, the other has stored nothing yet.
+
+    THE ROW IS LOCKED until the caller commits, and a store locks it before it
+    does anything (`is_loaded_by`). So a store is either done before this, and
+    the caller reads its state after, without the write; or it comes after,
+    and is refused."""
+    await session.execute(
+        change(FileDocument)
+        .where(
+            col(FileDocument.entry_id) == entry,
+            col(FileDocument.name) == name,
+            col(FileDocument.loader).is_distinct_from(loader),
+        )
+        .values(loader=loader)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def is_loaded_by(session: AsyncSession, entry: UUID, loader: UUID) -> bool:
+    """Whether this host is the last that loaded the file's document
+    (`claim`). The row is locked until the caller commits: nobody loads it
+    while it is stored."""
+    held = await session.execute(
+        select_columns(col(FileDocument.loader)).where(col(FileDocument.entry_id) == entry).with_for_update()
+    )
+    return held.scalar_one_or_none() == loader
+
+
 async def find_oldest_write(session: AsyncSession, entry: UUID) -> UUID | None:
     """The version before the oldest write that the document has yet to be
     given. None when no write waits."""

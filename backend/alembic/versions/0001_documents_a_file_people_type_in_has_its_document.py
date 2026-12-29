@@ -10,7 +10,9 @@ says that a draft got out (`cleared`). What is written whole over a file that
 has a document waits beside the updates, as the two versions it lies between,
 until the host has made it of the document (`kind`, `base`, `after`). A
 document says since when the host owes it a look (`owed_since`), so that a
-message to the host that is lost costs time and nothing else.
+message to the host that is lost costs time and nothing else. And which host
+loaded it last (`loader`): only that one may store it, so that one that died
+with a store on its way changes nothing once another has the document.
 
 Every version, and every text or bytes kept beside a file or refused, says where
 it came from (`origin`). The ones made before this say nothing, and the check
@@ -80,6 +82,7 @@ def upgrade() -> None:
     sa.Column('state', sa.LargeBinary(), nullable=True),
     sa.Column('revision', sa.BigInteger(), nullable=False),
     sa.Column('owed_since', sa.TIMESTAMP(timezone=True), nullable=True),
+    sa.Column('loader', sa.Uuid(), nullable=True),
     sa.ForeignKeyConstraint(['entry_id'], ['wsfs_entries.id'], name=op.f('wsfs_documents_entry_id_fkey'), ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('entry_id', name=op.f('wsfs_documents_pkey'))
     )
