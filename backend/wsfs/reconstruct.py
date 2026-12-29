@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
 from uuid import UUID
 
-from sqlmodel import col, desc, select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from . import refusals
@@ -63,7 +63,8 @@ class _PropertyRows:
     """One property's rows, applied and refused, by the token naming them."""
 
     applied_rows: dict[UUID, Any]
-    refused_rows: dict[UUID, Any]
+    refused_rows: dict[tuple[UUID, UUID], Any]
+    """By the token and the entry (`refusals.find_kept`)."""
 
     def at(self, token: UUID | None, entry: UUID) -> Any | None:
         """Applied first.
@@ -72,14 +73,20 @@ class _PropertyRows:
         second attempt landed -- and what the filesystem HOLDS is the one that
         landed, so that is the one a reconstruction shows.
 
+        AND ALWAYS ITS AUTHOR'S. An id is its first sender's, applied or kept,
+        and nothing anybody else sends under it is kept there
+        (`service._spent_on`): a classmate cannot change what a snapshot says.
+
         ONLY A ROW OF THE ENTRY ASKED ABOUT. A snapshot may name any id at all
         (`records.differences_in`), and another file's version is nothing that
         this one ever said.
         """
         if token is None:
             return None
-        row = self.applied_rows.get(token) or self.refused_rows.get(token)
-        return row if row is not None and row.entry_id == entry else None
+        row = self.applied_rows.get(token)
+        if row is None:
+            return self.refused_rows.get((token, entry))
+        return row if row.entry_id == entry else None
 
 
 async def _find_applied_rows(
@@ -99,32 +106,6 @@ async def _find_applied_rows(
         .where(col(Entry.workspace_id) == workspace_id, col(log.id).in_(tokens))
     )
     return {row.id: row for row in rows}
-
-
-async def _find_refused_rows(
-    session: AsyncSession, table: Any, workspace_id: UUID, tokens: set[UUID]
-) -> dict[UUID, Any]:
-    """Scoped by the row's own column, because a refused create left no entry
-    to reach one through.
-
-    Newest per transaction. A request re-sent after a dropped connection is
-    refused again and leaves a second row; the later one is what the client
-    was holding when it stopped trying.
-    """
-    if not tokens:
-        return {}
-    rows = await session.exec(
-        select(table)
-        .where(
-            col(table.workspace_id) == workspace_id,
-            col(table.transaction).in_(tokens),
-        )
-        .order_by(col(table.transaction), desc(col(table.timestamp)))
-    )
-    newest: dict[UUID, Any] = {}
-    for row in rows:
-        newest.setdefault(row.transaction, row)
-    return newest
 
 
 def _tokens(versions: Iterable[Versions], field: str) -> set[UUID]:
@@ -166,7 +147,7 @@ async def reconstruct_filesystem(
     """
     names = _PropertyRows(
         applied_rows=await _find_applied_rows(session, Name, workspace_id, _tokens(versions, NAME)),
-        refused_rows=await _find_refused_rows(
+        refused_rows=await refusals.find_kept(
             session, RefusedName, workspace_id, _tokens(versions, NAME)
         ),
     )
@@ -174,7 +155,7 @@ async def reconstruct_filesystem(
         applied_rows=await _find_applied_rows(
             session, Parent, workspace_id, _tokens(versions, PARENT)
         ),
-        refused_rows=await _find_refused_rows(
+        refused_rows=await refusals.find_kept(
             session, RefusedParent, workspace_id, _tokens(versions, PARENT)
         ),
     )
@@ -182,23 +163,23 @@ async def reconstruct_filesystem(
         applied_rows=await _find_applied_rows(
             session, Deletion, workspace_id, _tokens(versions, DELETION)
         ),
-        refused_rows=await _find_refused_rows(
+        refused_rows=await refusals.find_kept(
             session, RefusedDeletion, workspace_id, _tokens(versions, DELETION)
         ),
     )
 
     unfound = _tokens(versions, CONTENT)
     applied_rows: dict[UUID, Any] = {}
-    refused_rows: dict[UUID, Any] = {}
-    for find, log, found_rows in (
-        (_find_applied_rows, TextContent, applied_rows),
-        (_find_applied_rows, BlobContent, applied_rows),
-        (_find_refused_rows, RefusedText, refused_rows),
-        (_find_refused_rows, RefusedBlob, refused_rows),
-    ):
-        found_rows |= await find(session, log, workspace_id, unfound)
-        unfound = unfound - found_rows.keys()
-    contents = _PropertyRows(applied_rows=applied_rows, refused_rows=refused_rows)
+    for log in (TextContent, BlobContent):
+        applied_rows |= await _find_applied_rows(session, log, workspace_id, unfound)
+        unfound = unfound - applied_rows.keys()
+    contents = _PropertyRows(
+        applied_rows=applied_rows,
+        refused_rows={
+            **await refusals.find_kept(session, RefusedText, workspace_id, unfound),
+            **await refusals.find_kept(session, RefusedBlob, workspace_id, unfound),
+        },
+    )
 
     answers: list[ReconstructedEntry] = []
     for entry in versions:

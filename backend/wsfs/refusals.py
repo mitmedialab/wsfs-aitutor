@@ -16,7 +16,13 @@ two cannot drift.
 Two refusals are kept apart from the rest, in their own tables. `ENTRY_UNKNOWN`
 has no entry to attribute anything to, and `ID_TAKEN` is a client minting badly
 rather than a user losing a race -- both are worth being able to count on their
-own, and neither is content anyone will want back.
+own. What was asked is kept beside them all the same, as for every refusal.
+
+BUT NOTHING UNDER SOMEBODY ELSE'S ID. An id is its first sender's
+(`service._spent_on`), and what is kept is read back by it (`find_kept`): a
+snapshot of theirs names it. A second person who sends it leaves a row that
+says so (`note_taken_id`) and nothing else, so everything kept under an id is
+its owner's, and no reader has to ask whose a row is.
 
 WHAT THIS MUST NOT TOUCH. These rows carry no position, which is what keeps
 them out of the event stream, out of the delta chain a read folds, and out of
@@ -28,6 +34,7 @@ change what was accepted: by the time anything here runs, the answer is given.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
@@ -417,6 +424,42 @@ def _property_row(
         return RefusedDeletion(**common, presented_version=presented_version, deleted=is_deleted)
 
     return None
+
+
+def note_taken_id(submission: Any, request: SubmittedRequest) -> None:
+    """That somebody sent an id which is somebody else's: who, when, and what
+    they asked. Not what they sent with it (`service._turn_away`)."""
+    submission.session.add(TakenId(**_common(submission, request, Refusal.ID_TAKEN)))
+
+
+async def find_kept(
+    session: AsyncSession, table: type[RefusedRow], workspace_id: UUID, transactions: Collection[UUID]
+) -> dict[tuple[UUID, UUID], Any]:
+    """What was refused or kept beside under these ids, by id and entry: what
+    each reads back as, for everything that reads one back.
+
+    Scoped by the row's own workspace, because a refused create left no entry
+    to reach one through.
+
+    Newest of each. All the rows of an id are its owner's (`note_taken_id`),
+    and there is more than one when a request sent again after a dropped
+    connection was refused again: the later is what the client was holding
+    when it stopped trying.
+
+    BY ENTRY TOO. An owner who spends an id again on another file is refused
+    and kept there, and that is nothing the first file ever said.
+    """
+    if not transactions:
+        return {}
+    rows = await session.exec(
+        select(table)
+        .where(col(table.workspace_id) == workspace_id, col(table.transaction).in_(transactions))
+        .order_by(desc(col(table.timestamp)), desc(col(table.id)))
+    )
+    newest: dict[tuple[UUID, UUID], Any] = {}
+    for row in rows:
+        newest.setdefault((row.transaction, row.entry_id), row)
+    return newest
 
 
 async def record(submission: Any, request: SubmittedRequest, reason: str, *logs: type) -> None:

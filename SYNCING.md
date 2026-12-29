@@ -800,6 +800,14 @@ also breaks the backend in eight ways and checks that it notices
     `service.py` looks for its transaction first, among the versions and among the
     saves kept beside.
     *Test:* `test_a_save_sent_again_is_done_once` (`saves.py`).
+    **An id is its first sender's, and nobody else puts anything under it.** A
+    version is read back by its id, and so is what was refused or kept beside: a
+    snapshot names either. Everybody in a workspace hears the ids of versions. So
+    `_spent_on` in `service.py` is the one answer to whose an id is, among the
+    versions and everything kept; somebody else who sends it is refused
+    (`ID_TAKEN`) and only that they tried is stored (`wsfs_taken_ids`), nothing
+    they sent. Its owner's own request, sent again, is answered as it was.
+    *Tests:* `spent_ids.py`.
     **Everybody hears of it, though its author got no answer.** A commit can land
     and its answer be lost. When the write is sent again, the streams are given
     the workspace's last change (`_tell_again` in `main.py`), and a stream that

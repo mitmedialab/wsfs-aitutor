@@ -11,10 +11,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 
+from . import refusals
 from .models import REFUSED_CONTENT, BlobContent, Entry, TextContent
 from .service import Workspaces
 
@@ -74,29 +74,13 @@ async def _refused_write(
     a transaction id should not have to know which way the answer went to ask
     what it said -- and the reason it is asking is usually that it does not.
 
-    Newest of its transaction, which matters only for a request re-sent after
-    a dropped connection: refused twice, two rows, and the one this client was
-    holding when it gave up is the later.
-
-    OF WHOEVER SPENT THE ID FIRST. Somebody else who presents it afterwards is
-    refused (`service._is_somebody_else_s`), and what they sent is kept as
-    every refusal is, under the same id. That must not be what the id reads
-    back as: a snapshot of the first names it.
+    Whatever is kept under an id is its owner's, and the newest of it is what
+    they were holding (`refusals.find_kept`).
     """
     for table in REFUSED_CONTENT:
-        rows = (
-            await session.exec(
-                select(table)
-                .where(
-                    col(table.workspace_id) == workspace_id,
-                    col(table.transaction) == content_id,
-                    col(table.entry_id) == entry_id,
-                )
-                .order_by(col(table.timestamp), col(table.id))
-            )
-        ).all()
-        if rows:
-            return [row for row in rows if row.user_id == rows[0].user_id][-1]
+        kept = await refusals.find_kept(session, table, workspace_id, [content_id])
+        if (content_id, entry_id) in kept:
+            return kept[content_id, entry_id]
     return None
 
 

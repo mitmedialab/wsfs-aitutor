@@ -78,6 +78,7 @@ from .models import (
     CONTENT,
     LOGS,
     REFUSED_CONTENT,
+    REFUSED_LOGS,
     BlobContent,
     ContentRow,
     Deletion,
@@ -1430,34 +1431,66 @@ def _writes(request: SubmittedRequest) -> tuple[type[TransactionRow], ...]:
 
 _SPENT = union_all(
     *(
-        select(literal(index).label("log"), col(log.entry_id).label("entry_id"))
-        .where(col(log.id) == bindparam("transaction"))
-        for index, log in enumerate(LOGS)
+        select(
+            literal(index).label("table"),
+            col(table.entry_id).label("entry_id"),
+            col(table.user_id).label("user_id"),
+            col(table.timestamp).label("timestamp"),
+        ).where(named == bindparam("transaction"))
+        for index, (table, named) in enumerate(
+            (
+                *((log, col(log.id)) for log in LOGS),
+                *((kept, col(kept.transaction)) for kept in REFUSED_LOGS),
+            )
+        )
     )
 )
 """`_spent_on`'s statement, built once: every request runs it."""
 
 
-async def _spent_on(
-    submission: Submission, transaction: UUID
-) -> dict[type[TransactionRow], UUID]:
-    """Every log this id already sits in, and the entry each of them names.
+@dataclass(frozen=True)
+class Spending:
+    """What became of an id that somebody has sent before."""
 
-    Across ALL five logs, always. Asking only about the logs this request
-    would write is the shape that lets a reused id through: an id spent on a
-    rename and presented again as a write finds nothing in the content log,
-    looks unspent, and applies -- leaving one entry with two properties whose
-    tokens are the same UUID.
+    by: UUID | None
+    """WHOSE IT IS: whoever sent it first, whether that was applied or kept.
+    Nobody's, when the documents' host made the version."""
 
-    One round trip rather than one per log, because the answer has to span
-    logs this request has no other reason to touch.
+    applied: dict[type[TransactionRow], UUID]
+    """Every log it sits in, and the entry each of them names."""
+
+
+async def _spent_on(submission: Submission, transaction: UUID) -> Spending | None:
+    """THE ONE ANSWER to whose an id is and what it was spent on.
+
+    An id is its first sender's from then on, whatever became of what they
+    sent: a version of a file, or a text, a name or a place that was refused
+    or kept beside. Both are read back by the id (`resolve`, `reconstruct`),
+    and a snapshot names either. So nobody else may put anything under it
+    (`adjudicate` turns them away before anything is kept), and every reader
+    of a kept id can take whatever is there: it is its owner's.
+
+    Across ALL five logs, always, and the five tables beside them. Asking only
+    about the logs this request would write is the shape that lets a reused id
+    through: an id spent on a rename and presented again as a write finds
+    nothing in the content log, looks unspent, and applies -- leaving one
+    entry with two properties whose tokens are the same UUID.
+
+    One round trip rather than one per table, because the answer has to span
+    tables this request has no other reason to touch.
     """
     rows = (await submission.session.execute(_SPENT, {"transaction": transaction})).all()
-    return {LOGS[index]: entry_id for index, entry_id in rows}
+    if not rows:
+        return None
+    first = min(rows, key=lambda row: (row.timestamp, row.table))
+    return Spending(
+        by=first.user_id,
+        applied={LOGS[row.table]: row.entry_id for row in rows if row.table < len(LOGS)},
+    )
 
 
 async def _find_earlier_outcome(
-    submission: Submission, request: SubmittedRequest
+    submission: Submission, request: SubmittedRequest, uses: dict[type[TransactionRow], UUID]
 ) -> Outcome | None:
     """A transaction id is spent once, on one operation, against one entry.
 
@@ -1479,7 +1512,6 @@ async def _find_earlier_outcome(
     would find nothing and call the id fresh.
     """
     writes = _writes(request)
-    uses = await _spent_on(submission, request.transaction)
     if not uses:
         return None
     is_reused = set(uses) != set(writes) or any(
@@ -1507,33 +1539,6 @@ async def _is_kept_already(submission: Submission, request: Save) -> bool:
     return (await submission.session.exec(kept.limit(1))).first() is not None
 
 
-async def _is_somebody_else_s(submission: Submission, request: SubmittedRequest) -> bool:
-    """Whether somebody else has spent this id on a text or on bytes that were
-    kept and never became what a file says: a save kept beside, a draft, a
-    refused write.
-
-    An id spent by anybody is spent. Such a text is read back by its id
-    (`resolve.resolve_content`), and a snapshot names it by that. What becomes
-    a version under the same id is read first: one member of a workspace could
-    make another's snapshot say something its author never saw.
-
-    Whoever spent it FIRST has it. What a second person sent under it is kept
-    too, as every refusal is, and must not turn the first away when their own
-    request comes again."""
-    first: tuple[datetime, UUID] | None = None
-    for table in REFUSED_CONTENT:
-        kept = (
-            select(table.timestamp, table.user_id)
-            .where(col(table.transaction) == request.transaction)
-            .order_by(col(table.timestamp), col(table.id))
-            .limit(1)
-        )
-        found = (await submission.session.exec(kept)).first()
-        if found is not None and (first is None or found[0] < first[0]):
-            first = found
-    return first is not None and first[1] != submission.user
-
-
 async def _is_minted_elsewhere(submission: Submission, request: Create) -> bool:
     """An entry id already in use.
 
@@ -1558,6 +1563,26 @@ async def decline(
     )
 
 
+async def _turn_away(submission: Submission, request: SubmittedRequest) -> Outcome:
+    """Somebody sent an id that is somebody else's (`_spent_on`).
+
+    THE ONE REFUSAL THAT KEEPS NOTHING OF WHAT WAS SENT, only that it was
+    (`refusals.note_taken_id`). Kept under the id, it would be read back as
+    its owner's. And it is nobody's work to lose: ids are random, so a page
+    has another person's only by reading it, or by sending an outbox that the
+    last person at that browser left, whose own sending is what spent the id
+    and is kept already.
+    """
+    _log.warning(
+        "user %s sent %s of %s under transaction %s, which is somebody else's",
+        submission.user, request.op, request.id, request.transaction,
+    )
+    refusals.note_taken_id(submission, request)
+    return Outcome(
+        Rejection(reason=Refusal.ID_TAKEN, version=await _conflicting_version(submission, request))
+    )
+
+
 def _asks_to_be_kept(request: SubmittedRequest) -> bool:
     return isinstance(request, Write) and request.draft
 
@@ -1579,11 +1604,12 @@ async def _keep_beside(submission: Submission, request: Write | Save, why: str) 
 async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
     if isinstance(request, (Snapshot, Execute)):
         return await _record(submission, request)
-    if isinstance(request, (Save, Write, Create)) and await _is_somebody_else_s(submission, request):
-        return await decline(submission, request, Refusal.ID_TAKEN)
+    spending = await _spent_on(submission, request.transaction)
+    if spending is not None and spending.by != submission.user:
+        return await _turn_away(submission, request)
     if _asks_to_be_kept(request):
         return await keep_draft(submission, cast(Write, request))
-    replay = await _find_earlier_outcome(submission, request)
+    replay = await _find_earlier_outcome(submission, request, spending.applied if spending else {})
     if replay is None and isinstance(request, Save) and await _is_kept_already(submission, request):
         return Outcome(Acknowledgment(draft=True), is_replay=True)
     if replay is not None:
