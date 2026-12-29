@@ -1,5 +1,6 @@
 # The test gate: the backend suite against a real Postgres, the backend's type check, the
-# documents' host's type check and tests, the frontend type-check and unit tests. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
+# documents' host's type check and tests, the frontend type-check and unit tests, and whether the
+# code that the tour quotes is still there. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
 # can be moved, a commit cannot. To update one, take the new release's commit from
 # `git ls-remote --tags https://github.com/actions/<name>` and keep the `# vX` beside it.
 name: test
@@ -147,3 +148,23 @@ jobs:
       - name: Unit and component tests
         # Two workers: one vitest worker peaked near 4.8 GB in the audit's run.
         run: npx vitest run --maxWorkers=2
+
+  tour:
+    # The contributor's tour quotes the code by what its lines say, and does not build once a line
+    # it names is gone. This is only that check: no recording, no app, no history of git.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: tour
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tour/package-lock.json
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Every snippet is in the code
+        run: npm run check
