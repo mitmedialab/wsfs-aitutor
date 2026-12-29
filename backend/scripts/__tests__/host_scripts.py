@@ -92,6 +92,25 @@ def test_somebody_is_told_of_files_the_documents_host_cannot_store(host: _Host, 
     assert ("not been able to store 2 open files for 400 seconds" in said) is told
 
 
+def test_a_sample_is_one_line_with_the_memory_of_the_backend_and_of_the_documents_host(host: _Host):
+    """Also when one of them is not there."""
+    host.program(
+        "docker",
+        """case "$*" in
+            "stats "*wsfs-aitutor-hocuspocus) echo 90MiB cpu 1% ;;
+            "inspect "*wsfs-aitutor-hocuspocus) echo running ;;
+            "stats "*|"inspect "*) exit 1 ;;
+        esac""",
+    )
+    for _ in range(2):
+        done = host.script("health.sh", "--sample", HEALTH_SAMPLES=str(host.root / "samples"))
+        assert done.returncode == 0, done.stderr
+    lines = (host.root / "samples").read_text().splitlines()
+    assert len(lines) == 2
+    said = lines[0].split(" ", 1)[1]
+    assert said == "wsfs-aitutor-backend down | MISSING; wsfs-aitutor-hocuspocus 90MiB cpu 1% | running"
+
+
 @pytest.mark.parametrize("answers, says", [("exit 2", "can't be told"), ("echo ab", "1 stored files"), ("exit 0", "")])
 def test_the_nightly_check_says_when_it_could_not_look(host: _Host, answers: str, says: str):
     host.program("curl", "exit 7")

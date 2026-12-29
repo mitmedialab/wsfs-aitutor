@@ -8,7 +8,8 @@
 #   ./backend/cli/health.sh 3            the last 3 hours
 #   ./backend/cli/health.sh 24 --hourly  ... broken down by hour
 #   ./backend/cli/health.sh --sample     append one line (memory, CPU,
-#                                        restarts) to ~/wsfs-aitutor-health-
+#                                        restarts, of the backend and of the
+#                                        documents' host) to ~/wsfs-aitutor-health-
 #                                        samples.log; meant for cron
 #
 # Run it on the production host, from the checkout. It reads only: the
@@ -62,7 +63,7 @@ for arg in "$@"; do
     case "$arg" in
         --hourly) HOURLY=1 ;;
         --sample) SAMPLE=1 ;;
-        -h|--help) sed -n '3,28p' "$0" | sed 's/^# \?//'; exit 0 ;;
+        -h|--help) sed -n '3,30p' "$0" | sed 's/^# \?//'; exit 0 ;;
         ''|*[!0-9]*) echo "Unknown option: $arg" >&2; exit 1 ;;
         *) HOURS="$arg" ;;
     esac
@@ -76,8 +77,14 @@ state() {
 
 if [ "$SAMPLE" -eq 1 ]; then
     mkdir -p "$(dirname "$SAMPLES")"
-    stats="$($DOCKER stats --no-stream --format '{{.MemUsage}} cpu {{.CPUPerc}}' "$APP" 2>/dev/null || echo "down")"
-    echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') $APP $stats | $(state "$APP")" >> "$SAMPLES"
+    # One line for both: what prints them below shows a line a day.
+    line="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+    for c in "$APP" "$TOGETHER"; do
+        # Each asked alone: of two, one that is gone would leave both unanswered.
+        stats="$($DOCKER stats --no-stream --format '{{.MemUsage}} cpu {{.CPUPerc}}' "$c" 2>/dev/null || echo "down")"
+        line+=" $c $stats | $(state "$c");"
+    done
+    echo "${line%;}" >> "$SAMPLES"
     exit 0
 fi
 
