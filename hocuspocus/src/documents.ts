@@ -12,6 +12,12 @@
  *
  * All of it may be lost with this process: every browser brings back what it
  * has and this lacks, and nothing is there twice (`seed.ts`).
+ *
+ * NOTHING HERE COUNTS ON THE ORDER OF WHAT WAITS, nor on this process having
+ * begun after the backend's database did. Each thing that waits has a key that
+ * is never used twice, and is let go by that key alone. So a database that was
+ * put back to an earlier day under a process that kept running loses nothing:
+ * what it lists again is taken in or named again, and what is new has a new key.
  */
 import { Hocuspocus, type Document } from "@hocuspocus/server";
 import * as Y from "yjs";
@@ -27,20 +33,33 @@ export type Timing = {
   /** After a store that failed, the next try: twice as long each time, up to the longest. */
   againMs: number;
   longestAgainMs: number;
+  /** How long the backend may say nothing before this service says it is not well. */
+  silentMs: number;
+  /** How long a file may be owed something, here or at the backend, before this service says it is not well. */
+  owedMs: number;
 };
-export const TIMING: Timing = { quietMs: 1_000, mostMs: 5_000, againMs: 1_000, longestAgainMs: 30_000 };
+export const TIMING: Timing = { quietMs: 1_000, mostMs: 5_000, againMs: 1_000, longestAgainMs: 30_000, silentMs: 90_000, owedMs: 300_000 };
+
+/** How many writes that were made in a document are remembered, the newest. */
+const MADE_REMEMBERED = 1_000;
+/** How many of the documents that wait are seen to at a time. */
+const SWEPT_AT_ONCE = 8;
 
 /** What is known of a document beside what is in it. */
 type Kept = {
   /** How often it changed, or its file did (`pull`). */
   changes: number;
-  /** The last update of what waited that is in it. */
-  absorbed: number | null;
   /**
-   * What it was when the backend last took it as all there is: stored as `quiet`,
-   * with nothing waiting. It is unstored whenever it is anything else than that.
+   * The updates of what waited that are in it and that the backend was not
+   * heard to have let go, by their keys. Each store names them.
    */
-  settled?: { changes: number; absorbed: number | null };
+  applied: Set<string>;
+  /**
+   * What it was when the backend last took it as all there is: stored when
+   * nobody typed, with nothing more waiting. It is unstored whenever it is
+   * anything else than that, or has something to name.
+   */
+  settled?: { changes: number };
   revision: number;
   /** When somebody who has it open last typed. */
   typedAt: number;
@@ -51,20 +70,32 @@ type Kept = {
   again?: NodeJS.Timeout;
   /** The backend has another document for the file, or none: nothing of this one is wanted. */
   isOver: boolean;
-  /** The writes from outside that wait to be merged into it, by their ids, and the last one that was. */
-  writes: Map<number, Write>;
-  written: number;
+  /** How often the backend was asked for what waits. Each list is known by the number it was asked with. */
+  lists: number;
+  /** The writes from outside that wait to be merged into it, by their keys, the oldest first; and since when any has. */
+  writes: Map<string, Write>;
+  writesSince?: number;
   /**
    * The oldest of `writes`, made in a copy of the document. It is in nobody's
    * document until the backend has answered that it stored that copy.
    */
-  making?: { id: number; copy: Y.Doc };
+  making?: { key: string; copy: Y.Doc };
+  /**
+   * The writes that were made in it here, the newest of them: by key, the number
+   * of lists asked for by the time the backend had answered. One of these in a
+   * list asked for earlier is only an old list. In one asked for later, the
+   * backend has it waiting again (`relisted`): its database was put back. It is
+   * in the document already, so it is named again and never merged again.
+   */
+  made: Map<string, number>;
+  relisted: Set<string>;
   /** The merging of `writes`, while it goes on: one at a time. */
   merging?: Promise<void>;
 };
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
+const first = <T>(of: Iterable<T>): T | undefined => of[Symbol.iterator]().next().value;
 
 /** The origin of a change made here and not by a connection: Hocuspocus's own shape for it. */
 const MADE_HERE = { source: "local" as const, context: { user: "" } };
@@ -94,12 +125,48 @@ const listOthers = (document: Y.Doc, text: Y.Text): Y.Item[] =>
 /** Who somebody is and until when their token lasts. */
 type Context = { user: string; until?: number };
 
+/**
+ * How this service is doing, for whoever looks after it. `why` is null when it
+ * is well. The seconds are whole, and 0 where there is nothing to count.
+ */
+export type Health = {
+  ok: boolean;
+  /**
+   * - `backend-silent`: the backend has not answered for `silentMs`, or never.
+   * - `backend-refuses`: it doesn't take this service's secret.
+   * - `owed`: a file has been owed something for `owedMs`: its document is
+   *   unstored, a write is not merged into it, or the backend lists it as waiting.
+   */
+  why: "backend-silent" | "backend-refuses" | "owed" | null;
+  documents: number;
+  connections: number;
+  /** Documents that say something the backend was not given, and for how long the oldest has. */
+  unstored: number;
+  oldestUnstoredSeconds: number;
+  /** Documents with a write from outside that is not merged, and for how long the oldest has. */
+  unmerged: number;
+  oldestUnmergedSeconds: number;
+  /** Documents the backend listed as waiting when last asked, and for how long the oldest has been listed. */
+  waiting: number;
+  oldestWaitingSeconds: number;
+  /** How long ago the backend last answered anything, or since this began if it never has. */
+  backendSilentSeconds: number;
+  backendRefuses: boolean;
+};
+
 export class LiveDocuments {
   readonly hocuspocus: Hocuspocus<Context>;
   readonly #backend: Backend;
   readonly #timing: Timing;
   readonly #kept = new WeakMap<Document, Kept>();
-  readonly #pulling = new Map<string, Promise<void>>();
+  /** For each document that is pulled: the pull under way, and the one that comes after it for whoever asked meanwhile. */
+  readonly #pulling = new Map<string, { now: Promise<void>; next?: Promise<void> }>();
+  /** The documents whose pull failed, which is tried again: how often it has, and the next try. */
+  readonly #owed = new Map<string, { failures: number; again: NodeJS.Timeout }>();
+  /** What the backend listed as waiting when last asked, and since when it says each has. */
+  #listed = new Map<string, number>();
+  #sweeping?: Promise<void>;
+  readonly #startedAt = Date.now();
   /** "finishing": nobody types any more. "finished": nothing is stored any more, for the next process may have the documents. */
   #stage: "running" | "finishing" | "finished" = "running";
 
@@ -146,21 +213,69 @@ export class LiveDocuments {
 
   /**
    * The backend says the file changed without this service: take in what waits for
-   * its document, merge what was written from outside, and store it, once. One at a time for each, and whoever asks
-   * meanwhile has it done once more, for what came after.
+   * its document, merge what was written from outside, and store it, once.
+   *
+   * ONE AT A TIME FOR EACH, AND AT MOST ONE MORE AFTER IT, which is for everybody
+   * who asked meanwhile: what they were told of came before it began. One that
+   * the backend didn't answer is tried again, later each time.
    */
   pull(room: string): Promise<void> {
-    const before = this.#pulling.get(room) ?? Promise.resolve();
-    const pulling = before.catch(() => undefined).then(() => this.#pull(room));
-    this.#pulling.set(room, pulling);
-    const forget = () => void (this.#pulling.get(room) === pulling && this.#pulling.delete(room));
-    pulling.then(forget, forget);
-    return pulling;
+    const under = this.#pulling.get(room);
+    if (under?.next !== undefined) return under.next;
+    const begin = (): Promise<void> => {
+      const now = this.#pullOrLater(room);
+      const mine = { now };
+      this.#pulling.set(room, mine);
+      const forget = () => void (this.#pulling.get(room) === mine && this.#pulling.delete(room));
+      now.then(forget, forget);
+      return now;
+    };
+    if (under === undefined) return begin();
+    under.next = under.now.catch(() => undefined).then(begin);
+    return under.next;
   }
 
-  /** Take in everything that waits. */
-  async sweep(): Promise<void> {
-    for (const { entry, name } of await this.#backend.waiting()) await this.pull(`${entry}-${name}`).catch(() => undefined);
+  async #pullOrLater(room: string): Promise<void> {
+    const before = this.#owed.get(room);
+    clearTimeout(before?.again);
+    this.#owed.delete(room);
+    try {
+      await this.#pull(room);
+    } catch (problem) {
+      // Another document's, or no text's: there is nothing to come back for.
+      if (!(problem instanceof Refusal && problem.reason !== "away") && this.#stage === "running") {
+        const failures = (before?.failures ?? 0) + 1;
+        const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (failures - 1));
+        const again = setTimeout(() => void this.pull(room).catch(() => undefined), wait).unref();
+        this.#owed.set(room, { failures, again });
+      }
+      throw problem;
+    }
+  }
+
+  /**
+   * See to every document the backend lists as waiting: ones with something
+   * handed in or written, and ones whose file says less than they do. Loaded or
+   * not, each is stored once more, which is what makes the file say it.
+   */
+  sweep(): Promise<void> {
+    const sweeping = (this.#sweeping ??= this.#sweep().finally(() => (this.#sweeping = undefined)));
+    return sweeping;
+  }
+
+  async #sweep(): Promise<void> {
+    const waiting = await this.#backend.waiting();
+    this.#listed = new Map(waiting.map(({ entry, name, since }) => [`${entry}-${name}`, Date.parse(since) || Date.now()]));
+    const next = this.#listed.keys();
+    const see = async () => {
+      for (const room of next) await this.pull(room).catch(() => undefined);
+    };
+    await Promise.all(Array.from({ length: SWEPT_AT_ONCE }, see));
+  }
+
+  /** Whether the backend didn't answer when it was last asked: it is asked again soon. */
+  get isBackendAway(): boolean {
+    return this.#backend.isAway;
   }
 
   /** Disconnect one person, whose access changed, or everybody. They may ask to come back. */
@@ -171,17 +286,36 @@ export class LiveDocuments {
         connection.close({ code: 4403, reason: user === null ? "document-over" : "access-changed" });
   }
 
-  /** For whoever looks after this service. A number of seconds that grows is a document whose storing fails. */
-  say(): { documents: number; connections: number; unstored: number; oldestUnstoredSeconds: number } {
-    const since = [...this.hocuspocus.documents.values()].flatMap((document) => {
-      const kept = this.#kept.get(document);
-      return kept === undefined || kept.isOver || kept.behindSince === undefined ? [] : [kept.behindSince];
+  say(): Health {
+    const now = Date.now();
+    const kept = [...this.hocuspocus.documents.values()].flatMap((document) => {
+      const one = this.#kept.get(document);
+      return one === undefined || one.isOver ? [] : [one];
     });
+    const count = (since: (number | undefined)[]) => {
+      const known = since.flatMap((one) => (one === undefined ? [] : [one]));
+      return { many: known.length, seconds: Math.floor((now - Math.min(now, ...known)) / 1000) };
+    };
+    const unstored = count(kept.map(({ behindSince }) => behindSince));
+    const unmerged = count(kept.map(({ writesSince }) => writesSince));
+    const waiting = count([...this.#listed.values()]);
+    const silentMs = now - (this.#backend.answeredAt ?? this.#startedAt);
+    const isSilent = this.#backend.answeredAt === undefined || silentMs >= this.#timing.silentMs;
+    const isOwed = Math.max(unstored.seconds, unmerged.seconds, waiting.seconds) * 1000 >= this.#timing.owedMs;
+    const why = this.#backend.refuses ? "backend-refuses" : isSilent ? "backend-silent" : isOwed ? "owed" : null;
     return {
+      ok: why === null,
+      why,
       documents: this.hocuspocus.getDocumentsCount(),
       connections: this.hocuspocus.getConnectionsCount(),
-      unstored: since.length,
-      oldestUnstoredSeconds: Math.floor((Date.now() - Math.min(Date.now(), ...since)) / 1000),
+      unstored: unstored.many,
+      oldestUnstoredSeconds: unstored.seconds,
+      unmerged: unmerged.many,
+      oldestUnmergedSeconds: unmerged.seconds,
+      waiting: waiting.many,
+      oldestWaitingSeconds: waiting.seconds,
+      backendSilentSeconds: Math.floor(silentMs / 1000),
+      backendRefuses: this.#backend.refuses,
     };
   }
 
@@ -189,6 +323,8 @@ export class LiveDocuments {
   async finish(graceMs: number): Promise<string[]> {
     const endsAt = Date.now() + graceMs;
     this.#stage = "finishing";
+    for (const { again } of this.#owed.values()) clearTimeout(again);
+    this.#owed.clear();
     this.hocuspocus.closeConnections();
     const finishOne = async (document: Document) => {
       while (this.#isUnstored(document)) {
@@ -214,18 +350,33 @@ export class LiveDocuments {
   }
 
   #isUnstored(document: Document): boolean {
-    const { isOver, changes, absorbed, settled } = this.#keptOf(document);
-    return !isOver && !(settled?.changes === changes && settled.absorbed === absorbed);
+    const { isOver, changes, settled, applied, relisted } = this.#keptOf(document);
+    return !isOver && !(settled?.changes === changes && applied.size === 0 && relisted.size === 0);
   }
 
+  /**
+   * What the backend hands over is the document as it was stored and what waits
+   * for it, read at one moment. A write is let go in the step that stores the
+   * document that has it, so a write that waits is not in what was handed over.
+   */
   async #load(document: Document): Promise<void> {
     const room = readRoom(document.name);
     const { state, seed, revision, updates } = await this.#backend.load(room);
     if (this.#stage === "finished") throw new Refusal("away");
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
+      changes: 0,
+      applied: new Set(),
       // Whoever stored `state` may have ended before it was a version of the file.
-      changes: 0, absorbed: null, settled: state === null ? { changes: 0, absorbed: null } : undefined, revision, typedAt: 0, failures: 0, isOver: false, writes: new Map(), written: 0,
+      settled: state === null ? { changes: 0 } : undefined,
+      revision,
+      typedAt: 0,
+      failures: 0,
+      isOver: false,
+      lists: 0,
+      writes: new Map(),
+      made: new Map(),
+      relisted: new Set(),
     };
     this.#kept.set(document, kept);
     document.on("update", (_update: Uint8Array, origin: unknown) => {
@@ -233,31 +384,42 @@ export class LiveDocuments {
       kept.behindSince ??= Date.now();
       if (isTyping(origin)) kept.typedAt = Date.now();
     });
-    this.#takeIn(document, updates);
+    this.#takeIn(document, updates, 0);
   }
 
   /**
-   * Take in the updates that wait, and note the writes, which `#merge` sees to.
-   * The backend lists a write every time until it is let go: one is noted once.
-   * Answers how many updates were new.
+   * Take in a list of what waits, which was asked for as list number `asked`.
+   *
+   * EVERY UPDATE IN IT IS TAKEN IN, whether or not it was before: twice is the
+   * same as once, and whether it was is not known by its place in any order.
+   * Each is named to the backend until a store that named it is answered.
+   *
+   * A write is noted for `#merge`, once, unless it was made here already.
+   * Answers how many updates there were.
    */
-  #takeIn(document: Document, waiting: Waiting[]): number {
+  #takeIn(document: Document, waiting: Waiting[], asked: number): number {
     const kept = this.#keptOf(document);
     let taken = 0;
     for (const row of waiting) {
-      const { id } = row;
+      const { key } = row;
       if (row.kind === "write") {
-        if (id > kept.written && !kept.writes.has(id)) kept.writes.set(id, { base: row.base, after: row.after });
+        const madeAt = kept.made.get(key);
+        // In a list asked for before it was made, it is no news. In a later one, the backend has it again.
+        if (madeAt !== undefined) {
+          if (asked > madeAt) kept.relisted.add(key);
+        } else if (!kept.writes.has(key)) {
+          kept.writes.set(key, { base: row.base, after: row.after });
+          kept.writesSince ??= Date.now();
+        }
         continue;
       }
-      if (kept.absorbed !== null && id <= kept.absorbed) continue;
       try {
         Y.applyUpdate(document, decode(row.update), MADE_HERE);
       } catch (problem) {
         // The text it goes with is a version of the file: nothing is lost by going on.
-        console.error(`${document.name}: update ${id} can't be read, and is left out`, problem);
+        console.error(`${document.name}: update ${key} can't be read, and is left out`, problem);
       }
-      kept.absorbed = id;
+      kept.applied.add(key);
       taken += 1;
     }
     return taken;
@@ -288,20 +450,20 @@ export class LiveDocuments {
    * typed meanwhile is stored as ever, and merges with the copy as typing does.
    */
   async #mergeAll(document: Document, kept: Kept): Promise<void> {
-    const isOpen = () => this.#stage === "running" && !kept.isOver && this.hocuspocus.documents.get(document.name) === document;
+    // Not asked of Hocuspocus, which knows of a document only once it has loaded, and this begins as it does.
+    const isOpen = () => this.#stage === "running" && !kept.isOver && !document.isDestroyed;
     while (kept.writes.size > 0 && isOpen()) {
       if (kept.making === undefined) {
-        const id = Math.min(...kept.writes.keys());
-        const { base, after } = kept.writes.get(id) as Write;
+        const [key, { base, after }] = first(kept.writes) as [string, Write];
         // The places the backend answers are in this text, which the copy says at this moment too.
         const text = this.#tidy(document).toString();
         const copy = new Y.Doc();
         Y.applyUpdate(copy, Y.encodeStateAsUpdate(document));
         const edits = await this.#backend.merge(readRoom(document.name), { text, base, after });
-        if (edits === null) console.warn(`${document.name}: write ${id} can't be read by the backend, and is let go`);
+        if (edits === null) console.warn(`${document.name}: write ${key} can't be read by the backend, and is let go`);
         else copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
         if (!isOpen()) return;
-        kept.making = { id, copy };
+        kept.making = { key, copy };
       }
       await document.saveMutex.runExclusive(() => this.#store(document));
       if (kept.making !== undefined) return;
@@ -322,9 +484,16 @@ export class LiveDocuments {
     // file say less than the document does, and only the backend can tell. Counted
     // before anything is asked, so that a store begun from now on is that one, and
     // one that was under way is not.
-    this.#keptOf(document).changes += 1;
-    this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates);
-    this.#storeSoon(document);
+    const kept = this.#keptOf(document);
+    kept.changes += 1;
+    kept.behindSince ??= Date.now();
+    const asked = (kept.lists += 1);
+    try {
+      this.#takeIn(document, (await this.#backend.load(readRoom(room))).updates, asked);
+    } finally {
+      // Also when the backend didn't answer: the store is owed all the same, and is tried until it is made.
+      this.#storeSoon(document);
+    }
     await this.#merge(document).catch(() => undefined);
   }
 
@@ -342,16 +511,11 @@ export class LiveDocuments {
   }
 
   /** What the backend is to keep of a document: as it is, or as `copy` has it with a write from outside. */
-  #describe(kept: Kept, document: Y.Doc): Omit<Store, "quiet" | "wrote"> {
+  #describe(kept: Kept, document: Y.Doc): Pick<Store, "state" | "text" | "revision"> {
     const text = this.#tidy(document);
     // Later than any before it, of an earlier process too: the backend passes over what is older than it has.
     kept.revision = Math.max(kept.revision + 1, Date.now() * 1000);
-    return {
-      state: encode(Y.encodeStateAsUpdate(document)),
-      text: text.toString(),
-      revision: kept.revision,
-      absorbed: kept.absorbed,
-    };
+    return { state: encode(Y.encodeStateAsUpdate(document)), text: text.toString(), revision: kept.revision };
   }
 
   async #store(document: Document): Promise<void> {
@@ -361,31 +525,46 @@ export class LiveDocuments {
     clearTimeout(kept.again);
     kept.again = undefined;
     const isQuiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
-    // With a write from outside, the copy that has it is stored, and all the document says besides.
+    // With a write from outside, the copy that has it is stored, and all the document says besides:
+    // what was typed since, and the updates that are named below.
     if (making !== undefined) Y.applyUpdate(making.copy, Y.encodeStateAsUpdate(document, Y.encodeStateVector(making.copy)));
-    // The backend makes no version while a write waits: it is not asked for one.
-    const what = { ...this.#describe(kept, making?.copy ?? document), quiet: isQuiet && kept.writes.size === 0, wrote: making?.id ?? null };
+    const absorbed = [...kept.applied];
+    // One write is let go by a store: the one this has now, or else one the document had already.
+    const wrote = making?.key ?? first(kept.relisted) ?? null;
+    const what: Store = {
+      ...this.#describe(kept, making?.copy ?? document),
+      // The backend makes no version while a write waits: it is not asked for one.
+      quiet: isQuiet && kept.writes.size === 0,
+      absorbed,
+      wrote,
+    };
     const { changes } = kept;
     const startedAt = Date.now();
+    const asked = (kept.lists += 1);
     try {
       const { updates } = await this.#backend.store(readRoom(document.name), what);
       // Behind by what was typed while this was under way, if anything.
       kept.behindSince = kept.changes === changes ? undefined : startedAt;
-      // Still waiting: the backend didn't take this store, and so the write is nowhere yet.
-      const isWritten = making !== undefined && !updates.some(({ id, kind }) => kind === "write" && id === making.id);
-      if (making !== undefined && isWritten) {
+      // What still waits is listed again, and is taken in and named again.
+      for (const key of absorbed) kept.applied.delete(key);
+      // A WRITE THAT IS STILL LISTED WAS NOT LET GO: the backend didn't take this store, and so the write is nowhere yet.
+      const isLetGo = wrote !== null && !updates.some((row) => row.kind === "write" && row.key === wrote);
+      if (isLetGo) kept.relisted.delete(wrote);
+      if (making !== undefined && isLetGo) {
         kept.making = undefined;
-        kept.writes.delete(making.id);
-        kept.written = making.id;
+        kept.writes.delete(making.key);
+        if (kept.writes.size === 0) kept.writesSince = undefined;
+        kept.made.set(making.key, (kept.lists += 1));
+        if (kept.made.size > MADE_REMEMBERED) kept.made.delete(first(kept.made.keys()) as string);
         // What the document says now is owed a version, whether or not this changes it.
         kept.changes += 1;
         Y.applyUpdate(document, Y.encodeStateAsUpdate(making.copy, Y.encodeStateVector(document)), MADE_HERE);
       }
       // With more to take in, the backend made no version of it: somebody's save is newer.
-      const isAll = this.#takeIn(document, updates) === 0;
-      kept.settled = isQuiet && isAll ? { changes, absorbed: what.absorbed } : undefined;
+      const isAll = this.#takeIn(document, updates, asked) === 0;
+      kept.settled = isQuiet && isAll ? { changes } : undefined;
       kept.failures = 0;
-      if (!isQuiet || !isAll || isWritten) this.#storeSoon(document, isQuiet);
+      if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0) this.#storeSoon(document, isQuiet);
       if (kept.writes.size > 0) void this.#merge(document).catch(() => undefined);
     } catch (problem) {
       if (problem instanceof Refusal && problem.reason !== "away") return this.#end(document);
@@ -420,6 +599,7 @@ export class LiveDocuments {
     kept.isOver = true;
     kept.making = undefined;
     kept.writes.clear();
+    kept.writesSince = undefined;
     this.close(document.name, null);
   }
 }

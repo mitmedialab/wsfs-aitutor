@@ -45,22 +45,64 @@ wouldn't see what people on the other type until both had stored it.
 ## Tests
 
 ```bash
-npm test                  # a few seconds
+npm ci                    # once
+npm test                  # about twenty seconds; nothing beside node is needed
 AFTERNOONS=200 npm test   # with more afternoons at random (test/afternoons.test.ts)
 npm run check             # types
 ```
 
 They have real browsers' code (`@hocuspocus/provider`) and a small model of the
-backend (`FakeBackend` in [`test/people.ts`](test/people.ts)).
+backend (`FakeBackend` in [`test/people.ts`](test/people.ts)), which can be
+away in each way the real one is: it ends the call, answers 503, never answers,
+refuses the secret, loses its answer after it stored, and has its database put
+back to an earlier day.
 
 ## How it is doing
 
-`GET /health` answers without being asked who asks: `documents` open and
-`connections` to them, how many documents say something the backend was not
-given yet (`unstored`), and for how many seconds the oldest of those has
-(`oldestUnstoredSeconds`). While people type that is a few seconds. One that
-grows is a document whose storing fails: the log says why. `health.sh` shows
-these and `alert.sh` tells somebody ([DEPLOY.md](../DEPLOY.md)).
+`GET /health` answers without being asked who asks, always with all of this.
+It answers 200 when `why` is null and 503 when it is anything else.
+
+| Field | |
+|---|---|
+| `ok` | `why` is null. |
+| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. `owed`: the oldest of what the next six fields count is 300 seconds old or more. |
+| `documents`, `connections` | Documents open, and connections to them. |
+| `unstored`, `oldestUnstoredSeconds` | Documents that say something the backend was not given yet, and for how long the oldest has. While people type that is a few seconds. |
+| `unmerged`, `oldestUnmergedSeconds` | Open documents with a write from outside that is not merged into them, and for how long the oldest has. |
+| `waiting`, `oldestWaitingSeconds` | Documents the backend listed when it was last asked what waits (`GET /internal/documents/waiting`, every 30 seconds), and for how long it says the oldest has. |
+| `backendSilentSeconds`, `backendRefuses` | How long ago the backend last answered anything, counted from this process's start if it never has; and whether its last answer was a 401. |
+
+A number of seconds that grows is something that fails: the log says what.
+This process asks the backend what waits as it starts and every 30 seconds, and
+every 5 seconds while the backend doesn't answer. So it is well within about 5
+seconds of the backend being there, and stays well while the backend is
+replaced, for up to 90 seconds. The seconds are set by `silentMs` and `owedMs`
+in [`src/documents.ts`](src/documents.ts). `health.sh` shows these and
+`alert.sh` tells somebody ([DEPLOY.md](../DEPLOY.md)).
+
+## What waits, and how it is let go
+
+The backend keeps what waits for a document as rows: what a browser handed in
+with a save (`update`), and a write from outside (`write`, below). Each row has
+a `key` that no two rows ever have. This service is given all of them when it
+loads a document, when it asks (`pull`), and in the answer to every store.
+
+EVERY UPDATE THAT IS LISTED IS TAKEN IN, each time it is listed: twice is the
+same as once. A store names the keys of the updates its document has
+(`absorbed`) and of the one write it has (`wrote`), and the backend lets go
+exactly those. Nothing is let go by its place in an order, and this service
+keeps no count of how far it has got. So when the backend's database is put
+back to an earlier day while this service runs on, nothing is lost: what waits
+again is taken in again or named again, and what is new has a new key, whatever
+id it was given.
+
+A write is made in a document once. This service remembers the keys of the
+writes it made in each open document (the newest thousand). A write it made
+that the backend lists again is named again in the next store and not merged
+again. A document it loads has no such memory and needs none: the backend
+hands over the document and what waits as they were at one moment, and lets a
+write go in the step that stores the document that has it, so a write that
+waits is not in the document that was handed over.
 
 ## What a save costs
 
@@ -70,6 +112,12 @@ document too) and one store of the whole document, a second after the last
 thing typed, however many saves came in that second. A store that was under way
 when the save came finds the save waiting, and is followed by one more. A write
 from outside costs one question more (where it goes) and one store more.
+
+One pull of a document is under way at a time, and at most one more follows it,
+for everybody who asked meanwhile. A pull the backend didn't answer is made
+again by itself, later each time, and the document counts as unstored until its
+store is made. Being told is only a hint: every 30 seconds the backend is asked
+which documents wait or are owed a store, and each is pulled, open or not.
 
 A text file has no size limit here. A very large one is in memory for as long as
 somebody has it open, with a copy for each write from outside while that is merged.

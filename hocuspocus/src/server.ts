@@ -8,9 +8,20 @@ import { Backend, Refusal } from "./backend.ts";
 import { LiveDocuments, TIMING, type Timing } from "./documents.ts";
 import { isSame } from "./token.ts";
 
-export type Settings = { port: number; secret: string; backendUrl: string; timing?: Timing; sweepMs?: number };
+export type Settings = {
+  port: number;
+  secret: string;
+  backendUrl: string;
+  timing?: Timing;
+  /** How often the backend is asked what waits, and how soon again when it didn't answer. */
+  sweepMs?: number;
+  awayMs?: number;
+  /** How long the backend is waited for. */
+  answerMs?: number;
+};
 
 const SWEEP_MS = 30_000;
+const AWAY_MS = 5_000;
 /** How long `stop` goes on trying to store. Less than compose waits before it kills (`stop_grace_period`). */
 const GRACE_MS = 20_000;
 
@@ -26,7 +37,10 @@ const ANSWERS: Record<string, (documents: LiveDocuments, room: string, body: any
 const STATUS: Record<Refusal["reason"], number> = { "other-document": 409, "not-text": 404, "not-allowed": 403, away: 503 };
 
 const answer = async (documents: LiveDocuments, secret: string, request: IncomingMessage): Promise<[number, unknown]> => {
-  if (request.url === "/health") return [200, documents.say()];
+  if (request.url === "/health") {
+    const said = documents.say();
+    return [said.ok ? 200 : 503, said];
+  }
   const [, top, room = "", what = ""] = (request.url ?? "").split("/");
   const act = ANSWERS[what];
   if (request.method !== "POST" || top !== "documents" || act === undefined) return [404, { detail: "no such thing" }];
@@ -40,8 +54,9 @@ const answer = async (documents: LiveDocuments, secret: string, request: Incomin
   }
 };
 
-export const serve = async ({ port, secret, backendUrl, timing = TIMING, sweepMs = SWEEP_MS }: Settings): Promise<Service> => {
-  const documents = new LiveDocuments(new Backend(backendUrl, secret), secret, timing);
+export const serve = async (settings: Settings): Promise<Service> => {
+  const { port, secret, backendUrl, timing = TIMING, sweepMs = SWEEP_MS, awayMs = AWAY_MS, answerMs } = settings;
+  const documents = new LiveDocuments(new Backend(backendUrl, secret, answerMs), secret, timing);
   const { hocuspocus } = documents;
 
   const http: Server = createServer((request, response) => {
@@ -70,8 +85,14 @@ export const serve = async ({ port, secret, backendUrl, timing = TIMING, sweepMs
   http.on("upgrade", (request, socket, head) => void sockets.handleUpgrade(request, socket, head));
   await new Promise<void>((resolve, reject) => http.once("error", reject).listen(port, resolve));
 
-  const sweep = () => void documents.sweep().catch(() => undefined);
-  const sweeping = setInterval(sweep, sweepMs);
+  // The sweep is also how this service knows the backend is there: sooner again while it isn't.
+  let sweptAt = 0;
+  const sweep = () => {
+    if (Date.now() - sweptAt < sweepMs && !documents.isBackendAway) return;
+    sweptAt = Date.now();
+    void documents.sweep().catch(() => undefined);
+  };
+  const sweeping = setInterval(sweep, Math.min(sweepMs, awayMs));
   sweep();
 
   return {

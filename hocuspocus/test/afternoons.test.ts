@@ -64,7 +64,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
     } else if (what < 16) {
       person.here?.leave();
       person.here = person.here === undefined ? world.join(person.name, { doc: person.doc }) : undefined;
-    } else if (what === 16) backend.mood = backend.mood === "away" ? "here" : "away";
+    } else if (what === 16) backend.mood = backend.mood !== "here" ? "here" : (["away", "busy"] as const)[pick(2)] as "away";
     else if (what === 17) {
       await world.service.stop(pick(2) * 50);
       await wait(pick(60));
@@ -78,7 +78,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
   const all = Array.from({ length: words }, (_, n) => `<${n + 1}>`);
   const isWhole = (text: string) => all.every((one) => text.split(one).length === 2);
   const texts = () => [backend.text, backend.kept, ...people.map(({ doc }) => textOf(doc))];
-  await world.service.documents.sweep();
+  await world.service.documents.sweep().catch(() => undefined);
   await until("quiet", () => new Set(texts()).size === 1 && isWhole(backend.text) && backend.waiting.length === 0, 6_000).catch(() => {
     const missing = all.filter((one) => !backend.text.includes(one));
     const twice = all.filter((one) => backend.text.split(one).length > 2);

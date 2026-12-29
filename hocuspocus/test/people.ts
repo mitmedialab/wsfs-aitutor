@@ -1,11 +1,12 @@
 /** What the tests are made with: a backend that keeps documents as the real one does, and browsers. */
+import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { json } from "node:stream/consumers";
 
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import * as Y from "yjs";
 
-import type { Edit, Store, Stored, Waiting } from "../src/backend.ts";
+import type { Edit, Store, Waiting } from "../src/backend.ts";
 import { buildSeed, CONTENT } from "../src/seed.ts";
 import { serve, type Service } from "../src/server.ts";
 import { makeToken } from "../src/token.ts";
@@ -14,7 +15,7 @@ export const SECRET = "a secret of the tests";
 export const ENTRY = "11111111-1111-4111-8111-111111111111";
 export const NAME = "22222222-2222-4222-8222-22222222abcd";
 export const ROOM = `${ENTRY}-${NAME}`;
-const TIMING = { quietMs: 100, mostMs: 400, againMs: 50, longestAgainMs: 200 };
+const TIMING = { quietMs: 100, mostMs: 400, againMs: 50, longestAgainMs: 200, silentMs: 600, owedMs: 2_000 };
 
 export const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 export const decode = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
@@ -22,35 +23,59 @@ export const textOf = (doc: Y.Doc) => doc.getText(CONTENT).toString();
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Until `is` holds, or fail saying `what`. */
-export const until = async (what: string, is: () => boolean, ms = 5_000) => {
-  for (const endsAt = Date.now() + ms; !is(); await wait(5)) if (Date.now() > endsAt) throw new Error(`never: ${what}`);
+export const until = async (what: string, is: () => boolean | Promise<boolean>, ms = 5_000) => {
+  for (const endsAt = Date.now() + ms; !(await is()); await wait(5)) if (Date.now() > endsAt) throw new Error(`never: ${what}`);
 };
+
+type Row = Waiting & { id: number; at: number };
+/** All of it at one moment, to put it back to. */
+type Day = Pick<FakeBackend, "state" | "revision" | "text" | "owedSince" | "waiting"> & { last: number };
 
 export class FakeBackend {
   state: string | null = null;
   revision = 0;
+  /** What the file says. */
   text: string;
+  /** Since when its document is owed a look: something was saved or written, or stored while somebody typed. */
+  owedSince: number | null = null;
   readonly seed: string;
   readonly versions: string[] = [];
   readonly stores: Store[] = [];
-  waiting: Waiting[] = [];
+  /** Every question it was asked and didn't refuse, as "PUT", "GET", "waiting" or "merge". */
+  readonly asks: string[] = [];
+  waiting: Row[] = [];
   /**
-   * "away": it answers nothing; "locked": nor does it end the call; "other": the file has another document;
-   * "deleted": the file is, so what is stored makes no version.
+   * - "away": it ends the call without a word;
+   * - "busy": it answers 503, as while it restarts behind a proxy;
+   * - "silent": it never answers, and whoever asks gives up;
+   * - "locked": it answers once it is anything else;
+   * - "refuses": it answers 401, as with another secret;
+   * - "other": the file has another document;
+   * - "deleted": the file is, so what is stored makes no version.
    */
-  mood: "here" | "away" | "locked" | "other" | "deleted" = "here";
+  mood: "here" | "away" | "busy" | "silent" | "locked" | "refuses" | "other" | "deleted" = "here";
   /** How often it was asked anything. */
   asked = 0;
-  /** Asked where a write goes: "fails": it can't say now; "gone": it can't read the write any more. */
-  merging: "here" | "fails" | "gone" = "here";
+  /** How old what waits is before `waiting` lists its document: the host was told of it, and may be on its way. */
+  missedMs = 150;
+  /**
+   * Asked where a write goes: "fails": it can't say now; "gone": it can't read the write any more;
+   * "unknown": it has no such versions of this file.
+   */
+  merging: "here" | "fails" | "gone" | "unknown" = "here";
   mergeMs = 0;
   merges = 0;
+  /** What it was asked about each write, and what it last answered `waiting`. */
+  readonly merged: unknown[] = [];
+  listed: unknown[] = [];
   /** As it has said where a write goes, before that is heard. */
   onMerge?: () => void;
+  /** As a store that is newer comes: "stale" has it taken for one that is not. */
+  onStore?: (store: Store) => "stale" | void;
   /** As it has kept a store, before that is heard. "silent": it never is. */
   onKept?: (store: Store) => "silent" | void;
   /** What each write from outside changed, by the version it made. */
-  readonly #written = new Map<string, Edit>();
+  readonly #written = new Map<string, Edit & { before: string }>();
   #last = 0;
   #server: Server;
 
@@ -58,26 +83,50 @@ export class FakeBackend {
     this.seed = this.text = seed;
     this.#server = createServer(async (request, response) => {
       const say = (status: number, body: unknown = {}) => response.writeHead(status).end(JSON.stringify(body));
-      // Away is what it is as it is asked, not as it has heard all of the question.
-      const isAway = this.mood === "away";
+      // Its mood is what it is as it is asked, not as it has heard all of the question.
+      const { mood } = this;
       const body = request.method === "GET" ? undefined : ((await json(request)) as Store);
-      if (request.headers.authorization !== `Bearer ${SECRET}`) return say(401);
+      if (request.headers.authorization !== `Bearer ${SECRET}` || mood === "refuses") return say(401);
       this.asked += 1;
-      if (isAway) return request.socket.destroy();
+      if (mood === "away") return request.socket.destroy();
+      if (mood === "busy") return say(503);
+      if (mood === "silent") return;
       while (this.mood === "locked") await wait(5);
-      if (request.url === "/internal/documents/waiting") return say(200, this.waiting.length > 0 ? [{ entry: ENTRY, name: NAME }] : []);
-      if (request.url === "/internal/merge") return this.#merge(body as unknown as { text: string; after: string }, say);
+      if (request.url === "/internal/documents/waiting") {
+        this.asks.push("waiting");
+        this.listed = this.isWaiting ? [{ entry: ENTRY, name: NAME, since: new Date(this.#since).toISOString() }] : [];
+        return say(200, this.listed);
+      }
+      if (request.url === "/internal/merge") {
+        this.merged.push(body);
+        return this.#merge(body as unknown as { text: string; after: string }, say);
+      }
       if (this.mood === "other") return say(409);
       if (request.url !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
+      this.asks.push(request.method as string);
       if (body === undefined) return say(200, this.document);
       // One that is not newer stores nothing and lets nothing go.
-      if (body.revision > this.revision && this.#keep(body) === "silent") return request.socket.destroy();
-      return say(200, { updates: this.#beyond(body.absorbed) });
+      const isNewer = body.revision > this.revision && this.onStore?.(body) !== "stale";
+      if (isNewer && this.#keep(body) === "silent") return request.socket.destroy();
+      return say(200, { updates: this.#rows });
     });
   }
 
-  /** Every write that waits, and the updates beyond `absorbed`. */
-  #beyond = (absorbed: number | null) => this.waiting.filter((row) => row.kind === "write" || row.id > (absorbed ?? 0));
+  /** What waits as the host is told it: with nothing of this model's own. */
+  get #rows(): object[] {
+    return this.waiting.map(({ at: _, ...row }) => ({ update: null, base: null, after: null, ...row }));
+  }
+
+  /**
+   * Whether `waiting` lists the document: something has waited for it, or it
+   * has been owed a look, for longer than the host takes when it is told.
+   */
+  get isWaiting(): boolean {
+    return this.#since <= Date.now() - this.missedMs;
+  }
+  get #since(): number {
+    return Math.min(this.owedSince ?? Infinity, ...this.waiting.map(({ at }) => at));
+  }
 
   /**
    * The one change a write made, where its place is in `text` now: after what
@@ -86,8 +135,9 @@ export class FakeBackend {
    */
   async #merge({ text, after }: { text: string; after: string }, say: (status: number, body?: unknown) => unknown) {
     this.merges += 1;
+    this.asks.push("merge");
     await wait(this.mergeMs);
-    if (this.merging !== "here") return say(this.merging === "gone" ? 410 : 500);
+    if (this.merging !== "here") return say({ gone: 410, unknown: 404, fails: 500 }[this.merging]);
     const { at, remove, insert, before } = this.#written.get(after) as Edit & { before: string };
     let place = 0;
     for (let length = at; length > 0 && place === 0; length -= 1) {
@@ -99,40 +149,70 @@ export class FakeBackend {
     return say(200, { edits: [{ at: place, remove: text.startsWith(removed, place) ? remove : 0, insert }] });
   }
 
-  /** What it answers a load, and says itself when it asks for a read. */
-  get document(): Stored {
-    return { state: this.state, seed: this.state === null ? this.seed : null, revision: this.revision, updates: this.waiting };
+  /** What it answers a load. */
+  get document(): object {
+    return { state: this.state, seed: this.state === null ? this.seed : null, revision: this.revision, updates: this.#rows };
   }
 
-  /** `absorbed` lets updates go, `wrote` one write, and no version is made while anything still waits. */
+  /**
+   * `absorbed` lets go the updates it names and `wrote` the one write, both by
+   * key and nothing by its place in the order. No version is made while
+   * anything still waits.
+   */
   #keep(store: Store) {
     this.stores.push(store);
     this.state = store.state;
     this.revision = store.revision;
-    this.waiting = this.waiting.filter((row) => (row.kind === "write" ? row.id !== store.wrote : row.id > (store.absorbed ?? 0)));
-    if (this.mood !== "deleted" && store.quiet && this.waiting.length === 0 && store.text !== this.text) {
-      this.text = store.text;
-      this.versions.push(store.text);
+    this.waiting = this.waiting.filter((row) => (row.kind === "write" ? row.key !== store.wrote : !store.absorbed.includes(row.key)));
+    if (!store.quiet) this.owedSince = Date.now();
+    else if (this.mood !== "deleted" && this.waiting.length === 0) {
+      this.owedSince = null;
+      if (store.text !== this.text) this.versions.push((this.text = store.text));
     }
     return this.onKept?.(store);
   }
 
   /** What a process stored and didn't live to make a version of. */
-  keepUnfinished(store: Omit<Store, "quiet" | "wrote">) {
-    this.#keep({ ...store, quiet: false, wrote: null });
+  keepUnfinished(store: Pick<Store, "state" | "text" | "revision">) {
+    this.#keep({ ...store, quiet: false, absorbed: [], wrote: null });
   }
 
-  /** What a browser gives it with a save. */
-  handIn(update: Uint8Array) {
-    this.waiting.push({ id: (this.#last += 1), kind: "update", update: encode(update) });
+  /** What a browser gives it with a save. Answers the key of what waits now. */
+  handIn(update: Uint8Array): string {
+    const key = randomUUID();
+    this.waiting.push({ id: (this.#last += 1), key, at: Date.now(), kind: "update", update: encode(update) });
+    this.owedSince ??= Date.now();
+    return key;
   }
 
   /** Somebody writes the file without having it open: it says that at once, and its document does not yet. */
-  write(at: number, insert: string, remove = 0) {
-    const [base, after] = [`version ${this.#last}`, `version ${this.#last + 1}`];
-    this.#written.set(after, { at, remove, insert, before: this.text } as Edit);
+  write(at: number, insert: string, remove = 0): string {
+    const [key, base, after] = [randomUUID(), randomUUID(), randomUUID()];
+    this.#written.set(after, { at, remove, insert, before: this.text });
     this.text = this.text.slice(0, at) + insert + this.text.slice(at + remove);
-    this.waiting.push({ id: (this.#last += 1), kind: "write", base, after });
+    this.waiting.push({ id: (this.#last += 1), key, at: Date.now(), kind: "write", base, after });
+    this.owedSince ??= Date.now();
+    return key;
+  }
+
+  /** A save from a screen that lacked something makes the file say `text`: nothing is handed in that its document lacks. */
+  saveOver(text: string) {
+    this.text = text;
+    this.owedSince ??= Date.now();
+  }
+
+  /**
+   * Its database as it is now, to be put back to later (`restore`): what
+   * waited then waits again, and what is handed in after that gets the ids
+   * that were given out since, to something else.
+   */
+  get day(): Day {
+    const { state, revision, text, owedSince } = this;
+    return { state, revision, text, owedSince, waiting: [...this.waiting], last: this.#last };
+  }
+  restore({ last, ...day }: Day) {
+    Object.assign(this, day, { waiting: [...day.waiting] });
+    this.#last = last;
   }
 
   /** What the document it keeps says. */
@@ -152,7 +232,7 @@ export class FakeBackend {
   };
 }
 
-type Joining = { doc?: Y.Doc; write?: boolean; exp?: number; room?: string };
+type Joining = { doc?: Y.Doc; write?: boolean; exp?: number; room?: string; tokenFor?: string };
 
 export class World {
   service!: Service;
@@ -166,11 +246,11 @@ export class World {
     return this;
   };
   serve = async (port: number, sweepMs = 60_000) => {
-    this.service = await serve({ port, secret: SECRET, backendUrl: this.#url, timing: TIMING, sweepMs });
+    this.service = await serve({ port, secret: SECRET, backendUrl: this.#url, timing: TIMING, sweepMs, awayMs: 100, answerMs: 800 });
   };
 
   /** Somebody opens the file, with what their computer kept of it (`doc`). */
-  join = (user: string, { doc = new Y.Doc(), write = true, exp = Date.now() / 1000 + 60, room = ROOM }: Joining = {}) => {
+  join = (user: string, { doc = new Y.Doc(), write = true, exp = Date.now() / 1000 + 60, room = ROOM, tokenFor = room }: Joining = {}) => {
     const socket = new HocuspocusProviderWebsocket({ url: `ws://localhost:${this.service.port}`, delay: 50, minDelay: 0, maxDelay: 100, jitter: false });
     const refused: string[] = [];
     const closed: string[] = [];
@@ -178,7 +258,7 @@ export class World {
       websocketProvider: socket,
       name: room,
       document: doc,
-      token: () => makeToken(SECRET, { room, user, write, exp }),
+      token: () => makeToken(SECRET, { room: tokenFor, user, write, exp }),
       onAuthenticationFailed: ({ reason }) => {
         refused.push(reason);
         // The provider doesn't ask again by itself.
