@@ -36,7 +36,11 @@ when they saved can always be read back.**
 **A version is what one client could see at that moment.** Browsers are clients of
 wsfs, and **the host is one more.** It submits the text it merged, and wsfs decides
 whether that becomes what the file says. wsfs works without the host: files are
-opened, saved, written and run while it is away.
+opened, saved, written and run while it is away. One thing waits for it. Once a
+program, the tutor or a restored version has written a file that people type in,
+typing doesn't change what the file says until the host has merged that write. Each
+save is stored meanwhile, beside the file, and what was typed is in the file when
+the host is back ([A write from outside](#a-write-from-outside)).
 
 The host isn't used for versioning. It may keep its working state, so that it can
 put a document down, or be stopped, and go on later. That state is each document's
@@ -810,10 +814,12 @@ also breaks the backend in eight ways and checks that it notices
   in the file's history alone.
 - **Two characters can't be stored** (rule 1): U+0000 and half of a surrogate
   pair are `�` in a stored save. The screen and the save differ by that.
-- **A host killed in the middle of a store.** If its `PUT` is still on its way as
-  the next process starts and loads the older bytes, the next process may store
-  over it. What is lost then is only what no save carried and no open page
-  still has.
+- **A host killed in the middle of a store.** Its `PUT` may still be on its way as
+  the next process starts and loads the older bytes. The next process then stores
+  over it, without what only the first had: what pages had sent it by the websocket
+  since the store before. A page that is still open brings its part back, and so does
+  a save. What neither has is gone from the document. If the late `PUT` became a
+  version, it is in the file's history.
 - **A line that somebody is typing in as a program writes the same line** may be
   there twice, once as each has it (rule 8).
 - **A long file isn't sent in a request that outlives its page.** Browsers take
