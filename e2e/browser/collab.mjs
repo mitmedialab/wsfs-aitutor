@@ -14,10 +14,17 @@ export const check = (ok, what, detail = "") => {
   console.log(`  ${ok ? "ok  " : "FAIL"}  ${what}${detail ? ` -- ${detail}` : ""}`);
   return Boolean(ok);
 };
+/** Ends an error that Monaco's worker for colors made, not the app: it can lose count when a text changes before its first colors are back. */
+export const COLORS = " (Monaco's worker for colors)";
 export const until = async (page, predicate, timeout = 15_000) => {
   const deadline = Date.now() + timeout;
   for (;;) {
-    if (await predicate().catch(() => false)) return true;
+    const isSo = await predicate().catch((reason) => {
+      // For want of memory, as a rule. It will never be so, and is no fault of the app's.
+      if (/crashed/.test(reason)) throw reason;
+      return false;
+    });
+    if (isSo) return true;
     if (Date.now() > deadline) return false;
     await page.waitForTimeout(150);
   }
@@ -73,7 +80,7 @@ export const session = async (prefix, { tabs = 2, browser, activity = "week-1-py
     const page = await enter(context, { email, activity });
     const name = String.fromCharCode(65 + n);
     page.on("pageerror", (error) => {
-      errors.push(`${name}: ${error.message}`);
+      errors.push(`${name}: ${error.message}${/TextMateWorkerTokenizer/.test(error.stack) ? COLORS : ""}`);
       if (process.env.STACKS) console.log(`        ${new Date().toISOString()} ${name}: ${error.stack}`);
     });
     pages.push(page);
