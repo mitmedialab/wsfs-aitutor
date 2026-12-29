@@ -105,6 +105,9 @@ const launchWebkit = async (options) => {
  * both are unnecessary and harmless.
  *
  * `args` are more Chromium flags, such as a fake camera (`call.mjs`).
+ *
+ * `LIGHT=1` for a machine that is short of memory: a page of the dev server's
+ * takes some 580 MB and not 970 (see {@link lighter}).
  */
 export const launch = async ({ args = [] } = {}) => {
   const slowMo = Number(process.env.SLOW ?? 0);
@@ -118,17 +121,40 @@ export const launch = async ({ args = [] } = {}) => {
   for (const executablePath of chromePaths()) {
     try {
       return keepingVideos(
-        await chromium.launch({
-          executablePath,
-          args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...args],
-          slowMo,
-        }),
+        lighter(
+          await chromium.launch({
+            executablePath,
+            args: ["--no-sandbox", "--disable-dev-shm-usage", "--ignore-certificate-errors", ...(process.env.LIGHT ? ["--js-flags=--optimize-for-size"] : []), ...args],
+            slowMo,
+          }),
+        ),
       );
     } catch (error) {
       failure = error;
     }
   }
   throw failure;
+};
+
+/**
+ * With `LIGHT` set, the app's modules come without the source maps that the dev
+ * server writes into each, which V8 keeps with the code. The code is the same.
+ */
+const lighter = (browser) => {
+  if (!process.env.LIGHT) return browser;
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...options) => {
+    const context = await newContext(...options);
+    await context.route(/^https?:\/\/localhost:\d+\/(src|node_modules|@fs|\.svelte-kit)\//, async (route) => {
+      const answer = await route.fetch().catch(() => undefined);
+      if (answer === undefined) return route.abort().catch(() => undefined);
+      if (!/javascript/.test(answer.headers()["content-type"] ?? "")) return route.fulfill({ response: answer }).catch(() => undefined);
+      const code = (await answer.text()).replace(/\n\/\/# sourceMappingURL=data:[^\n]*/g, "");
+      await route.fulfill({ response: answer, body: code }).catch(() => undefined);
+    });
+    return context;
+  };
+  return browser;
 };
 
 /**
