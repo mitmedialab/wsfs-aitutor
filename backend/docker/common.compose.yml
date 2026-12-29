@@ -45,6 +45,9 @@ services:
     stop_grace_period: 30s
     depends_on:
       - app
+    # It says 503 too when it is up and the backend doesn't answer it, or a file
+    # has waited for minutes. Unhealthy is only a mark: Docker starts nothing
+    # again for it (DEPLOY.md, "Being told").
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:1234/health').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
       interval: 10s
