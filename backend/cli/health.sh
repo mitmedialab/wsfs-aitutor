@@ -251,18 +251,27 @@ section "Students, last ${HOURS}h against the same hours a week before"
 $DOCKER exec -i "$DB" psql -U "$(db_user)" -d "$(db_name)" -q -v ON_ERROR_STOP=1 -v h="$HOURS" -v tz="$HEALTH_TZ" -P footer=off <<'SQL'
 set timezone = :'tz';
 with w(window_, lo, hi) as (values
-    ('this week',  now() - make_interval(hours => :h),                      now()),
+    ('last ' || :h || 'h', now() - make_interval(hours => :h), now()),
     ('week before', now() - make_interval(days => 7, hours => :h), now() - interval '7 days'))
-select window_ as "window",
-    (select count(*) from wsfs_text_content t where t.timestamp >= lo and t.timestamp < hi) as saves,
-    (select count(distinct user_id) from wsfs_text_content t where t.timestamp >= lo and t.timestamp < hi) as students,
-    (select count(*) from wsfs_refused_text_content r where r.timestamp >= lo and r.timestamp < hi) as refused,
+-- Saves are people's. A merge is the documents' host's, of what several typed,
+-- and what the tutor or the system wrote is no person's either. A version from
+-- before versions said where they came from counts as a save.
+-- Kept beside the file is what somebody typed while others did, or as a draft
+-- (`_standing` in wsfs/history.py): ordinary, and no refusal.
+select window_ as "window", saves, merges, students, refused, "kept beside",
     (select count(*) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as runs,
     (select count(*) filter (where not ok) from wsfs_executions e where e.timestamp >= lo and e.timestamp < hi) as "runs w/ error",
     (select count(*) from wsfs_chat_questions a where a.timestamp >= lo and a.timestamp < hi) as asks,
     (select count(*) from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as answers,
     (select count(*) filter (where failure is not null or cut_short = 'interrupted') from wsfs_chat_answers a where a.timestamp >= lo and a.timestamp < hi) as "tutor failed"
-from w;
+from w,
+    lateral (select count(*) filter (where is_a_persons) as saves, count(*) filter (where origin = 'merge') as merges,
+            count(distinct user_id) filter (where is_a_persons) as students
+        from (select origin, user_id, coalesce(origin, '') not in ('merge', 'tutor', 'program') as is_a_persons
+            from wsfs_text_content t where t.timestamp >= lo and t.timestamp < hi) t) versions,
+    lateral (select count(*) filter (where not is_kept) as refused, count(*) filter (where is_kept) as "kept beside"
+        from (select reason in ('somebody else had changed the file', 'the client had not shared this') as is_kept
+            from wsfs_refused_text_content r where r.timestamp >= lo and r.timestamp < hi) r) unapplied;
 
 \echo
 \echo 'Files where one write after another has been refused since the last version that was stored: by a program, the tutor or a restore, since typing is never too late. Should be none; the refused texts are in the History of whoever they were written for.'
@@ -277,9 +286,10 @@ having count(*) >= 5
 order by "last refused" desc limit 10;
 
 \echo
-\echo 'Why writes were refused (this week). "content was already updated" is a program, the tutor or a restored version writing a file that had changed meanwhile, never typing; anything new here is worth a look.'
+\echo 'Why writes were refused, in the last' :h 'hours. "content was already updated" is a program, the tutor or a restored version writing a file that had changed meanwhile, never typing; anything new here is worth a look.'
 select reason, count(*) as n from (
     select left(reason, 100) as reason from wsfs_refused_text_content where timestamp >= now() - make_interval(hours => :h)
+        and reason not in ('somebody else had changed the file', 'the client had not shared this')
     union all select left(reason, 100) from wsfs_refused_names     where timestamp >= now() - make_interval(hours => :h)
     union all select left(reason, 100) from wsfs_refused_parentage where timestamp >= now() - make_interval(hours => :h)
     union all select left(reason, 100) from wsfs_refused_deletions where timestamp >= now() - make_interval(hours => :h)
