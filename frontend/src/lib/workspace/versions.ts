@@ -27,7 +27,7 @@ export const when = (one: HistoryVersion) => {
   return one.at.accepted_at === null ? "just now" : new Date(one.at.accepted_at).toUTCString().slice(0, 25);
 };
 
-const standingLabels: Record<HistoryVersion["standing"], string | undefined> = {
+export const standingLabels: Record<HistoryVersion["standing"], string | undefined> = {
   queued: "not sent yet",
   applied: undefined,
   draft: "kept here",
