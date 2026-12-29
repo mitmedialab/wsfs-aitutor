@@ -63,7 +63,7 @@ export const saveBecauseOf = async (cause: Cause, withNoConnection = false) => {
 
   const { text } = rooms.get("E-f")!;
   if (cause === "a program here")
-    openFilesOverride({ mapping: { of: () => "E-f" } as never, openFiles }).put("f", "a\ntyped\n");
+    openFilesOverride({ mapping: { of: () => "E-f" } as never, openFiles }).put("f", "a\ntyped\n", "a\n");
   else if (cause === "an older version") void workspace.restore("E-f", server.versionIds("f")[0]!);
   else {
     text.insert(text.length, "typed\n");

@@ -37,12 +37,19 @@ export const END_OF_INPUT = "\u0004";
 export type Environment = {
   /**
    * Paths are relative to the workspace root. Without `put`, files the
-   * program writes are not kept.
+   * program writes are not kept. `get` answers nothing only where there is no such
+   * file, and throws for one that it can't read.
    */
   fs: Pick<FileSystem.Read, "get" | "listDirectory"> &
     Partial<Pick<FileSystem.Write, "put">>;
   /** Asked when the program reads `cin`; `prompt` is what it printed since its last newline. */
   input: (prompt: string) => Awaitable<string>;
+  /**
+   * Stop was pressed. A `get` or `put` that still waits has to end now, and a `put`
+   * that waited must not be made any more. Required, so that nobody whose files wait
+   * for a server forgets it.
+   */
+  onStop: () => void;
 };
 
 type On = {
@@ -85,31 +92,42 @@ const bytesOf = (contents: string | Uint8Array) =>
 
 /**
  * Every file in the workspace, as bytes: what the program finds when it opens
- * a file by name, and what the compiler finds when it `#include`s one.
+ * a file by name, and what the compiler finds when it `#include`s one. And why it
+ * is without each of the others, by path: it will take those for files that aren't
+ * there, and may not put its own in their place (`CppKernel.keep`).
  */
-const collect = async (fs: Environment["fs"]) => {
+const collect = async (fs: Environment["fs"], wasStopped: () => boolean) => {
   const files: Record<string, Uint8Array> = {};
+  const leftOut = new Map<string, string>();
   let total = 0;
   const walk = async (directory: string) => {
     const names = (await fs.listDirectory(directory)) ?? [];
     for (const name of names) {
-      if (Object.keys(files).length >= LIMITS.files) return;
+      if (wasStopped()) return;
       const path = directory ? `${directory}/${name}` : name;
-      const entry = await fs.get(path);
+      if (Object.keys(files).length >= LIMITS.files) {
+        leftOut.set(path, "there are too many files to give it all");
+        continue;
+      }
+      const entry = await Promise.resolve(fs.get(path)).catch((reason) => {
+        leftOut.set(path, reason instanceof Error ? reason.message : String(reason));
+      });
       if (entry === undefined || entry === null) continue;
       if (typeof entry === "object" && "directory" in entry) {
         await walk(path);
         continue;
       }
       const bytes = bytesOf(entry);
-      if (bytes.byteLength > LIMITS.file || total + bytes.byteLength > LIMITS.total)
+      if (bytes.byteLength > LIMITS.file || total + bytes.byteLength > LIMITS.total) {
+        leftOut.set(path, "it is too large to give it");
         continue;
+      }
       total += bytes.byteLength;
       files[path] = bytes;
     }
   };
   await walk("");
-  return files;
+  return { files, leftOut };
 };
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -123,7 +141,7 @@ const MAIN = /\bmain\s*\(/;
  * See this folder's README for what a program can and cannot do.
  *
  * @example
- * const kernel = new CppKernel({ fs, input });
+ * const kernel = new CppKernel({ fs, input, onStop });
  * const outputs = await kernel.run({ code, path: "main.cpp" }).result;
  */
 export default class CppKernel {
@@ -146,7 +164,9 @@ export default class CppKernel {
    * `main` are linked in. Returns at once. `result` never rejects: a compile
    * error, a crash, a non-zero exit and a stop all end it with an `error`
    * output. Files the program wrote are put back into the workspace before
-   * it settles.
+   * it settles, one after another, each once the server has answered for the one
+   * before, however long that takes. `interrupt` ends that too: the one that waits is
+   * given up, none after it is put, and the output says which.
    *
    * `tests` runs a Rust file's tests rather than its `main`, as `cargo test`
    * would (see {@link testable}); other languages have no such run.
@@ -169,7 +189,8 @@ export default class CppKernel {
     const result = (async () => {
       on?.start?.();
       try {
-        const files = await collect(this.environment.fs);
+        const { files, leftOut } = await collect(this.environment.fs, () => stopped);
+        if (stopped || this.disposed) return outputs;
         files[path] = bytesOf(code);
 
         if (rust.RUST.test(path)) {
@@ -187,7 +208,7 @@ export default class CppKernel {
           if (!go.isLoaded()) text("out", "Loading Go (only needed once)…\n");
           const interpreter = await go.interpreter();
           if (stopped || this.disposed) return outputs;
-          await this.execute(interpreter, go.invocation(relative), files, emit, (s) => (stop = s), () => stopped);
+          await this.execute(interpreter, go.invocation(relative), { files, leftOut }, emit, (s) => (stop = s), () => stopped);
           return outputs;
         }
 
@@ -232,7 +253,7 @@ export default class CppKernel {
           return outputs;
         }
         const program = { args: [path.split("/").pop()?.replace(/\.[^.]+$/, "") ?? "a.out"] };
-        await this.execute(compilation.wasm, program, files, emit, (s) => (stop = s), () => stopped);
+        await this.execute(compilation.wasm, program, { files, leftOut }, emit, (s) => (stop = s), () => stopped);
       } catch (reason) {
         emitError(
           "Error",
@@ -250,6 +271,8 @@ export default class CppKernel {
         if (stopped) return;
         stopped = true;
         stop();
+        // Not every caller is type-checked (`e2e/browser/run-go.mjs`).
+        this.environment.onStop?.();
       },
     };
   }
@@ -257,7 +280,7 @@ export default class CppKernel {
   private execute(
     wasm: Uint8Array | WebAssembly.Module,
     invocation: Invocation,
-    files: Record<string, Uint8Array>,
+    { files, leftOut }: Awaited<ReturnType<typeof collect>>,
     emit: (output: Output.Specific) => void,
     onStop: (stop: () => void) => void,
     wasStopped: () => boolean,
@@ -287,16 +310,21 @@ export default class CppKernel {
         Atomics.notify(state, STDIN.state);
       };
 
+      const sayStopped = () => emit(make("error", { ename: "Stopped", evalue: "the program was stopped", traceback: [] }));
+      /** The program has ended, and what it wrote is being put into the workspace. */
+      let isKeeping = false;
       onStop(() => {
-        emit(
-          make("error", {
-            ename: "Stopped",
-            evalue: "the program was stopped",
-            traceback: [],
-          }),
-        );
+        if (isKeeping) return; // `keep` hears of it, and says what became of each file first
+        sayStopped();
         finish();
       });
+      const end = async (writtenFiles: WrittenFile[], error?: { ename: string; evalue: string }) => {
+        isKeeping = true;
+        await this.keep(writtenFiles, leftOut, emit, wasStopped);
+        if (wasStopped()) sayStopped();
+        else if (error) emit(make("error", { ...error, traceback: [] }));
+        finish();
+      };
 
       worker.addEventListener("message", async (event: MessageEvent<RunResponse>) => {
         const message = event.data;
@@ -314,21 +342,13 @@ export default class CppKernel {
             break;
           }
           case "exit":
-            await this.keep(message.writtenFiles, emit);
-            if (message.code !== 0)
-              emit(
-                make("error", {
-                  ename: "NonZeroExit",
-                  evalue: `the program exited with status ${message.code}`,
-                  traceback: [],
-                }),
-              );
-            finish();
+            await end(
+              message.writtenFiles,
+              message.code === 0 ? undefined : { ename: "NonZeroExit", evalue: `the program exited with status ${message.code}` },
+            );
             break;
           case "crash":
-            await this.keep(message.writtenFiles, emit);
-            emit(make("error", { ename: "RuntimeError", evalue: message.message, traceback: [] }));
-            finish();
+            await end(message.writtenFiles, { ename: "RuntimeError", evalue: message.message });
             break;
         }
       });
@@ -431,21 +451,30 @@ export default class CppKernel {
       emit(make("error", { ename: "NonZeroExit", evalue: `the program exited with status ${status}`, traceback: [] }));
   }
 
-  /** Files the program wrote go into the workspace, where its author can see them. */
+  /**
+   * Files the program wrote go into the workspace, where its author can see them.
+   * Nothing more once it was stopped: by the time the server is back, its person may
+   * have typed in the next one.
+   */
   private async keep(
     writtenFiles: WrittenFile[],
+    leftOut: ReadonlyMap<string, string>,
     emit: (output: Output.Specific) => void,
+    wasStopped: () => boolean,
   ) {
     const { put } = this.environment.fs;
     if (!put) return;
+    const say = (path: string, why: unknown) => emit(make("stream", "err", `Could not save ${path}: ${why instanceof Error ? why.message : why}\n`));
     for (const { path, bytes } of writtenFiles) {
-      try {
-        await put(path, contents.fromBytes(bytes));
-      } catch (reason) {
-        emit(
-          make("stream", "err", `Could not save ${path}: ${reason instanceof Error ? reason.message : reason}\n`),
-        );
-      }
+      const whyLeftOut = leftOut.get(path);
+      if (wasStopped()) say(path, "the program was stopped.");
+      else if (whyLeftOut !== undefined) say(path, `there is a file of that name, which the program ran without (${whyLeftOut}).`);
+      else
+        try {
+          await put(path, contents.fromBytes(bytes));
+        } catch (reason) {
+          say(path, reason);
+        }
     }
   }
 

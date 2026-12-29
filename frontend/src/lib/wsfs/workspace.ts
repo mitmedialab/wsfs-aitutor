@@ -407,6 +407,14 @@ export const connect = (options: Options): Workspace => {
     read: async (path) => content.read(asShown(entryAt(path))),
     readCached: (path) => content.peek(asShown(entryAt(path))),
     shown,
+    showing: async (id) => {
+      const entry = effectiveView.view.get(id);
+      if (entry === undefined) throw new Error(`No such entry: ${id}`);
+      const at = asShown(entry);
+      const payload = await content.read(at);
+      if (payload === undefined) throw new Error(`Not a file: ${entry.name}`);
+      return { version: at.content_version ?? null, payload };
+    },
     cachedAt: (id, version) => {
       const entry = effectiveView.view.get(id);
       return entry && content.peek({ ...entry, content_version: version });
@@ -539,7 +547,7 @@ export const connect = (options: Options): Workspace => {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Configure, Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting, takeOverFromADeadTab, writeAfterASaveBeside } from "./own-saves.harness";
+import type { appendTwice, badAfternoons, cutBetweenSaves, openWithMoreThanOneRequestCarries, reopenWithASaveWaiting, takeOverFromADeadTab, writeAfterASaveBeside, writeBesideAWaitingSave } from "./own-saves.harness";
 import type {
   saveAfterAnOutage,
   savesTypedWhileAClassmateStored,
@@ -594,6 +602,18 @@ declare namespace connect.ownSaves {
     Invoke<typeof appendTwice, []>,
     "=",
     { file: "run 1\nrun 2\n"; readBack: "run 1\nrun 2\n" }
+  >;
+
+  /** What a program made of the file from before a save that still waits is refused, and is never shown in place of that save. */
+  export type BesideAWaitingSave = Expect<
+    Invoke<typeof writeBesideAWaitingSave, []>,
+    "=",
+    {
+      shown: "title\ntyped\n";
+      told: "f was not saved: somebody else had changed it. What was written is in the file's History.";
+      file: "title\ntyped\n";
+      shownThen: "title\ntyped\n";
+    }
   >;
 
   /**

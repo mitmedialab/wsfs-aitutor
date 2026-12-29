@@ -333,8 +333,9 @@ export const mutations = (wiring: Wiring): Mutations => {
    *
    * Whoever made this had read the file (`Workspace.read`), so it was made
    * from what a reader is shown at this moment, and said to be, before
-   * anything is awaited. The text is remembered at once for the same reason:
-   * the next reader is shown this.
+   * anything is awaited: or from `madeFrom`, if they say which version they had
+   * read. The text is remembered at once for the same reason: the next reader is
+   * shown this.
    */
   const send = (
     entry: Metadata,
@@ -342,18 +343,20 @@ export const mutations = (wiring: Wiring): Mutations => {
     mime: string,
     draft: boolean,
     request: (transaction: Transaction, made: outbox.Made) => Promise<Write | Save>,
-    typedOn?: Version,
+    { typedOn, madeFrom }: { typedOn?: Version; madeFrom?: Version } = {},
   ): Saving => {
     const version = entry.content_version;
     if (version == null) throw new Error(`Not a file: ${entry.name}`);
     const transaction = mint();
-    const made = typedOn === undefined ? queue.makingOn(entry.id, version) : { version: typedOn };
+    const onShown = queue.makingOn(entry.id, version);
+    const isOnShown = madeFrom === undefined || madeFrom === (onShown.after ?? onShown.version);
+    const made = typedOn !== undefined ? { version: typedOn } : isOnShown ? onShown : { version: madeFrom! };
     queue.begin({ op: typedOn === undefined ? "write" : "save", transaction, id: entry.id, draft }, made);
     // Asked for before the text is remembered, which lets go of the one it was made from.
     const making = request(transaction, made);
     if (!draft) {
       content.remember(entry.id, transaction, toPayload(payload, mime));
-      content.keepOnly(entry.id, [version, transaction]);
+      content.keepOnly(entry.id, [version, transaction, queue.makingOn(entry.id, version).after ?? null]);
     }
     const answered = finalAnswer(transaction);
     const settled = making.then((one) => flight.write(entry.id, one, payload));
@@ -376,7 +379,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     entry: Metadata,
     payload: string | Uint8Array,
     mime: string,
-    { draft = false, origin = "write" }: { draft?: boolean; origin?: StatedOrigin } = {},
+    { draft = false, origin = "write", madeFrom }: { draft?: boolean; origin?: StatedOrigin; madeFrom?: Version } = {},
   ): Saving => {
     const submission = send(entry, payload, mime, draft, async (transaction, made) => {
       return {
@@ -388,7 +391,7 @@ export const mutations = (wiring: Wiring): Mutations => {
         draft,
         origin,
       } as Write;
-    });
+    }, { madeFrom });
     if (isText(payload) && !draft) awaitHearing(entry.id, submission);
     return submission;
   };
@@ -399,7 +402,7 @@ export const mutations = (wiring: Wiring): Mutations => {
       if (isTooLong(typed.text)) throw new NotStored("A text file can be 64 MB at most.");
       if (request.update.length > MOST_UPDATE) throw new NotStored("One save can carry about 12 MB that the server doesn't have yet.");
       return request;
-    }, typed.since);
+    }, { typedOn: typed.since });
     awaitHearing(entry, submission);
     return submission;
   };
@@ -439,10 +442,10 @@ export const mutations = (wiring: Wiring): Mutations => {
       return writeEntry(heldEntry(entry), payload.text, TEXT, { origin: "restore" });
     },
 
-    write: (path, payload, mime = TEXT) => {
+    write: (path, payload, mime = TEXT, madeFrom?: Version) => {
       const entry = index().at(path);
       if (entry === undefined) return createFile(path, payload, mime);
-      return writeEntry(entry, payload, mime);
+      return writeEntry(entry, payload, mime, { madeFrom });
     },
 
     keep: (entry, payload, mime = TEXT, origin) => writeEntry(heldEntry(entry), payload, mime, { draft: true, origin }),

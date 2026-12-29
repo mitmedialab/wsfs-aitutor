@@ -1,16 +1,23 @@
-import { ALREADY_WRITTEN, ENTRY_UNKNOWN, ID_TAKEN } from "../contract";
+import { ALREADY_WRITTEN, ENTRY_UNKNOWN, ID_TAKEN, type Version } from "../contract";
 import { jitter } from "../loop";
-import { NotReached } from "../transport";
+import { LostBytes } from "../outbox";
+import { NotReached, Refusal } from "../transport";
 import type { Submission, Workspace } from "../types";
 import { Withdrawn } from "../waiting";
 import { RETRY } from "../writes";
 
 const DONE = { save: "saved", make: "made", move: "moved", delete: "deleted" };
 
-/** A change that a program waits for: what it does to which file, and how to give up on it. */
-export type Wait = { doing: keyof typeof DONE; path: string; withdraw: () => void };
+/** What a program waits for: what it does to which file, and how to give up on it. */
+export type Wait = { doing: keyof typeof DONE | "read"; path: string; withdraw: () => void };
 
-/** Told of each wait as it begins. Returns what to call once it is over. */
+/**
+ * Told of each wait as it begins. Returns what to call once it is over.
+ *
+ * NOTHING HERE ENDS A WAIT BY ITSELF, so whoever passes one answers for that somebody
+ * can: a program that is stopped has each of its waits withdrawn, or its write would be
+ * made whenever the server is back, over whatever was typed by then.
+ */
 export type Hold = (wait: Wait) => () => void;
 
 /** Why the server refused a change, for whoever's program made it. */
@@ -20,8 +27,46 @@ const sayRefusal = (what: string, isText: boolean, reason: string) => {
   return `${what}: ${why}.${isKept ? " What was written is in the file's History." : ""}`;
 };
 
+/** What a wait of a program's is withdrawn by: `aborted` once it was, and `stopped` resolves as it is. */
+const beginWait = (wait: Omit<Wait, "withdraw">, hold: Hold) => {
+  const stopping = new AbortController();
+  const stopped = new Promise((wake) => stopping.signal.addEventListener("abort", wake));
+  const isOver = hold({ ...wait, withdraw: () => stopping.abort() });
+  /** Until it is time for the `n`th try more, or nobody wants one. */
+  const pause = (n: number) =>
+    Promise.race([stopped, new Promise((wake) => setTimeout(wake, jitter(Math.min(RETRY.minMs * 2 ** n, RETRY.maxMs))))]);
+  return { signal: stopping.signal, stopped, isOver, pause };
+};
+
 /**
- * Make a change, and wait for what the server says of it in the end.
+ * Read what isn't here yet, for a program, however long the server is busy or out of
+ * reach. Rejects with a sentence if the server has said that it can't be read, or as
+ * `Withdrawn` once the program is stopped: NEVER AS IF THERE WERE NO SUCH FILE, or the
+ * program makes it anew.
+ */
+export const readInTheEnd = async <T>(read: () => Promise<T>, { path, hold }: { path: string; hold: Hold }): Promise<T> => {
+  const wait = beginWait({ doing: "read", path }, hold);
+  try {
+    for (let tries = 0; ; tries += 1) {
+      const answer = await Promise.race([
+        wait.stopped.then(() => ({ reason: new Withdrawn(`${path} was not read: the program was stopped.`) as unknown })),
+        read().then((said) => ({ said }), (reason: unknown) => ({ reason })),
+      ]);
+      if ("said" in answer) return answer.said;
+      const { reason } = answer;
+      if (reason instanceof Withdrawn) throw reason;
+      if (reason instanceof LostBytes || (reason instanceof Refusal && reason.isFinal))
+        throw new Error(`${path} can't be read (${reason.message}).`);
+      await wait.pause(tries);
+    }
+  } finally {
+    wait.isOver();
+  }
+};
+
+/**
+ * Make a change, and wait for what the server says of it in the end. Answers the
+ * change that was made.
  *
  * WHOEVER WAITS IS NEVER TOLD "FAILED" OF A CHANGE THAT MAY STILL BE MADE, AND
  * NEVER "DONE" OF ONE THAT WAS REFUSED. A program that was told its write failed
@@ -30,35 +75,33 @@ const sayRefusal = (what: string, isText: boolean, reason: string) => {
  * `hold` says so to whoever can stop it. Rejects with a sentence for the person
  * whose program it is.
  */
-export const makeChange = async (
+export const makeChange = async <Made extends Submission>(
   workspace: Pick<Workspace, "outcome" | "withdraw">,
-  { doing, path, change, hold }: { doing: Wait["doing"]; path: string; change: () => Submission; hold?: Hold },
-): Promise<void> => {
-  const stopping = new AbortController();
-  const stopped = new Promise((wake) => stopping.signal.addEventListener("abort", wake));
-  const isOver = hold?.({ doing, path, withdraw: () => stopping.abort() });
+  { doing, path, change, hold }: { doing: keyof typeof DONE; path: string; change: () => Made; hold: Hold },
+): Promise<Made> => {
+  const { signal, isOver, pause } = beginWait({ doing, path }, hold);
   const failed = `${path} was not ${DONE[doing]}`;
   try {
-    for (let wait = RETRY.minMs; ; wait = Math.min(wait * 2, RETRY.maxMs)) {
+    for (let tries = 0; ; tries += 1) {
       const submission = change();
       const withdraw = () => workspace.withdraw(submission.transaction);
-      stopping.signal.addEventListener("abort", withdraw);
+      signal.addEventListener("abort", withdraw);
       const outcome = await workspace.outcome(submission).catch((reason: unknown) => ({ reason }));
-      stopping.signal.removeEventListener("abort", withdraw);
+      signal.removeEventListener("abort", withdraw);
       if ("rejected" in outcome) {
         if (outcome.rejected) throw new Error(sayRefusal(failed, doing === "save", outcome.reason));
-        return;
+        return submission;
       }
       if (outcome.reason instanceof Withdrawn)
         throw new Error(`The program was stopped before the server had answered, so ${path} may not have been ${DONE[doing]}.`);
       // Bytes go to the server before the write that names them, which was not made.
-      if (outcome.reason instanceof NotReached) await Promise.race([stopped, new Promise((wake) => setTimeout(wake, jitter(wait)))]);
-      if (stopping.signal.aborted) throw new Error(`${failed}: the program was stopped.`);
+      if (outcome.reason instanceof NotReached) await pause(tries);
+      if (signal.aborted) throw new Error(`${failed}: the program was stopped.`);
       if (!(outcome.reason instanceof NotReached))
         throw new Error(`${failed}: ${outcome.reason instanceof Error ? outcome.reason.message : outcome.reason}`);
     }
   } finally {
-    isOver?.();
+    isOver();
   }
 };
 
@@ -78,23 +121,23 @@ export const makeChange = async (
  */
 export type FileOverride = {
   /**
-   * What this file says right now, if the door is holding it.
+   * What this file says right now, if the door is holding it, and the version that
+   * says the same, if one does: what is being typed is in none yet.
    *
    * Synchronous because the kernel's filesystem calls are, and Python blocks
    * on them. A door that would have to fetch answers `undefined`.
    */
-  get: (path: string) => string | undefined;
+  get: (path: string) => { text: string; version: Version | undefined } | undefined;
 
   /**
    * Text becoming the file's content. Bytes don't come here: they can't become
    * edits, and are written the ordinary way.
    *
-   * May be awaited. Turning a write into edits on a shared document can mean
-   * waiting for that document to sync first -- and it MUST wait, because
-   * editing a document that has not yet received its own content merges the
-   * two rather than replacing one with the other.
+   * `madeFrom` is what the file said to whoever made `value`. Only what they changed of
+   * that is changed, so that what was typed since stays. None for the editor, whose
+   * text is made of what it shows.
    */
-  put: (path: string, value: string) => boolean | Promise<boolean>;
+  put: (path: string, value: string, madeFrom: string | undefined) => boolean;
 };
 
 // ── tests ────────────────────────────────────────────────────────────────────

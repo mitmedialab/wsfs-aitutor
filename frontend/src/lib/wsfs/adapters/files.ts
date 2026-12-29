@@ -59,16 +59,17 @@ export const provider = (
   paths: () => files(workspace),
 
   read: async (path) => {
-    const override = fileOverride?.get(path);
-    if (override !== undefined) return override;
+    const open = fileOverride?.get(path);
+    if (open !== undefined) return open.text;
     const payload = await workspace.read(path);
     if (payload === undefined) throw new Error(`No such file: ${path}`);
     return textOf(payload);
   },
 
   write: async (path, text) => {
-    if (await fileOverride?.put(path, text)) return;
-    await makeChange(workspace, { doing: "save", path, change: () => workspace.write(path, text) });
+    if (fileOverride?.put(path, text, undefined)) return;
+    // Nobody stops an editor, and what it saves is wanted however late it is.
+    await makeChange(workspace, { doing: "save", path, change: () => workspace.write(path, text), hold: () => () => undefined });
   },
 
   /**

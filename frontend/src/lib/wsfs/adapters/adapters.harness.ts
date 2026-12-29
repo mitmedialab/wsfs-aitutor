@@ -4,11 +4,11 @@
  * `lib/`). Imported by `files.ts` and `kernel.ts` as types only.
  */
 import { onTestFinished } from "vitest";
-import { http } from "../transport";
+import { http, Refusal } from "../transport";
 import { connectToFake } from "../workspace.harness";
 import { provider } from "./files";
 import { filesystem } from "./kernel";
-import type { FileOverride } from ".";
+import type { FileOverride, Hold } from ".";
 
 /** An optional method of the kernel's filesystem that this one must have. */
 const requireMethod = <T>(method: T | undefined, name: string): T => {
@@ -20,7 +20,7 @@ const tick = (ms = 20) => new Promise((wake) => setTimeout(wake, ms));
 
 /** A door holding `main.py` open with what somebody is typing, and taking every write. */
 const door = (takenPaths: string[]): FileOverride => ({
-  get: (path) => (path === "main.py" ? "typed, unsaved é" : undefined),
+  get: (path) => (path === "main.py" ? { text: "typed, unsaved é", version: undefined } : undefined),
   put: (path) => (takenPaths.push(path), true),
 });
 
@@ -50,10 +50,10 @@ export const driveProvider = async () => {
 
 export const kernel = async () => {
   const { workspace, requests } = await connectToFake();
-  const fs = filesystem(workspace);
+  const hold: Hold = () => () => undefined;
+  const fs = filesystem(workspace, hold);
   const takenPaths: string[] = [];
-  const overriddenFs = filesystem(workspace, door(takenPaths));
-  await workspace.read("main.py"); // what warming would have done, so `stat` can answer
+  const overriddenFs = filesystem(workspace, hold, door(takenPaths));
   const result = {
     getFolder: await fs.get("lib"),
     getMissing: await fs.get("nope.py"),
@@ -103,11 +103,16 @@ export const changeFromAProgram = async (
     };
   const waits: string[] = [];
   let withdraw: (() => void) | undefined;
-  const fs = filesystem(workspace, undefined, (wait) => {
+  const holdFrom = { isTold: false };
+  const fs = filesystem(workspace, (wait) => {
+    if (!holdFrom.isTold) return () => undefined;
     waits.push(`${wait.doing} ${wait.path}`);
     withdraw = wait.withdraw;
     return () => void waits.push("over");
   });
+  // As Python does before it opens one.
+  await requireMethod(fs.stat, "stat")("main.py");
+  holdFrom.isTold = true;
   let told: string | undefined;
   const changing = {
     write: () => fs.put("main.py", "written"),
@@ -176,7 +181,11 @@ export const stopBetweenTries = async (
     transport.submit = () => Promise.reject(new Error("busy"));
   } else transport.submit = wire.submit;
   let withdraw: (() => void) | undefined;
-  const fs = filesystem(workspace, undefined, (wait) => ((withdraw = wait.withdraw), () => undefined));
+  const fs = filesystem(workspace, (wait) => {
+    if (wait.doing !== "read") withdraw = wait.withdraw;
+    return () => undefined;
+  });
+  await requireMethod(fs.stat, "stat")("main.py");
   const told = Promise.resolve(fs.put(change === "write" ? "main.py" : "new.py", "written")).then(
     () => "done",
     (reason: Error) => reason.message,
@@ -197,4 +206,48 @@ export const stopBetweenTries = async (
 export const refuseTheEditor = async () => {
   const { workspace } = await connectToFake({ answer: () => ({ rejected: true, reason: "content was already updated", version: "V-9" }) });
   return provider(workspace).write("main.py", "written").then(() => "done", (reason: Error) => reason.message);
+};
+
+/**
+ * The text of `main.py` can't be had, and a program does `steps`, one after another.
+ * What it was told of each. `busy`: the first three times it is asked for; `stays busy`:
+ * every time, and the program is stopped meanwhile; `can't`: the first time, and the
+ * server says that it can't be read, not that it is busy. `moved on`: it could be had
+ * until the program had read it, and a classmate has saved since. Also what its waits
+ * were, and which requests the server was sent.
+ */
+export const readWhatCantBeRead = async (how: "busy" | "stays busy" | "can't" | "moved on, and stays busy", steps: ("stat" | "get" | "put")[]) => {
+  const { workspace, requests, transport, push } = await connectToFake();
+  const { content } = transport;
+  await tick();
+  let failures = { busy: 3, "stays busy": Infinity, "can't": 1, "moved on, and stays busy": 0 }[how];
+  transport.content = async (...given) => {
+    if (failures-- > 0) throw how === "can't" ? new Refusal("GET main.py: 500", { isFinal: true }) : new Error("busy");
+    return content(...given);
+  };
+  const waits: string[] = [];
+  let withdraw: (() => void) | undefined;
+  const fs = filesystem(workspace, (wait) => {
+    waits.push(`${wait.doing} ${wait.path}`);
+    withdraw = wait.withdraw;
+    return () => void waits.push("over");
+  });
+  // What was warmed as the page opened says nothing here: this is of a version that wasn't.
+  push({ type: "write", id: "MAIN", transaction: "V-2", value: "V-2" });
+  const told: unknown[] = [];
+  for (const step of steps) {
+    const doing = { stat: () => fs.stat!("main.py"), get: () => fs.get("main.py"), put: () => fs.put("main.py", "written") }[step];
+    const over = Promise.resolve(doing()).then((answer) => told.push(answer ?? "done"), (reason: Error) => told.push(reason.message));
+    if (how.endsWith("stays busy") && withdraw !== undefined) {
+      await tick();
+      withdraw();
+    }
+    await over;
+    if (how === "moved on, and stays busy" && step === "get") {
+      failures = Infinity;
+      withdraw = undefined;
+      push({ type: "write", id: "MAIN", transaction: "V-3", value: "V-3" });
+    }
+  }
+  return { told, waits, sent: requests.map((one) => `${one.op}${"draft" in one && one.draft ? " beside" : ""}`) };
 };

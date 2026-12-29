@@ -205,6 +205,8 @@ export type Workspace = {
    * this one. Undefined for an entry nobody knows.
    */
   shown: (entry: Id) => { version: Version | null; payload: Payload | undefined } | undefined;
+  /** The same, once its text is here: a version and what that says, in one answer. Rejects as `read` does. */
+  showing: (entry: Id) => Promise<{ version: Version | null; payload: Payload }>;
   /** What a file said at exactly `version`, if that is in hand: never a save that waits, whoever is shown it. */
   cachedAt: (entry: Id, version: Version) => Payload | undefined;
   /** Have the text of the version that a file is at fetched, if it isn't in hand. One that failed is not fetched again by itself. */
@@ -386,11 +388,16 @@ export type Workspace = {
    * A path nobody holds is a create (see `create`), under the parent the path
    * names. In a file somebody has open, the server makes the change in its
    * document, beside what they typed.
+   *
+   * It is made from what this client shows the file to say at this moment, or from
+   * `madeFrom`: the version that its writer read, who may have taken a while since.
+   * If the file is at another by then, the server refuses it and keeps what it says.
    */
   write: (
     path: paths.Path,
     content: string | Uint8Array,
     mime?: string,
+    madeFrom?: Version,
   ) => Submission;
   /**
    * Record this without making it the file's content.

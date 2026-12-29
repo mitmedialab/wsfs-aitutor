@@ -16,26 +16,34 @@ const notFound = { ok: false, status: 404, error: new Error("Not found") } as co
  * Run `lines` in a folder that holds `data.txt`, which says "old\n". What the host
  * is asked to put, in order; what the program printed, what it raised and what it
  * was told; and what the files say at the end. `refuses` is what the host answers
- * a put with.
+ * a put with, and `cantRead` what it answers the program when it asks for `data.txt`. `isKnown`:
+ * something else in Python had looked at that before the program began, and the host
+ * refuses to have it written by one that hasn't looked itself.
  */
-export const runInFiles = async (lines: string[], { refuses }: { refuses?: string } = {}) => {
+export const runInFiles = async (lines: string[], { refuses, cantRead, isKnown = false }: { refuses?: string; cantRead?: string; isKnown?: boolean } = {}) => {
   const pyodide = await (loading ??= loadPyodide());
   const root = `/work${++mounts}`;
   const files = new Map([["/data.txt", "old\n"]]);
   const puts: string[] = [];
   const told: string[] = [];
   const nameOf = (path: string) => path.slice(1);
+  const looked = new Set<string>();
+  let hasBegun = false;
+  const unread = (path: string) =>
+    (looked.add(path), hasBegun && cantRead !== undefined && path === "/data.txt" ? ({ ok: false, status: 500, error: new Error(cantRead) } as const) : undefined);
   const host: SyncFileSystem = {
-    get: ({ path }) => (files.has(path) ? { ok: true, data: files.get(path)! } : notFound),
+    get: ({ path }) => unread(path) ?? (files.has(path) ? { ok: true, data: files.get(path)! } : notFound),
     stat: ({ path }) =>
-      path === "" || path === "/"
+      unread(path) ??
+      (path === "" || path === "/"
         ? { ok: true, data: { size: 0, directory: true } }
         : files.has(path)
           ? { ok: true, data: { size: files.get(path)!.length, directory: false } }
-          : notFound,
+          : notFound),
     put: ({ path, value }) => {
       const text = String(contents.fromBytes(value as Uint8Array));
       puts.push(`${nameOf(path)}: ${JSON.stringify(text)}`);
+      if (isKnown && !looked.has(path)) return { ok: false, status: 500, error: new Error("not looked at") };
       if (refuses !== undefined) return { ok: false, status: 500, error: new Error(refuses) };
       files.set(path, text);
       return { ok: true, data: undefined };
@@ -47,6 +55,9 @@ export const runInFiles = async (lines: string[], { refuses }: { refuses?: strin
   const mounted = new EMFS(pyodide, sayFailures(host, (reason) => told.push(reason)));
   pyodide.FS.mkdirTree(root);
   pyodide.FS.mount(mounted, {}, root);
+  if (isKnown) pyodide.FS.stat(`${root}/data.txt`);
+  looked.clear();
+  hasBegun = true;
   const printed: string[] = [];
   pyodide.setStdout({ batched: (line) => printed.push(line) });
   const globals = pyodide.globals.get("dict")();

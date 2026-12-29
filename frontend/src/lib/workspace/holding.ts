@@ -1,6 +1,7 @@
 /**
- * What a running program waits for: a change of its own that the server has yet
- * to answer (`makeChange` in `wsfs/adapters`). It waits for as long as the server
+ * What a running program waits for: a change of its own that the server has yet to
+ * answer, or a file that isn't here yet (`makeChange` and `readInTheEnd` in
+ * `wsfs/adapters`). It waits for as long as the server
  * is busy or out of reach, so the terminal it runs in says what for, and Stop
  * gives up on it.
  *

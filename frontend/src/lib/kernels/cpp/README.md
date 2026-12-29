@@ -16,7 +16,9 @@ rather than this compiler, in the same worker: see `../go/README.md`.
 - **Files**: every workspace file is copied into the program's current
   directory before it runs, so `ifstream("data.csv")` works; files the program
   creates or changes (`report.txt`) are written back to the workspace when it
-  ends. It is a snapshot taken at Run time (capped at 500 files / 32 MB).
+  ends, one after another. It is a snapshot taken at Run time (capped at 500 files /
+  32 MB). A file that was left out, or couldn't be read, is not written over: the
+  terminal says why. Stop also ends the writing back.
 - **Includes**: workspace headers are visible to `#include`, and sibling `.cpp`
   files without a `main` are compiled and linked in.
 - **End of input**: ctrl+D in the input field, for `while (cin >> x)` loops.

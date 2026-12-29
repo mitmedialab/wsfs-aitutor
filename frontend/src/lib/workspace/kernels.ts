@@ -63,21 +63,20 @@ export const kernelPoolFor = (
      */
     create: () => {
       const slot: { kernel?: Kernel } = {};
+      const files = filesystem(workspace, (wait) => holding.begin(slot.kernel, wait), override);
       slot.kernel = new Kernel({
-        fs: fs.readWrite({
-          ...filesystem(workspace, override, (wait) => holding.begin(slot.kernel, wait)),
-          root: ROOT,
-        }),
+        fs: fs.readWrite({ ...files, root: ROOT }),
         input: (prompt) => questions.ask(slot.kernel, prompt),
         // A server out of reach, or a person thinking about an answer, is waited for until Stop.
         patience: { interval: 250, limit: Infinity },
+        onStart: files.beginRun,
         onStop: () => holding.withdraw(slot.kernel),
       });
       return slot.kernel;
     },
   });
 
-/** C and C++ over `workspace`'s files: a kernel made for each use and disposed after it. */
+/** C, C++, Go and Rust over `workspace`'s files: a kernel made for each use and disposed after it. */
 export const cppRunnerFor = (
   workspace: Workspace,
   override: FileOverride,
@@ -86,8 +85,9 @@ export const cppRunnerFor = (
   use: async (use) => {
     const slot: { kernel?: CppKernel } = {};
     slot.kernel = new CppKernel({
-      fs: filesystem(workspace, override),
+      fs: filesystem(workspace, (wait) => holding.begin(slot.kernel, wait), override),
       input: (prompt) => questions.ask(slot.kernel, prompt),
+      onStop: () => holding.withdraw(slot.kernel),
     });
     try {
       return await use(slot.kernel);
@@ -155,3 +155,36 @@ export const runOutOfSight = async (
   ]);
   return { outputs: [...outputs], finished };
 };
+
+// ── tests ────────────────────────────────────────────────────────────────────
+// Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
+// with every other type from a build. See `kernels.harness.ts`.
+import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { endWhileTheBackendIsAway } from "./kernels.harness";
+
+declare namespace cppRunnerFor {
+  /**
+   * What a C++ program wrote waits for the backend, and the terminal is told so. Once
+   * the program is stopped, nothing of it is written when the backend is back.
+   */
+  export type EndsWhileTheBackendIsAway = Table<
+    typeof endWhileTheBackendIsAway,
+    [
+      [args: [isStopped: false], expected: { waited: "save one"; stillWaits: false; printed: []; one: "1 by the program\n"; two: "2 by the program\n" }],
+      [
+        args: [isStopped: true],
+        expected: {
+          waited: "save one";
+          stillWaits: false;
+          printed: [
+            "Could not save one: The program was stopped before the server had answered, so one may not have been saved.",
+            "Could not save two: the program was stopped.",
+            "Stopped: the program was stopped",
+          ];
+          one: "1\n";
+          two: "2\ntyped after Stop\n";
+        },
+      ],
+    ]
+  >;
+}

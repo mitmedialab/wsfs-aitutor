@@ -214,6 +214,48 @@ export const applyDelta = (base: string, delta: Delta): string => {
   return out + base.slice(at);
 };
 
+/** Which lines of `from` are gone, by their number, and which came before each, or after the last. What replaced some came before the first of them. */
+const changesOf = (from: string[], to: string[]) => {
+  const gone = new Set<number>();
+  const added = new Map<number, string[]>();
+  let at = 0;
+  let start = 0;
+  for (const { kind, items } of script(from, to, { left: MOST_DIFFERENCES })) {
+    if (kind === "+") added.set(start, [...(added.get(start) ?? []), ...items]);
+    else {
+      if (kind === "-") items.forEach((_, n) => gone.add(at + n));
+      at += items.length;
+      if (kind !== "-") start = at;
+    }
+  }
+  return { gone, added };
+};
+
+/**
+ * What a text says once both have changed it that was `before`: into `now`, and into
+ * `after`, neither having seen the other's. For what a program writes in a file that
+ * somebody typed in since it read it.
+ *
+ * BY WHOLE LINES, as the backend does it for a write from outside (`merge` in
+ * `backend/wsfs/merge.py`). A line that only one of them changed is as that one has it.
+ * One that both did is there twice, as each has it. So whatever was typed in a line
+ * stays, whole, and no line is made of two people's.
+ */
+export const mergeLines = (before: string, after: string, now: string): string => {
+  if (now === before) return after;
+  if (after === before) return now;
+  const lines = before.split("\n");
+  const [theirs, own] = [now, after].map((text) => changesOf(lines, text.split("\n"))) as [ReturnType<typeof changesOf>, ReturnType<typeof changesOf>];
+  const merged: string[] = [];
+  for (let at = 0; at <= lines.length; at += 1) {
+    const [typed = [], written = []] = [theirs.added.get(at), own.added.get(at)];
+    merged.push(...typed);
+    if (typed.length !== written.length || typed.join("\n") !== written.join("\n")) merged.push(...written);
+    if (at < lines.length && !theirs.gone.has(at) && !own.gone.has(at)) merged.push(lines[at]!);
+  }
+  return merged.join("\n");
+};
+
 /** What a Y.Text needs doing to it, in the order it has to be done. */
 export type Edit =
   | { at: number; insert: string }
@@ -248,7 +290,7 @@ import type {
   Table,
   Throws,
 } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { bigRewrite, roundTrips, twoPlacesFarApart } from "./delta.harness";
+import type { bigRewrite, mergeAtRandom, roundTrips, twoPlacesFarApart } from "./delta.harness";
 
 declare namespace deltaBetween {
   export type Cases = Table<
@@ -353,4 +395,33 @@ declare namespace editsFor {
       { at: 11; insert: "BOTTOM" },
     ]
   >;
+}
+
+declare namespace mergeLines {
+  export type Cases = Table<
+    typeof mergeLines,
+    [
+      /** only one of them changed anything */
+      [args: [before: "a\n", after: "a\nrow\n", now: "a\n"], expected: "a\nrow\n"],
+      [args: [before: "a\n", after: "a\n", now: "a\ntyped\n"], expected: "a\ntyped\n"],
+      /** both added at one place: what was typed goes first */
+      [args: [before: "a\n", after: "a\nrow\n", now: "a\ntyped\n"], expected: "a\ntyped\nrow\n"],
+      [args: [before: "a", after: "a\nrow", now: "a\ntyped"], expected: "a\ntyped\nrow"],
+      [args: [before: "", after: "row\n", now: "typed"], expected: "typed\nrow"],
+      /** the same is there once */
+      [args: [before: "a\n", after: "a\nrow\n", now: "a\nrow\n"], expected: "a\nrow\n"],
+      /** a line of nothing is a line */
+      [args: [before: "a\nb", after: "a\n\nb", now: "A\nb"], expected: "A\n\nb"],
+      /** another line each */
+      [args: [before: "a\nb\nc\n", after: "A\nb\nc\n", now: "a\nb\nC\n"], expected: "A\nb\nC\n"],
+      [args: [before: "a\nb\n", after: "a\nB\n", now: "a\nb\nc\n"], expected: "a\nB\nc\n"],
+      /** one line both: as each has it, also where one of them took it out */
+      [args: [before: "a\npass\n", after: "a\nreturn\n", now: "a\nassert\n"], expected: "a\nassert\nreturn\n"],
+      [args: [before: "a\npass\nb\n", after: "over\n", now: "a\nassert\nb\n"], expected: "over\nassert\n"],
+      [args: [before: "a\nb\n", after: "a\nB\n", now: "a\n"], expected: "a\nB\n"],
+    ]
+  >;
+
+  /** Whatever two people make of a text: every line that somebody typed is there, whole, and every line the program wrote. */
+  export type LosesNothing = Expect<Invoke<typeof mergeAtRandom, []>, "=", { lost: [] }>;
 }

@@ -27,12 +27,19 @@ changes are listed here rather than signaled by a version bump.
   on. Not after Stop.
 - **A refused `put`, `move` or `delete` says why.** Python is told by a number that
   has no room for a reason, so the message of the host's error is printed to
-  `stderr` as well.
+  `stderr` as well. So does a file that can't be read.
+- **Only a 404, or nothing answered, means that there is no such file.** Whatever else
+  `get`, `stat` or `listDirectory` answers or throws raises an I/O error (`EIO`, an
+  `OSError`). `stat` used to say "no such file" for all of it, and a program that asked
+  whether its file was there began it anew. Reading raised a `PermissionError`.
+- **`Environment.onStop` and `onStart` are required.** `Kernel.Environment()` fills
+  them in. `onStop` is called once more as a stopped run ends.
 
 ### Added
 
 - **`Environment.onStop`,** called when a run is stopped, for a host whose answer to
-  a blocked call isn't wanted any more.
+  a blocked call isn't wanted any more. **`Environment.onStart`,** called as one
+  begins, for a host that remembers what a program has asked for.
 
 ### Fixed
 

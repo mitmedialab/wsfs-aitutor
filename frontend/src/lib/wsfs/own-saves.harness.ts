@@ -57,10 +57,26 @@ export const reopenWithASaveWaiting = async (trouble: "no connection" | "saves t
 export const appendTwice = async () => {
   const server = judgingServer({ f: "" });
   const me = server.client();
-  const files = filesystem(await visit(me.transport));
+  const files = filesystem(await visit(me.transport), () => () => undefined);
   me.holdStream();
   for (const line of ["run 1\n", "run 2\n"]) await files.put("f", `${await files.get("f")}${line}`);
   return { file: server.text("f"), readBack: await files.get("f") };
+};
+
+/** A program writes a line more to what it read before its person typed, and their save still waits. */
+export const writeBesideAWaitingSave = async () => {
+  const server = judgingServer({ f: "title\n" });
+  const me = server.client();
+  const workspace = await visit(me.transport);
+  const files = filesystem(workspace, () => () => undefined);
+  const read = await files.get("f");
+  me.online(false);
+  save(workspace, "title\ntyped\n");
+  const told = Promise.resolve(files.put("f", `${read}row\n`)).then(() => "done", (reason: Error) => reason.message);
+  await tick(30);
+  const shown = await files.get("f");
+  me.online(true);
+  return { shown, told: await told, file: server.text("f"), shownThen: await files.get("f") };
 };
 
 /** Three saves, of which the first lands and is heard of before the connection, or the page, goes. */

@@ -897,7 +897,8 @@ also breaks the backend in eight ways and checks that it notices
     *Tests:* `test_two_processes_cannot_both_win_one_version` (`two_writers.py`),
     `test_a_write_over_what_people_have_typed_in_since_is_out_of_date`
     (`outside_writes.py`), `test_a_write_or_a_save_that_goes_on_from_one_kept_beside_is_behind_too`
-    (`saves.py`), `connect.ownSaves.AfterASaveBeside` (`workspace.ts`),
+    (`saves.py`), `connect.ownSaves.AfterASaveBeside` and
+    `connect.ownSaves.BesideAWaitingSave` (`workspace.ts`),
     `openFilesOverride.BesideAClassmate` (`override.ts`),
     `filesystem.Unreadable` (`adapters/kernel.ts`), `mergeLines.LosesNothing`
     (`delta.ts`).

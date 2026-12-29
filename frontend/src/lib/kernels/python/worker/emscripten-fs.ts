@@ -95,40 +95,45 @@ export const catchFailures = (fs: SyncFileSystem): SyncFileSystem =>
     ]),
   ) as unknown as SyncFileSystem;
 
-/** The operations that change something, which a program can be refused. */
-const changes = ["put", "delete", "move"] as const;
+const NOT_FOUND = 404;
 
 /**
- * Have `say` told why the host refused a change. Python is told that an
- * operation failed by a number, which has no room for a reason.
+ * Have `say` told why the host refused a change, or couldn't read a file. Python is
+ * told that an operation failed by a number, which has no room for a reason. That
+ * there is no such file is no failure, and the number says it.
  */
-export const sayFailures = (fs: SyncFileSystem, say: (reason: string) => void): SyncFileSystem => ({
-  ...fs,
-  ...Object.fromEntries(
-    changes.map((method) => [
+export const sayFailures = (fs: SyncFileSystem, say: (reason: string) => void): SyncFileSystem =>
+  Object.fromEntries(
+    fileSystemMethods.map((method) => [
       method,
       (opts: any) => {
-        const result = (fs[method] as any)(opts) as SyncResult<undefined>;
-        if (!result.ok && !(result.error instanceof InterruptedError)) say(result.error.message);
+        const result = (fs[method] as any)(opts) as SyncResult<unknown>;
+        if (!result.ok && result.status !== NOT_FOUND && !(result.error instanceof InterruptedError)) say(result.error.message);
         return result;
       },
     ]),
-  ),
-});
+  ) as unknown as SyncFileSystem;
 
+/**
+ * What the host answered, or the error that Python raises. ONLY A 404 SAYS THAT THERE IS
+ * NO SUCH FILE. Whatever else keeps one from being read is an I/O error (`otherwise`):
+ * a program that asks whether its file is there, and hears "no" since the network is
+ * down, begins it anew, over the one that is there.
+ */
 const convertSyncResult = <T, E>(
   FS: PyodideAPI["FS"],
   ERRNO_CODES: PyodideAPI["ERRNO_CODES"],
   result: SyncResult<T, E>,
+  otherwise: "EIO" | "EPERM",
 ): T => {
   if (result.ok) return result.data;
   else {
     const error =
-      result.status === 404
+      result.status === NOT_FOUND
         ? new FS.ErrnoError(ERRNO_CODES["ENOENT"])
         : result.status === 400
           ? new FS.ErrnoError(ERRNO_CODES["EINVAL"])
-          : new FS.ErrnoError(ERRNO_CODES["EPERM"]);
+          : new FS.ErrnoError(ERRNO_CODES[otherwise]);
 
     error.cause = result.error;
 
@@ -181,21 +186,21 @@ const methods = (
   const dev = 1; // dummy device number
   const rdev = 1; // dummy device number
 
-  const syncResult = convertSyncResult.bind(null, FS, ERRNO_CODES) as <T, E>(
-    result: SyncResult<T, E>,
-  ) => T;
+  /** Of a question, and of a change, which the host can refuse. */
+  const answered = <T, E>(result: SyncResult<T, E>) => convertSyncResult(FS, ERRNO_CODES, result, "EIO");
+  const changed = <T, E>(result: SyncResult<T, E>) => convertSyncResult(FS, ERRNO_CODES, result, "EPERM");
 
   const logCall = (name: string, ...args: any[]) => {
     if (log) console.log(`[emscripten-fs] ${name}`, args);
   };
 
   const readBytes = (path: string) => {
-    const value = syncResult(custom.get({ path }));
+    const value = answered(custom.get({ path }));
     return value === null ? new Uint8Array() : contents.toBytes(value);
   };
 
   const writeBytes = (path: string, bytes: Uint8Array) =>
-    syncResult(custom.put({ path, value: bytes }));
+    changed(custom.put({ path, value: bytes }));
 
   type CustomNode = FS.FSNode & {
     timestamp?: number;
@@ -233,7 +238,7 @@ const methods = (
    */
   const sizeOf = (node: FS.FSNode) =>
     (node as CustomNode).pendingSize ??
-    syncResult(custom.stat({ path: realPath(node) })).size;
+    answered(custom.stat({ path: realPath(node) })).size;
 
   const truncate = (node: FS.FSNode, size: number) => {
     if (!FS.isFile(node.mode)) throw new FS.ErrnoError(ERRNO_CODES["EINVAL"]);
@@ -278,16 +283,15 @@ const methods = (
     lookup: (parent, name) => {
       logCall("nodeOps.lookup", { parent: parent.name, name });
       const path = realPath(parent, name);
-      const result = custom.stat({ path });
-      if (!result.ok) throw new FS.ErrnoError(ERRNO_CODES["ENOENT"]);
-      return createNode!(parent, name, modeOf(result.data), rdev);
+      const entry = answered(custom.stat({ path }));
+      return createNode!(parent, name, modeOf(entry), rdev);
     },
 
     mknod: (parent, name, mode, dev) => {
       logCall("nodeOps.mknod", { parent: parent.name, name, mode, dev });
       const node = createNode!(parent, name, mode, dev as number);
       const path = realPath(node);
-      syncResult(
+      changed(
         custom.put({
           path,
           value: FS.isDir(node.mode) ? null : new Uint8Array(),
@@ -304,26 +308,26 @@ const methods = (
       });
       const path = realPath(oldNode);
       const newPath = realPath(newDir, newName);
-      syncResult(custom.move({ path, newPath }));
+      changed(custom.move({ path, newPath }));
       oldNode.name = newName;
     },
 
     unlink: (parent, name) => {
       logCall("nodeOps.unlink", { parent: parent.name, name });
       const path = realPath(parent, name);
-      syncResult(custom.delete({ path }));
+      changed(custom.delete({ path }));
     },
 
     rmdir: (parent, name) => {
       logCall("nodeOps.rmdir", { parent: parent.name, name });
       const path = realPath(parent, name);
-      syncResult(custom.delete({ path }));
+      changed(custom.delete({ path }));
     },
 
     readdir: (node) => {
       logCall("nodeOps.readdir", { node: node.name });
       const path = realPath(node);
-      let result = syncResult(custom.listDirectory({ path }));
+      let result = answered(custom.listDirectory({ path }));
       if (!result.includes(".")) result.push(".");
       if (!result.includes("..")) result.push("..");
       return result;
@@ -372,6 +376,9 @@ const methods = (
       const node = stream.object as CustomNode;
       const isEmptying = emptied === node;
       if (isEmptying) {
+        // The host is told that the program looked at it now: Emscripten may know the file from long before, and asks nothing.
+        const looked = custom.stat({ path });
+        if (!looked.ok && looked.status !== NOT_FOUND) answered(looked);
         node.pendingSize = 0;
         node.emptiedBy = stream;
         unsavedStreams.add(stream);
@@ -535,6 +542,8 @@ declare namespace EMFS {
       [args: [['os.truncate("data.txt", 0)']], expected: { puts: ['data.txt: ""']; says: ['data.txt: ""'] }],
       [args: [['with open("data.txt", "w") as f: f.write("one")', 'print(open("data.txt").read())']], expected: { puts: ['data.txt: "one"']; printed: ["one"]; says: ['data.txt: "one"'] }],
       [args: [['print(open("data.txt").read())']], expected: { puts: []; printed: ["old", ""]; says: ['data.txt: "old\\n"'] }],
+      /** The host hears that a program looks at a file that it is about to empty, though Python had seen it long before. */
+      [args: [['with open("data.txt", "w") as f: f.write("n")'], { isKnown: true }], expected: { puts: ['data.txt: "n"']; says: ['data.txt: "n"'] }],
       [args: [['with open("new.txt", "w") as f: f.write("n")']], expected: { puts: ['new.txt: ""', 'new.txt: "n"']; says: ['data.txt: "old\\n"', 'new.txt: "n"'] }],
     ]
   >;
@@ -544,5 +553,21 @@ declare namespace EMFS {
     Invoke<typeof runInFiles, [['with open("data.txt", "w") as f: f.write("mine")'], { refuses: "data.txt was not saved" }]>,
     "=",
     { puts: ['data.txt: "mine"']; raised: "PermissionError"; told: ["data.txt was not saved"]; says: ['data.txt: "old\\n"'] }
+  >;
+
+  /**
+   * A file that can't be read is not taken for one that isn't there: it raises, the
+   * reason is told, and nothing is put in its place.
+   */
+  export type Unreadable = Table<
+    typeof runInFiles,
+    [
+      [args: [['open("data.txt")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+      [args: [['with open("data.txt", "a") as f: f.write("more\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+      [args: [['with open("data.txt", "w") as f: f.write("starter\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+      [args: [['with open("data.txt", "w") as f: f.write("starter\\n")'], { cantRead: "data.txt can't be read"; isKnown: true }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+      [args: [['if not os.path.exists("data.txt"): open("data.txt", "x").write("starter\\n")'], { cantRead: "data.txt can't be read" }], expected: { raised: "OSError"; puts: []; told: ["data.txt can't be read", "data.txt can't be read"]; says: ['data.txt: "old\\n"'] }],
+      [args: [['open("none.txt")'], { cantRead: "data.txt can't be read" }], expected: { raised: "FileNotFoundError"; puts: []; told: []; says: ['data.txt: "old\\n"'] }],
+    ]
   >;
 }

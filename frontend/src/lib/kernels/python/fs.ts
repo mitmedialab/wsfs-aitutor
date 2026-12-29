@@ -33,6 +33,10 @@ export namespace FileSystem {
     binary?: boolean;
   };
 
+  /**
+   * Nothing for a path that has no file, and for that alone. Whatever keeps one from
+   * being read is thrown: a program that is told there is none makes it anew.
+   */
   export type Get = (
     path: string,
   ) => Awaitable<Contents | undefined | null | { directory: true }>;
@@ -43,6 +47,7 @@ export namespace FileSystem {
     path: string,
   ) => Awaitable<string[] | undefined | null>;
 
+  /** Nothing for a path that has none, as `Get`. The path is then read to make sure. */
   export type Stat = (path: string) => Awaitable<Entry | undefined | null>;
 
   export type Move = (request: {

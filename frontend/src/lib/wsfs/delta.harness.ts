@@ -1,5 +1,5 @@
 /** What `delta.ts`'s tests call. Imported by `delta.ts` as a type only. */
-import { applyDelta, deltaBetween } from "./delta";
+import { applyDelta, deltaBetween, mergeLines } from "./delta";
 
 const PAIRS: [string, string][] = [
   ["", ""],
@@ -42,3 +42,34 @@ export const bigRewrite = () =>
         ? { insert: op.insert.length }
         : op,
   );
+
+/**
+ * Two people change one text at random, each without the other, and what both make is
+ * put together. Every line is numbered: those that somebody wrote and that aren't
+ * there, that both kept and isn't, or that one took out, nobody changed, and is.
+ */
+export const mergeAtRandom = () => {
+  let seed = 7;
+  const random = (most: number) => (seed = (seed * 48_271) % 2_147_483_647) % most;
+  let made = 0;
+  const change = (lines: string[], by: string) =>
+    lines.flatMap((line) => {
+      const does = random(8);
+      if (does === 0) return [];
+      if (does === 1) return [`${line} ${by}${(made += 1)}`];
+      if (does === 2) return [line, `${by}${(made += 1)}`];
+      return [line];
+    });
+  const lost: string[] = [];
+  for (let n = 0; n < 500; n += 1) {
+    const before = Array.from({ length: random(12) }, () => `line ${(made += 1)}`);
+    const [after, now] = [change(before, "own"), change(before, "typed")];
+    const end = random(2) === 0 ? "\n" : "";
+    const [first, second, third] = [before, after, now].map((lines) => (lines.length > 0 ? lines.join("\n") + end : "")) as [string, string, string];
+    const merged = mergeLines(first, second, third).split("\n");
+    const wanted = [...after, ...now].filter((line) => !before.includes(line) || (after.includes(line) && now.includes(line)));
+    const unwanted = before.filter((line) => !after.includes(line) || !now.includes(line));
+    if (wanted.some((line) => !merged.includes(line)) || unwanted.some((line) => merged.includes(line))) lost.push(JSON.stringify([first, second, third, merged]));
+  }
+  return { lost };
+};

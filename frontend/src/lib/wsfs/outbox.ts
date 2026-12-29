@@ -253,14 +253,18 @@ export const queue = (initialEntries: Entry[] = [], store: OutboxStore = nowhere
     },
     madeOn,
     makingOn: (entry, confirmed) => {
-      const queued = items.filter(({ request }) => isContent(request) && request.id === entry);
-      const last =
-        [...begun].findLast(([, one]) => one.entry === entry && !one.draft)?.[0] ??
-        queued.findLast(({ request }) => !(request as Write).draft)?.request.transaction;
-      if (last === undefined) return { version: confirmed };
-      // A save says what is on screen here, whatever it was typed on. A write made on something older will be refused: the file is shown without it.
-      const isShown = (begun.get(last)?.isSave ?? isSave(items.find(({ request }) => request.transaction === last)!.request)) || madeOn(last)!.version === confirmed;
-      return isShown ? { version: confirmed, after: last } : { version: confirmed };
+      const texts = [
+        ...items.flatMap(({ request }) => (isContent(request) && request.id === entry && !(request as Write).draft ? [{ transaction: request.transaction, isTyped: isSave(request) }] : [])),
+        ...[...begun].flatMap(([transaction, one]) => (one.entry === entry && !one.draft ? [{ transaction, isTyped: one.isSave }] : [])),
+      ];
+      // A save says what is on screen here, whatever it was typed on. A write that was made
+      // on anything but what the file showed will be refused: the file is shown without it.
+      let shown: Transaction | undefined;
+      for (const { transaction, isTyped } of texts) {
+        const { version, after } = madeOn(transaction)!;
+        if (isTyped || (version === confirmed && after === shown)) shown = transaction;
+      }
+      return shown === undefined ? { version: confirmed } : { version: confirmed, after: shown };
     },
 
     newest: (entry) =>
