@@ -1143,6 +1143,70 @@ for (const ben of ["is still there", "has gone too"] as const)
     for (const { text } of backend.stores.slice(stores)) assert.equal(text, "BEN ADA one\nx\n");
   });
 
+test("a store that a process that is no more had under way, and that lands after the next has loaded, is refused: its write is made once", async () => {
+  const ada = await open("ada");
+  const { port } = world.service;
+  Object.assign(backend, { mood: "locked", lockedFor: "PUT" });
+  backend.write(4, "two\n");
+  void world.service.documents.pull(ROOM).catch(() => undefined);
+  await until("the first has the write in a store under way", () => backend.merges === 1);
+  await wait(50);
+  await world.service.stop(0);
+  await world.serve(port);
+  await until("the next has loaded, and has the write in a store of its own", () => backend.merges === 2, 8_000);
+  await wait(50);
+  backend.mood = "here";
+  await until("at rest", () => backend.waiting.length === 0 && backend.text === "one\ntwo\n" && ada.isSent());
+  await wait(300);
+  // A page may have any document the backend ever stored, and brings it.
+  const seen = new Y.Doc();
+  for (const { state } of backend.stores) Y.applyUpdate(seen, new Uint8Array(Buffer.from(state, "base64")));
+  Y.applyUpdate(seen, Y.encodeStateAsUpdate(ada.doc));
+  assert.deepEqual([textOf(seen), backend.text, ada.text()], ["one\ntwo\n", "one\ntwo\n", "one\ntwo\n"]);
+});
+
+test("refused a store because the backend has another for the document's loader, a process that lives says it has the document and stores", async () => {
+  const ada = await open("ada");
+  // As after its database was put back to a day before this was loaded.
+  backend.loader = "33333333-3333-4333-8333-33333333abcd";
+  backend.write(4, "two\n");
+  ada.type(0, "typed ");
+  // Nobody tells it of the write: it hears of it as it says that it has the document.
+  await until("stored", () => backend.text === "typed one\ntwo\n" && backend.waiting.length === 0);
+  assert.deepEqual([backend.superseded > 0, ada.closed, backend.merges], [true, [], 1]);
+  // The store that was taken is newer than the list before it: everybody hears of the version it made.
+  await until("told", () => ada.heard.includes(includes(backend.head)));
+  const { superseded } = backend;
+  ada.type(0, "more ");
+  await until("stored again", () => backend.text === "more typed one\ntwo\n");
+  assert.equal(backend.superseded, superseded);
+});
+
+test("only the loading of a document says who has it: a pull asks under no name", async () => {
+  await open("ada");
+  const { claims, loader } = backend;
+  for (let n = 0; n < 3; n += 1) await world.service.documents.pull(ROOM);
+  assert.deepEqual([claims, backend.claims, backend.loader], [1, 1, loader]);
+});
+
+test("a process that was stopped with a question under way asks nothing more once it is answered", async () => {
+  const ada = await open("ada");
+  const { port } = world.service;
+  let slow = 1;
+  backend.onLoad = async () => void ((slow -= 1) === 0 && (await wait(300)));
+  void world.service.documents.pull(ROOM).catch(() => undefined);
+  await until("asked", () => slow === 0);
+  await world.service.stop(0);
+  await world.serve(port);
+  await until("open in the next", ada.isSent);
+  ada.type(0, "typed ");
+  await until("stored", () => backend.text === "typed one\n");
+  await wait(400);
+  const { asked } = backend;
+  await wait(400);
+  assert.equal(backend.asked, asked);
+});
+
 const upgrade = (host: string) =>
   `GET /collaboration HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${Buffer.alloc(16, 1).toString("base64")}\r\nSec-WebSocket-Version: 13\r\n\r\n`;
 

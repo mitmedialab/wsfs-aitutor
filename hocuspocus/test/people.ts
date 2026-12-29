@@ -29,11 +29,17 @@ export const until = async (what: string, is: () => boolean | Promise<boolean>, 
 
 type Row = Waiting & { id: number; at: number };
 /** All of it at one moment, to put it back to. */
-type Day = Pick<FakeBackend, "state" | "revision" | "text" | "head" | "owedSince" | "waiting"> & { last: number };
+type Day = Pick<FakeBackend, "state" | "revision" | "text" | "head" | "owedSince" | "waiting" | "loader"> & { last: number };
 
 export class FakeBackend {
   state: string | null = null;
   revision = 0;
+  /** Who loaded the document last, by the name they gave: only they may store it. */
+  loader: string | null = null;
+  /** The stores it refused because another had loaded the document since. */
+  superseded = 0;
+  /** How often it was asked for the document under a name. */
+  claims = 0;
   /** What the file says, and the version that is. */
   text: string;
   head: string = randomUUID();
@@ -120,20 +126,26 @@ export class FakeBackend {
         return this.#merge(body as unknown as { text: string; after: string }, say);
       }
       if (this.mood === "other") return say(409);
-      const other = this.others.get(request.url ?? "");
+      const { pathname, searchParams } = new URL(request.url ?? "", "http://backend");
+      const other = this.others.get(pathname);
       if (other !== undefined) {
         if (body === undefined) return say(200, { state: null, seed: "other\n", revision: 0, updates: [], includes: null });
         other.stores.push(body);
         other.isOwed &&= !body.quiet;
         return say(200, { updates: [], includes: null });
       }
-      if (request.url !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
+      if (pathname !== `/internal/documents/${ENTRY}/${NAME}`) return say(404);
       this.asks.push(request.method as string);
       if (body === undefined) {
+        // Asked under no name, it only reads.
+        this.loader = searchParams.get("loader") ?? this.loader;
+        this.claims += searchParams.has("loader") ? 1 : 0;
         const { document } = this;
         await this.onLoad?.();
         return say(200, document);
       }
+      // Only of whoever loaded it last, before anything else is asked of the store.
+      if (body.loader !== this.loader) return (this.superseded += 1), say(412);
       // One that is not newer stores nothing and lets nothing go.
       const isNewer = body.revision > this.revision && this.onStore?.(body) !== "stale";
       if (isNewer && this.#keep(body) === "silent") return request.socket.destroy();
@@ -218,7 +230,7 @@ export class FakeBackend {
 
   /** What a process stored and didn't live to make a version of. */
   keepUnfinished(store: Pick<Store, "state" | "text" | "revision">) {
-    this.#keep({ ...store, quiet: false, absorbed: [], wrote: null });
+    this.#keep({ ...store, quiet: false, absorbed: [], wrote: null, loader: this.loader ?? "" });
   }
 
   /** What a browser gives it with a save. Answers the key of what waits now. */
@@ -260,8 +272,8 @@ export class FakeBackend {
    * that were given out since, to something else.
    */
   get day(): Day {
-    const { state, revision, text, head, owedSince } = this;
-    return { state, revision, text, head, owedSince, waiting: [...this.waiting], last: this.#last };
+    const { state, revision, text, head, owedSince, loader } = this;
+    return { state, revision, text, head, owedSince, loader, waiting: [...this.waiting], last: this.#last };
   }
   restore({ last, ...day }: Day) {
     Object.assign(this, day, { waiting: [...day.waiting] });

@@ -36,7 +36,7 @@ const ANSWERS: Record<string, (documents: LiveDocuments, room: string, body: any
   close: (documents, room, { user }: { user: string | null }) => documents.close(room, user),
 };
 
-const STATUS: Record<Refusal["reason"], number> = { "other-document": 409, "not-text": 404, "not-allowed": 403, away: 503 };
+const STATUS: Record<Refusal["reason"], number> = { "other-document": 409, "not-text": 404, "not-allowed": 403, away: 503, superseded: 503 };
 
 const answer = async (documents: LiveDocuments, secret: string, request: IncomingMessage): Promise<[number, unknown]> => {
   if (request.url === "/health") {

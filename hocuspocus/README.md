@@ -165,6 +165,22 @@ document has not been whole, open or not (`incomplete` in `/health`), says so
 in its log once, and `/health` says `owed` after five minutes if what is
 missing never comes.
 
+ONLY WHOEVER LOADED A DOCUMENT LAST MAY STORE IT. This service makes up a name
+for each loading of a document, gives it as it loads the document (`GET
+...?loader=`) and with every store of it, and the backend takes a store only
+under the name it was last given (else 412). A pull asks under no name and
+only reads: a process that died with a pull and a store under way must not have
+the pull make it the loader again, after the next process loaded. So a store that a process
+which died had under way can't land after the next process has loaded the
+document. Without that, such a store with a write from outside in it would put
+the write in the stored document and let it go, after the next process had
+noted it to make it too: a page that read the first one's document from the
+backend would bring its characters, and the words would be there twice. The
+revision doesn't keep it out: the next process has stored nothing yet, so the
+dead one's is the newest. A process that lives and is refused (the database
+was put back to a day before it loaded the document) asks for the document
+again under its name, which makes it the loader, and stores.
+
 A document that was put down is never stored again, and nothing is taken into
 it: an answer of the backend that comes after that is asked for again, of the
 document its room has by then. Else a slow answer would store the older

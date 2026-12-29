@@ -88,7 +88,7 @@ const spendIn = async (world: World, seed: number, pick: (n: number) => number) 
   await until("quiet", () => new Set(texts()).size === 1 && isWhole(backend.text) && backend.waiting.length === 0, 6_000).catch(() => {
     const missing = all.filter((one) => !backend.text.includes(one));
     const twice = all.filter((one) => backend.text.split(one).length > 2);
-    assert.fail(`afternoon ${seed}: missing ${missing}, twice ${twice}, waiting ${backend.waiting.length}\n${texts().join("\n---\n")}`);
+    assert.fail(`afternoon ${seed}: missing ${missing}, twice ${twice}, waiting ${backend.waiting.length}, refused as superseded ${backend.superseded}, ${JSON.stringify(world.service.documents.say())}\n${texts().join("\n---\n")}`);
   });
 };
 

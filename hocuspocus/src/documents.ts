@@ -26,6 +26,8 @@
  * document was put down and loaded since, the process is another one, or it
  * was made more than a thousand writes of that document ago (`made`).
  */
+import { randomUUID } from "node:crypto";
+
 import { Hocuspocus, type Document } from "@hocuspocus/server";
 import * as Y from "yjs";
 
@@ -68,6 +70,13 @@ type Kept = {
    */
   settled?: { changes: number };
   revision: number;
+  /**
+   * The name it was loaded under, which every question about it and every store
+   * of it gives. `isSuperseded`: the backend refused a store under it, and is
+   * told once more that this is who has the document before the next.
+   */
+  loader: string;
+  isSuperseded: boolean;
   /** When somebody who has it open last typed. */
   typedAt: number;
   /** Since when it says something that the backend was not given, if it does. */
@@ -430,7 +439,8 @@ export class LiveDocuments {
    */
   async #load(document: Document): Promise<void> {
     const room = readRoom(document.name);
-    const { state, seed, revision, updates, includes } = await this.#backend.load(room);
+    const loader = randomUUID();
+    const { state, seed, revision, updates, includes } = await this.#backend.load(room, loader);
     if (this.#stage === "finished") throw new Refusal("away");
     Y.applyUpdate(document, state === null ? buildSeed(room.name, seed ?? "") : decode(state));
     const kept: Kept = {
@@ -439,6 +449,8 @@ export class LiveDocuments {
       // Whoever stored `state` may have ended before it was a version of the file.
       settled: state === null ? { changes: 0 } : undefined,
       revision,
+      loader,
+      isSuperseded: false,
       typedAt: 0,
       failures: 0,
       isOver: false,
@@ -645,10 +657,13 @@ export class LiveDocuments {
     kept.behindSince ??= Date.now();
     const asked = (kept.lists += 1);
     try {
+      // Under no name: this only reads. Were it to say who has the document, a process that died
+      // with this and a store under way could have the store taken after the next one loaded.
       const listed = await this.#backend.load(readRoom(room));
       // PUT DOWN MEANWHILE: this document is nobody's any more, and the room may have another
       // that says more. What was asked for is asked again, of whichever document it has now.
-      if (document.isDestroyed) return await this.#pull(room);
+      // (Not while this process ends, and not of the same document: that would ask for ever.)
+      if (document.isDestroyed) return this.#stage === "running" && this.hocuspocus.documents.get(room) !== document ? await this.#pull(room) : undefined;
       this.#takeIn(document, listed, asked);
     } finally {
       // Also when the backend didn't answer: the store is owed all the same, and is tried until it is made.
@@ -702,11 +717,22 @@ export class LiveDocuments {
       quiet: isQuiet && kept.writes.size === 0 && isWhole(document),
       absorbed,
       wrote,
+      loader: kept.loader,
     };
     const { changes } = kept;
     const startedAt = Date.now();
-    const asked = (kept.lists += 1);
     try {
+      if (kept.isSuperseded) {
+        // THE BACKEND TOOK ANOTHER FOR THE DOCUMENT'S LOADER: its database was put back to
+        // a day before this was loaded. This process is alive and has the document, so it
+        // says so, and stores. (One that died can't, which is the point of the name.)
+        const claimed = (kept.lists += 1);
+        const listed = await this.#backend.load(readRoom(document.name), kept.loader);
+        kept.isSuperseded = false;
+        this.#takeIn(document, listed, claimed);
+      }
+      // Counted as it is asked: after the list above, which it is newer than.
+      const asked = (kept.lists += 1);
       const listed = await this.#backend.store(readRoom(document.name), what);
       const { updates } = listed;
       // Behind by what was typed while this was under way, if anything.
@@ -733,7 +759,8 @@ export class LiveDocuments {
       if (!isQuiet || !isAll || isLetGo || kept.relisted.size > 0 || kept.owes) this.#storeSoon(document, isQuiet);
       if (kept.writes.size > 0) void this.#merge(document).catch(() => undefined);
     } catch (problem) {
-      if (problem instanceof Refusal && problem.reason !== "away") return this.#end(document);
+      kept.isSuperseded ||= problem instanceof Refusal && problem.reason === "superseded";
+      if (problem instanceof Refusal && problem.reason !== "away" && problem.reason !== "superseded") return this.#end(document);
       kept.failures += 1;
       const wait = Math.min(this.#timing.longestAgainMs, this.#timing.againMs * 2 ** (kept.failures - 1));
       kept.again = setTimeout(() => this.#storeSoon(document, true), wait);

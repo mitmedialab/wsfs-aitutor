@@ -40,6 +40,11 @@ export type Store = {
   absorbed: string[];
   /** The one write of `Waiting` that `state` has, by its key: it is let go as this is stored. */
   wrote: string | null;
+  /**
+   * Who stores: the name this document was loaded under (`Backend.load`). The
+   * backend takes a store only of whoever loaded the document last.
+   */
+  loader: string;
 };
 
 /**
@@ -48,11 +53,13 @@ export type Store = {
  *  - `not-text`: there is no such file, or it isn't text;
  *  - `not-allowed`: their token isn't good, or isn't any more;
  *  - `away`: the backend didn't answer. Ask again later.
+ *  - `superseded`: the backend takes no store of this document from whoever asks,
+ *    since somebody loaded it after them. Never said to a browser.
  *
  * No `Error`: Hocuspocus logs those with where they came from, and most of these are ordinary.
  */
 export class Refusal {
-  readonly reason: "other-document" | "not-text" | "not-allowed" | "away";
+  readonly reason: "other-document" | "not-text" | "not-allowed" | "away" | "superseded";
   constructor(reason: Refusal["reason"]) {
     this.reason = reason;
   }
@@ -70,8 +77,8 @@ export const readRoom = (said: string): Room => {
 /** Longer than a write waits for the lock on a busy workspace. */
 const ANSWER_MS = 30_000;
 
-/** What the backend's internal routes answer: stored or listed, the secret is wrong, no such thing, another document, unreadable, a question it can't read. */
-const OWN = [200, 401, 404, 409, 410, 422];
+/** What the backend's internal routes answer: stored or listed, the secret is wrong, no such thing, another document, unreadable, another loaded it since, a question it can't read. */
+const OWN = [200, 401, 404, 409, 410, 412, 422];
 
 export class Backend {
   readonly #url: string;
@@ -90,8 +97,16 @@ export class Backend {
     this.#answerMs = answerMs;
   }
 
-  load({ entry, name }: Room): Promise<Stored> {
-    return this.#ask("GET", `${entry}/${name}`);
+  /**
+   * The document and what waits for it. `loader` is a name the one who asks
+   * made up for this loading of it, and gives with every store: whoever loaded
+   * it before can store it no more (`superseded`), so that a store which a
+   * process that died had under way never lands on top of the next one's.
+   * Given only by one who sends no store until this is answered: as a document
+   * is loaded, and after a store was refused. Without it, this only reads.
+   */
+  load({ entry, name }: Room, loader?: string): Promise<Stored> {
+    return this.#ask("GET", `${entry}/${name}${loader === undefined ? "" : `?loader=${loader}`}`);
   }
 
   /** Answers all that still waits once this is stored. */
@@ -148,6 +163,7 @@ export class Backend {
     if (answer.ok) return said as T;
     if (answer.status === 410 && under === "/internal") return null as T;
     if (answer.status === 409) throw new Refusal("other-document");
+    if (answer.status === 412) throw new Refusal("superseded");
     if (answer.status === 404) throw new Refusal("not-text");
     console.error(`backend: ${method} ${path}: ${answer.status}`);
     throw new Refusal("away");
