@@ -645,7 +645,11 @@ export class LiveDocuments {
     kept.behindSince ??= Date.now();
     const asked = (kept.lists += 1);
     try {
-      this.#takeIn(document, await this.#backend.load(readRoom(room)), asked);
+      const listed = await this.#backend.load(readRoom(room));
+      // PUT DOWN MEANWHILE: this document is nobody's any more, and the room may have another
+      // that says more. What was asked for is asked again, of whichever document it has now.
+      if (document.isDestroyed) return await this.#pull(room);
+      this.#takeIn(document, listed, asked);
     } finally {
       // Also when the backend didn't answer: the store is owed all the same, and is tried until it is made.
       this.#storeSoon(document);
@@ -677,7 +681,8 @@ export class LiveDocuments {
   async #store(document: Document): Promise<void> {
     const kept = this.#keptOf(document);
     const { making } = kept;
-    if (this.#stage === "finished" || (!this.#isUnstored(document) && making === undefined)) return;
+    // Hocuspocus destroys a document only after its last store, so one that is destroyed has nothing to say.
+    if (this.#stage === "finished" || document.isDestroyed || (!this.#isUnstored(document) && making === undefined)) return;
     clearTimeout(kept.again);
     kept.again = undefined;
     const isQuiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
@@ -738,6 +743,8 @@ export class LiveDocuments {
 
   /** Have it stored by Hocuspocus, which puts it down afterwards if nobody has it open. */
   #storeSoon(document: Document, now = false): void {
+    // One that was put down was stored as it was: whatever is stored of its room now is another's to store.
+    if (document.isDestroyed) return;
     if (this.hocuspocus.documents.get(document.name) !== document && now) return;
     void this.hocuspocus.storeDocumentHooks(
       document,

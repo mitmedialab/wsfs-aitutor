@@ -1111,3 +1111,33 @@ test("only the backend may ask", async () => {
   const health = await fetch(`http://localhost:${world.service.port}/health`);
   assert.deepEqual(await health.json(), { ok: true, why: null, documents: 0, connections: 0, unstored: 0, oldestUnstoredSeconds: 0, unmerged: 0, oldestUnmergedSeconds: 0, waiting: 0, oldestWaitingSeconds: 0, incomplete: 0, oldestIncompleteSeconds: 0, backendSilentSeconds: 0, backendRefuses: false });
 });
+
+for (const ben of ["is still there", "has gone too"] as const)
+  test(`an answer that comes after its document was put down changes nothing of the file, when who came next ${ben}`, async () => {
+    const ada = await open("ada");
+    ada.type(0, "ADA ");
+    await until("sent", ada.isSent);
+    // Her save hands something in and has the backend asked once more, and this time it is slow to answer.
+    backend.handIn(typedAlone("x\n").update);
+    let slow = 1;
+    backend.onLoad = async () => void ((slow -= 1) === 0 && (await wait(500)));
+    const late = world.service.documents.pull(ROOM).catch(() => undefined);
+    await until("asked", () => slow === 0);
+    ada.leave();
+    await until("put down", () => world.service.documents.say().documents === 0);
+    const next = await open("ben");
+    next.type(0, "BEN ");
+    await until("stored", () => backend.text === "BEN ADA one\nx\n");
+    if (ben === "has gone too") {
+      next.leave();
+      await until("put down", () => world.service.documents.say().documents === 0);
+    }
+    const stores = backend.stores.length;
+    await late;
+    await wait(1_000);
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, new Uint8Array(Buffer.from(backend.state as string, "base64")));
+    assert.deepEqual([backend.text, textOf(stored)], ["BEN ADA one\nx\n", "BEN ADA one\nx\n"]);
+    // Not one store of the document that is no more.
+    for (const { text } of backend.stores.slice(stores)) assert.equal(text, "BEN ADA one\nx\n");
+  });

@@ -83,6 +83,16 @@ lacked, or a file that never came to rest. [`seam/backend.py`](seam/backend.py)
 starts the backend for it, with a made-up class and two routes of its own. It
 is run by hand and not by CI, which has no Postgres for it.
 
+## Who can reach it
+
+Anybody can open a connection to this service, signed in or not: only a token
+lets them into a room. A request to join whose `Host` is no address is answered
+400, and one whose sender is gone before the answer ends nothing. The process
+goes on after an error nobody caught only when it is a connection that ended
+(`isOnlyAWire` in [`src/server.ts`](src/server.ts)); after any other it ends
+and is started again, since what it has in memory is then not to be trusted
+with files.
+
 ## How it is doing
 
 `GET /health` answers without being asked who asks, always with all of this.
@@ -154,6 +164,11 @@ moment, so `waiting` never grows old for it. This service keeps since when each
 document has not been whole, open or not (`incomplete` in `/health`), says so
 in its log once, and `/health` says `owed` after five minutes if what is
 missing never comes.
+
+A document that was put down is never stored again, and nothing is taken into
+it: an answer of the backend that comes after that is asked for again, of the
+document its room has by then. Else a slow answer would store the older
+document over what somebody typed since.
 
 ## Telling a page which version it has
 
