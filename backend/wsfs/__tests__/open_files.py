@@ -52,6 +52,7 @@ from wsfs.minted import mint
 from wsfs.models import Origin, RefusedText, TextContent, Type
 from wsfs.resolve import resolve_content
 from wsfs.service import Workspaces
+from wsfs.spent import Reader
 from wsfs.stream import CommittedEvent
 
 from . import stand_in_host
@@ -175,14 +176,21 @@ class World:
         """By its id, as a snapshot or a history names it: what whoever asks
         sent under it, or the version of the file that it is. Not `beside`: as
         a page reads the version that the file is at."""
-        schema = Workspaces()
+        schema, user = Workspaces(), user or self.user
         async with db.session() as session:
-            try:
-                row = await resolve_content(
-                    schema, session, self.workspace, self.entry, version, user or self.user, beside=beside
+            if beside:
+                applied = await session.get(TextContent, version)
+                kept = await refusals.find_kept(session, RefusedText, self.workspace, [version], user)
+                row = Reader(user=user).reads(
+                    applied if applied is not None and applied.entry_id == self.entry else None,
+                    kept.get((version, self.entry)),
                 )
-            except HTTPException as missing:
-                raise AssertionError(f"nothing is kept of {version}") from missing
+                assert row is not None, f"nothing is kept of {version}"
+            else:
+                try:
+                    row = await resolve_content(schema, session, self.workspace, self.entry, version, user)
+                except HTTPException as missing:
+                    raise AssertionError(f"nothing is kept of {version}") from missing
             if isinstance(row, RefusedText):
                 return await refusals.text_of(session, schema.text, row)
             assert isinstance(row, TextContent)

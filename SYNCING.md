@@ -954,8 +954,13 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
       one applied later is not what its taker saw, and reads as not here.
       So a classmate can neither change nor supply what a snapshot says.
       `/reconstruction` reads as the caller. `/content?content=` gives the
-      file's version first, which is what a page reads the file by, and the
-      caller's own kept row first only when asked `beside=true`.
+      file's version first, which is what a page reads the file by, and what
+      the caller had kept under the id only where nothing was applied under
+      it. A row of the caller's history that was refused or kept beside says
+      which row keeps it (`Version.kept`), and is read by that
+      (`/content?kept=`): by its id alone it would read as the file's version
+      once somebody else's request was applied under the id. The history
+      lists it also then (`history._mine`).
     - **What an id says to somebody, it goes on saying.** A save or a draft
       that was kept beside, sent again, is answered as it was and nothing more
       is kept. A request that was refused may be sent again and applied, if
@@ -1055,6 +1060,15 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
 
 ## Known limits
 
+- **A snapshot can say for good that a version isn't here, though its taker saw
+  it.** A snapshot reads somebody else's version only if it was applied by the time
+  the snapshot got to the server (rule 18): otherwise a classmate could have
+  something applied under an id that the snapshot names for its taker's own save,
+  and say what they saw. So after a backup is put back, a snapshot that names a
+  classmate's save from before, and arrives before that save is sent again, reads
+  that file's text as not here (`unresolved_versions`; the tutor is told that it
+  has not arrived). The save itself is applied when its author's page sends it
+  again, and their own snapshots read it.
 - **The head can lack a classmate's words for about a second** (step 8 above): from
   the save of a page that hadn't got them until the host's next quiet store, or a
   newer save that has them. While people type on, there is no quiet store.

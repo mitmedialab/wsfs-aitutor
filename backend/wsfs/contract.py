@@ -722,6 +722,13 @@ class Version(BaseModel):
     origin: Origin | None = None
     """Where it came from. Null only for a version made before versions said."""
 
+    kept: UUID | None = None
+    """For a draft or a refusal: the row that keeps it, which its content is
+    read by (`GET .../content?kept=`). Not by `transaction`: that names the
+    file's version to everybody once anybody's request was applied under it,
+    and under one id the reader may have had more than one text kept. Null for
+    a version the workspace accepted, which `transaction` names."""
+
 
 class History(BaseModel):
     versions: list[Version]

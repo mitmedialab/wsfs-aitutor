@@ -343,7 +343,7 @@
     "/wsfs/workspaces/{workspace_id}/entries/{entry_id}/content": {
       "get": {
         "summary": "Read Content",
-        "description": "Omitting `content` asks for the entry's newest.\n\nA `content` that was applied is that version of the file, to everybody.\nOne that was not reads back only what the caller sent under it themselves\n(`resolve_content`): somebody else's draft is not read by its id, as it is\nnot listed in the file's history. `beside` asks for what the caller had\nkept under it even where the id was applied for somebody else: a row of\ntheir history that was kept beside the file is read so.",
+        "description": "Omitting `content` asks for the entry's newest.\n\nA `content` that was applied is that version of the file, to everybody.\nOne that was not reads back only what the caller sent under it themselves\n(`resolve_content`): somebody else's draft is not read by its id, as it is\nnot listed in the file's history. `kept` names one row of the caller's\nown that was refused or kept beside, as their history lists it\n(`Version.kept`), and is read instead of `content`.",
         "operationId": "read_content_wsfs_workspaces__workspace_id__entries__entry_id__content_get",
         "parameters": [
           {
@@ -384,13 +384,20 @@
             }
           },
           {
-            "name": "beside",
+            "name": "kept",
             "in": "query",
             "required": false,
             "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Beside"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kept"
             }
           }
         ],
@@ -3635,6 +3642,18 @@
                 "type": "null"
               }
             ]
+          },
+          "kept": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept"
           }
         },
         "type": "object",

@@ -1165,7 +1165,7 @@ async def read_content(
     workspace_id: Annotated[UUID, APIPath()],
     entry_id: Annotated[UUID, APIPath()],
     content: UUID | None = None,
-    beside: bool = False,
+    kept: UUID | None = None,
     user: UUID = Depends(authorize_workspace_access),
     backend: Backend = Depends(backend_dependency),
 ) -> Response:
@@ -1174,12 +1174,12 @@ async def read_content(
     A `content` that was applied is that version of the file, to everybody.
     One that was not reads back only what the caller sent under it themselves
     (`resolve_content`): somebody else's draft is not read by its id, as it is
-    not listed in the file's history. `beside` asks for what the caller had
-    kept under it even where the id was applied for somebody else: a row of
-    their history that was kept beside the file is read so."""
+    not listed in the file's history. `kept` names one row of the caller's
+    own that was refused or kept beside, as their history lists it
+    (`Version.kept`), and is read instead of `content`."""
     async with backend.database.session() as session:
         content_row = await resolve_content(
-            backend.schema, session, workspace_id, entry_id, content, user, beside=beside
+            backend.schema, session, workspace_id, entry_id, content, user, kept=kept
         )
         if isinstance(content_row, (TextContent, RefusedText)):
             return await content_response(backend, session, content_row)

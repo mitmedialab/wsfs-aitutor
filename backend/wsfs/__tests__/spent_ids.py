@@ -20,7 +20,9 @@ from database.models.user import User
 from database.root import db
 from database.models.course import Course
 from database.models.workspace import Workspace
-from wsfs import records
+from fastapi import HTTPException
+
+from wsfs import history, records, refusals
 from wsfs.contract import (
     Acknowledgment,
     BinaryBody,
@@ -41,6 +43,7 @@ from wsfs.main import initialize_within, is_blob_referenced
 from wsfs.minted import mint
 from wsfs.models import REFUSED_LOGS, LooseBlob, RefusedText, TakenId, Type
 from wsfs.reconstruct import reconstruct_filesystem
+from wsfs.resolve import resolve_content
 from wsfs.spent import Reader
 
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -425,6 +428,39 @@ async def test_a_save_under_an_id_that_was_applied_for_a_classmate_is_kept_for_i
     async with db.session() as session:
         rows = (await session.exec(select(RefusedText).where(col(RefusedText.transaction) == save.transaction))).all()
     assert len(rows) == 1, "the same text, sent again, is kept once"
+
+
+async def test_a_history_lists_what_its_reader_had_kept_under_an_id_that_was_applied_for_a_classmate(
+    world: World, classmate: UUID
+):
+    """It is in no version, so it is not left out for the version that has
+    its id. Each row that was kept says which row keeps it, and reads as that
+    whichever page of the history it is on, and to nobody else."""
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("mine\n")
+    save = ada.capture()
+    theirs = Write(transaction=save.transaction, id=world.entry, content_version=first, content=TextBody(content="theirs\n"))
+    assert isinstance(await world.submit(theirs, user=classmate), Acknowledgment)
+    assert isinstance(await world.submit(save), Rejection)
+
+    listed, before = [], None
+    async with db.session() as session:
+        while True:  # a row to a page: the two that share the id are never on one
+            page, more = await history.of_entry(session, world.workspace, world.entry, world.user, before, 1)
+            listed += page
+            if not more:
+                break
+            before = page[-1].at.accepted_at
+        under = [one for one in listed if one.transaction == save.transaction]
+        assert sorted((one.standing.value, one.kept is None) for one in under) == [("applied", True), ("refused", False)], under
+        [mine] = [one for one in under if one.kept is not None]
+        row = await resolve_content(world.backend.schema, session, world.workspace, world.entry, None, world.user, kept=mine.kept)
+        assert await refusals.text_of(session, world.backend.schema.text, row) == save.content
+        with pytest.raises(HTTPException):
+            _ = await resolve_content(world.backend.schema, session, world.workspace, world.entry, None, classmate, kept=mine.kept)
+        theirs_listed, _ = await history.of_entry(session, world.workspace, world.entry, classmate, None, 100)
+    assert all(one.kept is None for one in theirs_listed), "nobody is shown what somebody else had kept"
 
 
 async def test_what_was_kept_under_an_id_is_what_it_says_whatever_its_author_sends_under_it_later(world: World):

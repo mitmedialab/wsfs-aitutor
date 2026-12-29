@@ -117,6 +117,11 @@ async def _mine(
     """Each transaction once, as it was answered last: what was refused may be
     asked again, and done then, and that is in the logs.
 
+    DONE FOR THEM, that is. An id that was applied for somebody else is that
+    person's version, listed with the rest, and what this reader sent under it
+    and had kept is still theirs and still listed: it is in no version. Each
+    row says which row keeps it (`Version.kept`), and is read by that.
+
     THE SAVES KEPT BESIDE THE FILE TOO (`Refusal.NOT_SEEN`), as drafts that say
     why. Two people who type at once each make many, and what they typed is in
     the file with the rest. But while the documents' host is away, or a write
@@ -137,7 +142,12 @@ async def _mine(
                 col(later.user_id) == user_id,
                 tuple_(col(later.timestamp), col(later.id)) > tuple_(col(table.timestamp), col(table.id)),
             ),
-            *(~exists().where(col(log.id) == col(table.transaction), col(log.entry_id) == entry_id) for log in CONTENT),
+            *(
+                ~exists().where(
+                    col(log.id) == col(table.transaction), col(log.entry_id) == entry_id, col(log.user_id) == user_id
+                )
+                for log in CONTENT
+            ),
         ]
         if before is not None:
             where.append(col(table.timestamp) < before)
@@ -158,6 +168,7 @@ async def _mine(
                 size=_measure(row),
                 why=None if row.reason == Refusal.NOT_SHARED else row.reason,
                 origin=cast(ContentPayload, row).origin,
+                kept=row.id,
             )
             for row in rows
         )

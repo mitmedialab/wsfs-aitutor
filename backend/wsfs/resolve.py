@@ -2,7 +2,7 @@
 
 A token is the id of a write's transaction, and the write may have been taken
 or refused: both are answered here, for the routes that read a file's content.
-Which of them a token names depends on who asks (`spent.Reader`).
+What was refused is read back only to whoever sent it (`spent`).
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from . import refusals
 from .models import REFUSED_CONTENT, BlobContent, Entry, TextContent
 from .service import Workspaces
-from .spent import Reader
 
 
 async def resolve_content(
@@ -29,7 +28,7 @@ async def resolve_content(
     content_id: UUID | None,
     user: UUID | None,
     *,
-    beside: bool = False,
+    kept: UUID | None = None,
 ) -> Any:
     """The write a content token names to `user`, who is asking.
 
@@ -42,11 +41,13 @@ async def resolve_content(
     is read back by its author alone, as the file's history lists it to
     nobody else.
 
-    `beside` ASKS FOR THEIR OWN FIRST (`spent.Reader.reads`), which differs
-    in one case: the token was applied for somebody else, and the asker's own
-    save under it was kept. Their history and their snapshot mean the save,
-    and the file's metadata means the version.
+    `kept` NAMES A ROW OF THEIR OWN instead, as their history lists it
+    (`contract.Version.kept`): a token that was applied for somebody else may
+    have the asker's save kept under it too, and the file's metadata means the
+    version where their history means the save.
     """
+    if kept is not None:
+        return await _kept_row(session, workspace_id, entry_id, kept, user)
     entry = await session.get(Entry, entry_id)
     in_workspace = entry is not None and entry.workspace_id == workspace_id
 
@@ -60,10 +61,8 @@ async def resolve_content(
         if content_row is not None and content_row.entry_id != entry_id:
             content_row = None
 
-    if content_id is not None and (beside or content_row is None):
-        content_row = Reader(user=user).reads(
-            content_row, await _refused_write(session, workspace_id, entry_id, content_id, user)
-        )
+    if content_id is not None and content_row is None:
+        content_row = await _refused_write(session, workspace_id, entry_id, content_id, user)
 
     if content_row is None:
         raise HTTPException(
@@ -78,6 +77,16 @@ async def _find_write(
     return await session.get(TextContent, content_id) or await session.get(
         BlobContent, content_id
     )
+
+
+async def _kept_row(session: AsyncSession, workspace_id: UUID, entry_id: UUID, kept: UUID, user: UUID | None) -> Any:
+    """The row of that name, if it is this file's and the asker's own. 404 for
+    anybody else's, as for one that isn't there."""
+    for table in REFUSED_CONTENT:
+        row = await session.get(table, kept)
+        if row is not None and (row.workspace_id, row.entry_id, row.user_id) == (workspace_id, entry_id, user):
+            return row
+    raise HTTPException(404, "entry has no such content")
 
 
 async def _refused_write(
