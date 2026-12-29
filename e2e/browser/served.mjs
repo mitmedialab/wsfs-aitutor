@@ -23,12 +23,16 @@ const ask = async (name) => {
   return answer.ok && answer.headers.get("content-type")?.includes("javascript") ? answer.text() : undefined;
 };
 /**
- * `?raw` answers with a module whose default is the file's text. Vite can't
- * answer that for a component with styles: the text is in its source map.
+ * `?raw` answers with a module whose default is the file's text. A component is
+ * NEVER asked for so: there are some that vite can't answer it for, and then it
+ * lays its error over every page that is open, so that nothing there can be
+ * clicked. A component's text is in its source map.
  */
 const servedText = async (name) => {
-  const raw = await ask(`${name}?raw`);
-  if (raw !== undefined) return (await import(`data:text/javascript,${encodeURIComponent(raw)}`)).default;
+  if (!name.endsWith(".svelte")) {
+    const raw = await ask(`${name}?raw`);
+    return raw && (await import(`data:text/javascript,${encodeURIComponent(raw)}`)).default;
+  }
   const map = (await ask(name))?.match(/sourceMappingURL=data:application\/json;base64,(\S+)/)?.[1];
   return map && JSON.parse(Buffer.from(map, "base64")).sourcesContent[0];
 };
