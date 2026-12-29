@@ -132,6 +132,17 @@ on 2026-12-23).
 `wsfs/__tests__/generated_client.py` fails where that was forgotten. The other
 routes' client is made by `npm run api` in `frontend/`.
 
+**To change what the backend and the documents' host send each other**
+(`routes/internal_documents.py`, `wsfs/host.py`), change it, then write the
+shapes down again for the host's tests, which are held to them
+(`hocuspocus/test/shapes.test.ts`):
+
+```bash
+(cd backend && poetry run python -m scripts.write_backend_shapes)
+```
+
+`scripts/__tests__/backend_shapes.py` fails where that was forgotten.
+
 **To change a table,** change its model, then run:
 
 ```bash
