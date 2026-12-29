@@ -1158,6 +1158,8 @@ also breaks the backend in each of its `BREAKS` and checks that it notices
 - **A program that writes a file again and again without reading it** gets a
   `PermissionError` from the moment somebody else changes the file, if it isn't open in
   a tab on that page. Each text it writes after that is in the file's History alone.
+- **A Python program can't map a file into memory.** `mmap.mmap` of a file in the
+  workspace raises `OSError`, and the file is as it was.
 - **A long file isn't sent in a request that outlives its page.** Browsers take
   64 KB of those from a page, and a save has the whole text and an update. One of
   60,000 bytes or more is sent the ordinary way as the page goes

@@ -291,6 +291,14 @@ git checkout 'HEAD@{1}'                  # the commit before `git pull`; `git re
 Until that build is done, the new version's pages can miss what the older
 backend doesn't have: a notebook may not open, say. What is typed is saved.
 Before the next update, `git checkout main` again.
+
+A browser keeps what it hasn't sent yet in its own store (IndexedDB), and a newer
+version of the pages may change that store's layout (`VERSION` in
+`frontend/src/lib/wsfs/indexed.ts`). The older pages can't open a store the newer
+ones made. So work that a computer hadn't sent when you went back stays on that
+computer unread, and is sent once pages that know the layout are served again.
+Nothing is deleted. Going back for good across such a change strands that work:
+update forward instead.
 (After two bad updates in a row, the commit before `git pull` is the first of
 them: check out the last good one, from `git log`.)
 
