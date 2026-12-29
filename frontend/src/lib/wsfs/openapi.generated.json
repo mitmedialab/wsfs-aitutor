@@ -2629,11 +2629,6 @@
             "type": "string",
             "title": "Update"
           },
-          "live": {
-            "type": "boolean",
-            "title": "Live",
-            "default": false
-          },
           "origin": {
             "anyOf": [
               {

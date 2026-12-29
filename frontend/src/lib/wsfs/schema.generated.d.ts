@@ -1226,11 +1226,6 @@ export interface components {
             content: string;
             /** Update */
             update: string;
-            /**
-             * Live
-             * @default false
-             */
-            live: boolean;
             /** Origin */
             origin?: ("typing" | "run" | "question" | "leaving" | "write" | "restore") | null;
         };
