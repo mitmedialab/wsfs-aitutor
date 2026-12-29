@@ -1,5 +1,5 @@
-# The test gate: the backend suite against a real Postgres, the backend's type check, the frontend
-# type-check and unit tests. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
+# The test gate: the backend suite against a real Postgres, the backend's type check, the
+# documents' host's type check and tests, the frontend type-check and unit tests. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
 # can be moved, a commit cannot. To update one, take the new release's commit from
 # `git ls-remote --tags https://github.com/actions/<name>` and keep the `# vX` beside it.
 name: test
@@ -38,15 +38,14 @@ jobs:
       run:
         working-directory: backend
     env:
-      # What backend/cli/test.sh gives the suite: a test environment, no blob bucket, no
-      # collaboration service, and no model keys (none are set here).
+      # What backend/cli/test.sh gives the suite: a test environment, no blob bucket, and
+      # no model keys (none are set here).
       ENVIRONMENT: test
       DB_HOST: localhost:5432
       DB_USER: postgres
       DB_PASSWORD: postgres
       DB_NAME: wsfs_test
       BLOB_S3_BUCKET: ""
-      COLLABORATION: none
       POETRY_VIRTUALENVS_IN_PROJECT: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -102,6 +101,29 @@ jobs:
         run: poetry install --with test --no-root
       - name: Type-check
         run: poetry run pyright -p ../pyrightconfig.json
+
+  hocuspocus:
+    # The documents' host. Its tests start it in their own process, with a backend stood in for:
+    # they need no database and no other service.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: hocuspocus
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The one its Dockerfile runs, which runs TypeScript as it is.
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: hocuspocus/package-lock.json
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Type-check
+        run: npm run check
+      - name: Test
+        run: npm test
 
   frontend:
     runs-on: ubuntu-24.04

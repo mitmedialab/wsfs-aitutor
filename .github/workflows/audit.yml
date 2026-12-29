@@ -12,6 +12,7 @@ on:
     paths:
       - backend/poetry.lock
       - frontend/package-lock.json
+      - hocuspocus/package-lock.json
       - .github/workflows/audit.yml
 
 permissions:
@@ -49,6 +50,18 @@ jobs:
           {
             echo "## Frontend (npm audit)"
             echo "What the build uses, then all of it, tests and tools included, then the high and critical ones."
+            echo '```'
+            npm audit --omit=dev --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true
+            npm audit --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true
+            npm audit --audit-level=high --package-lock-only 2>&1 | grep -B1 -E "^Severity: (high|critical)" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: The documents' host's packages, as package-lock.json has them
+        working-directory: hocuspocus
+        run: |
+          {
+            echo "## The documents' host (npm audit)"
+            echo "What it runs with, then all of it, tests and tools included, then the high and critical ones."
             echo '```'
             npm audit --omit=dev --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true
             npm audit --package-lock-only 2>&1 | grep -E "^[0-9]+ .*vulnerabilit|^found" || true

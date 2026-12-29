@@ -41,6 +41,7 @@ there, not only in the tables.
 (cd backend && poetry run pyright -p ../pyrightconfig.json)  # the backend's type check
 (cd frontend && npm test)                 # the frontend's unit tests
 (cd frontend && npm run check)            # type-checking
+(cd hocuspocus && npm test)               # the documents' host's tests (npm run check: its types)
 node e2e/browser/<script>.mjs             # one browser check against a running stack
 ```
 
