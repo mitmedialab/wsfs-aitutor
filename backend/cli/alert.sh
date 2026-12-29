@@ -26,8 +26,10 @@
 #                         tried again), in ten minutes (default 10)
 # ALERT_FAILED_ANSWERS    tutor answers that failed in ten minutes (default 3)
 # ALERT_UNSTORED_SECONDS  how long the documents' host has had something typed
-#                         that it could not give the backend, or has left
-#                         something at the backend unmerged (default 120)
+#                         that it could not give the backend, has left
+#                         something at the backend unmerged, or has lacked
+#                         characters that something was typed after (default
+#                         120)
 
 set -uo pipefail
 
@@ -63,7 +65,7 @@ fi
 if ! said="$(documents_say)"; then
     wrong together "the documents' host doesn't answer, so people see each other's typing late (docker says: $(docker inspect -f '{{.State.Status}}, restarted {{.RestartCount}} times' "$AI_TUTOR_HOCUSPOCUS_CONTAINER" 2>&1))"
 else
-    read -r _ _ unstored oldest why unmerged unmerged_for waiting waiting_for silent <<<"$said"
+    read -r _ _ unstored oldest why unmerged unmerged_for waiting waiting_for silent incomplete incomplete_for <<<"$said"
     late="$(limit ALERT_UNSTORED_SECONDS 120)"
     case "$why" in
         backend-refuses) wrong together "the backend refuses the documents' host, so nobody can join a file, and people see each other's typing late: the two have different values of HOCUSPOCUS_SECRET (./backend/cli/prod.sh starts both with the one in backend/.env)" ;;
@@ -75,6 +77,9 @@ else
     fi
     if [ "$unmerged_for" -ge "$late" ] || [ "$waiting_for" -ge "$late" ]; then
         wrong unmerged "$((unmerged > waiting ? unmerged : waiting)) files have waited $((unmerged_for > waiting_for ? unmerged_for : waiting_for)) seconds for the documents' host to merge what was typed or written in them: it is stored, and the files or the open pages don't say it yet (./backend/cli/prod-compose.sh logs hocuspocus says why)"
+    fi
+    if [ "$incomplete_for" -ge "$late" ]; then
+        wrong incomplete "$incomplete files hold something typed after characters that the documents' host never got, for $incomplete_for seconds: every save is stored, and what several people type there isn't put together until somebody who typed there as that began opens the file again in the same browser (which files, and who: DEPLOY.md, \"When something is wrong\")"
     fi
 fi
 

@@ -496,7 +496,8 @@ Nobody is told anything until you set this up.
 
    The first checks that the site answers over HTTPS, that the backend is ready,
    that the documents' host answers and reaches the backend, and has stored and
-   merged what was typed or written two minutes ago, the space left on each disk,
+   merged what was typed or written two minutes ago, with nothing missing before
+   it, the space left on each disk,
    the newest backup's age, and the requests and the tutor's answers that failed
    in the last ten minutes. The second adds
    what reads the whole database: whether every version of every file can still
@@ -713,11 +714,7 @@ database started later than it did.
   two were started with different values of `HOCUSPOCUS_SECRET`
   (`backend-refuses`), which `prod.sh` puts right. `owed` is some file that it
   can't store or merge, and is said for up to 30 seconds after that is put right.
-  It is also a file whose document holds something typed after characters the
-  host never got (`incomplete` in its `/health`, and a line in its log that
-  names the file): the file says what its person saved, no version is made from
-  the document, and it ends when the page that has those characters hands them
-  in.
+  It is also said of a file that is missing earlier characters, two entries below.
   With a proxy of your own in front of Caddy, check that it lets websockets
   through to `/collaboration`.
 - **`alert.sh` says the documents' host has not been able to store open
@@ -726,6 +723,31 @@ database started later than it did.
   but what the host merged is in its memory only. Its log says what the backend
   answers it. Don't restart it before that is put right unless people's pages
   are still open: they are what brings back what it holds.
+- **`alert.sh` says files hold something typed after characters that the
+  documents' host never got,** or `health.sh` shows some "missing earlier
+  characters". Every save is stored, and is in the file's History. But what several
+  people type in that file is no version until those characters come. The host's
+  log names the file once, with the time:
+
+  ```bash
+  ./backend/cli/prod-compose.sh logs -t hocuspocus | grep -E 'rests on characters that are missing|it is whole again'
+  ```
+
+  The file's id is the first 36 characters of the name in that line. These are the
+  people who typed in it, and when each last did:
+
+  ```sql
+  SELECT u.email, max(t.timestamp) FROM (
+      SELECT user_id, timestamp FROM wsfs_text_content WHERE entry_id = '<the file>'
+      UNION ALL SELECT user_id, timestamp FROM wsfs_refused_text_content WHERE entry_id = '<the file>'
+  ) t JOIN users u ON u.id = t.user_id GROUP BY u.email ORDER BY 2 DESC;
+  ```
+
+  Ask whoever typed there at the time in the log to open the file again, in the
+  same browser on the same computer: that browser has the characters, and hands
+  them in by itself. The log then says `it is whole again`. If that browser's copy
+  is gone, copy what the file should say into a new file and delete this one.
+  Everything that was saved in it stays stored.
 - **The build runs out of memory** (it stops with `Killed`, or exit 137).
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what

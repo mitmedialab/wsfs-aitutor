@@ -11,6 +11,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime
@@ -19,6 +20,8 @@ from pathlib import Path
 import pytest
 
 CLI = Path(__file__).parents[2] / "cli"
+DOCUMENTS = CLI.parents[1] / "hocuspocus" / "src" / "documents.ts"
+"""Where the documents' host says what `/health` answers."""
 
 
 class _Host:
@@ -85,13 +88,14 @@ def test_an_alert_that_reached_nobody_is_said_again_at_the_next_run(host: _Host)
 @pytest.mark.parametrize(
     "says, told",
     [
-        ("3 2 0 0 well 0 0 0 0 4", None),
-        ("3 2 1 119 well 1 119 1 119 4", None),
-        ("3 2 2 400 owed 0 0 0 0 4", "not been able to store 2 open files for 400 seconds"),
-        ("3 2 0 0 well 1 130 2 150 4", "2 files have waited 150 seconds"),
-        ("3 2 0 0 backend-refuses 0 0 0 0 9", "different values of HOCUSPOCUS_SECRET"),
-        ("0 0 0 0 backend-silent 0 0 0 0 3", None),
-        ("3 2 0 0 backend-silent 0 0 0 0 95", "not answered the documents' host for 95 seconds"),
+        ("3 2 0 0 well 0 0 0 0 4 0 0", None),
+        ("3 2 1 119 well 1 119 1 119 4 1 119", None),
+        ("3 2 2 400 owed 0 0 0 0 4 0 0", "not been able to store 2 open files for 400 seconds"),
+        ("3 2 0 0 well 1 130 2 150 4 0 0", "2 files have waited 150 seconds"),
+        ("0 0 0 0 well 0 0 0 0 4 1 130", "1 files hold something typed after characters"),
+        ("3 2 0 0 backend-refuses 0 0 0 0 9 0 0", "different values of HOCUSPOCUS_SECRET"),
+        ("0 0 0 0 backend-silent 0 0 0 0 3 0 0", None),
+        ("3 2 0 0 backend-silent 0 0 0 0 95 0 0", "not answered the documents' host for 95 seconds"),
     ],
 )
 def test_somebody_is_told_what_the_documents_host_says_is_wrong(host: _Host, says: str, told: str | None):
@@ -101,6 +105,25 @@ def test_somebody_is_told_what_the_documents_host_says_is_wrong(host: _Host, say
     said = host.script("alert.sh").stderr
     of_it = [line for line in said.splitlines() if "documents' host" in line]
     assert len(of_it) == (0 if told is None else 1) and (told or "") in "".join(of_it)
+
+
+def test_what_the_documents_host_owes_is_shown(host: _Host):
+    host.program("docker", 'case "$*" in "exec wsfs-aitutor-hocuspocus"*) echo 3 2 4 5 owed 6 7 8 9 1 11 312 ;; esac')
+    said = host.script("health.sh", "1").stdout
+    for part in ("4 not yet stored (the oldest for 5 s)", "6 with a write from outside not yet merged (7 s)"):
+        assert part in said
+    for part in ("8 waiting at the backend (9 s)", "11 missing earlier characters (312 s)", "IT IS NOT WELL: owed"):
+        assert part in said
+
+
+@pytest.mark.skipif(not DOCUMENTS.is_file(), reason="the host is not here (the test image holds the backend alone)")
+def test_every_number_the_scripts_read_is_one_the_documents_host_gives():
+    """By its name: one that the host calls something else would read as 0."""
+    asked = (CLI / "host.sh").read_text().split("documents_say() {")[1].split("}\n")[0]
+    given = DOCUMENTS.read_text().split("export type Health = {")[1]
+    names = set(re.findall(r"said\.(\w+)", asked))
+    assert len(names) == 12
+    assert names <= set(re.findall(r"^  (\w+): ", given.split("\n};")[0], re.M))
 
 
 def test_a_sample_is_one_line_with_the_memory_of_the_backend_and_of_the_documents_host(host: _Host):

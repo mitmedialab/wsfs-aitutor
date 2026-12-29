@@ -89,11 +89,12 @@ answers() {
 # wrong with it, in its own word (`why` in hocuspocus/src/documents.ts), or
 # "well". Then how many files have a write from outside that it has not merged,
 # and for how many seconds; how many wait for it at the backend, and how long;
-# and for how many seconds the backend has not answered it. Fails when it
+# for how many seconds the backend has not answered it; and how many hold
+# something typed after characters that it never got, and how long. Fails when it
 # doesn't answer. It answers 503 when something is wrong, and says all this then too.
 documents_say() {
     docker exec "$AI_TUTOR_HOCUSPOCUS_CONTAINER" node -e \
-        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0, said.why ?? 'well', said.unmerged ?? 0, said.oldestUnmergedSeconds ?? 0, said.waiting ?? 0, said.oldestWaitingSeconds ?? 0, said.backendSilentSeconds ?? 0), () => process.exit(1))" 2>/dev/null
+        "fetch('http://localhost:1234/health', { signal: AbortSignal.timeout(5000) }).then((answer) => answer.json()).then((said) => console.log(said.documents, said.connections, said.unstored ?? 0, said.oldestUnstoredSeconds ?? 0, said.why ?? 'well', said.unmerged ?? 0, said.oldestUnmergedSeconds ?? 0, said.waiting ?? 0, said.oldestWaitingSeconds ?? 0, said.backendSilentSeconds ?? 0, said.incomplete ?? 0, said.oldestIncompleteSeconds ?? 0), () => process.exit(1))" 2>/dev/null
 }
 
 # Whether it is up, and the backend that runs now answers it. It says that it is
