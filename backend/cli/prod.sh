@@ -230,9 +230,9 @@ fi
 
 # A database that started after the documents' host may be another one, or an
 # earlier state of the same (DEPLOY.md, "Losing less than an hour"). The host
-# remembers by number what it has merged, and such a database gives the same
-# numbers out again: it would take new typing for old. `up` leaves a container
-# that didn't change as it is, so the host is stopped first, and forgets.
+# has in memory what it merged and stored with the one before, and would go by
+# that. `up` leaves a container that didn't change as it is, so the host is
+# stopped first, and forgets.
 if [[ "$(running State.StartedAt "$AI_TUTOR_DB_CONTAINER")" > "$(running State.StartedAt "$AI_TUTOR_HOCUSPOCUS_CONTAINER")" ]]; then
     "$BACKEND_DIR/cli/prod-compose.sh" stop hocuspocus
 fi

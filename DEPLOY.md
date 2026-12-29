@@ -461,9 +461,8 @@ lose less, choose one:
 
   If the second line stops running, the log piles up on this disk. To restore,
   on a host whose database is empty or may be replaced, stop the documents' host
-  with the rest: it remembers by number which updates it has merged, and a
-  database put back to an earlier moment gives the same numbers to new typing,
-  which the host would then leave out.
+  with the rest: it has in memory what it merged and stored with the database as it
+  was, and would go by that with one put back to an earlier moment.
 
   ```bash
   ./backend/cli/prod-compose.sh stop app hocuspocus db
@@ -647,9 +646,9 @@ one that doesn't, back it up, and outside class hours:
 
 It rewrites every page once, and the app is down until it is done. An
 interrupted run is simply run again. The documents' host is stopped too, as it is
-whenever the database is replaced or put back to an earlier moment: it would go on
-from what it remembers of the one before. `prod.sh` starts it afresh if it finds
-that the database started later than it did.
+whenever the database is stopped to be changed or replaced, so that it never goes
+by what it has in memory of the one before. `prod.sh` starts it afresh if the
+database started later than it did.
 
 ## When something is wrong
 
