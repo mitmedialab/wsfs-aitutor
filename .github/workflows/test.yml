@@ -1,6 +1,7 @@
-# The test gate: the backend suite against a real Postgres, the backend's type check, the
-# documents' host's type check and tests, the frontend type-check and unit tests, and whether the
-# code that the tour quotes is still there. Runs on every push and pull request. Each action is pinned to a commit, as in scan.yml: a tag
+# The test gate: the backend suite against a real Postgres, the backend with the documents' host,
+# the backend's type check, the documents' host's type check and tests, the frontend type-check and
+# unit tests, and whether the code that the tour quotes is still there. Runs on every push and pull
+# request. Each action is pinned to a commit, as in scan.yml: a tag
 # can be moved, a commit cannot. To update one, take the new release's commit from
 # `git ls-remote --tags https://github.com/actions/<name>` and keep the `# vX` beside it.
 name: test
@@ -64,6 +65,24 @@ jobs:
         run: poetry install --with test --no-root
       - name: Test (one database per worker; conftest.py makes them)
         run: poetry run pytest -n 2 -p no:sugar -q --durations=15
+      # Each side's own tests have a stand-in for the other. A name that one of them changed alone
+      # would pass them all, and no document would ever be stored.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: hocuspocus/package-lock.json
+      - name: The documents' host with this backend, each killed at random (hocuspocus/README.md)
+        working-directory: hocuspocus
+        run: |
+          npm ci --no-audit --no-fund
+          for seed in 1 2 3; do
+            SEAM_SEED=$seed SEAM_ROUNDS=1 node seam/seam.mjs || { tail -n 60 /tmp/seam-*/*.log; exit 1; }
+          done
+        env:
+          SEAM_DB_HOST: 127.0.0.1:5432
+          SEAM_DB_USER: postgres
+          SEAM_DB_PASSWORD: postgres
 
   backend-types:
     # pyright over the whole backend, as the root pyrightconfig.json says, against the venv the
