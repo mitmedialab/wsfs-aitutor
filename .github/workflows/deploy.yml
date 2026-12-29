@@ -44,28 +44,64 @@ jobs:
           curl -fsS --cacert root.crt https://localhost/readyz
           curl -fsS --cacert root.crt -o app.html https://localhost/app/
           grep -q _app/immutable app.html
-      - name: A page's websocket reaches the documents' host by way of Caddy
-        # As a page asks to join a file, with a token that nobody signed. "not-allowed" is the
-        # host's own word (hocuspocus/src/backend.ts): neither Caddy nor the backend says it.
-        # In the host's image, for its Node: it has WebSocket.
+      - name: What is typed on a page is a version of its file, and nobody is let in without a token
+        # By way of Caddy, the documents' host and the backend, with nothing but what a page has: a
+        # token for the file's room, Hocuspocus's messages, and no save. A course's settings file
+        # is the file, since a new course has one, and a line's end does it no harm.
         run: |
+          access="$(docker exec -i wsfs-aitutor-backend python - <<'END' | tail -n 1
+          import asyncio
+          from database.root import db
+          from routes.auth import create_access_token
+          from scripts.platform_admin import set_platform_admin
+          db.connect()  # prints a line of its own
+          print(create_access_token(asyncio.run(set_platform_admin("kept@example.edu")).id))
+          END
+          )"
+          api() { curl -fsS --cacert root.crt -H "Authorization: Bearer $access" "$@"; }
+          ask() { docker exec wsfs-aitutor-db psql -U postgres -qAtc "$1"; }
+          api -H "Content-Type: application/json" -d '{"name": "Typed in"}' https://localhost/admin/course/create
+          export ROOM="$(ask "SELECT entry_id || '-' || content_version FROM wsfs_heads WHERE name = 'settings.json' ORDER BY content_version DESC LIMIT 1")"
+          export TOKEN="$(api "https://localhost/collaboration/token?room=$ROOM" | jq -er .token)"
           chmod a+r root.crt
           docker run --rm -i --network host -v "$PWD/root.crt:/root.crt:ro" -e NODE_EXTRA_CA_CERTS=/root.crt \
-            wsfs-aitutor-hocuspocus node --input-type=module - <<'END'
+            -e ROOM -e TOKEN wsfs-aitutor-hocuspocus node --input-type=module - <<'END'
+          import * as to from "lib0/encoding";
+          import * as Y from "yjs";
           const end = (code, why) => (console.log(why), process.exit(code));
-          setTimeout(() => end(1, "no answer in ten seconds"), 10_000);
-          // Hocuspocus's messages: the room, 2 for "about signing in", 0 a token or 1 a refusal, and its text.
-          const say = (text) => [text.length, ...Buffer.from(text)];
-          const room = say(`${crypto.randomUUID()}-${crypto.randomUUID()}`);
+          setTimeout(() => end(1, "not taken within ten seconds"), 10_000);
+          const say = (...numbers) => (last) => to.encode((message) => {
+            to.writeVarString(message, process.env.ROOM);
+            for (const number of numbers) to.writeVarUint(message, number);
+            typeof last === "string" ? to.writeVarString(message, last) : to.writeVarUint8Array(message, last);
+          });
+          const typed = new Y.Doc();
+          typed.getText("content").insert(0, "\n");
           const socket = new WebSocket("wss://localhost/collaboration");
           socket.binaryType = "arraybuffer";
-          socket.onopen = () => socket.send(Uint8Array.from([...room, 2, 0, ...say("made-up")]));
           socket.onerror = () => end(1, "no websocket: Caddy's log says why");
+          // 2, 0: a token, first one that nobody signed. 2, 1 is a refusal, and "not-allowed" the
+          // host's own word for it: neither Caddy nor the backend says that. 0, 2: an update. 8, 1
+          // is the answer to that: it is in the document.
+          let isRefused = false;
+          socket.onopen = () => socket.send(say(2, 0)("made-up"));
           socket.onmessage = ({ data }) => {
-            const isRefusal = Buffer.from(data).equals(Buffer.from([...room, 2, 1, ...say("not-allowed")]));
-            end(isRefusal ? 0 : 1, `the host answers: ${Buffer.from(data).subarray(room.length + 2)}`);
+            const said = Buffer.from(data).subarray(1 + process.env.ROOM.length);
+            const refusal = said[0] === 2 && said[1] === 1 ? said.subarray(3).toString() : undefined;
+            if (!isRefused && refusal !== "not-allowed") end(1, `not refused by the host, without a token: ${said}`);
+            if (isRefused && refusal !== undefined) end(1, `not let in with a token: ${refusal}`);
+            if (said[0] === 8) end(said[1] === 1 ? 0 : 1, `the host ${said[1] === 1 ? "took" : "refused"} it`);
+            if (isRefused) return;
+            isRefused = true;
+            socket.send(say(2, 0)(process.env.TOKEN));
+            socket.send(say(0, 2)(Y.encodeStateAsUpdate(typed)));
           };
           END
+          for _ in $(seq 20); do
+            [ "$(ask "SELECT count(*) FROM wsfs_text_content WHERE origin = 'merge'")" != 1 ] || exit 0
+            sleep 1
+          done
+          echo "The host took it, and the file has no version of it." && exit 1
       - name: Starting it again replaces nothing
         run: |
           before="$(docker inspect -f '{{.Id}}' wsfs-aitutor-backend)"
