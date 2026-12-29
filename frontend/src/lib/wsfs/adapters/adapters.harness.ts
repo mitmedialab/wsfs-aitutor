@@ -75,10 +75,15 @@ type Change = "write" | "bytes" | "create" | "folder" | "move" | "delete";
  * A program makes a change, and the server answers the tries at it with `rulings`,
  * the last of them for ever. What the program was told, how many changes the
  * server was sent, and what was said of the program's wait. `stopped`: it is
- * stopped once the first try is over, and the server takes everything after that,
- * of which only what was sent since is counted.
+ * stopped once the first try is over, or `at once`, before there was one, and the
+ * server takes everything after that, of which only what was sent since is counted.
+ * `isBuiltOn`: something else on the page had written the same file by then.
  */
-export const changeFromAProgram = async (change: Change, rulings: Ruling[], { stopped = false }: { stopped?: boolean } = {}) => {
+export const changeFromAProgram = async (
+  change: Change,
+  rulings: Ruling[],
+  { stopped = false, isBuiltOn = false }: { stopped?: boolean | "at once"; isBuiltOn?: boolean } = {},
+) => {
   let tries = 0;
   let isBack = false;
   const { workspace, requests, presentations, transport } = await connectToFake({
@@ -114,8 +119,12 @@ export const changeFromAProgram = async (change: Change, rulings: Ruling[], { st
     () => (told = "done"),
     (reason: Error) => (told = reason.message),
   );
-  while (tries === 0) await tick(5);
-  await tick(5);
+  while (stopped === "at once" ? withdraw === undefined : tries === 0) await (stopped === "at once" ? undefined : tick(5));
+  if (stopped !== "at once") await tick(5);
+  if (isBuiltOn) {
+    workspace.write("main.py", "written, and more").settled.catch(() => undefined);
+    await tick(5);
+  }
   const atFirst = told;
   const since = { requests: stopped ? requests.length : 0, presentations: presentations.length };
   if (stopped) {

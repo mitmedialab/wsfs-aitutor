@@ -153,6 +153,15 @@ declare namespace makeChange {
         args: ["delete", ["turned away"], { stopped: true }],
         expected: { waited: true; told: "The program was stopped before the server had answered, so main.py may not have been deleted."; sent: 0; waits: ["delete main.py", "over"]; left: false },
       ],
+      [
+        args: ["write", ["taken"], { stopped: "at once" }],
+        expected: { waited: true; told: "The program was stopped before the server had answered, so main.py may not have been saved."; sent: 0; waits: ["save main.py", "over"]; left: false },
+      ],
+      /** Unless something was made on top of it here: that goes with it. */
+      [
+        args: ["write", ["turned away"], { stopped: true; isBuiltOn: true }],
+        expected: { waited: true; told: "The program was stopped before the server had answered, so main.py may not have been saved."; sent: 2; waits: ["save main.py", "over"]; left: false },
+      ],
     ]
   >;
 
