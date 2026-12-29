@@ -316,13 +316,14 @@ const linesOf = (text: string) => text.split("\n").sort().join(" ").trim();
 /**
  * Two people type, a program writes the file as it is by then, and they type on.
  * `isAway`: the service is away for the first half minute. `diesAfter`: it is
- * killed so many ms after the write, and starts again at once. Whether the write
+ * killed so many ms after the write, and starts again at once. `isUnheard`: from a
+ * moment after the write until then the backend doesn't hear it. Whether the write
  * still waited for it then, and in the end the file, whether everybody and the
  * document say the same, and whether the writer's text and each save are there to
  * the letter.
  */
-export const writeWhileTwoType = async ({ isAway = false, diesAfter }: { isAway?: boolean; diesAfter?: number }) => {
-  const { server, service, saves, shared, file, openPage } = createWorld({ f: "a\n" });
+export const writeWhileTwoType = async ({ isAway = false, diesAfter, isUnheard = false }: { isAway?: boolean; diesAfter?: number; isUnheard?: boolean }) => {
+  const { server, service, saves, shared, file, openPage, backendAway } = createWorld({ f: "a\n" });
   const pages = [await openPage(), await openPage(undefined, { by: "classmate" })];
   for (const page of pages) await page.open();
   await pass(3_000);
@@ -333,9 +334,13 @@ export const writeWhileTwoType = async ({ isAway = false, diesAfter }: { isAway?
   const written = `${file()}written\n`;
   server.store("f", written);
   pages[0]!.type("mine after\n", { at: 0 });
+  // By then it has asked where the write goes, and is about to store it.
+  if (isUnheard) await pass(130);
+  if (isUnheard) backendAway(true, []);
   await pass(diesAfter ?? 100);
   const wasWaiting = server.writesWaiting("f") > 0;
   if (diesAfter !== undefined) service.kill();
+  if (isUnheard) backendAway(false, []);
   pages[1]!.type("theirs after\n", { at: 0 });
   await pass(30_000);
   service.away(false);

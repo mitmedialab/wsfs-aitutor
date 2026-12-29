@@ -403,7 +403,9 @@ declare namespace Room {
   /**
    * WHAT IS WRITTEN WHOLE over a file that two people type in is in it once, and
    * so is all they type: with the service there, away, or killed before it had
-   * stored the write or right after, before anybody was sent it.
+   * stored the write or right after, before anybody was sent it. Nobody is sent it
+   * before it is stored, however long that takes: they would bring it back, and it
+   * would be merged once more.
    */
   export type WrittenWhileTwoType = Table<
     typeof writeWhileTwoType,
@@ -412,6 +414,7 @@ declare namespace Room {
       [args: [{ isAway: true }], expected: WrittenOnce<true>],
       [args: [{ diesAfter: 80 }], expected: WrittenOnce<true>],
       [args: [{ diesAfter: 200 }], expected: WrittenOnce<false>],
+      [args: [{ diesAfter: 1_000; isUnheard: true }], expected: WrittenOnce<true>],
     ]
   >;
   type WrittenOnce<Waited extends boolean> = { wasWaiting: Waited; file: "a mine mine after theirs theirs after written"; isEverywhere: true; isToTheLetter: true };
