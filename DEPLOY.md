@@ -713,6 +713,11 @@ database started later than it did.
   two were started with different values of `HOCUSPOCUS_SECRET`
   (`backend-refuses`), which `prod.sh` puts right. `owed` is some file that it
   can't store or merge, and is said for up to 30 seconds after that is put right.
+  It is also a file whose document holds something typed after characters the
+  host never got (`incomplete` in its `/health`, and a line in its log that
+  names the file): the file says what its person saved, no version is made from
+  the document, and it ends when the page that has those characters hands them
+  in.
   With a proxy of your own in front of Caddy, check that it lets websockets
   through to `/collaboration`.
 - **`alert.sh` says the documents' host has not been able to store open

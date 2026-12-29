@@ -91,11 +91,12 @@ It answers 200 when `why` is null and 503 when it is anything else.
 | Field | |
 |---|---|
 | `ok` | `why` is null. |
-| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. Only an answer of its own counts: one of the statuses its internal routes give (200, 401, 404, 409, 410, 422), said as JSON. A 403 or a page from a proxy on the way is silence, and the log says what answered. `owed`: the oldest of what the next six fields count is 300 seconds old or more. |
+| `why` | null, or the first of these that holds. `backend-refuses`: the backend's last answer was that it doesn't take this service's secret (401). `backend-silent`: the backend has not answered this process yet, or not for 90 seconds. Only an answer of its own counts: one of the statuses its internal routes give (200, 401, 404, 409, 410, 422), said as JSON. A 403 or a page from a proxy on the way is silence, and the log says what answered. `owed`: the oldest of what the next eight fields count is 300 seconds old or more. |
 | `documents`, `connections` | Documents open, and connections to them. |
 | `unstored`, `oldestUnstoredSeconds` | Documents that say something the backend was not given yet, and for how long the oldest has. While people type that is a few seconds. |
 | `unmerged`, `oldestUnmergedSeconds` | Open documents with a write from outside that is not merged into them, and for how long the oldest has. |
 | `waiting`, `oldestWaitingSeconds` | Documents the backend listed when it was last asked what waits (`GET /internal/documents/waiting`, every 30 seconds), and for how long it says the oldest has. |
+| `incomplete`, `oldestIncompleteSeconds` | Documents, open or not, that hold an update whose earlier characters are missing, and for how long the oldest has. No version is made of one until they come. |
 | `backendSilentSeconds`, `backendRefuses` | How long ago the backend last answered anything, counted from this process's start if it never has; and whether its last answer was a 401. |
 
 A number of seconds that grows is something that fails: the log says what.
@@ -125,7 +126,10 @@ new key, whatever id it was given.
 A write is made in a document once, with one exception. This service
 remembers the keys of the writes it made in each open document (the newest
 thousand). A write it made that the backend lists again is named again in the
-next store and not merged again.
+next store and not merged again. A document it loads has no such memory and
+needs none: the backend hands over the document and what waits as they were at
+one moment, and lets a write go in the step that stores the document that has
+it, so a write that waits is not in the document that was handed over.
 
 THE EXCEPTION: A WRITE CAN BE MADE TWICE AFTER THE DATABASE WAS PUT BACK to a
 day when it waited. That happens when this service no longer knows it made the
@@ -145,11 +149,11 @@ An update that was handed in without what it was typed after is held by Yjs
 and shows nowhere in the text. While a document holds such a one, its stores
 ask for no version and no page is told that it has one (below): the file says
 what the person who saved saw, and a version from here would take their words
-out. The backend goes on listing the file as owed, so `/health` says `owed`
-after five minutes if what is missing never comes. A document it loads has no such memory and needs none: the backend
-hands over the document and what waits as they were at one moment, and lets a
-write go in the step that stores the document that has it, so a write that
-waits is not in the document that was handed over.
+out. Every such store has the backend count the file's waiting from that
+moment, so `waiting` never grows old for it. This service keeps since when each
+document has not been whole, open or not (`incomplete` in `/health`), says so
+in its log once, and `/health` says `owed` after five minutes if what is
+missing never comes.
 
 ## Telling a page which version it has
 

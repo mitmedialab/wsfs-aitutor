@@ -623,6 +623,39 @@ test("an update that rests on characters this service lacks makes no version and
   assert.deepEqual([ada.text(), backend.text], ["one\nlost after\n", "one\nlost after\n"]);
 });
 
+/** A save whose later half alone was handed in: the document that takes it in is not whole until `first` comes. */
+const halfHandedIn = () => {
+  const theirs = new Y.Doc();
+  Y.applyUpdate(theirs, buildSeed(NAME, backend.seed));
+  const [seeded] = [Y.encodeStateVector(theirs)];
+  theirs.getText(CONTENT).insert(4, "lost ");
+  const [first, had] = [Y.encodeStateAsUpdate(theirs, seeded), Y.encodeStateVector(theirs)];
+  theirs.getText(CONTENT).insert(9, "after\n");
+  backend.handIn(Y.encodeStateAsUpdate(theirs, had));
+  backend.saveOver(textOf(theirs));
+  return first;
+};
+
+for (const who of ["somebody has open", "nobody has open"] as const)
+  test(`a document ${who} that stays without what an update in it rests on is owed, though it is stored at every sweep`, async () => {
+    await world.service.stop(0);
+    await world.serve(0, 100);
+    if (who === "somebody has open") await open("ada");
+    const first = halfHandedIn();
+    await until("known not to be whole", () => world.service.documents.say().incomplete === 1);
+    const stored = backend.stores.length;
+    await until("stored again and again", () => backend.stores.length >= stored + 3);
+    assert.ok(backend.stores.every(({ quiet }) => !quiet));
+    // The backend counts from the last store, so what waits there never grows old.
+    await until("owed", async () => (await health()).why === "owed", 4_000);
+    const { status, oldestIncompleteSeconds, oldestWaitingSeconds } = await health();
+    assert.deepEqual([status, oldestIncompleteSeconds >= 2, oldestWaitingSeconds < 2], [503, true, true]);
+    backend.handIn(first);
+    await until("whole", () => world.service.documents.say().incomplete === 0);
+    await until("well", async () => (await health()).why === null, 2_000);
+    assert.equal(backend.text, "one\nlost after\n");
+  });
+
 test("after an update that can't be read, no version is said to be in the document", async () => {
   const ada = await open("ada");
   await until("told where she is", () => ada.heard.length > 0);
@@ -1058,7 +1091,7 @@ test("it is not well once a write has not been merged for too long", async () =>
 test("it says how many documents the backend lacks something of, and for how long", async () => {
   const say = async () => (await fetch(`http://localhost:${world.service.port}/health`)).json() as Promise<Record<string, number>>;
   const ada = await open("ada");
-  assert.deepEqual(await say(), { ok: true, why: null, documents: 1, connections: 1, unstored: 0, oldestUnstoredSeconds: 0, unmerged: 0, oldestUnmergedSeconds: 0, waiting: 0, oldestWaitingSeconds: 0, backendSilentSeconds: 0, backendRefuses: false });
+  assert.deepEqual(await say(), { ok: true, why: null, documents: 1, connections: 1, unstored: 0, oldestUnstoredSeconds: 0, unmerged: 0, oldestUnmergedSeconds: 0, waiting: 0, oldestWaitingSeconds: 0, incomplete: 0, oldestIncompleteSeconds: 0, backendSilentSeconds: 0, backendRefuses: false });
   backend.mood = "away";
   ada.type(0, "typed ");
   await until("sent", ada.isSent);
@@ -1076,5 +1109,5 @@ test("only the backend may ask", async () => {
   await until("the backend has answered", () => backend.asked > 0);
   await wait(20);
   const health = await fetch(`http://localhost:${world.service.port}/health`);
-  assert.deepEqual(await health.json(), { ok: true, why: null, documents: 0, connections: 0, unstored: 0, oldestUnstoredSeconds: 0, unmerged: 0, oldestUnmergedSeconds: 0, waiting: 0, oldestWaitingSeconds: 0, backendSilentSeconds: 0, backendRefuses: false });
+  assert.deepEqual(await health.json(), { ok: true, why: null, documents: 0, connections: 0, unstored: 0, oldestUnstoredSeconds: 0, unmerged: 0, oldestUnmergedSeconds: 0, waiting: 0, oldestWaitingSeconds: 0, incomplete: 0, oldestIncompleteSeconds: 0, backendSilentSeconds: 0, backendRefuses: false });
 });

@@ -174,7 +174,8 @@ export type Health = {
    * - `backend-silent`: the backend has not answered for `silentMs`, or never.
    * - `backend-refuses`: it doesn't take this service's secret.
    * - `owed`: a file has been owed something for `owedMs`: its document is
-   *   unstored, a write is not merged into it, or the backend lists it as waiting.
+   *   unstored, a write is not merged into it, the backend lists it as waiting,
+   *   or its document is incomplete.
    */
   why: "backend-silent" | "backend-refuses" | "owed" | null;
   documents: number;
@@ -188,6 +189,13 @@ export type Health = {
   /** Documents the backend listed as waiting when last asked, and for how long the oldest has been listed. */
   waiting: number;
   oldestWaitingSeconds: number;
+  /**
+   * Documents that hold an update whose earlier characters are missing, open or
+   * not, and for how long the oldest has. No version is made of one, and the
+   * backend's own count of its waiting begins again with every store.
+   */
+  incomplete: number;
+  oldestIncompleteSeconds: number;
   /** How long ago the backend last answered anything, or since this began if it never has. */
   backendSilentSeconds: number;
   backendRefuses: boolean;
@@ -205,6 +213,13 @@ export class LiveDocuments {
   readonly #owed = new Map<string, { failures: number; again: NodeJS.Timeout }>();
   /** What the backend listed as waiting when last asked, and since when it says each has. */
   #listed = new Map<string, number>();
+  /**
+   * Since when each document has not been whole, by its room. Kept here and not
+   * with the document, which is put down and loaded again at every sweep while
+   * nobody has it open. `missed`: how many lists in a row lacked it while it was
+   * not open.
+   */
+  #incomplete = new Map<string, { since: number; missed: number }>();
   #sweeping?: Promise<void>;
   readonly #startedAt = Date.now();
   /** "finishing": nobody types any more. "finished": nothing is stored any more, for the next process may have the documents. */
@@ -311,6 +326,12 @@ export class LiveDocuments {
   async #sweep(): Promise<void> {
     const waiting = await this.#backend.waiting();
     this.#listed = new Map(waiting.map(({ entry, name, since }) => [`${entry}-${name}`, Date.parse(since) || Date.now()]));
+    // Neither open nor waiting, twice: the file is gone. (Once is a list asked just after
+    // a store, which the backend leaves out for a moment.)
+    for (const [room, one] of this.#incomplete) {
+      one.missed = this.#listed.has(room) || this.hocuspocus.documents.has(room) ? 0 : one.missed + 1;
+      if (one.missed >= 2) this.#incomplete.delete(room);
+    }
     const next = this.#listed.keys();
     const see = async () => {
       for (const room of next) await this.pull(room).catch(() => undefined);
@@ -344,9 +365,10 @@ export class LiveDocuments {
     const unstored = count(kept.map(({ behindSince }) => behindSince));
     const unmerged = count(kept.map(({ writesSince }) => writesSince));
     const waiting = count([...this.#listed.values()]);
+    const incomplete = count([...this.#incomplete.values()].map(({ since }) => since));
     const silentMs = now - (this.#backend.answeredAt ?? this.#startedAt);
     const isSilent = this.#backend.answeredAt === undefined || silentMs >= this.#timing.silentMs;
-    const isOwed = Math.max(unstored.seconds, unmerged.seconds, waiting.seconds) * 1000 >= this.#timing.owedMs;
+    const isOwed = Math.max(unstored.seconds, unmerged.seconds, waiting.seconds, incomplete.seconds) * 1000 >= this.#timing.owedMs;
     const why = this.#backend.refuses ? "backend-refuses" : isSilent ? "backend-silent" : isOwed ? "owed" : null;
     return {
       ok: why === null,
@@ -359,6 +381,8 @@ export class LiveDocuments {
       oldestUnmergedSeconds: unmerged.seconds,
       waiting: waiting.many,
       oldestWaitingSeconds: waiting.seconds,
+      incomplete: incomplete.many,
+      oldestIncompleteSeconds: incomplete.seconds,
       backendSilentSeconds: Math.floor(silentMs / 1000),
       backendRefuses: this.#backend.refuses,
     };
@@ -431,8 +455,19 @@ export class LiveDocuments {
       kept.changes += 1;
       kept.behindSince ??= Date.now();
       if (isTyping(origin)) kept.typedAt = Date.now();
+      this.#weigh(document);
     });
     this.#takeIn(document, { updates, includes }, 0);
+  }
+
+  /** Note since when a document is not whole, and say so once; forget it when it is whole. */
+  #weigh(document: Document): void {
+    if (isWhole(document)) {
+      if (this.#incomplete.delete(document.name)) console.warn(`${document.name}: what was missing has come, and it is whole again`);
+    } else if (!this.#incomplete.has(document.name)) {
+      this.#incomplete.set(document.name, { since: Date.now(), missed: 0 });
+      console.warn(`${document.name}: an update in it rests on characters that are missing; no version is made of it until they come`);
+    }
   }
 
   /**
@@ -503,6 +538,7 @@ export class LiveDocuments {
     // unless a write is known here that is not made in it yet, whatever this list says of it,
     // or an update in it rests on something that is missing.
     // The newest list's word stands: also when it is of an older version, after the database was put back.
+    this.#weigh(document);
     const isKnown = includes !== null && !kept.lacks && isWhole(document) && kept.writes.size === 0 && asked >= kept.toldOf;
     if (isKnown && (includes !== kept.includes || asked === 0)) {
       kept.includes = includes;
@@ -650,6 +686,7 @@ export class LiveDocuments {
     if (making !== undefined) Y.applyUpdate(making.copy, Y.encodeStateAsUpdate(document, Y.encodeStateVector(making.copy)));
     const absorbed = [...kept.applied];
     kept.owes = false;
+    this.#weigh(document);
     // One write is let go by a store: the one this has now, or else one the document had already.
     const wrote = making?.key ?? first(kept.relisted) ?? null;
     const what: Store = {
@@ -720,6 +757,7 @@ export class LiveDocuments {
   #end(document: Document): void {
     console.warn(`${document.name}: the file has another document, or is no text any more`);
     const kept = this.#keptOf(document);
+    this.#incomplete.delete(document.name);
     kept.isOver = true;
     kept.making = undefined;
     kept.writes.clear();
