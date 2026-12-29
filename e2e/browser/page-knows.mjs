@@ -54,11 +54,12 @@ const query = (sql) => docker("exec", container("db"), "psql", "-U", "postgres",
 const say = (value) => JSON.stringify(value);
 
 const FAULTS = {
-  // The page doesn't hear that the file has a document.
+  // The page doesn't hear that the file has a document. Harmless where the server's answer comes before the first key, so `ONLY=late-slow`.
   late: ["wsfs/confirmed.ts", "document: document ?? null", "document: entry.document ?? null"],
   // A document begins at what the page shows, and not at the version it is named after.
   program: ["workspace/rooms.ts", "this.workspace.cachedAt(entry, document)", "this.workspace.readCached(this.path(entry))"],
-  snapshot: ["wsfs/snapshots.ts", "shown(metadata.id)?.version ?? null", "queue.newest(metadata.id) ?? shown(metadata.id)?.version ?? null"],
+  // A snapshot names the last that was sent of a file, and not what its editor shows.
+  snapshot: ["wsfs/snapshots.ts", "versionsOnScreen.get(metadata.id) ?? shown(metadata.id)?.version ?? null", "queue.newest(metadata.id) ?? shown(metadata.id)?.version ?? null"],
   refused: ["workspace/saved.ts", "if (facts.refusal !== undefined) return describeRefusal(facts.refusal.why);", "if (facts.refusal !== undefined) return SYNCED;"],
   // To hear of a version is to have it.
   moment: ["workspace/room-store.ts", "this.#missing = isOwn || version === this.#proof ? undefined : version;", "this.#proof = version;\n\t\t\tthis.#missing = undefined;"],
