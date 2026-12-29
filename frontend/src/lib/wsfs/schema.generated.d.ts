@@ -981,12 +981,12 @@ export interface components {
          * Origin
          * @description Where a version came from: what was happening when it was made.
          *
-         *     A browser says the first six of its own (`contract.Save.origin`,
+         *     A browser says the first seven of its own (`contract.Save.origin`,
          *     `contract.Write.origin`). The last three are the server's to say, and no
          *     request may claim them.
          * @enum {string}
          */
-        Origin: "typing" | "run" | "question" | "leaving" | "write" | "restore" | "tutor" | "program" | "merge";
+        Origin: "typing" | "run" | "question" | "leaving" | "rescue" | "write" | "restore" | "tutor" | "program" | "merge";
         /** PlacedEntry */
         PlacedEntry: {
             /** Path */
@@ -1227,7 +1227,7 @@ export interface components {
             /** Update */
             update: string;
             /** Origin */
-            origin?: ("typing" | "run" | "question" | "leaving" | "write" | "restore") | null;
+            origin?: ("typing" | "run" | "question" | "leaving" | "rescue" | "write" | "restore") | null;
         };
         /**
          * SavedVersion
@@ -1752,7 +1752,7 @@ export interface components {
              */
             draft: boolean;
             /** Origin */
-            origin?: ("typing" | "run" | "question" | "leaving" | "write" | "restore") | null;
+            origin?: ("typing" | "run" | "question" | "leaving" | "rescue" | "write" | "restore") | null;
             /** Predecessor */
             predecessor?: string | null;
         };

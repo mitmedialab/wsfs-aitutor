@@ -15,7 +15,7 @@ export type Write = {
     content_version: string;
     content: (TextBody | BinaryBody);
     draft?: boolean;
-    origin?: ('typing' | 'run' | 'question' | 'leaving' | 'write' | 'restore' | null);
+    origin?: ('typing' | 'run' | 'question' | 'leaving' | 'rescue' | 'write' | 'restore' | null);
     predecessor?: (string | null);
 };
 

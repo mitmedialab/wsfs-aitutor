@@ -2171,6 +2171,7 @@
           "run",
           "question",
           "leaving",
+          "rescue",
           "write",
           "restore",
           "tutor",
@@ -2178,7 +2179,7 @@
           "merge"
         ],
         "title": "Origin",
-        "description": "Where a version came from: what was happening when it was made.\n\nA browser says the first six of its own (`contract.Save.origin`,\n`contract.Write.origin`). The last three are the server's to say, and no\nrequest may claim them."
+        "description": "Where a version came from: what was happening when it was made.\n\nA browser says the first seven of its own (`contract.Save.origin`,\n`contract.Write.origin`). The last three are the server's to say, and no\nrequest may claim them."
       },
       "PlacedEntry": {
         "properties": {
@@ -2638,6 +2639,7 @@
                   "run",
                   "question",
                   "leaving",
+                  "rescue",
                   "write",
                   "restore"
                 ]
@@ -3878,6 +3880,7 @@
                   "run",
                   "question",
                   "leaving",
+                  "rescue",
                   "write",
                   "restore"
                 ]

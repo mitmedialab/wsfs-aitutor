@@ -25,6 +25,6 @@ export type Save = {
     content_version: string;
     content: string;
     update: string;
-    origin?: ('typing' | 'run' | 'question' | 'leaving' | 'write' | 'restore' | null);
+    origin?: ('typing' | 'run' | 'question' | 'leaving' | 'rescue' | 'write' | 'restore' | null);
 };
 
