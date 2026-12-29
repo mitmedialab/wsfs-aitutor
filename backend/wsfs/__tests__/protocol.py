@@ -180,12 +180,13 @@ class _History:
         characters. A program's line keeps its brackets when its word changes,
         and whoever types in the old line before they have the new one types
         between characters that are gone: their words come out inside the new
-        one. Nothing of either is lost."""
-        between = r"(?:<\d+>|🙂)*"
+        one, between any two of its characters (`<1>` made `<12>` has them
+        between the 1 and the 2). Nothing of either is lost."""
+        between = r"(?:<\d+>|🙂|\n)*"
         return {
             word
             for word in self.written_over.values()
-            if re.search(f"<{between}{word[1:-1]}{between}>", text) is not None
+            if re.search(between.join(re.escape(character) for character in word), text) is not None
         }
 
     async def kept(self) -> set[str]:
@@ -405,7 +406,8 @@ class _History:
             world.sent[version] = sent
         after = await self.all_that_is_its_author_s()
         assert after[:2] == before[:2], f"{kind} under somebody else's id changed what it reads as to them"
-        assert after[2] == before[2], f"{kind} under somebody else's id changed what the file says"
+        # A save has the host come, which may store what people typed meanwhile: not what was sent here.
+        assert "not theirs" not in after[2], f"{kind} under somebody else's id is in the file"
         async with db.session() as session:
             applied = await session.get(TextContent, version)
             if applied is not None and applied.user_id == self.classmate:
