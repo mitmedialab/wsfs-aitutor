@@ -423,6 +423,12 @@ comes back: their page makes it again as they see it, in the top level if its
 folder is gone too. So ask people to leave their pages open.
 The dump the restore made has everything that was stored.
 
+**An alert as it starts again is expected, once.** What waited for the documents'
+host when the backup was made waits again, and says how long it has: since then.
+The host sees to it within half a minute. Until then `health.sh` may say `owed`, and
+`alert.sh` may tell of files that have waited for hours, and at its next run that
+all is well.
+
 **Practice it** before the term, on another machine: a backup is only known to
 be good once it has been restored. In its `backend/.env`, before `restore.sh`,
 change
