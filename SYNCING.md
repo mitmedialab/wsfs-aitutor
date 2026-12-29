@@ -313,10 +313,13 @@ waits for what the backend says of it **in the end** (`makeChange` in
   waits for (`holding.ts`).
 - **The backend refuses:** the program gets a `PermissionError`, and the terminal
   says why. What it wrote is in the file's History.
-- **Stop** gives up on the write (`Workspace.withdraw`): it is not sent again. It can
-  still be made if a request with it was on its way already, and if somebody has
-  typed in that file on this page since. The terminal says that it may not have
-  been saved.
+- **Stop** gives up on the write (`Workspace.withdraw`). A request that was already
+  sent when Stop is pressed is left alone, and may still land. After that this page
+  sends nothing more of the write: not from the queue, and not as the next try of a
+  request that was turned away (`IsWanted` in `transport.ts`). The terminal says that
+  it may not have been saved. In two cases it is sent all the same: something was
+  made on top of it on this page, such as typing in that file since; or another
+  window of the workspace was opened while it waited, and found it in the outbox.
 - **The page goes** as the program waits: the write is in the outbox like any other,
   and the next visit sends it.
 
@@ -866,7 +869,8 @@ also breaks the backend in eight ways and checks that it notices
     **Whoever waits for a write is told what became of it in the end,** and not of a
     single try: a program on a page, and the editor's own file system
     (`makeChange`).
-    *Tests:* `makeChange.InTheEnd` and `makeChange.Stopped` (`adapters/index.ts`),
+    *Tests:* `makeChange.InTheEnd`, `makeChange.Stopped` and
+    `makeChange.StoppedBetweenTries` (`adapters/index.ts`),
     `EMFS.Puts` and `EMFS.Refused` (`emscripten-fs.ts`).
 19. **A file the backend lost is made again, once.** A backup from before it was
     made was put back. Everybody who has it open makes it again

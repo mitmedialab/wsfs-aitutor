@@ -129,6 +129,8 @@ export type Mutations = Pick<
   createAgain: (lost: Metadata, parent: Id | null, text: string) => Promise<() => void>;
   /** The pump content writes go through (`writes.ts`): resumed after each Initialize. */
   flight: writes.Pump;
+  /** Whether it was withdrawn: it is not to be put on the wire any more. */
+  isWithdrawn: (transaction: Transaction) => boolean;
   /** Cancel every retry waiting to be made, the pump's included. */
   stop: () => void;
 };
@@ -155,9 +157,13 @@ export const mutations = (wiring: Wiring): Mutations => {
   let isStopped = false;
   /** What nobody wants any more, which may not have been queued yet (`withdraw`). */
   const withdrawnTransactions = new Set<Transaction>();
+  const isWithdrawn = (transaction: Transaction) => withdrawnTransactions.has(transaction);
   const stopIfWithdrawn = (transaction: Transaction) => {
-    if (withdrawnTransactions.has(transaction)) throw new Withdrawn("It was withdrawn.");
+    if (isWithdrawn(transaction)) throw new Withdrawn("It was withdrawn.");
   };
+
+  /** Tried as often as the transport does, for as long as it is wanted. */
+  const putOnTheWire = (request: SubmittedRequest) => transport.submit(workspace, request, { isWanted: () => !isWithdrawn(request.transaction) });
 
   /**
    * The offset is stamped HERE rather than at each mint, so that every
@@ -207,7 +213,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     /** A run is kept against its snapshot, which the server has to have first. */
     if (request.op === "execute" && queue.find(request.snapshot) !== undefined) await awaitAnswer(request.snapshot);
     stopIfWithdrawn(request.transaction);
-    const response = await transport.submit(workspace, request);
+    const response = await putOnTheWire(request);
     recordAnswer(request.transaction, response);
     if (response.rejected && response.reason === ID_TAKEN) await knownToTheServer(request.id);
     // Not again, if a reconnect was told the same meanwhile.
@@ -302,7 +308,7 @@ export const mutations = (wiring: Wiring): Mutations => {
   const flight = writes.pump({
     queue,
     bytes,
-    send: (request) => transport.submit(workspace, request),
+    send: putOnTheWire,
     announce: recompute,
     answered: recordAnswer,
     token: (entry) => confirmedView().get(entry)?.content_version ?? null,
@@ -416,6 +422,7 @@ export const mutations = (wiring: Wiring): Mutations => {
     },
     unheard: (entry) => [...unheardWrites].findLast(([, one]) => one === entry)?.[0],
     flight,
+    isWithdrawn,
     stop: () => {
       isStopped = true;
       flight.stop();

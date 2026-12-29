@@ -489,9 +489,10 @@ export type Workspace = {
    */
   outcome: (submission: Submission) => Promise<Response>;
   /**
-   * Nobody wants this change any more: it is never sent again, and its `outcome`
-   * rejects (`Withdrawn`). It can still be made, if a request with it was on its way
-   * already. It is sent all the same if something was made here on top of it.
+   * Nobody wants this change any more: no request with it is made from now on, not
+   * even as the next try of one that was turned away, and its `outcome` rejects
+   * (`Withdrawn`). It can still be made, if a request with it was on its way already.
+   * It is sent all the same if something was made here on top of it.
    */
   withdraw: (transaction: Transaction) => void;
 

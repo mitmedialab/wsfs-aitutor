@@ -3,6 +3,8 @@
  * the stand-in server in `workspace.harness.ts` (`main.py` and an empty
  * `lib/`). Imported by `files.ts` and `kernel.ts` as types only.
  */
+import { onTestFinished } from "vitest";
+import { http } from "../transport";
 import { connectToFake } from "../workspace.harness";
 import { provider } from "./files";
 import { filesystem } from "./kernel";
@@ -138,6 +140,57 @@ export const changeFromAProgram = async (
   const asked = [...requests.slice(since.requests), ...presentations.slice(since.presentations).flat()];
   const sent = new Set(asked.map(({ transaction }) => transaction)).size;
   return { ...(atFirst === undefined ? { waited: true } : {}), told, sent, waits, left: workspace.unansweredSince("MAIN") !== undefined };
+};
+
+/**
+ * A program is stopped when a request with its change has already been made, over the
+ * transport as it is (`http`), which makes tries of its own. `when`: the server had
+ * turned that request away and the next try was waited for; it had refused its token
+ * and a new one was asked for (also: that of an Initialize which presents the change);
+ * or it was still being answered, and was then turned away or taken. `after`: how many
+ * requests were made with the change once it was stopped, though the server takes
+ * everything by then.
+ */
+export const stopBetweenTries = async (
+  change: "write" | "create",
+  when: "turned away" | "token refused" | "Initialize's token refused" | "on its way, then turned away" | "on its way, then taken",
+) => {
+  const original = globalThis.fetch;
+  onTestFinished(() => void (globalThis.fetch = original));
+  const { workspace, transport } = await connectToFake();
+  let requests = 0;
+  let stop: () => void;
+  const stopped = new Promise<void>((resolve) => (stop = resolve));
+  const { initialize } = transport;
+  globalThis.fetch = (async (_: string, { body }: RequestInit) => {
+    if (String(body).includes('"written"')) requests += 1;
+    else return new Response(JSON.stringify(await initialize("WS-1", [])));
+    const isFirst = requests === 1;
+    if (isFirst && when.startsWith("on its way")) await stopped;
+    const status = !isFirst || when === "on its way, then taken" ? 200 : when.endsWith("token refused") ? 401 : 503;
+    return new Response(JSON.stringify({ rejected: false }), { status, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const wire = http("/wsfs", async () => ({}), async () => (await stopped, true), { attempts: 4, minDelayMs: 100, maxDelayMs: 100 });
+  if (when === "Initialize's token refused") {
+    transport.initialize = wire.initialize;
+    transport.submit = () => Promise.reject(new Error("busy"));
+  } else transport.submit = wire.submit;
+  let withdraw: (() => void) | undefined;
+  const fs = filesystem(workspace, undefined, (wait) => ((withdraw = wait.withdraw), () => undefined));
+  const told = Promise.resolve(fs.put(change === "write" ? "main.py" : "new.py", "written")).then(
+    () => "done",
+    (reason: Error) => reason.message,
+  );
+  while (withdraw === undefined) await tick(5);
+  if (when === "Initialize's token refused") workspace.nudge();
+  while (requests === 0) await tick(5);
+  await tick(10);
+  const before = requests;
+  withdraw();
+  stop!();
+  const result = { told: await told };
+  await tick(1500); // longer than the transport, and then the queue, take to try again
+  return { ...result, after: requests - before, left: workspace.unansweredSince("MAIN") !== undefined };
 };
 
 /** The editor writes a file, which the server refuses in the end. */

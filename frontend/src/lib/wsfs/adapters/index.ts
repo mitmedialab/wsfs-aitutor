@@ -102,7 +102,7 @@ export type FileOverride = {
 // `suede.nests/README.md`). Erased like every other type: nothing here reaches
 // a build, or a plain-Node import of this module (`e2e/clients/run.mts`).
 import type { Expect, Invoke, Table } from "../../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { changeFromAProgram, refuseTheEditor } from "./adapters.harness";
+import type { changeFromAProgram, refuseTheEditor, stopBetweenTries } from "./adapters.harness";
 
 type Kept = "What was written is in the file's History.";
 
@@ -162,6 +162,19 @@ declare namespace makeChange {
         args: ["write", ["turned away"], { stopped: true; isBuiltOn: true }],
         expected: { waited: true; told: "The program was stopped before the server had answered, so main.py may not have been saved."; sent: 2; waits: ["save main.py", "over"]; left: false },
       ],
+    ]
+  >;
+
+  /** Nor by the transport, which had a request with it turned away and was about to try again. One that was already made may land. */
+  export type StoppedBetweenTries = Table<
+    typeof stopBetweenTries,
+    [
+      [args: ["write", "turned away"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
+      [args: ["create", "turned away"], expected: { told: "The program was stopped before the server had answered, so new.py may not have been saved."; after: 0; left: false }],
+      [args: ["write", "token refused"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
+      [args: ["write", "Initialize's token refused"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
+      [args: ["write", "on its way, then turned away"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
+      [args: ["write", "on its way, then taken"], expected: { told: "The program was stopped before the server had answered, so main.py may not have been saved."; after: 0; left: false }],
     ]
   >;
 

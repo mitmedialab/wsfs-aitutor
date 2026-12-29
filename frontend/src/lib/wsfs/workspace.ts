@@ -303,7 +303,8 @@ export const connect = (options: Options): Workspace => {
       .entries()
       .map(({ request }) => request.transaction)
       .filter((transaction) => answeredTransactions.has(transaction));
-    const snapshot = await transport.initialize(workspace, presented);
+    const isWanted = () => !presented.some(({ transaction }) => mutator.isWithdrawn(transaction));
+    const snapshot = await transport.initialize(workspace, presented, { isWanted });
     const ruledNow = new Set([...snapshot.applied_transactions, ...snapshot.rejected_transactions.map(({ transaction }) => transaction)]);
     const hasAnswer = (transaction: Transaction) => ruledNow.has(transaction) || answeredTransactions.has(transaction);
     let isAnyLeftInFront = false;

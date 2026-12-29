@@ -26,6 +26,7 @@ import type {
   Transcript,
   WatchedState,
 } from "./contract";
+import { Withdrawn } from "./waiting";
 
 /**
  * The headers that authenticate a request, asked for before every request.
@@ -71,6 +72,14 @@ export type StreamListener = {
 export type Subscription = { close: () => void };
 
 /**
+ * Whether what is being sent is still wanted (`Workspace.withdraw`). Asked just before
+ * each request, the first and every further try: once it isn't, none is made, and the
+ * call fails (`Withdrawn`). A request already made is left alone, since the server may
+ * have it either way.
+ */
+export type IsWanted = () => boolean;
+
+/**
  * Every request the workspace client makes, scoped by workspace and
  * authorized alike. {@link http} is the one implementation that talks to a
  * server; a test hands `connect` a fake of its own.
@@ -87,7 +96,7 @@ export type Transport = {
    * the event stream with, and it is good for one stream. Not retried here:
    * the sync loop retries it.
    */
-  initialize: (workspace: Id, outbox: SubmittedRequest[]) => Promise<Snapshot>;
+  initialize: (workspace: Id, outbox: SubmittedRequest[], options?: { isWanted?: IsWanted }) => Promise<Snapshot>;
   /**
    * `keepalive` is for the last write of a session, made as the page is going
    * away. An ordinary fetch is canceled along with the document that made
@@ -99,7 +108,7 @@ export type Transport = {
   submit: (
     workspace: Id,
     request: SubmittedRequest,
-    options?: { keepalive?: boolean },
+    options?: { keepalive?: boolean; isWanted?: IsWanted },
   ) => Promise<Response>;
   /**
    * A file's content: as it stands, or at `version`.
@@ -279,6 +288,7 @@ export type SendOptions = RequestInit & {
   replayable?: boolean;
   /** A refusal the caller reads itself, handed back like a 409 rather than thrown. */
   readable?: number;
+  isWanted?: IsWanted;
 };
 
 export type RetryPolicy = {
@@ -530,11 +540,11 @@ export const http = (
   const at = (path: string) => `${base.replace(/\/$/, "")}${path}`;
   const workspaces = (workspace: Id) => `/workspaces/${workspace}`;
 
-  const once = async (path: string, init: RequestInit) =>
-    fetch(at(path), {
-      ...init,
-      headers: { ...(await authorize()), ...(init.headers ?? {}) },
-    });
+  const once = async (path: string, init: RequestInit, isWanted: IsWanted = () => true) => {
+    const headers = { ...(await authorize()), ...(init.headers ?? {}) };
+    if (!isWanted()) throw new Withdrawn("It was withdrawn.");
+    return fetch(at(path), { ...init, headers });
+  };
 
   /**
    * A request, sent again if it was refused for its token or met a server
@@ -561,7 +571,7 @@ export const http = (
    * 403, a 404 -- is not a failure of the request and is handed back or
    * thrown immediately. Retrying those would only delay the answer.
    */
-  const send = async (path: string, { replayable, readable, ...init }: SendOptions = {}) => {
+  const send = async (path: string, { replayable, readable, isWanted, ...init }: SendOptions = {}) => {
     const method = (init.method ?? "GET").toUpperCase();
     const mayReplay = replayable ?? REPLAYABLE_BY_METHOD.has(method);
     const createRefusal = (how: { sentence?: string; isFinal?: boolean } = {}) =>
@@ -575,11 +585,11 @@ export const http = (
       let response: Response_ | undefined;
       let failure: unknown;
       try {
-        response = await once(path, init);
+        response = await once(path, init, isWanted);
         status = response.status;
       } catch (reason) {
-        // An abort is the caller changing its mind, not the server failing.
-        if (isAborted(init.signal)) throw reason;
+        // An abort is the caller changing its mind, not the server failing. So is what nobody wants any more.
+        if (isAborted(init.signal) || isWanted?.() === false) throw reason;
         failure = reason;
         status = undefined;
       }
@@ -602,7 +612,7 @@ export const http = (
 
       attempts += 1;
       // A server that said why to a person was not merely busy, and will say it again.
-      if (!mayReplay || sentence !== undefined || attempts >= retryPolicy.attempts || isAborted(init.signal)) {
+      if (!mayReplay || sentence !== undefined || attempts >= retryPolicy.attempts || isAborted(init.signal) || isWanted?.() === false) {
         throw response ? createRefusal({ sentence }) : failure;
       }
 
@@ -664,7 +674,7 @@ export const http = (
   };
 
   return {
-    initialize: async (workspace, outbox) =>
+    initialize: async (workspace, outbox, { isWanted } = {}) =>
       json<Snapshot>(
         /**
          * NOT replayable, though it plainly is: `loop.ts` already re-enters
@@ -676,7 +686,7 @@ export const http = (
          *
          * The stream is left out of `send` entirely for the same reason.
          */
-        await post(`${workspaces(workspace)}/initialize`, { outbox }),
+        await post(`${workspaces(workspace)}/initialize`, { outbox }, { isWanted }),
       ),
 
     /**
@@ -687,12 +697,13 @@ export const http = (
      * tries it again. Sending it twice is safe: the server records a
      * transaction once.
      */
-    submit: async (workspace, request, { keepalive = false } = {}) => {
+    submit: async (workspace, request, { keepalive = false, isWanted } = {}) => {
       const deadline = submitDeadline(sizeOf(request), retryPolicy);
       return json<Response>(
         await post(`${workspaces(workspace)}/transactions`, request, {
           ...REPLAYABLE,
           keepalive,
+          isWanted,
           ...(deadline === undefined ? {} : { signal: timeoutSignal(deadline) }),
         }),
       );
