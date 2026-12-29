@@ -211,10 +211,15 @@ its editor drew, with the time. So each save, and each run's snapshot as the ser
 rebuilds it, is compared with what was on its author's screen in the millisecond
 it was made: it prints how many were what the screen showed, and the first that
 wasn't, with the difference. At the end every word typed is in the file and on
-every screen once. `SEED=` picks other places and cuts:
+every screen once. `SEED=` picks other places and cuts. Three pages and their
+kernels take about 3 GB. Where there is less, `LIGHT=1` (in `agent.mjs`, for any
+script) makes a page take 580 MB and not 970, `RUNS=1` loads one kernel and not
+three, and `PEOPLE=2` leaves a person out. With under 500 MB left the machine stalls
+for tens of seconds, and clicks time out that have nothing wrong with them:
 
 ```bash
 SEED=2 SECONDS=180 node e2e/browser/snapshots-exact.mjs
+SEED=2 LIGHT=1 RUNS=1 node e2e/browser/snapshots-exact.mjs
 ```
 
 `browser/save-cost.mjs` measures what one person's save costs the others who
@@ -240,11 +245,14 @@ ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
 
 `browser/page-knows.mjs` is about what a page takes a file to be at, where it could
 be wrong: a file that others began to type in since the page was loaded (`late`), one
-that a program on this page wrote and nobody has yet (`program`), what a snapshot
+that a program on this page wrote and nobody has yet (`program`, and with Stop pressed
+as it waits, `program-stopped`), what a snapshot
 names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
 write from outside in the same moment as a save (`moment`). `solo` looks for one
 student's name and "run" in History, and `together` counts how many of two people's
-saves are kept beside the file. `browser/host-owes.mjs` starts the documents' host
+saves are kept beside the file. In `rescue` a classmate and the documents' host are
+gone, and the page that is left saves what he typed: History says "saved from the
+shared document". `browser/host-owes.mjs` starts the documents' host
 with a file that it owes something and nobody there (`owed`), and with the backend
 away (`health`). Both say more at their start:
 

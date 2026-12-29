@@ -141,7 +141,13 @@ export const classmates = async (browser, prefix, names, { isCuttable = true, is
     await openWorkspace(page, link);
     if (people.length === 0) link = await shareLink(page);
     person.reopen = async () => {
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 90_000 });
+      const opening = { waitUntil: "domcontentloaded", timeout: 90_000 };
+      // As a page reloads there are two of it for a moment, which a machine that is short of memory has no room for.
+      if (process.env.LIGHT) {
+        const address = page.url();
+        await page.goto("about:blank");
+        await page.goto(address, opening);
+      } else await page.reload(opening);
       await treeShown(page);
       await openTheFile(page);
     };

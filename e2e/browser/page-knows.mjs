@@ -11,7 +11,9 @@
  *   program   a program run on ada's page writes a file that is closed there while
  *             her saves wait (`program`), or are turned away (`program-busy`), and
  *             she opens it before the write is through; also typing in it
- *             (`program-typed`), with only the text waiting and not the emptying
+ *             (`program-typed`), with Stop pressed meanwhile (`program-stopped`) or as the
+ *             write is first turned away (`program-stopped-early`),
+ *             with only the text waiting and not the emptying
  *             that comes before it (`program-whole`), and with nothing in the way
  *             (`program-free`). Both screens and the file agree in the end, it is
  *             the whole write or none of it, and "Synced" is said only of a text
@@ -193,11 +195,17 @@ const WRITTEN = "score,name\n7,grace\n8,lin\n";
 /** Every run that the file in front shows: whether it went well, or still goes, and what it printed. */
 const runsOf = (page) =>
   page.locator('[data-region="file"]:visible [data-region="execution"]').evaluateAll((runs) => runs.map((one) => [one.dataset.ok, one.textContent.replace(/\s+/g, " ").trim().slice(0, 300)]));
+const terminalOf = (page) => page.locator('[data-region="file"]:visible [data-region="outputs"]').first().innerText({ timeout: 2000 }).then((text) => text.replace(/\s+/g, " ").trim().slice(0, 400), () => "nothing");
+/** Once the program that the file in front ran is over: whether it ended well, and what its terminal says. */
+const endOf = async (page) => {
+  await until(page, async () => (await runsOf(page)).length > 0 && (await runsOf(page)).every(([ok]) => ok !== "running"), 40_000);
+  return [(await runsOf(page)).at(-1)?.[0], await terminalOf(page)];
+};
 /** A program of ada's writes `data.txt`, which is closed on her page, and the write waits. */
-const programWrites = async (all, does, isOnlyWhole = false) => {
+const programWrites = async (all, does, isOnlyWhole = false, program = `open("data.txt", "w").write(${say(WRITTEN)})\n`, isShort = false) => {
   const [ada, ben] = all.people;
   const data = await all.create("data.txt", BEFORE);
-  await all.create("writer.py", `open("data.txt", "w").write(${say(WRITTEN)})\n`);
+  await all.create("writer.py", program);
   await all.create("say.py", 'print("hello")\n');
   await wait(1500);
   // So that the kernel is up.
@@ -223,10 +231,35 @@ const programWrites = async (all, does, isOnlyWhole = false) => {
     requests.push(`${at()} is told of ${JSON.parse(body).transaction?.slice(-6)}: ${response.status()} ${(await response.text().catch(() => "")).slice(0, 160)}`);
   });
   ada.page.on("request", (request) => /\/transactions$/.test(request.url()) && request.postData()?.includes(data.entry) && request.postData().includes('"write"') && (isAsked = true));
-  await run(ada.page);
-  console.log(`        ${at()}: ${say(await runsOf(ada.page))}`);
+  // Its end is not waited for: it waits itself, until its write is answered.
+  await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
   if (!(await until(ada.page, async () => isAsked, 20_000))) throw new Error("the program's write was never sent");
+  if (isShort) return { ada, ben, data, requests };
+  await wait(1500);
+  const meanwhile = say([await runsOf(ada.page), await terminalOf(ada.page)]);
+  if (does) check(/waiting to .*data\.txt/.test(meanwhile), "the terminal says what the program waits for", meanwhile);
   return { ada, ben, data, requests };
+};
+/** Stop, pressed as the write waits: long after it was first turned away, or right then. */
+const stopped = (isEarly) => async (browser, name) => {
+  const all = await enter(browser, name, ["ada", "ben"]);
+  // In a `with`, whose end fails if the write does. Python ignores what goes wrong as it closes a file that nobody holds.
+  const { ada, ben, data, requests } = await programWrites(all, "busy", false, `with open("data.txt", "w") as file:\n    file.write(${say(WRITTEN)})\n`, isEarly);
+  await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Stop", exact: true }).click();
+  const before = requests.length;
+  const [ended, terminal] = await endOf(ada.page);
+  check(ended === "false" && /may not have been saved/.test(terminal), "stopped, the program ends, and the terminal says that its write may not be saved", say([ended, terminal]));
+  // Pressed early, the server is back at once, and the page may still be sending again what was turned away.
+  if (isEarly) ada.letGo();
+  await wait(10_000);
+  const after = requests.slice(before).filter((one) => one.includes(" asks "));
+  for (const request of requests) console.log(`        ${request}`);
+  check(after.length === 0, "its write is not sent again once Stop was pressed", `${after.length} requests after it`);
+  ada.letGo();
+  await wait(20_000);
+  for (const person of [ada, ben]) await show(person.page, "data.txt");
+  await wait(2000);
+  check((await data.stored()) === BEFORE && (await areSame([ada, ben], data.stored)), "20 s after the server is back the file and both screens are as they were", await allSaid([ada, ben], data.stored));
 };
 const program = (does, isTyped, isOnlyWhole) => async (browser, name) => {
   const all = await enter(browser, name, ["ada", "ben"]);
@@ -237,7 +270,8 @@ const program = (does, isTyped, isOnlyWhole) => async (browser, name) => {
   await wait(1500);
   const opened = await textInFront(ada.page);
   if (isTyped) await typeAtEnd(ada.page, "9,mine\n");
-  await wait(4000);
+  // A page gives a request up after 30 s and sends it again, which a program must not be told is a failure.
+  await wait(does === "hold" ? 36_000 : 4000);
   const during = [await textInFront(ada.page), await label(ada.page)];
   ada.letGo();
   const lands = [WRITTEN, ...(isTyped ? [`${BEFORE}9,mine\n`, `${WRITTEN}9,mine\n`] : [])];
@@ -251,7 +285,10 @@ const program = (does, isTyped, isOnlyWhole) => async (browser, name) => {
   for (const request of requests) console.log(`        ${request}`);
   const told = await ada.page.evaluate(() => window.__told);
   await show(ada.page, "writer.py");
-  console.log(`        what the program's page says of its runs: ${say(await runsOf(ada.page))}`);
+  const [ended, terminal] = await endOf(ada.page);
+  // Somebody typed in the file before its write was through: the program may be told that it was refused.
+  if (isTyped) console.log(`        the program ended ${say([ended, terminal])}`);
+  else check(ended === "true" && file === WRITTEN, "the program ended well, once its write was in the file", say([ended, terminal]));
   // The program's own file is in front until `data.txt` is.
   const synced = told.filter(({ label, text }) => label === "synced" && !text.startsWith("open("));
   // What she typed may be with the documents' host and in the file a moment later, which is saved.
@@ -272,7 +309,8 @@ const scenarios = {
   "program-busy": program("busy", false),
   "program-whole": program("busy", false, true),
   "program-typed": program("busy", true),
-
+  "program-stopped": stopped(false),
+  "program-stopped-early": stopped(true),
   snapshot: async (browser, name) => {
     const all = await enter(browser, name, ["ada", "ben"]);
     const { ada, ben, data } = await programWrites(all, "busy");

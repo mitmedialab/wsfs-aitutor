@@ -23,8 +23,9 @@
  *   node e2e/browser/snapshots-exact.mjs
  *   SEED=2 SECONDS=180 node e2e/browser/snapshots-exact.mjs
  *
- * RUNS=0 for nobody to run the file, which loads a kernel in each page. Expects
- * a development build (`window.__record`), and enrolls its own people.
+ * PEOPLE=2 leaves one out. RUNS=1 lets only the first of them run the file, and
+ * RUNS=0 nobody: each page that does has a kernel in memory. Expects a development
+ * build (`window.__record`), and enrolls its own people.
  */
 import { launch } from "./agent.mjs";
 import { check, finish, until } from "./collab.mjs";
@@ -32,7 +33,7 @@ import { Y, classmates, screen } from "./people.mjs";
 
 const SECONDS = Number(process.env.SECONDS ?? 180);
 const SEED = Number(process.env.SEED ?? 1);
-const RUNS = process.env.RUNS !== "0";
+const RUNS = Number(process.env.RUNS ?? 3);
 /** How long a change may take to be drawn, with this machine as busy as it is. */
 const FRAME_MS = 250;
 const ROWS = 36;
@@ -91,12 +92,11 @@ try {
   if ((await screen(ada.page)) !== start) await ada.page.keyboard.press("Delete");
   for (const { page } of people)
     if (!(await until(page, async () => (await screen(page)) === start, 20_000))) throw new Error(`the file never said how it starts: ${JSON.stringify(await screen(page))}`);
-  if (RUNS)
-    for (const { page, name } of people) {
-      await page.getByRole("button", { name: "Run", exact: true }).click();
-      await page.locator('[data-region="execution"]:not([data-ok="running"])').first().waitFor({ state: "attached", timeout: 240_000 });
-      console.log(`        ${name}'s kernel is up`);
-    }
+  for (const { page, name } of people.slice(0, RUNS)) {
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await page.locator('[data-region="execution"]:not([data-ok="running"])').first().waitFor({ state: "attached", timeout: 240_000 });
+    console.log(`        ${name}'s kernel is up`);
+  }
 
   // How the file came to say that is no part of it.
   for (const { page } of people) await page.evaluate(() => window.__shown.splice(0, window.__shown.length - 1));
@@ -126,7 +126,7 @@ try {
       }
       const what = random();
       if (what < 0.45) await wait(page, 700 + upTo(1500));
-      else if (what < 0.6 && RUNS) {
+      else if (what < 0.6 && n < RUNS) {
         person.clicks += 1;
         await page.getByRole("button", { name: "Run", exact: true }).click({ timeout: 10_000 }).catch(() => undefined);
         await editor.click();
