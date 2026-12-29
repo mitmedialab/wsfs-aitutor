@@ -187,7 +187,8 @@ same way), which a browser fetches only when a program names one.
 It refuses to start while `backend/.env` lacks what production needs, and
 says what is missing, or while another program listens on port 80 or 443. Then
 it builds the images of the backend and the documents' host, starts them, Postgres
-and Caddy, and waits until the site answers. The backend brings the database up to date (its
+and Caddy, and waits until the documents' host has had an answer from that backend
+and the site answers. The backend brings the database up to date (its
 migrations) every time it starts. The first start also has Caddy get the
 certificate, which takes a few seconds once DNS and ports are right.
 
@@ -247,7 +248,9 @@ backend: ten to twenty seconds in which requests fail, longer on a busy host,
 which the app retries. What people type meanwhile stays in their page and is
 saved after. An answer the tutor was writing is cut short: what it had written
 is kept, marked as interrupted, and the student asks again. So update outside
-class hours.
+class hours. It says that production is up, and keeps this version as one to go
+back to, only once the new documents' host has heard from the new backend: up to
+half a minute more.
 
 When the new version changes the database, `prod.sh` takes a backup first
 (`...-before-deploy.dump`), and stops if it can't. A changed
@@ -517,7 +520,10 @@ first two, and `health.sh` shows all three:
 - **The documents' host is well.** Its `not yet stored` is back at 0 seconds after
   people stop typing. What it holds longer is in its memory and in people's pages.
   What waits for it `at the backend` is stored already, and only late.
-- **Saves come in** at last week's rate.
+- **Saves come in** at last week's rate: people's own, which `health.sh` counts
+  apart from the versions that the documents' host merged (`merges`). Those `kept
+  beside` the file are stored too, and ordinary where people type together.
+  `refused` ones are not: the end of what it prints says why.
 
 **Docker starts a container again when it exits, not when it hangs.** One that runs
 and doesn't answer is only marked `(unhealthy)` in `./backend/cli/prod-compose.sh ps`,
@@ -719,7 +725,8 @@ database started later than it did.
   Stop what else is using memory, add swap, or build elsewhere.
 - **Somebody's file says "Not saved" and stays so.** Nothing is lost: what
   they typed is in that browser, and each save that was refused is kept. The
-  end of what `health.sh` prints says why writes were refused. Have them
+  end of what `health.sh` prints says why writes were refused in the hours it
+  covers (saves kept beside the file are not among them). Have them
   reload, and open the file.
 - **People are turned away with "busy" (503).** The backend admits a set
   number of requests at once (`backend/utils/admission.py`); the app retries
