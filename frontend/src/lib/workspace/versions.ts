@@ -27,12 +27,12 @@ export const when = (one: HistoryVersion) => {
   return one.at.accepted_at === null ? "just now" : new Date(one.at.accepted_at).toUTCString().slice(0, 25);
 };
 
-export const standingLabels: Record<HistoryVersion["standing"], string | undefined> = {
+export const standingLabels = {
   queued: "not sent yet",
   applied: undefined,
   draft: "kept here",
   refused: "not accepted",
-};
+} satisfies Record<HistoryVersion["standing"], string | undefined>;
 
 /** What became of one that isn't a version of the file. Nothing, of one that is. */
 export const nameStanding = (one: HistoryVersion): string | undefined => (isBeside(one) ? "kept beside the file" : standingLabels[one.standing]);
