@@ -12,6 +12,10 @@
  *             them. The first types on, behind saves that are gone from the disk, and
  *             crashes. Each save that ever waited is stored, and says what she had
  *             typed by then
+ *   both-tabs neither tab's saves are taken, and both hear what becomes of the
+ *             file. The second sends what waited as it opened. They type by turns and
+ *             are both closed: whatever a save is made of is on the computer with it,
+ *             and the next visit sends them all
  *
  *   DEV_ID=<id> node e2e/browser/left-behind.mjs
  *   ONLY=two-tabs node e2e/browser/left-behind.mjs
@@ -30,8 +34,8 @@ const say = (value) => JSON.stringify(value);
 const query = (sql) => docker("exec", container("db"), "psql", "-U", "postgres", "-d", "postgres", "-Atc", sql).trim();
 
 const FAULTS = {
-  // A save made behind one that another tab sent isn't written down so that it can be read.
-  behind: ["wsfs/indexed.ts", "await putBackOwn(transaction, batch.map(([, debt]) => debt));", ""],
+  // A save is written down without what it is made of that another tab has let go of.
+  behind: ["wsfs/indexed.ts", "for (const digest of missing)", "for (const digest of missing.filter((one) => one === entry.content))"],
 };
 let planted = 0;
 const plant = async (context) => {
@@ -51,7 +55,10 @@ const adds = async (page, line) => {
   await page.keyboard.press("Control+End");
   await page.keyboard.type(`${line}\n`, { delay: 40 });
 };
-/** The saves of a file that wait in this browser, from whichever tab. */
+/** By the id that each save was sent under: those in the file, and those kept beside it. */
+const savesAtTheServer = (entry) =>
+  query(`SELECT id FROM wsfs_text_content WHERE entry_id = '${entry}' UNION SELECT transaction FROM wsfs_refused_text_content WHERE entry_id = '${entry}'`).split("\n");
+/** The saves of a file that wait in this browser, from whichever tab, and which of the bytes that each is made of aren't there (`lacks`). */
 const waiting = (page, entry) =>
   page.evaluate(
     (entry) =>
@@ -59,10 +66,21 @@ const waiting = (page, entry) =>
         const opening = indexedDB.open("wsfs");
         opening.onerror = () => reject(opening.error);
         opening.onsuccess = () => {
-          const rows = opening.result.transaction("queued").objectStore("queued").getAll();
+          const reading = opening.result.transaction(["queued", "bytes"]);
+          const digests = reading.objectStore("bytes").getAllKeys();
+          const rows = reading.objectStore("queued").getAll();
           rows.onsuccess = () => {
             opening.result.close();
-            resolve(rows.result.map(({ entry }) => entry).filter(({ request }) => request.id === entry).map(({ request, after, basis }) => ({ transaction: request.transaction, after: after ?? null, from: basis?.after ?? null, isDifference: basis !== undefined })));
+            const stored = new Set(digests.result);
+            resolve(
+              rows.result
+                .filter((row) => row.entry.request.id === entry)
+                .map(({ workspace, entry: { request, content, basis = [] } }) => ({
+                  transaction: request.transaction,
+                  isDifference: basis.length > 0,
+                  lacks: [...basis, content].filter((digest) => digest !== undefined && !stored.has(`${workspace}:${digest}`)),
+                })),
+            );
           };
         };
       }),
@@ -178,8 +196,76 @@ const scenarios = {
     check(isIn, "the first tab crashed, and with the next visit the file says all of it", say((await notes.stored()).slice(top.length)));
     await wait(3000);
     check((await waiting(third, notes.entry)).length === 0, "nothing waits any more", say(await waiting(third, notes.entry)));
-    const rows = ["wsfs_text_content", "wsfs_refused_text_content"].flatMap((table) => query(`SELECT id FROM ${table} WHERE entry_id = '${notes.entry}'`).split("\n").filter(Boolean));
-    const lost = [...ever.keys()].filter((id) => !rows.includes(id));
+    const lost = [...ever.keys()].filter((id) => !savesAtTheServer(notes.entry).includes(id));
+    check(lost.length === 0, `each of the ${ever.size} saves that ever waited is stored`, say(lost));
+  },
+
+  "both-tabs": async (browser) => {
+    const { people, create } = await classmates(browser, "both-tabs", ["ada"], { height: 3200, prepare: plant });
+    const [ada] = people;
+    const address = ada.page.url();
+    const top = Array.from({ length: 100 }, (_, n) => `line ${n} was there before.\n`).join("");
+    const notes = await create("notes.txt", top);
+    const first = ada.page;
+    await show(first, "notes.txt");
+    await wait(2000);
+    await adds(first, "zero.");
+    if (!(await until(first, async () => (await notes.stored()) === `${top}zero.\n`, 20_000))) throw new Error("the first line never got to the file");
+    await wait(3000);
+
+    // The server takes no save of this tab's, and goes on telling it what happens to its files.
+    const isTooBusy = (route) => route.fulfill({ status: 503, body: "" });
+    const takesNone = (page) => page.route(/\/(transactions|initialize)$/, isTooBusy);
+    ada.network.service("closed");
+    await takesNone(first);
+    const ever = new Map();
+    const lacking = [];
+    const note = async (page) => {
+      const rows = await waiting(page, notes.entry);
+      for (const row of rows) {
+        ever.set(row.transaction, row);
+        if (row.lacks.length > 0) lacking.push(row);
+      }
+      return rows;
+    };
+    for (const line of ["one.", "two.", "three."]) {
+      await adds(first, line);
+      await wait(2500);
+      await note(first);
+    }
+    const before = await note(first);
+    if (before.length < 2 || !before.some(({ isDifference }) => isDifference)) throw new Error(`nothing is shown by this run: ${before.length} saves wait, ${say(before)}`);
+    const second = await visit(ada, address);
+    const isSent = await until(second, async () => (await notes.stored()) === `${top}zero.\none.\ntwo.\nthree.\n`, 30_000);
+    check(isSent, "the second tab sends what waits in the first", say([(await notes.stored()).slice(top.length), await note(second)]));
+    await takesNone(second);
+    await wait(2000);
+    await show(second, "notes.txt");
+    await wait(2000);
+    // By turns, each behind saves that the other has let go of.
+    for (const [page, line] of [[first, "four."], [second, "five."], [first, "six."], [second, "seven."]]) {
+      await page.bringToFront();
+      await adds(page, line);
+      await wait(2500);
+      await note(first);
+    }
+    const left = await note(second);
+    console.log(`        saves that waited: ${say(before)}, and then ${say(left)}`);
+    if (left.length < 2) throw new Error(`nothing is shown by this run: ${left.length} saves wait as both tabs close`);
+    check(lacking.length === 0, "all that a waiting save is made of is on the computer with it", say(lacking));
+    const lines = ["zero.", "one.", "two.", "three.", "four.", "five.", "six.", "seven."];
+    await first.close();
+    await second.close();
+    await wait(1000);
+    const third = await visit(ada, address);
+    const lacks = async () => {
+      const said = (await notes.stored()).split("\n");
+      return lines.filter((line) => said.filter((one) => one === line).length !== 1);
+    };
+    check(await until(third, async () => (await lacks()).length === 0, 40_000), "both tabs closed, and with the next visit the file has each line once", say([await lacks(), (await notes.stored()).slice(top.length)]));
+    await wait(3000);
+    check((await waiting(third, notes.entry)).length === 0, "nothing waits any more", say(await waiting(third, notes.entry)));
+    const lost = [...ever.keys()].filter((id) => !savesAtTheServer(notes.entry).includes(id));
     check(lost.length === 0, `each of the ${ever.size} saves that ever waited is stored`, say(lost));
   },
 };

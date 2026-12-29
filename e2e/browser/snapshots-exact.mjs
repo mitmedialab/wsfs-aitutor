@@ -210,7 +210,7 @@ try {
         } else judge("save", id, kept.content);
       } else if (request.op === "snapshot") {
         const { entries } = await ask(`snapshots/${id}`, undefined, person);
-        const rebuilt = await ask("reconstruction", { entries: entries.filter((one) => one.entry === entry).map((one) => ({ ...one, id: one.entry })) }, person);
+        const rebuilt = await ask("reconstruction", { snapshot: id, entries: entries.filter((one) => one.entry === entry).map((one) => ({ ...one, id: one.entry })) }, person);
         const text = rebuilt.entries[0]?.content?.content;
         if (text === undefined) {
           total["snapshot not kept"] = (total["snapshot not kept"] ?? 0) + 1;

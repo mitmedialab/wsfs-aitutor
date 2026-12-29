@@ -20,10 +20,18 @@
  *             that the server had by then
  *             A C++ program writes two files and is stopped as the first waits, and she
  *             types in the second (`cpp-stopped`): neither is written
- *   unreadable  the backend can't say what a file says that a program adds to, and
- *             begins if it isn't there: the program is told so, and the file stays
+ *   unreadable  the backend can't say what a file says that a program adds to: the
+ *             program is told so, the file stays, and nothing else in the folder is any
+ *             harder to import. A program that waits for a busy server ends at Stop
  *   stale     a program reads a file that is closed, ben saves it, and the program
  *             writes it: that is refused, and what it wrote is in History
+ *   idioms    a program cuts a file off after a shorter text, and puts one file in
+ *             another's place (`os.replace`)
+ *   log       a program holds a file open while ben saves it, reads it once more and
+ *             then writes: closed on ada's page that is refused, and open there the
+ *             file has both lines
+ *   cold      ada presses Run before there is a kernel, and types on: what runs is
+ *             what was there as she pressed, and what the run's snapshot names
  *   snapshot  such a write waits, a classmate's typing becomes the file, and ada
  *             runs something: the snapshot names what her screen says
  *   refused   a save is turned away once, and is refused as it is sent again: the
@@ -69,10 +77,14 @@ const FAULTS = {
   stopped: ["wsfs/mutations.ts", "isWanted: () => !isWithdrawn(request.transaction)", "isWanted: () => true"],
   // A program's write is made on what the file says by then.
   stale: ["wsfs/adapters/kernel.ts", "workspace.write(path, value, undefined, madeFrom)", "workspace.write(path, value)"],
+  // What runs is the text that is there once a kernel is.
+  cold: ["workspace/Runner.svelte", "path: sharedText().file.path,\n\t\t\t\ton,", "path: sharedText().file.path,\n\t\t\t\tcode: sharedText().source,\n\t\t\t\ton,"],
+  // What a program writes was made from what the file says by then, and not from what it read as it opened it.
+  log: ["wsfs/adapters/kernel.ts", "now && isTheSame(now.contents, read)", "now"],
   // A C++ program's files are written one after another, though it was stopped.
   cpp: ["kernels/cpp/CppKernel.ts", "if (wasStopped()) say(", "if (false) say("],
-  // Whatever can't be read isn't there.
-  unreadable: ["kernels/python/worker/emscripten-fs.ts", "result.status === NOT_FOUND", "true"],
+  // A file that can't be read is begun anew by a program that may make one.
+  unreadable: ["kernels/python/worker/emscripten-fs.ts", "if (!result.ok && result.status === NOT_FOUND && isMaking)", "if (!result.ok && isMaking)"],
 };
 let planted = 0;
 const plant = async (context) => {
@@ -368,9 +380,12 @@ const scenarios = {
     const all = await enter(browser, name, ["ada"]);
     const [ada] = all.people;
     await all.create("say.py", 'print("hello")\n');
+    await all.create("helper.py", 'word = "helped"\n');
     await all.create(
       "adds.py",
       `import os
+import helper
+print("listed", "data.txt" in os.listdir(), helper.word)
 def told(what, do):
     try:
         print(what, do())
@@ -384,11 +399,13 @@ def begin():
     if not os.path.exists("data.txt"):
         with open("data.txt", "w") as file:
             file.write("begun\\n")
-    return "went on"
+        return "found none"
+    return "found it"
 told("add", add)
 told("begin", begin)
 `,
     );
+    await all.create("reads.py", 'print(open("slow.txt").read())\n');
     await wait(1500);
     await show(ada.page, "say.py");
     await wait(1500);
@@ -396,38 +413,49 @@ told("begin", begin)
     await show(ada.page, "adds.py");
     await wait(2500);
     // From before there is the file: her page would have read it as it heard of it.
-    let isBroken = true;
+    let answers = 500;
     const known = new Set((await all.ask("initialize", { outbox: [] })).entries.map(({ id }) => id));
     let refusals = 0;
     await ada.context.route(/\/entries\/[^/]+\/content/, async (route) => {
-      if (!isBroken || known.has(route.request().url().match(/\/entries\/([^/]+)\//)[1])) return route.fallback();
+      if (answers === 200 || known.has(route.request().url().match(/\/entries\/([^/]+)\//)[1])) return route.fallback();
       refusals += 1;
-      await route.fulfill({ status: 500, body: "" });
+      await route.fulfill({ status: answers, body: "" });
     });
     const data = await all.create("data.txt", BEFORE);
     await wait(2500);
-    await run(ada.page);
-    const broken = await terminalOf(ada.page, 3000);
-    if (refusals === 0) throw new Error(`nothing is shown by this run: her page never asked what data.txt says; ${broken}`);
-    check(!/loading micropip|_fill_cache/.test(broken), "a program in the same folder can import what it needs", broken.match(/The following error.{0,60}|OSError[^:]*:.{0,60}/g)?.join(" … "));
-    check(/add raises OSError/.test(broken) && !/went on|went well/.test(broken), "a program that adds to a file which can't be read, or asks whether it is there, gets an OSError", broken.slice(-700));
-    check(/data\.txt can't be read/.test(broken), "and the terminal says why", broken.slice(0, 200));
+    const press = (what) => ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: what, exact: true }).click({ timeout: 10_000 });
+    /** The file in front, run: whether it ended well and what it printed, if it ends within `most` ms. */
+    const runIt = async (most = 60_000) => {
+      const before = (await runsOf(ada.page)).length;
+      await press("Run");
+      const isOver = await until(ada.page, async () => (await runsOf(ada.page)).length > before && (await runsOf(ada.page)).every(([ok]) => ok !== "running"), most);
+      return { isOver, terminal: await terminalOf(ada.page, 4000) };
+    };
+    const broken = await runIt();
+    if (refusals === 0) throw new Error(`nothing is shown by this run: her page never asked what data.txt says; ${broken.terminal}`);
+    check(broken.isOver && /listed True helped/.test(broken.terminal), "a program beside a file that can't be read runs, finds it in the folder, and imports what is there", say(broken).slice(0, 700));
+    check(/add raises OSError/.test(broken.terminal), "to open the file raises an OSError", broken.terminal.slice(-300));
+    check(/begin found it/.test(broken.terminal), "to ask whether it is there answers that it is");
+    check(/data\.txt can't be read/.test(broken.terminal), "and the terminal says why", broken.terminal.slice(0, 200));
     await wait(3000);
     check((await data.stored()) === BEFORE, "the file says what it did", say(await data.stored()));
-    isBroken = false;
-    await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
-    await until(ada.page, async () => (await runsOf(ada.page)).filter(([ok]) => ok !== "running").length === 2, 40_000);
+    answers = 200;
+    const well = await runIt();
     await wait(3000);
-    check((await data.stored()) === `${BEFORE}9,more\n`, "once it can be read, the same program adds its line", say([await data.stored(), (await runsOf(ada.page)).at(-1)]));
-    if ((await runsOf(ada.page)).at(-1)?.[0] !== "running") return;
-    // How somebody gets out of it.
-    const button = (name) => ada.page.locator('[data-region="file"]:visible').getByRole("button", { name, exact: true }).click({ timeout: 10_000 });
-    await button("Stop").catch((reason) => console.log(`        Stop can't be pressed: ${reason.message.split("\n")[0]}`));
-    await until(ada.page, async () => (await runsOf(ada.page)).at(-1)?.[0] !== "running", 30_000);
-    console.log(`        after Stop: ${say((await runsOf(ada.page)).at(-1))}`);
-    await button("Run").catch((reason) => console.log(`        Run can't be pressed: ${reason.message.split("\n")[0]}`));
-    await until(ada.page, async () => (await runsOf(ada.page)).length === 3 && (await runsOf(ada.page)).at(-1)[0] !== "running", 40_000);
-    console.log(`        and run again: ${say((await runsOf(ada.page)).at(-1))}; the file says ${say(await data.stored())}`);
+    check(well.isOver && (await data.stored()) === `${BEFORE}9,more\n`, "once it can be read, the same program adds its line", say([well.isOver, await data.stored()]));
+
+    // One that waits for a server which is busy, for as long as that takes, until Stop.
+    answers = 503;
+    await all.create("slow.txt", "here at last\n");
+    await show(ada.page, "reads.py");
+    await wait(1500);
+    const { isOver: isOverAlone } = await runIt(8000);
+    check(!isOverAlone && /waiting to read slow\.txt/.test(await terminalOf(ada.page)), "a program waits for a file while the server is busy, and says so", say(await terminalOf(ada.page)));
+    await press("Stop");
+    check(await until(ada.page, async () => (await runsOf(ada.page)).every(([ok]) => ok !== "running"), 15_000), "Stop ends it", say(await runsOf(ada.page)));
+    answers = 200;
+    const again = await runIt();
+    check(again.isOver && /here at last/.test(again.terminal), "and the next run reads the file", say(again));
   },
 
   stale: async (browser, name) => {
@@ -460,6 +488,123 @@ told("begin", begin)
     check(await areSame([ada, ben], data.stored), "both screens say what the file does", await allSaid([ada, ben], data.stored));
   },
 
+  idioms: async (browser, name) => {
+    const all = await enter(browser, name, ["ada"]);
+    const [ada] = all.people;
+    const rows = await all.create("rows.json", '{"rows": [10, 20, 30, 40, 50, 60]}');
+    const kept = await all.create("kept.txt", "the old one, and longer\n");
+    await all.create(
+      "tidies.py",
+      `import json, os
+with open("rows.json", "r+") as file:
+    all = json.load(file)
+    file.seek(0)
+    json.dump({"rows": all["rows"][:1]}, file)
+    file.truncate()
+print("reads", json.load(open("rows.json")))
+with open("kept.txt.new", "w") as file:
+    file.write("the new one\\n")
+os.replace("kept.txt.new", "kept.txt")
+print("has", open("kept.txt").read().strip(), sorted(one for one in os.listdir() if "kept" in one))
+`,
+    );
+    await wait(1500);
+    await show(ada.page, "tidies.py");
+    await wait(1500);
+    await run(ada.page);
+    const [ended, terminal] = await endOf(ada.page);
+    check(ended === "true" && /reads \{'rows': \[10\]\}/.test(terminal) && /has the new one \['kept\.txt'\]/.test(terminal), "the program reads back what it wrote", say([ended, terminal]));
+    await wait(3000);
+    check((await rows.stored()) === '{"rows": [10]}', "a shorter text written over a longer one, and cut off there, is the whole file", say(await rows.stored()));
+    check((await kept.stored()) === "the new one\n", "os.replace puts the new file in the old one's place, with its history", say(await kept.stored()));
+    const names = (await all.ask("initialize", { outbox: [] })).entries.filter(({ deleted, name }) => !deleted && name.startsWith("kept")).map(({ name }) => name);
+    check(!names.includes("kept.txt.new"), "and there is no other", say(names));
+  },
+
+  log: async (browser, name) => {
+    const all = await enter(browser, name, ["ada", "ben"]);
+    const { people: [ada, ben], ask } = all;
+    await all.create("say.py", 'print("hello")\n');
+    await wait(1500);
+    await show(ada.page, "say.py");
+    await wait(1500);
+    await run(ada.page);
+    // Closed on her page, and then open there, where both can be had.
+    for (const isOpen of [false, true]) {
+      const file = isOpen ? "open.txt" : "closed.txt";
+      const log = await all.create(file, "start\n");
+      await all.create(`${file}.py`, `import time\nlog = open("${file}", "a")\nprint("it is open", flush=True)\ntime.sleep(18)\nprint("reads", open("${file}").read().split())\nlog.write("by the program\\n")\nlog.close()\nprint("closed")\n`);
+      await wait(1500);
+      await show(ben.page, file);
+      if (isOpen) await show(ada.page, file);
+      await wait(1500);
+      await show(ada.page, `${file}.py`);
+      await wait(2000);
+      await ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true }).click();
+      if (!(await until(ada.page, async () => /it is open/.test(await terminalOf(ada.page)), 30_000))) throw new Error("the program never opened the file");
+      await typeAtEnd(ben.page, "ben's.\n");
+      if (!(await until(ben.page, async () => (await log.stored()) === "start\nben's.\n", 12_000))) throw new Error("nothing is shown by this run: ben's line got to the file too late");
+      const [ended, terminal] = await endOf(ada.page);
+      check(/reads \['start', "ben's\."\]/.test(terminal), `${file}: the program, which had it open, reads it again and sees ben's line`, say(terminal));
+      await wait(4000);
+      const said = await log.stored();
+      if (isOpen) check(ended === "true" && ["start", "ben's.", "by the program", ""].every((line) => said.split("\n").filter((one) => one === line).length === 1), "open.txt has ben's line and the program's, once each", say([ended, said, terminal]));
+      else {
+        check(ended === "false" && /somebody else had changed it/.test(terminal), "closed.txt: what it writes then is refused, and the terminal says why", say([ended, terminal]));
+        check(said === "start\nben's.\n", "the file has ben's line still", say(said));
+        const { versions } = await ask(`entries/${log.entry}/history?limit=20`);
+        const texts = [];
+        for (const one of versions) texts.push([one.origin, one.standing, (await ask(`entries/${log.entry}/content?${one.kept ? `kept=${one.kept}` : `content=${one.transaction}`}`)).content]);
+        check(texts.some(([, standing, text]) => standing !== "applied" && text === "start\nby the program\n"), "and what the program wrote is in its History", say(texts));
+      }
+      await show(ada.page, file);
+      await wait(2000);
+      check(await areSame([ada, ben], log.stored), "both screens say what the file does", await allSaid([ada, ben], log.stored));
+    }
+  },
+
+  cold: async (browser, name) => {
+    // No kernel is there until her page is let have one.
+    let letCome;
+    const isLet = new Promise((resolve) => (letCome = resolve));
+    let held = 0;
+    const all = await classmates(browser, `knows-${name}`, ["ada"], {
+      height: 1400,
+      prepare: async (context) => {
+        await plant(context);
+        await context.route(/pyodide[^?]*\.wasm/, async (route) => {
+          held += 1;
+          await isLet;
+          await route.fallback().catch(() => undefined);
+        });
+      },
+    });
+    const [ada] = all.people;
+    const program = await all.create("cold.py", 'print("as it was")\n');
+    await wait(1500);
+    await show(ada.page, "cold.py");
+    await wait(2000);
+    await typeAtEnd(ada.page, 'print("typed before")\n', 20);
+    const press = ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true });
+    const before = new Set(ada.sent.keys());
+    await press.click();
+    const pressed = await textInFront(ada.page);
+    await typeAtEnd(ada.page, 'print("typed since")\n', 60);
+    await wait(3000);
+    if (held === 0) throw new Error("nothing is shown by this run: no kernel was held back");
+    check((await runsOf(ada.page)).at(-1)?.[0] === "running", "with no kernel yet the run waits, and she types on", say(await runsOf(ada.page)));
+    letCome();
+    await until(ada.page, async () => (await runsOf(ada.page)).every(([ok]) => ok !== "running"), 120_000);
+    const terminal = await terminalOf(ada.page);
+    check(/as it was typed before/.test(terminal) && !/typed since/.test(terminal), "what ran is what was there as she pressed Run", say(terminal));
+    await wait(4000);
+    const [taken] = [...ada.sent].filter(([id, { op }]) => op === "snapshot" && !before.has(id)).map(([id]) => id);
+    const { entries } = await all.ask(`snapshots/${taken}`);
+    const rebuilt = await all.ask("reconstruction", { snapshot: taken, entries: entries.filter((one) => one.entry === program.entry).map((one) => ({ ...one, id: one.entry })) });
+    check(rebuilt.entries[0]?.content?.content === pressed, "and what the run's snapshot names", say([rebuilt.entries[0]?.content?.content, pressed]));
+    check(/typed since/.test(await program.stored()), "what she typed since is in the file", say(await program.stored()));
+  },
+
   snapshot: async (browser, name) => {
     const all = await enter(browser, name, ["ada", "ben"]);
     const { ada, ben, data } = await programWrites(all, "busy");
@@ -480,7 +625,7 @@ told("begin", begin)
     ada.letGo();
     await wait(6000);
     const { entries } = await all.ask(`snapshots/${taken}`);
-    const rebuilt = await all.ask("reconstruction", { entries: entries.filter((one) => one.entry === data.entry).map((one) => ({ ...one, id: one.entry })) });
+    const rebuilt = await all.ask("reconstruction", { snapshot: taken, entries: entries.filter((one) => one.entry === data.entry).map((one) => ({ ...one, id: one.entry })) });
     const named = rebuilt.entries[0]?.content?.content;
     check(shown.includes("9,hedy"), "her screen says what ben typed", say(shown));
     check(named === shown, "the snapshot of her run names what her screen said", say([named, shown]));

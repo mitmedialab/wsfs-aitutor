@@ -247,7 +247,9 @@ ONLY=waiting FAULT=saves-again DEV_ID=<id> node e2e/browser/outside-writes.mjs
 be wrong: a file that others began to type in since the page was loaded (`late`), one
 that a program on this page wrote and nobody has yet (`program`, and with Stop pressed
 as it waits, `program-stopped`, `cpp-stopped`), a program that can't read a file
-(`unreadable`) or writes one that a classmate saved meanwhile (`stale`), what a snapshot
+(`unreadable`), writes one that a classmate saved meanwhile (`stale`, and `log` with the
+file held open), or cuts one short and replaces another (`idioms`), a run pressed before
+there is a kernel (`cold`), what a snapshot
 names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
 write from outside in the same moment as a save (`moment`). `solo` looks for one
 student's name and "run" in History, and `together` counts how many of two people's
@@ -286,7 +288,8 @@ WAITS=0 DEV_ID=<id> node e2e/browser/incomplete.mjs   # without waiting for `owe
 `browser/left-behind.mjs` is about what a page leaves on its computer as it goes, and
 whether the next visit finds it: after a backup was put back that the page had only
 just heard of (`set-back`), and from a tab that crashed with saves waiting behind some
-that another tab had sent (`two-tabs`). `set-back` has to be alone on the stack:
+that another tab had sent (`two-tabs`), or from two tabs whose saves wait behind each
+other's (`both-tabs`). `set-back` has to be alone on the stack:
 
 ```bash
 DEV_ID=<id> node e2e/browser/left-behind.mjs

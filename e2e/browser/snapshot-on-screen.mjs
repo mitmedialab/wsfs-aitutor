@@ -90,7 +90,7 @@ try {
           await fetch(`${api}/reconstruction`, {
             method: "POST",
             headers: { ...headers, "content-type": "application/json" },
-            body: JSON.stringify({ entries }),
+            body: JSON.stringify({ snapshot, entries }),
           })
         ).json();
         return answer.entries.map((one) => one.content?.content ?? "").join("\n");
