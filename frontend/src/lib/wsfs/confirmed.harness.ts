@@ -15,19 +15,20 @@ const one = (id = "E-1", name = "one.py"): Metadata =>
     parent_version: "V-1",
     deleted_version: "V-1",
     content_version: "V-1",
+    document: "D-0",
   }) as Metadata;
 
-const event = (type: StreamEvent["type"], value: unknown, id = "E-1") =>
-  ({ type, id, transaction: "TX-9", value }) as unknown as StreamEvent;
+const event = (type: StreamEvent["type"], value: unknown, id = "E-1", document?: string) =>
+  ({ type, id, transaction: "TX-9", value, document }) as unknown as StreamEvent;
 
 /** `E-1` after one event of `type` carrying `value` (a create brings `value` whole). */
-export const afterEvent = (type: StreamEvent["type"], value: unknown) => {
+export const afterEvent = (type: StreamEvent["type"], value: unknown, document?: string) => {
   const map = snapshot([one()]);
   if (type === "create") {
     const newEntry = { ...one(), ...(value as object) } as Metadata;
     return applyEvent(map, event("create", newEntry, newEntry.id)).get(newEntry.id);
   }
-  return applyEvent(map, event(type, value)).get("E-1");
+  return applyEvent(map, event(type, value, "E-1", document)).get("E-1");
 };
 
 export const applyWithoutMutating = () => {

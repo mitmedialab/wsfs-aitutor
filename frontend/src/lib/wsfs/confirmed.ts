@@ -43,12 +43,14 @@ const applyDelete: Reducer = (entry, { transaction, value }) => ({
 });
 
 /**
- * A write says only that content changed. It carries no payload by design, so
- * what it advances is the token -- and the token is what invalidates a cache.
+ * A write says only that content changed, and which of its documents the file
+ * has, if it has any. It carries no payload by design, so what it advances is the
+ * token -- and the token is what invalidates a cache.
  */
-const applyWrite: Reducer = (entry, { transaction }) => ({
+const applyWrite: Reducer = (entry, { transaction, document }) => ({
   ...entry,
   content_version: transaction,
+  document: document ?? null,
 });
 
 const CHANGES: Record<Exclude<StreamEvent["type"], "create">, Reducer> = {
@@ -103,6 +105,13 @@ declare namespace applyEvent {
     "matches",
     { name: "m.py"; parent: "F-2"; name_version: "TX-9"; parent_version: "TX-9" }
   >;
+  /** a write says which document the file has, and one that says none has none: a page that guessed would begin another */
+  export type WriteInADocument = Expect<
+    Invoke<typeof afterEvent, [type: "write", value: "TX-9", document: "D-1"]>,
+    "matches",
+    { content_version: "TX-9"; document: "D-1"; name_version: "V-1" }
+  >;
+  export type WriteOfBytes = Expect<Invoke<typeof afterEvent, [type: "write", value: "TX-9"]>, "matches", { content_version: "TX-9"; document: null }>;
   /** a move to the root may leave `parent` out, and the root is null */
   export type MoveToRoot = Expect<
     Invoke<typeof afterEvent, [type: "move", value: { name: "m.py" }]>,
