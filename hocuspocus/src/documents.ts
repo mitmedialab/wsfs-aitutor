@@ -646,8 +646,9 @@ export class LiveDocuments {
             return undefined;
           },
         );
-        // Forgotten: on with the next.
-        if (edits === undefined) continue;
+        // Forgotten: on with the next. So is one that waits no more by now, which another made
+        // while this asked (`#store`, after it was refused): its words are in the document.
+        if (edits === undefined || !kept.writes.has(key)) continue;
         if (edits === null) console.warn(`${document.name}: write ${key} can't be read by the backend, and is let go`);
         else copy.transact(() => makeEdits(copy.getText(CONTENT), edits));
         if (!isOpen()) return;
@@ -715,9 +716,8 @@ export class LiveDocuments {
 
   async #store(document: Document): Promise<void> {
     const kept = this.#keptOf(document);
-    const { making } = kept;
     // Hocuspocus destroys a document only after its last store, so one that is destroyed has nothing to say.
-    if (this.#stage === "finished" || document.isDestroyed || (!this.#isUnstored(document) && making === undefined)) return;
+    if (this.#stage === "finished" || document.isDestroyed || (!this.#isUnstored(document) && kept.making === undefined)) return;
     clearTimeout(kept.again);
     kept.again = undefined;
     if (kept.isSuperseded) {
@@ -729,15 +729,31 @@ export class LiveDocuments {
       // before, the store would be the newest without it, and could be a version without it.
       try {
         const claimed = (kept.lists += 1);
+        // Under a new name: whatever this process still has on its way under the old one,
+        // described before the other's document was taken in, is refused from here on too.
+        kept.loader = randomUUID();
         const listed = await this.#backend.load(readRoom(document.name), kept.loader);
         if (document.isDestroyed) return;
         kept.isSuperseded = false;
         if (listed.state !== null) Y.applyUpdate(document, decode(listed.state), MADE_HERE);
+        // A WRITE THAT WAITS NO MORE WAS MADE BY WHOEVER STORED THAT, and is in the document
+        // now, in their characters. It is not made here again, and a copy that has it in
+        // characters of its own is dropped: stored, the words would be there twice. (After the
+        // database was put back to before the write, the file has it no more either.)
+        const waits = new Set(listed.updates.map(({ key }) => key));
+        for (const key of [...kept.writes.keys()]) {
+          if (waits.has(key)) continue;
+          kept.writes.delete(key);
+          kept.made.add(key);
+          if (kept.making?.key === key) kept.making = undefined;
+        }
+        if (kept.writes.size === 0) kept.writesSince = undefined;
         this.#takeIn(document, listed, claimed);
       } catch (problem) {
         return this.#failed(document, kept, problem);
       }
     }
+    const { making } = kept;
     const isQuiet = this.#stage === "finishing" || document.getConnectionsCount() === 0 || Date.now() - kept.typedAt >= this.#timing.quietMs * 0.9;
     // With a write from outside, the copy that has it is stored, and all the document says besides:
     // what was typed since, and the updates that are named below.

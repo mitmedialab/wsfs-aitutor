@@ -80,7 +80,7 @@ export class FakeBackend {
   readonly merged: unknown[] = [];
   listed: unknown[] = [];
   /** As it has said where a write goes, before that is heard. */
-  onMerge?: () => void;
+  onMerge?: () => void | Promise<void>;
   /** As it has read what it answers a load, before that is heard. */
   onLoad?: () => void | Promise<void>;
   /** What it last answered when asked where a write goes. */
@@ -188,7 +188,7 @@ export class FakeBackend {
       if (found >= 0) place = found + length;
     }
     const removed = before.slice(at, at + remove);
-    this.onMerge?.();
+    await this.onMerge?.();
     this.answeredMerge = { edits: [{ at: place, remove: text.startsWith(removed, place) ? remove : 0, insert }] };
     return say(200, this.answeredMerge);
   }

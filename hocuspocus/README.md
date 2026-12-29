@@ -191,8 +191,14 @@ revision doesn't keep it out: the next process has stored nothing yet, so the
 dead one's is the newest. A process that lives and is refused (the database
 was put back to a day before it loaded the document, or another process
 loaded it) asks for the document again under its name, which makes it the
-loader, takes into its document what is stored there by then, and stores:
-nothing of either is lost.
+loader under a new name, takes into its document what is stored there by
+then, and stores: nothing of either is lost. A write that waits no more by
+then was made by whoever stored that: it is not made here again, and a copy
+of this process's that has it is dropped, so its words are not there twice.
+Only one store with a write is ever taken, whoever's: the backend takes
+stores of one document one at a time, and the other process is refused or
+loads what has it. Two hosts running at once are still not how this service
+is run: each store of one makes the other ask and store again.
 
 A document that was put down is never stored again, and nothing is taken into
 it: an answer of the backend that comes after that is asked for again, of the

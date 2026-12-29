@@ -1209,15 +1209,15 @@ test("a process that was stopped with a question under way asks nothing more onc
 });
 
 /** What another host that is alive does: it loads the document, and stores it with something of its own in it. */
-const storeAsAnother = async (loader: string, what: string) => {
-  const at = `${world.backendUrl}/internal/documents/${ENTRY}/${NAME}`;
+const storeAsAnother = async (loader: string, what: string, at = 0, wrote: string | null = null) => {
+  const where = `${world.backendUrl}/internal/documents/${ENTRY}/${NAME}`;
   const headers = { authorization: `Bearer ${SECRET}`, "content-type": "application/json" };
-  const { state, revision } = (await (await fetch(`${at}?loader=${loader}`, { headers })).json()) as { state: string; revision: number };
+  const { state, revision } = (await (await fetch(`${where}?loader=${loader}`, { headers })).json()) as { state: string | null; revision: number };
   const doc = new Y.Doc();
-  Y.applyUpdate(doc, new Uint8Array(Buffer.from(state, "base64")));
-  doc.getText(CONTENT).insert(0, what);
-  const store = { state: encode(Y.encodeStateAsUpdate(doc)), text: textOf(doc), revision: Math.max(revision + 1, Date.now() * 1000), quiet: true, absorbed: [], wrote: null, loader };
-  assert.equal((await fetch(at, { method: "PUT", headers, body: JSON.stringify(store) })).status, 200);
+  Y.applyUpdate(doc, state === null ? buildSeed(NAME, backend.seed) : new Uint8Array(Buffer.from(state, "base64")));
+  doc.getText(CONTENT).insert(at, what);
+  const store = { state: encode(Y.encodeStateAsUpdate(doc)), text: textOf(doc), revision: Math.max(revision + 1, Date.now() * 1000), quiet: true, absorbed: [], wrote, loader };
+  assert.equal((await fetch(where, { method: "PUT", headers, body: JSON.stringify(store) })).status, 200);
 };
 
 test("two hosts that live and take turns lose nothing of each other's: one that is refused takes in what the other stored", async () => {
@@ -1235,6 +1235,31 @@ test("two hosts that live and take turns lose nothing of each other's: one that 
   await storeAsAnother("33333333-3333-4333-8333-33333333abce", "again ");
   ada.type(ada.text().length, "end\n");
   await until("both again", () => backend.kept === "again theirs ada one\nmore\nend\n" && backend.text === backend.kept && ada.text() === backend.kept);
+});
+
+test("a write that another host made while this one asked where it goes is not made again by this one", async () => {
+  const ada = await open("ada");
+  backend.mergeMs = 300;
+  const key = backend.write(4, "two\n");
+  void world.service.documents.pull(ROOM).catch(() => undefined);
+  await until("this one asks where the write goes", () => backend.merged.length === 1);
+  // The other loads, makes the write in characters of its own, and stores: the write waits no more.
+  await storeAsAnother("33333333-3333-4333-8333-33333333abcd", "two\n", 4, key);
+  assert.deepEqual([backend.kept, backend.waiting.length], ["one\ntwo\n", 0]);
+  await until("this one was refused, and stored", () => backend.superseded > 0 && backend.loader !== "33333333-3333-4333-8333-33333333abcd" && backend.stores.length >= 2);
+  await wait(300);
+  assert.deepEqual([backend.kept, backend.text, ada.text(), backend.merges], ["one\ntwo\n", "one\ntwo\n", "one\ntwo\n", 1]);
+});
+
+test("a write that another host made as this one was told where it goes is not stored twice with this one's copy", async () => {
+  const ada = await open("ada");
+  const key = backend.write(4, "two\n");
+  // The other's store is taken between the answer to this one's question and this one's store of its copy.
+  backend.onMerge = () => ((backend.onMerge = undefined), storeAsAnother("33333333-3333-4333-8333-33333333abcd", "two\n", 4, key));
+  void world.service.documents.pull(ROOM).catch(() => undefined);
+  await until("this one was refused, and stored", () => backend.superseded > 0 && backend.loader !== "33333333-3333-4333-8333-33333333abcd" && backend.stores.length >= 2);
+  await wait(300);
+  assert.deepEqual([backend.kept, backend.text, ada.text(), backend.merges], ["one\ntwo\n", "one\ntwo\n", "one\ntwo\n", 1]);
 });
 
 test("stopped while the backend never answers, it says what was not stored when its time is up, and not when the backend would have been given up on", async () => {
