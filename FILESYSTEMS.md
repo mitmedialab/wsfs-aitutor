@@ -182,7 +182,10 @@ name in a word or two (`originLabels` in
 `frontend/src/lib/workspace/versions.ts`;
 [SYNCING.md](SYNCING.md#where-a-version-came-from) says who sets it): a pause in the typing, a run, a
 question to the tutor, leaving the file, a whole file written, an earlier
-version put back, the tutor, or a program. *Merged typing* is what several
+version put back, the tutor, or a program. *Saved from the shared document* is
+what a page found in the file's document and not in the file, typed by others or by
+nobody known. It is by the person whose page saved it, who need not have typed any
+of it. *Merged typing* is what several
 people typed at once, put together. It was on nobody's screen when it was
 made. What the tutor wrote is "for" a person, not "by"
 them. Saves in a row count as one only if they were made for the same

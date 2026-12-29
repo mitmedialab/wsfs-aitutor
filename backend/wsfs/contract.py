@@ -370,9 +370,9 @@ class Save(TransactionRequest):
     origin: StatedOrigin | None = None
     """What made the browser save (`Origin`): a pause in `typing`, a `run`, a
     `question` for the tutor, or `leaving` the file; `rescue` when the page
-    saves what the document had and the file lacked, which others typed. Absent
-    is `typing`. Kept with the version, and with the text when it is kept
-    beside the file or refused."""
+    saves what the document had and the file lacked, which others typed, or
+    nobody known. Absent is `typing`. Kept with the version, and with the text
+    when it is kept beside the file or refused."""
 
 
 class SeenEntry(BaseModel):
