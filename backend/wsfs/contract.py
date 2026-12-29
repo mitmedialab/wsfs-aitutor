@@ -362,8 +362,10 @@ class Save(TransactionRequest):
     content: Annotated[str, BeforeValidator(storable)]
     """All of the text on the author's screen."""
     update: str
-    """A Yjs update, in base64: all that the author's document has beyond their
-    last save that was answered, whoever typed it. More than that does no harm.
+    """A Yjs update, in base64: all that the author's document has beyond what
+    this backend has told their page that it has (an answered save, a document
+    that it handed over), whoever typed it and whatever the documents' host
+    has of it. More than that does no harm.
     Nobody here reads it: it waits for the host."""
     origin: StatedOrigin | None = None
     """What made the browser save (`Origin`): a pause in `typing`, a `run`, a

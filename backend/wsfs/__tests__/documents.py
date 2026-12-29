@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import update
-from sqlmodel import col, select
+from sqlmodel import col, delete, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from conftest import TestSession
@@ -418,10 +418,66 @@ async def test_a_store_while_people_type_puts_off_being_asked(world: World) -> N
     assert await _owed(world, aged=True) == [first]
     assert await world.host.store(room, quiet=False) == 200
     assert await _owed(world) == []
-    # A store that is too late pays nothing, nor one with something waiting.
+    # A store that is too late pays nothing.
     path, says = world.host.say(room, quiet=True)
     assert (await world.host.ask("PUT", path, json=says | {"revision": 1})).status_code == 200
     assert await _owed(world, aged=True) == [first]
+
+
+async def test_what_is_owed_is_owed_since_the_first_that_asked_for_it(world: World) -> None:
+    """The one that has waited longest is come for first, and a document that
+    is saved in every few seconds is not put off for good by that."""
+    first = await world.create_file("one\n")
+    world.host.is_away = True
+    ada = Browser(world)
+    world.tabs.append(ada)
+    await ada._begin(first, first, "one\n")  # pyright: ignore[reportPrivateUsage]
+    ada.type("two\n")
+    await ada.save()
+    assert await _owed(world, aged=True) == [first]
+    since = (await _row(world.entry)).owed_since  # pyright: ignore[reportOptionalMemberAccess]
+    async with db.session() as session:  # nothing waits but what is owed
+        await session.exec(delete(DocumentUpdate))
+        await session.commit()
+    ada.type("three\n")
+    await ada.save()
+    assert (await _row(world.entry)).owed_since == since  # pyright: ignore[reportOptionalMemberAccess]
+    async with db.session() as session:
+        await session.exec(delete(DocumentUpdate))
+        await session.commit()
+    assert await _owed(world) == [first]
+
+
+async def test_a_deleted_file_s_document_is_not_come_for_though_it_is_owed(world: World) -> None:
+    """Nothing it says is a version until an undelete, and a host that is
+    asked to come for what it can do nothing about says that it is behind for
+    as long as the file is deleted."""
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    ada.type("typed\n")
+    ada.sync()
+    assert await world.host.store(await world.room(), quiet=False) == 200
+    assert await _owed(world, aged=True) == [first]
+    seen = SeenVersions(name_version=first, parent_version=first, deleted_version=first, content_version=first)
+    assert isinstance(await world.submit(Delete(transaction=mint(), id=world.entry, seen_versions=seen)), Acknowledgment)
+    assert (await _row(world.entry)).owed_since is not None  # pyright: ignore[reportOptionalMemberAccess]
+    assert await _owed(world, aged=True) == []
+
+
+async def test_a_key_lets_go_of_nothing_that_waits_for_another_file(world: World) -> None:
+    """Neither what a browser brought nor a write."""
+    first = await world.create_file("one\n")
+    ada = await Browser(world).open()
+    world.host.acts = False
+    ada.type("typed\n")
+    await ada.save()
+    _ = await world.write("two\n")
+    one, keys = world.entry, await _updates(world.entry)
+    assert len(keys) == 2
+    second = await world.create_file("x\n")
+    assert (await _load(world.entry, second))[0] == 200
+    status, _ = await _store(world.entry, second, _says("x\n", 1, absorbed=keys, wrote=keys[1]))
+    assert status == 200 and await _updates(one) == keys
 
 
 async def test_what_was_typed_in_a_deleted_file_is_come_for_once_it_is_back(world: World) -> None:

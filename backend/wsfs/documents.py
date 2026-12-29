@@ -49,9 +49,10 @@ from base64 import b64encode
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, literal_column
+from sqlalchemy import case, func, literal_column, null
 from sqlalchemy import select as select_columns
 from sqlalchemy import update as change
 from sqlalchemy.dialects.postgresql import aggregate_order_by
@@ -135,85 +136,6 @@ async def wait_for_merge(session: AsyncSession, entry: UUID, name: UUID, *, base
     await session.flush()
 
 
-async def find_oldest_write(session: AsyncSession, entry: UUID) -> UUID | None:
-    """The version before the oldest write that the document has yet to be
-    given: the newest that the document as it is stored includes. None when no
-    write waits."""
-    rows = await session.exec(
-        select(DocumentUpdate.base)
-        .where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.kind) == Waiting.WRITE)
-        .order_by(col(DocumentUpdate.id))
-        .limit(1)
-    )
-    return rows.first()
-
-
-async def read(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> StoredDocument | None:
-    """The file's document `name` as it is stored. None when it has no such one:
-    it may have got another since the name was read.
-
-    Raises `text.DamagedText` for one that is still the text it began with, when
-    that can't be read."""
-    # In ONE statement, which sees one moment: loading takes no lock. Read apart,
-    # a store in between gives either a state without updates that it let go of,
-    # or a write that waits beside a state that has it, which the host would
-    # then make of the document a second time. So whatever is listed here is
-    # not in this state.
-    row = (
-        await session.execute(
-            select_columns(
-                col(FileDocument.state),
-                col(FileDocument.revision),
-                _WAITING_WITH_IT,
-                _OLDEST_WRITE_WITH_IT,
-                col(Head.content_version),
-                col(Head.deleted),
-            )
-            .join(Head, col(Head.entry_id) == col(FileDocument.entry_id))
-            .where(col(FileDocument.entry_id) == entry, col(FileDocument.name) == name)
-        )
-    ).first()
-    if row is None:
-        return None
-    state, revision, waiting, behind, newest, is_deleted = row
-    return StoredDocument(
-        state=None if state is None else b64encode(state).decode(),
-        seed=await read_seed(session, text, entry, name) if state is None else None,
-        revision=revision,
-        updates=[
-            HandedIn.model_validate(one | {"update": one["update"] and one["update"].replace("\n", "")})
-            for one in waiting
-        ],
-        includes=None if is_deleted else behind or newest,
-    )
-
-
-async def find_included(session: AsyncSession, entry: UUID) -> UUID | None:
-    """The newest version of the file's text that its document includes, once
-    that has what is stored of it and every update that waits: the version
-    before the oldest write that waits, and the file's newest when none does.
-    None for a deleted file.
-
-    WHY THAT ONE. Every version is made by a save, by the host, or by a write
-    from outside. A save hands in all that its author's document had beyond
-    their last save, so its words are in what is stored or in an update that
-    waits. The host's version is its own state. A write waits as a row until
-    the host has made it of the document, and the versions after it are not
-    included until then.
-
-    The one thing this can't know: what a page got from the host by websocket,
-    saved as part of its text, and the host died before storing. Its author's
-    page has it and brings it back; until then the document lacks a few
-    seconds of somebody else's typing that the newest version has."""
-    behind = await find_oldest_write(session, entry)
-    row = (
-        await session.exec(select(Head.content_version, Head.deleted).where(col(Head.entry_id) == entry))
-    ).first()
-    if row is None or row[1]:
-        return None
-    return behind or row[0]
-
-
 _OLDEST_WRITE_WITH_IT = (
     select(DocumentUpdate.base)
     .where(
@@ -226,8 +148,27 @@ _OLDEST_WRITE_WITH_IT = (
     .correlate(FileDocument)
     .scalar_subquery()
 )
-"""`find_oldest_write`, of the document of the row it is read with."""
+"""The version before the oldest write that the document it is read with has
+yet to be given. Null when no write waits."""
 
+_INCLUDED_WITH_IT = case(
+    (col(Head.deleted), null()), else_=func.coalesce(_OLDEST_WRITE_WITH_IT, col(Head.content_version))
+)
+"""The newest version of the file's text that its document includes, once
+that has what is stored of it and every update that waits: the version
+before the oldest write that waits, and the file's newest when none does.
+Null for a deleted file. Read with the document's row and the file's head
+(`_of_document`).
+
+WHY THAT ONE. Every version is made by a save, by the host, or by a write
+from outside. A save hands in all that its author's document had beyond
+what this backend had told that page it has, whoever typed it
+(`RoomStore.#beyond` in the browser). That the host sent a page somebody's
+words says nothing of what is stored here, so a save whose text has them
+brings them too, and the host may die before it stores them: every word of
+a save is in what is stored or in an update that waits. The host's version
+is its own state. A write waits as a row until the host has made it of the
+document, and the versions after it are not included until then."""
 
 _WAITING_WITH_IT = (
     select(
@@ -242,7 +183,7 @@ _WAITING_WITH_IT = (
                         "kind",
                         col(DocumentUpdate.kind),
                         "update",
-                        func.encode(col(DocumentUpdate.update), "base64"),  # with line ends, which `read` takes out
+                        func.encode(col(DocumentUpdate.update), "base64"),  # with line ends, which `_handed_in` takes out
                         "base",
                         col(DocumentUpdate.base),
                         "after",
@@ -261,7 +202,74 @@ _WAITING_WITH_IT = (
     .scalar_subquery()
 )
 """Everything that waits for the document of the row it is read with, oldest
-first, as `HandedIn` says it."""
+first: what browsers brought, and every write (`_handed_in`)."""
+
+
+def _handed_in(waiting: list[dict[str, Any]]) -> list[HandedIn]:
+    return [
+        HandedIn.model_validate(one | {"update": one["update"] and one["update"].replace("\n", "")}) for one in waiting
+    ]
+
+
+async def _of_document(session: AsyncSession, entry: UUID, name: UUID | None, *columns: Any) -> Any | None:
+    """These of the file's document, and of `name` only when one is given, all
+    as they were at one moment. None when the file has no such document."""
+    named = () if name is None else (col(FileDocument.name) == name,)
+    return (
+        await session.execute(
+            select_columns(*columns)
+            .select_from(FileDocument)
+            .join(Head, col(Head.entry_id) == col(FileDocument.entry_id))
+            .where(col(FileDocument.entry_id) == entry, *named)
+        )
+    ).first()
+
+
+async def find_oldest_write(session: AsyncSession, entry: UUID) -> UUID | None:
+    """The version before the oldest write that the document has yet to be
+    given. None when no write waits."""
+    row = await _of_document(session, entry, None, _OLDEST_WRITE_WITH_IT)
+    return None if row is None else row[0]
+
+
+async def read(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> StoredDocument | None:
+    """The file's document `name` as it is stored. None when it has no such one:
+    it may have got another since the name was read.
+
+    Raises `text.DamagedText` for one that is still the text it began with, when
+    that can't be read."""
+    # In ONE statement, which sees one moment: loading takes no lock. Read apart,
+    # a store in between gives either a state without updates that it let go of,
+    # or a write that waits beside a state that has it, which the host would
+    # then make of the document a second time. So whatever is listed here is
+    # not in this state.
+    row = await _of_document(
+        session,
+        entry,
+        name,
+        col(FileDocument.state),
+        col(FileDocument.revision),
+        _WAITING_WITH_IT,
+        _INCLUDED_WITH_IT,
+    )
+    if row is None:
+        return None
+    state, revision, waiting, included = row
+    return StoredDocument(
+        state=None if state is None else b64encode(state).decode(),
+        seed=await read_seed(session, text, entry, name) if state is None else None,
+        revision=revision,
+        updates=_handed_in(waiting),
+        includes=included,
+    )
+
+
+async def find_included(session: AsyncSession, entry: UUID) -> UUID | None:
+    """The newest version that the file's document includes
+    (`_INCLUDED_WITH_IT`). None for a deleted file, and for one with no
+    document."""
+    row = await _of_document(session, entry, None, _INCLUDED_WITH_IT)
+    return None if row is None else row[0]
 
 
 async def read_seed(session: AsyncSession, text: Text, entry: UUID, name: UUID) -> str:
@@ -282,24 +290,9 @@ async def is_any_waiting(session: AsyncSession, entry: UUID) -> bool:
 
 async def list_updates(session: AsyncSession, entry: UUID, name: UUID) -> list[HandedIn]:
     """Everything that waits for the host to say that its state has it, oldest
-    first: what browsers brought, and every write."""
-    rows = await session.exec(
-        select(DocumentUpdate)
-        .where(col(DocumentUpdate.entry_id) == entry, col(DocumentUpdate.name) == name)
-        .order_by(col(DocumentUpdate.id))
-    )
-    return [
-        HandedIn(
-            id=row.id,
-            key=row.key,
-            kind=row.kind,
-            update=None if row.update is None else b64encode(row.update).decode(),
-            base=row.base,
-            after=row.after,
-        )
-        for row in rows
-        if row.id is not None
-    ]
+    first (`_WAITING_WITH_IT`)."""
+    row = await _of_document(session, entry, name, _WAITING_WITH_IT)
+    return [] if row is None else _handed_in(row[0])
 
 
 async def store(

@@ -1108,9 +1108,11 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
 
     Of a file with a document, the change they made is to be made in that too.
     It waits for the host as the two versions it lies between
-    (`documents.wait_for_merge`), and the host owes the document a look
-    (`documents.owe`) and is told to come. Until it has, nobody's save becomes what the file says (`_apply_save`). Bytes end the
-    document, and what waited for it."""
+    (`documents.wait_for_merge`), and the host is told to come. That row is
+    what the host is asked for until it has made the change
+    (`documents.list_waiting`), so nothing is said to be owed besides. Until
+    then, nobody's save becomes what the file says (`_apply_save`). Bytes end
+    the document, and what waited for it."""
     node, body = await _live(submission, request), request.content
     session = submission.session
     name = await documents.find_name(session, node.id)
@@ -1127,7 +1129,6 @@ async def _apply_write(submission: Submission, request: Write) -> Outcome:
             await documents.wait_for_merge(
                 session, node.id, name, base=node.content_version, after=row.id, user=submission.user
             )
-            await documents.owe(session, node.id)
             submission.told.pulls.add(room)
         else:
             _ = await documents.end(session, node.id)
