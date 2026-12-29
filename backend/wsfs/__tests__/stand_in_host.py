@@ -1,5 +1,10 @@
-"""The documents' host, for tests: what `hocuspocus/` does, in a few lines and
-with nothing left out that the backend can tell.
+"""The documents' host, for tests: what `hocuspocus/` does, in a few lines.
+
+ONE THING THAT THE BACKEND CAN TELL IS LEFT OUT. The host stores a document
+that lacks what an update in it rests on as not quiet, so that no version is
+made of it (`isWhole` in `hocuspocus/src/documents.ts`). pycrdt does not say
+whether a document is whole, so this one stores such a document as quiet. The
+host's own tests have that case (`hocuspocus/test/`).
 
 It asks the backend as the host does, over the same routes with the same secret
 (`routes/internal_documents.py`), and is asked what the host is asked
@@ -230,7 +235,11 @@ class StandInHost:
         WITHOUT SAYING WHICH HOST IT IS, unless it `claims` the document again
         after a store was turned away. A host has this and a store on their
         way at once. Were this a claim, one that died could have it arrive
-        after the next host loaded, and its late store would be taken."""
+        after the next host loaded, and its late store would be taken.
+
+        ONE THAT CLAIMS TAKES IN WHAT IS STORED FIRST: the other host stored
+        it, and may have let go of what browsers handed in on the strength of
+        that. Then the two hosts lose nothing of each other's."""
         if room not in self.rooms:
             return await self.load(room)
         entry, name = read_room(room)
@@ -239,7 +248,10 @@ class StandInHost:
             _ = self.rooms.pop(room, None)
             return None
         assert answer.status_code == 200, answer.text
-        _ = await self._take_in(room, StoredDocument.model_validate_json(answer.content).updates)
+        document = StoredDocument.model_validate_json(answer.content)
+        if claims and document.state is not None:
+            self.rooms[room].doc.apply_update(b64decode(document.state))
+        _ = await self._take_in(room, document.updates)
         return self.rooms.get(room)
 
     async def store(self, room: str, *, quiet: bool = True, again: bool = True) -> int:

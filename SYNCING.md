@@ -265,7 +265,8 @@ So a save needs no host, and never waits for one.
     what waits: that and a store can be on their way at once, and a dead host's
     question must not take the document back. The backend writes down who loaded
     last (`documents.claim`, `wsfs_documents.loader`) and answers anybody
-    else's store 412, before it looks at anything else, with nothing changed. A
+    else's store 412 with nothing changed, once it has seen that there is such
+    a file (else 404) and that this is its document (else 409). A
     host that died with a store on its way, which has a write from outside in
     it, would otherwise have that taken after the next host loaded the
     document with the write still waiting, and the write would be in the

@@ -1390,7 +1390,8 @@ async def stream_events(
 
 
 class NotText(Exception):
-    """There is no such file, or it holds no text that can be read."""
+    """There is no such file, or it holds no text that can be read. It says
+    which only of the second, for the host's log: nobody else is told."""
 
 
 class OtherDocument(Exception):
@@ -1434,7 +1435,7 @@ async def _read_stored(backend: Backend, session: AsyncSession, entry_id: UUID, 
         return await documents.read(session, backend.schema.text, entry_id, name)
     except DamagedText as damage:
         _log.error("entry %s: its document can't begin: %s", entry_id, damage)
-        raise NotText from damage
+        raise NotText(f"its document can't begin: {damage}") from damage
 
 
 async def load_document(backend: Backend, entry_id: UUID, name: UUID, loader: UUID | None = None) -> StoredDocument:
@@ -1511,7 +1512,7 @@ async def store_document(
             if held != name:
                 raise OtherDocument
             if not await documents.is_loaded_by(submission.session, entry_id, loader):
-                raise NotTheLoader  # before anything else, and nothing is changed
+                raise NotTheLoader  # once it is known to be the file's document, and nothing is changed
             outcome = await service.hold_document(
                 submission,
                 entry_id,

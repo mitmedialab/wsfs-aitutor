@@ -127,8 +127,8 @@ async def load(
     until its claim is answered."""
     try:
         return await load_document(backend, entry_id, name, loader)
-    except NotText:
-        raise HTTPException(404, "no such file of text")
+    except NotText as none:
+        raise HTTPException(404, str(none) or "no such file of text")
     except OtherDocument:
         raise HTTPException(409, "the file has another document")
 
@@ -141,7 +141,8 @@ async def store(
     and is answered like any other.
 
     412 FROM A HOST THAT IS NOT THE LAST TO HAVE LOADED THE DOCUMENT
-    (`StoreRequest.loader`), before anything else is looked at, and nothing is
+    (`StoreRequest.loader`). Only whether there is such a file (404) and
+    whether `name` is its document (409) are looked at first, and nothing is
     changed: no state, no version, nothing let go, nothing owed or paid. A host
     that is alive loads the document again and stores again.
 
@@ -173,8 +174,8 @@ async def store(
             absorbed=body.absorbed,
             wrote=body.wrote,
         )
-    except NotText:
-        raise HTTPException(404, "no such file of text")
+    except NotText as none:
+        raise HTTPException(404, str(none) or "no such file of text")
     except OtherDocument:
         raise HTTPException(409, "the file has another document")
     except NotTheLoader:

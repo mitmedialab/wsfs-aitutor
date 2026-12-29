@@ -33,6 +33,7 @@ from wsfs.minted import mint
 from wsfs.models import DocumentUpdate, FileDocument, Origin, TextContent
 from wsfs.service import Workspaces
 from wsfs.stream import Positions
+from wsfs.text import DamagedText
 
 from .open_files import Browser, World, world  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from .saves import _write_bytes  # pyright: ignore[reportPrivateUsage]
@@ -103,6 +104,22 @@ async def test_what_is_no_file_of_text_has_no_document(world: World) -> None:
     version, status = first, 404
     assert (await _load(world.entry, version))[0] == status
     assert (await _store(world.entry, version, _says("x", 1)))[0] == status
+
+
+async def test_the_host_is_told_when_a_document_can_t_be_read_and_not_that_there_is_no_file(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both are 404 to the host, which stops asking either way. Its log says
+    which, from what it is answered."""
+    first = await world.create_file("one\n")
+    assert (await _load(world.entry, first))[0] == 200
+
+    async def damaged(*_: Any) -> Any:
+        raise DamagedText("a delta of it does not fit")
+
+    monkeypatch.setattr(documents, "read", damaged)
+    assert await _load(world.entry, first) == (404, {"detail": "its document can't begin: a delta of it does not fit"})
+    assert await _load(uuid4(), first) == (404, {"detail": "no such file of text"})
 
 
 async def test_the_first_save_begins_a_document_the_host_never_heard_of(world: World) -> None:
