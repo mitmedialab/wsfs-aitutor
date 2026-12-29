@@ -19,6 +19,12 @@ import path from "node:path";
 export const APP = process.env.APP ?? "http://localhost:5173";
 
 /**
+ * The first line of every script's log: which code it was run against. The app
+ * doesn't say, so whoever serves it does (`SERVED_COMMIT`); `served.mjs` checks it.
+ */
+console.log(`${APP}, serving ${process.env.SERVED_COMMIT ?? "nobody said which commit (SERVED_COMMIT)"}`);
+
+/**
  * Context options that record every page as a video, when `VIDEO` names a
  * directory: one `.webm` per page, written when its context closes. Spread
  * into any `browser.newContext` a script makes itself; {@link newContext}

@@ -861,6 +861,17 @@ a read-only panel takes no drop is checked in `FileTree.svelte`'s own tests.
 node e2e/browser/drop-upload.mjs
 ```
 
+**Say what the scripts ran against.** `./dev.sh` serves the files of its folder as
+they are at that moment. If somebody edits them there while a script runs, it has
+checked nobody's commit, and the pages reload under it. For results that are to
+count, serve a worktree that nobody works in, name its commit in `SERVED_COMMIT`
+(every script prints it first), and run this before and after. It compares every
+file under `frontend/src/lib` with what the app serves:
+
+```bash
+SERVED_COMMIT=<commit> node e2e/browser/served.mjs
+```
+
 **If Chromium will not start** (`libcairo.so.2: cannot open shared object
 file`), the full build is missing system libraries. `agent.mjs`'s `launch`
 falls back to the cached headless shell, which needs far fewer; `CHROME=` picks
