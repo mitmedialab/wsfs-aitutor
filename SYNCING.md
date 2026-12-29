@@ -13,8 +13,12 @@ It doesn't repeat what these say:
   carets, and what people see [when the host is away](COLLABORATION.md#when-the-host-is-away).
 - [hocuspocus/README.md](hocuspocus/README.md): how the documents' host is run
   and tested.
-- [tour/guide/02-saving.md](tour/guide/02-saving.md): the outbox, the server's
-  one-write-at-a-time rule, and history, beside recordings of the app.
+- The tour, which tells it as a story beside the code:
+  [tour/guide/02-saving.md](tour/guide/02-saving.md) is the outbox and how a save
+  is stored, and the chapters from
+  [03-who-has-what.md](tour/guide/03-who-has-what.md) to
+  [13-limits.md](tour/guide/13-limits.md) are syncing.
+  [10-history.md](tour/guide/10-history.md) is a file's History.
 
 **The rule all of it serves: nobody loses what they typed, and what somebody saw
 when they saved can always be read back.**

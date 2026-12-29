@@ -49,10 +49,19 @@ after people stop typing, and every five seconds while they don't. They are in
 Postgres with the rest (`wsfs_documents`).
 
 **How it is doing** is at `GET /health`: the documents open, the connections to
-them, how many documents say something that the backend wasn't given yet
-(`unstored`), and for how many seconds the oldest of those has
-(`oldestUnstoredSeconds`). `health.sh` shows it, and `alert.sh` tells somebody when
-that goes on for two minutes ([DEPLOY.md](DEPLOY.md)).
+them, and how many documents are owed something, each with the seconds that the
+oldest has been:
+
+- `unstored`: it says something that the backend wasn't given yet.
+- `unmerged`: a write from outside isn't merged into it yet.
+- `waiting`: the backend lists it as having something to merge.
+- `incomplete`: something was typed in it after characters that the host never got.
+
+`why` is null when all is well. Otherwise it is `backend-refuses` (the two have
+different secrets), `backend-silent`, or `owed` (one of the four has lasted five
+minutes), and the answer is a 503. `health.sh` shows all of it. `alert.sh` tells
+somebody when one of the four goes on for two minutes, or when the backend refuses
+the host or is silent ([DEPLOY.md](DEPLOY.md#when-something-is-wrong)).
 
 **There is no size limit on a file that people edit together.** A very large one
 costs memory in the host while it is open, and all of it is sent at each store. What
