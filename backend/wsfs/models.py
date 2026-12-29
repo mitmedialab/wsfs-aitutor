@@ -421,9 +421,10 @@ class RefusedRow(WithID, WithTime, IsAbstractClass):
 
     NOT `WithPosition` either, which is the point. Positions are the event
     stream and the delta chain, and nothing here is in either: a reader
-    folding an entry's history, a subscriber replaying it, and dedup deciding
-    whether an id is spent must all be unable to see these rows -- which they
-    are, by being in different tables, rather than by remembering to filter.
+    folding an entry's history and a subscriber replaying it must be unable to
+    see these rows -- which they are, by being in different tables, rather
+    than by remembering to filter. Dedup reads them for whose an id is
+    (`service._spent_on`), and for nothing of what it was spent on.
 
     NO FOREIGN KEY on `entry_id`. A refused CREATE names an entry that was
     never created, and a constraint would make the one case most worth

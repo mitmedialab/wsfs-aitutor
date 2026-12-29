@@ -25,10 +25,12 @@ says so (`note_taken_id`) and nothing else, so everything kept under an id is
 its owner's, and no reader has to ask whose a row is.
 
 WHAT THIS MUST NOT TOUCH. These rows carry no position, which is what keeps
-them out of the event stream, out of the delta chain a read folds, and out of
-the dedup scan that decides whether an id is spent. Not by filtering -- by
-being in tables none of those three ever look at. Recording a refusal cannot
-change what was accepted: by the time anything here runs, the answer is given.
+them out of the event stream and out of the delta chain a read folds. Not by
+filtering -- by being in tables neither ever looks at. Recording a refusal
+cannot change what was accepted: by the time anything here runs, the answer is
+given. Nor does it spend the id on a change: its owner may send it again and
+have it applied. `service._spent_on` reads these tables for one thing only,
+whose the id is.
 """
 
 from __future__ import annotations
