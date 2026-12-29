@@ -1,15 +1,9 @@
 # Every keystroke kept: how a save reaches the server
-<!-- nav: Saving and history -->
+<!-- nav: Saving -->
 
-```video
-name: student-restores-a-version
-poster: 17
-caption: A student deletes a file's body by mistake, opens the file's history, views the version the lab started with, and restores it.
-```
+Nothing in the workspace is ever overwritten. Every file is a log, and each save appends one version to it. A version is named by the **transaction id** the browser minted for it (a UUIDv7, so it carries the time it was typed). [History](#history) lists the log and brings an old version back. The concepts are in [CONCEPTS.md](CONCEPTS.md#the-file-system-wsfs).
 
-Try it with `tour/demo.sh state student`. Open `stats.py`, change it, then press the history button in the file's bar.
-
-Nothing in the workspace is ever overwritten. Every file is a log, and each save appends one version to it. A version is named by the **transaction id** the browser minted for it (a UUIDv7, so it carries the time it was typed). History lists the log. Restore appends one more version whose text is an old one, so even a restore can be undone. The concepts are in [CONCEPTS.md](CONCEPTS.md#the-file-system-wsfs). This chapter follows one save from the editor to Postgres.
+This chapter follows one save from the editor to Postgres: how it survives the trip, and how it is stored exactly once. The ten chapters after it are about syncing: several people, the tutor and programs changing one file. They build on this one, so read it first. Try it with `tour/demo.sh state student`: open `stats.py` and change it.
 
 ## In the browser: the outbox
 
@@ -49,13 +43,22 @@ from: const TRANSIENT = new Set(
 lines: 1
 ```
 
-The file's bar says how far a save has got. **"Synced" means the server has answered** for everything on screen; it is "Saving" until then. After five seconds without an answer it is "Not saved yet: keep this page open". A page that closes before the answer sends it once more in a request that outlives it (`Workspace.rescue`). **Signing out waits for the answer** too, and after five seconds without one the menu says that work is only in this browser and asks again. The next visit from that browser sends whatever got no answer. What others wrote in the file meanwhile is no reason to refuse it ([below](#two-people-save-at-once)). A save is refused only if the file was deleted, isn't text any more or has begun anew, or if the person may no longer write there. The server keeps the text in the file's history then, as "not accepted", and a toast says to look there.
+What the outbox holds is what this browser shows, too: a file reads as its newest queued text, whether or not the server has answered.
+
+### What the bar says
+
+The file's bar says how far a save has got. One function decides what, the most pressing thing first:
 
 ```snippet
 file: frontend/src/lib/workspace/saved.ts
 from: /** What to say of an open file at `now`
-to: return SYNCED;
+to: return facts.notInFileSince === undefined ? SYNCED : CATCHING_UP;
+mark: if (isLate(facts.unansweredSince)) return LATE;
 ```
+
+**"Synced" means that everything on screen has reached the server.** The backend has answered for it, or the documents' host has it, which gives it to the backend within seconds ([Who has what](#who-has-what) says what that host is). Until then it is "Saving". After five seconds without an answer it is "Not saved yet: keep this page open". "Saved, not live" means that nothing is in danger and other people's typing arrives late.
+
+A page that closes before the answer sends the save once more, in a request that outlives it, and leaves a note in this browser's storage for its next visit ([When things go wrong](#failures)). **Signing out waits for the answer** too. After five seconds without one the menu says that work is only in this browser, and asks again.
 
 ## On the server: one write at a time, per workspace
 
@@ -102,15 +105,28 @@ from: async def bound_the_hold(
 to: )
 ```
 
-Then the write is judged. The checks come in order: is it a replay (answer as before), may this person write, is the id taken, would it be refused (a stale `content_version`, a name taken in the folder). Only then is it applied:
+Then the request is judged. Read the checks in order: is it a snapshot or a run (they change no file); is the id somebody else's; was it answered before (then the same answer again); was it kept beside the file before; may this person write; would it be refused. Only then is it applied:
 
 ```snippet
 file: backend/wsfs/service.py
 from: async def adjudicate(submission: Submission, request: SubmittedRequest) -> Outcome:
 to: return await _APPLICATION[request.op](submission, request)
-mark: _find_earlier_outcome
+mark: spending is not None and spending.by != submission.user
+mark: _find_earlier_outcome(
+mark: _is_kept_already(
 mark: Refusal.READ_ONLY
 ```
+
+`_APPLICATION` has one function for each operation. Two of them write text over text, and the difference between them is the subject of the next chapters:
+
+| Operation | Who sends it | What it says |
+| --- | --- | --- |
+| `save` | an editor | "this is on my screen, I typed it on version X, and here are the characters" |
+| `write` | a program, the tutor, a restore | "make the file say this, instead of version X" |
+
+A `write` made on a version that is no longer the newest is refused (`ALREADY_WRITTEN`), and its sender reads the file and tries again. A `save` never is: its author saw what they saw. [A save](#a-save) follows one through its function.
+
+**When is a save refused, then?** When the file is deleted, isn't text any more, never existed or has begun anew as another document. When the person may not write there. When its characters can't be read, or are more than about 12 MB in one save. When the file's newest version is damaged. And when its id is somebody else's. Each refusal is stored with the text that came with it, so its author can still read it in History, as "not accepted". Only the last case is the exception: of a request under somebody else's id, nothing but the fact that it was sent is kept ([Whose id is whose](#history)).
 
 ### Text the database can't hold
 
@@ -154,167 +170,18 @@ DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/held.py
 DEV_ID=tour node e2e/browser/stalled-saves.mjs        # the network drops for 10s mid-typing; nothing is lost
 ```
 
+### Damage is said, not saved over
+
+A version is stored as what changed since the one before it. If a stored row were ever damaged, everything after it would read wrongly, and a save computed on top of it would make the damage permanent. So every version's row says how many bytes its text has, and a text that comes out at another length is never answered: it raises `DamagedText`. You will see it caught in several of the snippets below: a save on such a file is refused (`UNREADABLE`) or kept beside it, never applied. A change of the same length would slip past that. `scripts/check_history.py` puts every version of every file together again each night in production, and finds it ([Operating it](#operating)).
+
 ## Two people save at once
 
 Two students have `stats.py` open. Both type, and half a second later both browsers save. What is the file now? And when one of them asks the tutor *what's wrong with my code?*, which code is theirs?
 
 Those are two questions, and the app keeps two answers.
 
-**A version is what one client could see at that moment, and what a person saw is their save.** It is the text on their screen, to the letter, whoever had typed it. Nothing is merged into it afterwards. A run and a question to the tutor name it, so the tutor reads what that student was looking at:
+**A version is what one client could see at that moment.** A student's save is the text on their screen, to the letter, whoever had typed it. Nothing is merged into it afterwards. A run and a question to the tutor name it, so the tutor reads what that student was looking at.
 
-```snippet
-file: backend/wsfs/service.py
-from: async def _apply_save(
-to: return outcome
-mark: is_newest = request.content_version == node.content_version
-mark: documents.find_oldest_write(session, node.id) is None
-mark: _keep_beside(submission, request, Refusal.NOT_SEEN)
-mark: documents.hand_in(
-```
+**What the file says is what both of them typed.** That can't be worked out from two texts without guessing. It takes the characters, each with an identity from the moment it is typed, and something that puts them together. That is live collaboration, and it is another service's job.
 
-A save says which version of the file its author had seen (`content_version`). If that is still the newest, the save is what the file says now. If somebody else got in first, it is **kept beside the file**: stored under its id, readable for good, and answered `{"rejected": false, "draft": true}`. Nobody is told of an error, because there is none.
-
-**What the file says is what both of them typed.** That can't be worked out from two texts without guessing. So an open file is a [Yjs](https://docs.yjs.dev) document (the [Sharing](#sharing) chapter), which gives every character an identity as it is typed. The **documents' host** merges the two students' characters, and once they pause for a second it hands the outcome to the backend, which makes a version of it. That version was on nobody's screen, so it has no author, and History calls it "merged typing". The host is one more client here: it submits a text, and the backend decides:
-
-```snippet
-file: backend/wsfs/service.py
-from: async def hold_document(
-to: return await _acknowledge(submission, await _append_text(submission, row, text))
-mark: documents.is_any_waiting(session, entry_id)
-mark: if text == line_feeds(standing):
-mark: origin=Origin.MERGE,
-```
-
-The backend never reads the document. It stores the bytes, and the text the host says they make.
-
-Neither student's typing depends on the host being there. A save also carries the characters that the server isn't known to have, and the backend keeps those until the host has come for them. They may reach the host twice, by the websocket and by the save: the same characters, so the text is there once.
-
-```snippet
-file: frontend/src/lib/workspace/room-store.ts
-from: #typed(origin: contract.StatedOrigin): Typed {
-to: isLive: room.hasAll,
-mark: text: room.text.toString(),
-mark: update: this.#beyond()
-```
-
-So a save that waited in the outbox until the next day takes nobody's lines out. It is kept as what its author saw, and its characters go in beside everybody else's.
-
-**A program's write is a text,** since a program knows of no characters. So is the tutor's, and a version that is restored. It is what the file says at once, as the writer wrote it, whether the host is there or not. If the file has a document, the write also waits for the host, as the two versions it lies between:
-
-```snippet
-file: backend/wsfs/service.py
-from: async def _apply_write(
-to: return await _acknowledge(submission, rows)
-mark: documents.wait_for_merge(
-mark: submission.told.pulls.add(room)
-```
-
-The host then makes the same change in the document. It asks the backend where the change goes in what the document says by now, line by line, beside what others typed meanwhile. It makes it in a copy, and **stores the copy before anybody sees it**. So a host that dies in the middle leaves the write waiting or leaves it stored, and it is never there twice:
-
-```snippet
-file: hocuspocus/src/documents.ts
-from: async #mergeAll(
-to: if (kept.making !== undefined) return;
-mark: this.#backend.merge(
-mark: kept.making = { id, copy };
-mark: this.#store(document)
-```
-
-Until that is done, everybody's saves are kept beside the file. A page that has heard of the write and hasn't got its words would put the old text back.
-
-The tests spend afternoons at random with everything going wrong: the host is killed or goes away, the backend dies before or after it commits, tabs are killed, programs write. Each save is read back, and must be what was on that screen. Every word typed is numbered, and in the end each must be in the file, in its document and on every screen, once:
-
-```snippet
-file: backend/wsfs/__tests__/protocol.py
-from: text = await self.world.text()
-to: assert not (back :=
-mark: check_what_was_sent()
-```
-
-```run
-DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/protocol.py
-cd frontend && npx vitest run src/lib/workspace/rooms.ts      # the same, from the browser's side
-cd hocuspocus && npm ci && npm test                           # and from the host's
-```
-
-[SYNCING.md](SYNCING.md#what-must-always-hold) has every rule of this kind, each with the test that fails without it. Read it before you change how anything is saved.
-
-## History and restore
-
-The history route lists a file's versions, newest first. Each says what it was made for, its **origin**: a pause in the typing, a run, a question to the tutor, leaving the file, a restore, the tutor, a program, or a merge. The browser says its own, and can't claim the last three:
-
-```snippet
-file: backend/wsfs/contract.py
-from: StatedOrigin = Literal[
-to: batch is judged."""
-```
-
- What was refused, and drafts (what was on screen as the file was deleted, or something else was written over it), are shown to their author only. Saves kept beside the file are left out: what they typed is in the file with the rest. The dialog shows a version in the file's own editor (code colored, a deck or a whiteboard drawn), and compares it with the file now or with any other version, all without changing anything:
-
-```snippet
-file: backend/wsfs/main.py
-from: async def read_history(
-to: return History(versions=versions, more=more)
-```
-
-Restore, in the browser, is one call. It writes the old text as a new version through the same outbox, so it's refused the same way a write would be (for example, read-only for this person), and says that it is a restore:
-
-```snippet
-file: frontend/src/lib/workspace/History.svelte
-from: const restore = async (version: HistoryVersion) => {
-to: };
-```
-
-```run
-DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/history.py
-```
-
-A deleted file isn't gone either. Once something is deleted, **Deleted files** appears under the file list, and each comes back with its text and its whole history. When somebody else deletes the file you have open, the notice that says so has a **Bring it back** button, which opens the file again. The browser asks the server and shows the file when the workspace's stream says it's there, because only the server knows whether its name has been taken since. [FILESYSTEMS.md](FILESYSTEMS.md) has the rules:
-
-```snippet
-file: frontend/src/lib/workspace/deleted.ts
-from: export const bringBack = async (
-to: };
-```
-
-```run
-DEV_ID=tour ./backend/cli/quicktest.sh backend/wsfs/__tests__/undelete.py
-```
-
-### A restore in the file you have open
-
-The video restores a version in the only tab that has the file open. The restored text is no typing of that tab's: it goes to the server as a write, and the editor must come to show it. Otherwise the next key would be typed into the old text, and saved over the restore.
-
-The change comes back the way a classmate's typing does. The host merges it into the document and sends it to every browser in the room, the one that asked for it included. While the host is away the file says the restored text, and the editor shows it once the host is back. What others *typed* reaches such a tab all the same: it asks the backend for that. The workspace's stream tells every open file of each version the server has accepted, whoever made it, and the room decides whether it has to ask:
-
-```snippet
-file: frontend/src/lib/workspace/room.svelte.ts
-from: hear(version: contract.Version, document = version): void {
-to: }
-mark: this.catchUp();
-```
-
-```snippet
-file: frontend/src/lib/workspace/room-store.ts
-from: hear(version: contract.Version): boolean {
-lines: 7
-mark: if (!this.room.isLive) return true;
-```
-
-Two checks hold it. A type test beside the room, where the server hears of the restore three seconds late:
-
-```snippet
-file: frontend/src/lib/workspace/room.svelte.ts
-from: export type CatchUpAfterOwnWrite = Expect<
-to: >;
-```
-
-```run
-cd frontend && npx vitest run src/lib/workspace/room.svelte.ts -t CatchUpAfterOwnWrite
-```
-
-And a check in a real browser, in one tab, so that no other can bring it the text:
-
-```run
-DEV_ID=tour node e2e/browser/restore-open-file.mjs
-```
+The next chapter says who does what. The chapters after it follow a keystroke, a save, a snapshot and a write from outside, each through the code.
