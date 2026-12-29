@@ -138,11 +138,11 @@ A write in a file that nobody has open goes the same road. If the file has a doc
 
 ## A program that is behind
 
-A student's program reads `scores.json`, works for ten seconds, and writes it. A classmate saved the file in between. The write is made **on what the program saw**, so wsfs refuses it: "scores.json was not saved: somebody else had changed it." The text is in the file's History. The program's file system keeps track of what it has seen of each file, for exactly this:
+A student's program reads `scores.json`, works for ten seconds, and writes it. A classmate saved the file in between. The write is made **on what the program saw**, so wsfs refuses it: "scores.json was not saved: somebody else had changed it." The text is in the file's History. Each write comes with the text the program was given, for exactly this:
 
 ```snippet
 file: frontend/src/lib/wsfs/adapters/kernel.ts
-from: * WHAT THE PROGRAM HAS SEEN OF EACH FILE IS WRITTEN DOWN HERE
+from: * A WRITE IS MADE ON WHAT THE PROGRAM HAD READ, never on what the file is at by then.
 to: * WHETHER THERE IS A FILE IS KNOWN FROM THE TREE ALONE.
 ```
 
