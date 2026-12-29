@@ -35,7 +35,8 @@ const TOKEN_MS = 600_000;
  * it. `making`: the oldest of them, made in a copy that the server has yet to say it
  * stored. `made`: those that were. `relisted`: those of them that a list has again.
  * `owes`: one was forgotten since the last store began. `storing`: one store at a
- * time. `includes`: the version that it is known to have all of.
+ * time. `includes`: the version that it is known to have all of. `loader`: the name it
+ * was loaded under. `isSuperseded`: the server refused a store under it.
  */
 type Live = {
   entry: string;
@@ -60,6 +61,8 @@ type Live = {
   owes: boolean;
   isMerging: boolean;
   storing: Promise<void>;
+  loader: string;
+  isSuperseded: boolean;
 };
 /** As `Noted` there: the newest list that had the write and the newest that didn't, and whether the server has no such versions. */
 type Noted = { base: string; after: string; seenAt: number; missedAt: number; isUnknown: boolean };
@@ -90,6 +93,7 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
   /** `slowness`: how much longer than an update the word takes that goes out after it, in ms. It says so twice when that is more than none. */
   const service = { isAway: false, joins: 0, slowness: () => 0 };
   let revision = 0;
+  let loads = 0;
   const nextRevision = (last: number) => (revision = Math.max(revision, last, Date.now() * 1_000) + 1);
   const membersOf = (room: string) => [...connections].filter((one) => one.room === room);
   const leaveAll = (members: Iterable<Connection>) => {
@@ -231,11 +235,25 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     const absorbed = [...live.applied];
     live.owes = false;
     const wrote = making?.key ?? [...live.relisted][0] ?? null;
-    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0 && isWhole(live.doc), wrote };
+    const { loader } = live;
+    const said = { state: encodedStateOf(doc), text: textOf(doc), revision, absorbed, quiet: isQuiet && live.writes.size === 0 && isWhole(live.doc), wrote, loader };
     let left: Listed | "over" | undefined;
-    const asked = (live.lists += 1);
+    let asked = 0;
     try {
-      left = await ask(live, () => documents.put(live.entry, live.document, said));
+      if (live.isSuperseded) {
+        // The database was put back to a day before this was loaded. This one is alive, and says so. One that was killed can't.
+        const claimed = (live.lists += 1);
+        const loaded = await ask(live, () => documents.load(live.entry, live.document, loader));
+        if (loaded === undefined) return;
+        if (loaded === "over") return end(roomOf(live));
+        live.isSuperseded = false;
+        takeIn(live, loaded, claimed);
+      }
+      asked = live.lists += 1;
+      const answer = await ask(live, () => documents.put(live.entry, live.document, said));
+      live.isSuperseded = answer === "superseded";
+      if (answer === "superseded") throw new Error("another has loaded it since");
+      left = answer;
     } catch (reason) {
       if (isHere(live)) {
         clearTimeout(live.timer);
@@ -288,13 +306,14 @@ export const createHocuspocus = (documents: ReturnType<typeof judgingServer>["do
     const known = open.get(room);
     if (known !== undefined) return known;
     if (isServerAway()) return undefined;
-    const loaded = documents.load(entry, document);
+    const loader = `L-${(loads += 1)}`;
+    const loaded = documents.load(entry, document, loader);
     if (loaded === "over") return "over";
     const live: Live = {
       entry, document, doc: documentFrom({ ...loaded, updates: [] }), revision: loaded.revision, changes: 0, typedAt: 0, isTryingAgain: false,
       // Whoever stored it may have ended before it was a version of the file.
       settled: loaded.isUntouched ? { changes: 0 } : undefined,
-      applied: new Set(), lists: 0, writes: new Map(), made: new Set(), relisted: new Set(), toldOf: 0, lacks: false, owes: false, isMerging: false, storing: Promise.resolve(),
+      applied: new Set(), lists: 0, writes: new Map(), made: new Set(), relisted: new Set(), toldOf: 0, lacks: false, owes: false, isMerging: false, storing: Promise.resolve(), loader, isSuperseded: false,
     };
     open.set(room, live);
     live.doc.on("update", (update: Uint8Array, origin: unknown) => {

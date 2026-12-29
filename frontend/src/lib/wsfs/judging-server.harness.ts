@@ -26,8 +26,8 @@ type Version = { id: string; text: string; by: string; origin: Origin; mime?: st
  */
 export type Waiting = { key: string; since: number } & ({ kind: "update"; update: Uint8Array } | { kind: "write"; base: string; after: string });
 type WaitingWrite = Extract<Waiting, { kind: "write" }>;
-/** `state`: none while it is still as it began. `owedSince`: since when Hocuspocus is to look at it. */
-type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: Waiting[]; owedSince?: number };
+/** `state`: none while it is still as it began. `owedSince`: since when Hocuspocus is to look at it. `loader`: who loaded it last, and alone may store it. */
+type Row = { name: string; seed: string; state?: Uint8Array; revision: number; waiting: Waiting[]; owedSince?: number; loader?: string };
 type File = { id: string; name: string; versions: Version[]; row?: Row; deletedBy?: string };
 /** `at`: how much it has had of all that was announced. */
 type Listening = { listener: StreamListener; isHeld: boolean; at: number };
@@ -39,8 +39,9 @@ export type Loaded = Listed & { state: Uint8Array; isUntouched: boolean; revisio
 /**
  * What Hocuspocus says of one. `quiet`: nobody has typed for a moment, so the file is
  * to say so. `absorbed`: the updates it has, by their keys. `wrote`: the one write that it has.
+ * `loader`: the name it loaded this under.
  */
-export type Said = { state: Uint8Array; text: string; revision: number; absorbed: string[]; quiet: boolean; wrote: string | null };
+export type Said = { state: Uint8Array; text: string; revision: number; absorbed: string[]; quiet: boolean; wrote: string | null; loader: string };
 /** Hocuspocus, as the server tells things to it: there is something for it to take in. */
 export type Host = { pull: (entry: string, document: string) => void };
 
@@ -206,10 +207,13 @@ export const judgingServer = (starters: Record<string, string>) => {
   });
   /** Hocuspocus, as it asks things of the server (`/internal` in the real one). */
   const documents = {
-    load: (entry: string, document: string): Loaded | "over" => {
+    /** `loader`: whoever says one has the document from now on. Only asking what waits says none. */
+    load: (entry: string, document: string, loader?: string): Loaded | "over" => {
       const file = files.get(entry);
       const row = file && (file.row !== undefined || head(file).id === document) ? rowOf(file) : undefined;
-      return row?.name === document ? loadedFrom(file!, row) : "over";
+      if (row?.name !== document) return "over";
+      if (loader !== undefined) row.loader = loader;
+      return loadedFrom(file!, row);
     },
     /** What the write that made `after` of `base` changes in the document, which says `text` now. Nothing is written. */
     merge: (entry: string, { text, base, after }: { text: string; base: string; after: string }): Edit[] | "over" | "unreadable" => {
@@ -220,13 +224,14 @@ export const judgingServer = (starters: Record<string, string>) => {
     },
     /**
      * Store what it says, and let go of what that has, by its key. Nothing of it, if
-     * something newer is stored. Answers all that waits after that. No version is made
+     * somebody else has loaded the document since (`superseded`), or something newer is stored. Answers all that waits after that. No version is made
      * of it while anything does, nor of a deleted file.
      */
-    put: (entry: string, document: string, { state, text, revision, absorbed, quiet, wrote }: Said): Listed | "over" => losingAnswers(() => {
+    put: (entry: string, document: string, { state, text, revision, absorbed, quiet, wrote, loader }: Said): Listed | "over" | "superseded" => losingAnswers(() => {
       const file = files.get(entry);
       const row = file?.row;
       if (file === undefined || row?.name !== document) return "over";
+      if (row.loader !== loader) return "superseded";
       if (revision > row.revision) {
         Object.assign(row, { state, revision });
         row.waiting = row.waiting.filter(({ kind, key }) => (kind === "update" ? !absorbed.includes(key) : key !== wrote));
@@ -255,7 +260,8 @@ export const judgingServer = (starters: Record<string, string>) => {
   let host: Host = {
     pull: (entry, document) => {
       for (;;) {
-        const loaded = documents.load(entry, document);
+        const loader = nextKey();
+        const loaded = documents.load(entry, document, loader);
         const write = loaded === "over" ? undefined : loaded.updates.find((one): one is WaitingWrite => one.kind === "write");
         if (loaded === "over" || write === undefined) return;
         const doc = documentFrom(loaded);
@@ -263,7 +269,7 @@ export const judgingServer = (starters: Record<string, string>) => {
         const edits = documents.merge(entry, { ...write, text: says() });
         if (typeof edits !== "string") makeEdits(doc, edits);
         const absorbed = loaded.updates.flatMap(({ kind, key }) => (kind === "update" ? [key] : []));
-        documents.put(entry, document, { state: Y.encodeStateAsUpdate(doc), text: says(), revision: loaded.revision + 1, absorbed, quiet: true, wrote: write.key });
+        documents.put(entry, document, { state: Y.encodeStateAsUpdate(doc), text: says(), revision: loaded.revision + 1, absorbed, quiet: true, wrote: write.key, loader });
       }
     },
   };

@@ -1086,7 +1086,9 @@ also breaks the backend in eight ways and checks that it notices
   since, and the host hadn't made a version of, is missing there until the host or
   another save brings it, or the file is opened again.
 - **A backup that is put back lacks the histories since,** too. What went to somebody's
-  history after it was made, and has left their screen, is gone with them.
+  history after it was made, and has left their screen, is gone with them. So is what
+  only a page showed that was closed before it heard of the backup, and what is on the
+  screens of readers alone: they save nothing.
 - **A backup made while a write from outside waits,** put back, has the write waiting
   again. The host makes it in the document a second time, and a page that is open
   brings the first, so the file has the write's words twice. A write waits for about
