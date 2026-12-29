@@ -5,7 +5,7 @@
  */
 import { listStashed } from "../wsfs/stash";
 import { labelOf, linesOf } from "./room.harness";
-import { createMachine, createWorld, pass, type Page } from "./world.harness";
+import { createMachine, createWorld, pass, type Page, type World } from "./world.harness";
 
 const wait = (ms: number) => new Promise<void>((wake) => setTimeout(wake, ms));
 const ENTRY = "E-f";
@@ -228,27 +228,40 @@ export const hearOfOwnSaves = async () => {
 
 // ── what the server has ──────────────────────────────────────────────────────
 
+/** What the last version was made for that some page saved, and by whom. */
+const lastSaved = (server: World["server"], name = "f") => {
+  const [versions, authors] = [server.versionIds(name), server.authorsOf(name)];
+  const at = versions.findLastIndex((id) => server.origins.get(id) !== "merge");
+  return { madeFor: server.origins.get(versions[at]!), by: authors[at] };
+};
+
 /**
  * A classmate types while the backend is away, and their page dies. The service has
  * what they typed and can't store it, and then it dies too, and stays away. The
- * file, ten minutes after the backend is back, with this page open.
+ * file, ten minutes after the backend is back, with this page open. `types`: this
+ * person had typed a line too, which the service had put in the file by then (`before`), or which is in no save
+ * (`too`). `leaves`: all of that is within a second, and then their page goes, before
+ * it has looked whether anything is left.
  */
-export const outliveTheService = async () => {
-  const { service, file, openPage, backendAway } = createWorld({ f: "a\n" });
+export const outliveTheService = async ({ types, leaves = false }: { types?: "before" | "too"; leaves?: boolean }) => {
+  const { server, service, file, openPage, backendAway } = createWorld({ f: "a\n" });
   const [page, classmate] = [await openPage(), await openPage(undefined, { by: "classmate" })];
   await page.open();
   await classmate.open();
-  await pass(5_000);
+  if (types === "before") page.type("mine\n", { isSaved: false });
+  await pass(10_000);
   backendAway(true, [page, classmate]);
   classmate.type("theirs\n", { isSaved: false });
   await pass(300);
+  if (types === "too") page.type("mine\n", { isSaved: false });
   classmate.kill();
-  await pass(20_000);
+  if (!leaves) await pass(20_000);
   service.away(true);
   service.kill();
   backendAway(false, [page]);
+  if (leaves) page.leave();
   await pass(600_000);
-  return { file: file(), page: page.says(), isSaved: page.room()!.unsavedSince() === undefined };
+  return { file: file(), ...lastSaved(server), isSaved: leaves || page.room()!.unsavedSince() === undefined };
 };
 
 /**
@@ -257,7 +270,7 @@ export const outliveTheService = async () => {
  * the page goes right after it has heard, and before the backend has said what it
  * has. Or it `isUntold`, types a third, and goes as that turns out to be kept beside
  * the file. The service is back ten minutes later: what a page that is gone had can
- * only be put together by that. The file then.
+ * only be put together by that. The file then, and what the last version from a page was made for.
  */
 export const goBackToAnOwnSave = async ({ leaves = false, isUntold = false }: { leaves?: boolean; isUntold?: boolean }) => {
   const { server, service, file, openPage } = createWorld({ f: "a\n" });
@@ -282,11 +295,12 @@ export const goBackToAnOwnSave = async ({ leaves = false, isUntold = false }: { 
     page.leave();
   }
   await pass(600_000);
+  const { madeFor } = lastSaved(server);
   if (leaves) {
     service.away(false);
     await pass(60_000);
   }
-  return { file: file(), toolbar: leaves ? undefined : labelOf(page) };
+  return { file: file(), toolbar: leaves ? undefined : labelOf(page), madeFor };
 };
 
 /**
@@ -490,10 +504,11 @@ export const typeMoreThanASaveCarries = async () => {
 /**
  * Words that this machine alone has, of a page that died, are on screen with both
  * the backend and the service away, or for somebody who may only read, the backend
- * there. What the toolbar says in a minute, and once all is back.
+ * there. What the toolbar says in a minute, and once all is back, and what the last
+ * save was made for.
  */
 export const openUnsavedWords = async ({ readonly = false }: { readonly?: boolean }) => {
-  const { service, openPage, file } = createWorld({ f: "a\n" });
+  const { server, service, openPage, file } = createWorld({ f: "a\n" });
   const machine = createMachine();
   const before = await openPage(machine);
   await before.open();
@@ -509,9 +524,11 @@ export const openUnsavedWords = async ({ readonly = false }: { readonly?: boolea
   await pass(60_000);
   const [screen, toolbar] = [page.says(), labelOf(page)];
   page.client.online(true);
+  await pass(60_000);
+  const { madeFor } = lastSaved(server);
   service.away(false);
   await pass(60_000);
-  return { screen, toolbar, then: labelOf(page), file: file() };
+  return { screen, toolbar, then: labelOf(page), file: file(), madeFor };
 };
 
 /**
@@ -519,7 +536,7 @@ export const openUnsavedWords = async ({ readonly = false }: { readonly?: boolea
  * fetch the file's new text once, or it goes in the moment before the file says what
  * the classmate typed. By whom the file's versions are a minute later.
  */
-export const lookOn = async (how: "a fetch fails" | "the page goes" | "the file is closed") => {
+export const lookOn = async (how: "a fetch fails" | "the page goes" | "their own is saved, and the page goes" | "the file is closed") => {
   const { server, openPage } = createWorld({ f: "a\n" });
   const [page, classmate] = [await openPage(undefined, { by: "looks on" }), await openPage(undefined, { by: "classmate" })];
   await page.open();
@@ -531,13 +548,41 @@ export const lookOn = async (how: "a fetch fails" | "the page goes" | "the file 
     if (fails-- > 0) throw new Error("503");
     return content(...given);
   };
+  if (how === "their own is saved, and the page goes") page.type("mine\n");
+  await pass(300);
   classmate.type("theirs\n", { isSaved: how === "a fetch fails" });
   await pass(300);
-  if (how === "the page goes") page.leave();
+  if (how.endsWith("the page goes")) page.leave();
   if (how === "the file is closed") await page.rooms.close(ENTRY);
   if (how !== "a fetch fails") classmate.room()!.send();
   await pass(60_000);
   return { by: server.authorsOf("f").slice(1), kept: server.keptBy("looks on") };
+};
+
+/**
+ * A classmate types, and somebody else's page shows it, who typed nothing, or
+ * something of their own too (`types`), all of which is in the file. Then the file is
+ * something else. What each text was made for that the page keeps then.
+ */
+export const keepWhatOthersTyped = async (became: "another document" | "bytes" | "deleted", { types = false }: { types?: boolean } = {}) => {
+  const { server, openPage } = createWorld({ f: "a\n" });
+  const [page, classmate] = [await openPage(undefined, { by: "looks on" }), await openPage(undefined, { by: "classmate" })];
+  await page.open();
+  await classmate.open();
+  classmate.type("theirs\n");
+  await pass(5_000);
+  if (types) page.type("mine\n");
+  await pass(5_000);
+  const before = new Set(server.origins.keys());
+  classmate.kill();
+  if (became === "another document") {
+    server.makeAgain("f", "a\n");
+    restart(page);
+  } else if (became === "bytes") server.storeBytes("f", "image/png");
+  else server.remove("f");
+  await pass(30_000);
+  const ofPages = [...server.origins].filter(([id, origin]) => !before.has(id) && origin !== "program" && origin !== "merge");
+  return ofPages.map(([, origin]) => origin);
 };
 
 /**

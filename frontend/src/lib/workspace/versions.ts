@@ -49,6 +49,7 @@ export const originLabels: Record<Origin, string> = {
   run: "run",
   question: "question",
   leaving: "leaving",
+  rescue: "saved from the shared document",
   write: "written",
   restore: "put back",
   tutor: "tutor",
@@ -82,6 +83,7 @@ declare namespace describeVersion {
     typeof describeOne,
     [
       [args: [{ origin: "run"; saved_by: "ada" }], expected: "run, by ada"],
+      [args: [{ origin: "rescue"; saved_by: "ada" }], expected: "saved from the shared document, by ada"],
       [args: [{ origin: "tutor"; saved_by: "ada" }], expected: "tutor, for ada"],
       [args: [{ origin: "merge" }], expected: "merged typing"],
       [args: [{ origin: "merge"; saved_by: "ada" }], expected: "merged typing"],

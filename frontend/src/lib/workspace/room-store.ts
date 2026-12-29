@@ -112,9 +112,11 @@ export class RoomStore {
   #looks = 0;
   /** Whether Hocuspocus had all of it at the last look, and was left to see to it. */
   #isLeftToIt = false;
-  /** How often something was changed on this page, by whoever sits at it, and how much of that was in the last save the server took. */
+  /** How often something was changed on this page, by whoever sits at it, and how much of that is known to have been in the file. */
   #ownChanges = 0;
-  #ownSaved = 0;
+  #ownInFile = 0;
+  /** What this machine's copy brought, until the server has said what it has. */
+  #copied: Y.Snapshot | undefined;
   #following: ReturnType<typeof setTimeout> | undefined;
   #asks = 0;
 
@@ -129,6 +131,9 @@ export class RoomStore {
     if (!hasAllOf(this.#has, has)) this.#asks = 0;
     this.#has = has;
     this.#isToAsk = false;
+    // What this computer alone had was typed here, as far as anybody can tell: on an earlier visit.
+    if (this.#copied !== undefined && !hasAllOf(has, this.#copied)) this.#ownChanges += 1;
+    this.#copied = undefined;
     this.#prove(version);
     const head = this.room.rooms.token(this.room.entry);
     // Written whole over the file, and not in its document yet; or this page has yet to hear of `version`.
@@ -189,7 +194,7 @@ export class RoomStore {
   /** Until the server has said what it has: the page says that it is unsaved, and one that goes meanwhile leaves all of its document behind. */
   #countNothingAsStored(): void {
     this.#has = Y.emptySnapshot;
-    this.#ownSaved = 0;
+    this.#ownInFile = 0;
     // Also of a file that was only opened here: what came from the server then may be nowhere else now.
     this.#changedAt ??= Date.now();
   }
@@ -235,6 +240,7 @@ export class RoomStore {
 
   /** What the document took in so far was this machine's copy of it, which has that still. */
   noteCopy(): void {
+    this.#copied = Y.snapshot(this.room.doc);
     this.#copiedAt = this.#changedAt;
     this.#changedAt = undefined;
   }
@@ -265,16 +271,17 @@ export class RoomStore {
    */
   look(): void {
     const { room } = this;
+    if (this.#isInTheFile) this.#ownInFile = this.#ownChanges;
     if (!room.ready || room.replacement !== undefined || room.isClosing || room.rooms.readonly || !this.#isToBeSaved()) return;
     if (this.#isInTheFile === undefined) {
       room.rooms.workspace.warm(room.entry);
-      if (this.#ownChanges === this.#ownSaved) return this.#lookSoon(this.#waitAfter(this.#looks++));
+      if (!this.#hasOwn) return this.#lookSoon(this.#waitAfter(this.#looks++));
     }
     // One that failed is sent again by itself (`writes.ts`).
     const isOnItsWay = room.rooms.workspace.unansweredSince(room.entry) !== undefined;
     const isLeftToIt = room.hasAll && !this.#isLeftToIt;
     this.#isLeftToIt = room.hasAll;
-    if (!isLeftToIt && !isOnItsWay && room.isCaughtUp) this.send();
+    if (!isLeftToIt && !isOnItsWay && room.isCaughtUp) this.send(this.#madeFor("typing"));
     this.#lookSoon(isLeftToIt ? WITH_THE_SERVICE_MS * (1 + Math.random()) : this.#waitAfter(this.#looks++));
   }
 
@@ -292,13 +299,28 @@ export class RoomStore {
     return file?.kind === "text" ? lineFeeds(file.text) === text.toString() : undefined;
   }
 
+  /** Whether something that was typed on this page isn't known to have been in the file. */
+  get #hasOwn(): boolean {
+    return this.#ownChanges > this.#ownInFile;
+  }
+
+  /**
+   * What a save that nobody asked for is made for. One with nothing of this person's own
+   * in it, that the file may lack, is no typing of theirs, and not made because they
+   * leave: it rescues what somebody else typed. `isWhole`: of a file that is something
+   * else now all of the text is kept, so whatever was typed here counts.
+   */
+  #madeFor(origin: "typing" | "leaving", { isWhole = false } = {}): contract.StatedOrigin {
+    return this.#hasOwn || (isWhole && this.#ownChanges > 0) ? origin : "rescue";
+  }
+
   /**
    * Whether what is left here is this page's to save as it goes, with nobody to look
    * again: what was changed on it, and of what others typed only what is known to be
    * neither in the file nor with Hocuspocus.
    */
   get #isItsToLeave(): boolean {
-    return this.#ownChanges > this.#ownSaved || (this.#isInTheFile === false && !this.room.hasAll);
+    return this.#hasOwn || (this.#isInTheFile === false && !this.room.hasAll);
   }
 
   /** The last save, if it was refused and nothing was typed since: sent once more, it would be refused once more. */
@@ -402,10 +424,8 @@ export class RoomStore {
     const isAllThere = hasAllOf(this.#has, sent.over);
     // Kept beside, since the file is at something else than this page took it to be at. That is known, or Hocuspocus says it in a moment.
     const isExplained = !answer.draft || room.isLive || this.#missing !== undefined;
-    if (isAllThere && isExplained) {
-      this.#has = together(this.#has, sent.had);
-      this.#ownSaved = Math.max(this.#ownSaved, sent.ownChanges);
-    }
+    if (isAllThere && isExplained) this.#has = together(this.#has, sent.had);
+    if (isAllThere && !answer.draft) this.#ownInFile = Math.max(this.#ownInFile, sent.ownChanges);
     if (!answer.draft) {
       // A version follows the one it was typed on. So if a newer one than that is proven by now, that is newer than this too.
       if (sent.proofs === this.#proofs) this.#proof = sent.transaction;
@@ -421,7 +441,7 @@ export class RoomStore {
   /** The room is being put down: nobody here will look again. */
   sendWhatIsLeft(): void {
     const { replacement, rooms } = this.room;
-    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft && this.#isItsToLeave) this.send("leaving");
+    if (replacement === undefined && !rooms.readonly && this.#changedAt !== undefined && this.#refused === undefined && this.#isLeft && this.#isItsToLeave) this.send(this.#madeFor("leaving"));
   }
 
   /**
@@ -437,7 +457,7 @@ export class RoomStore {
     const text = this.room.text.toString();
     const last = this.#last;
     if (replacement?.mime === null) {
-      if (last?.typed.text !== text) rooms.workspace.rescue(entry, this.#typed("leaving"));
+      if (last?.typed.text !== text) rooms.workspace.rescue(entry, this.#typed(this.#madeFor("leaving", { isWhole: true })));
       else if (last.answer === undefined) rooms.workspace.rescue(entry, last.typed, last.transaction);
       return;
     }
@@ -450,7 +470,7 @@ export class RoomStore {
     if (this.#changedAt === undefined || this.#refused !== undefined) return;
     if (last !== undefined && last.answer === undefined && last.typed.text === text) return rooms.workspace.rescue(entry, last.typed, last.transaction);
     // Also if Hocuspocus has it, which may be gone before it has stored it.
-    if (!this.#isInTheFile && this.#isItsToLeave && this.#beyond() !== undefined) rooms.workspace.rescue(entry, this.#typed("leaving"));
+    if (!this.#isInTheFile && this.#isItsToLeave && this.#beyond() !== undefined) rooms.workspace.rescue(entry, this.#typed(this.#madeFor("leaving")));
   }
 
   // ── a file that is this room's text no more ────────────────────────────────
@@ -488,7 +508,7 @@ export class RoomStore {
     rooms.wentToHistory(entry);
     const last = this.#last?.typed.text === text && this.#last.tooLarge === undefined ? this.#last : undefined;
     const answer = last === undefined || last.answer ? last?.answer : await last.answered.catch(() => undefined);
-    if (answer?.rejected !== true || answer.reason !== OTHER_DOCUMENT) await this.#keepAsDraft("typing", text).answered;
+    if (answer?.rejected !== true || answer.reason !== OTHER_DOCUMENT) await this.#keepAsDraft(this.#madeFor("typing", { isWhole: true }), text).answered;
   }
 
   /** This machine has a copy of another document that the file had before, and that says `text`. Resolves once the server has it. */
@@ -505,8 +525,8 @@ export class RoomStore {
    */
   keepWhatWasShowing(mime: string | null): void {
     if (this.room.rooms.readonly || !this.room.ready || this.room.text.length === 0) return;
-    if (mime === null) this.send().settled.catch(() => undefined);
-    else this.#keepAsDraft();
+    if (mime === null) this.send(this.#madeFor("typing", { isWhole: true })).settled.catch(() => undefined);
+    else this.#keepAsDraft(this.#madeFor("typing", { isWhole: true }));
   }
 }
 
@@ -521,6 +541,7 @@ import type {
   bringBackADeletedFile,
   goBackAroundASave,
   goBackAsTheServiceSaysSo,
+  keepWhatOthersTyped,
   lookOn,
   manyTypeAlone,
   openOnAnOldCopy,
@@ -588,20 +609,30 @@ declare namespace RoomStore {
   /** To hear of one's own save is nothing to ask about, though it comes before the save's answer. */
   export type OfOwnSaves = Expect<Invoke<typeof hearOfOwnSaves, []>, "=", { asked: 0; isEverCatchingUp: false }>;
 
-  /** What the service had of a dead classmate's and could not store is saved by whoever has the file open. */
-  export type OutlivesTheService = Expect<
-    Invoke<typeof outliveTheService, []>,
-    "=",
-    { file: "a\ntheirs\n"; page: "a\ntheirs\n"; isSaved: true }
+  /**
+   * What the service had of a dead classmate's and could not store is saved by whoever
+   * has the file open, also as they leave. They are its author, and it says that it
+   * RESCUES what they didn't type, unless something in it is their own that wasn't in
+   * the file.
+   */
+  export type OutlivesTheService = Table<
+    typeof outliveTheService,
+    [
+      [args: [{}], expected: { file: "a\ntheirs\n"; madeFor: "rescue"; by: "me"; isSaved: true }],
+      [args: [{ types: "before" }], expected: { file: "a\nmine\ntheirs\n"; madeFor: "rescue"; by: "me"; isSaved: true }],
+      [args: [{ types: "too" }], expected: { file: "a\ntheirs\nmine\n"; madeFor: "typing"; by: "me"; isSaved: true }],
+      [args: [{ leaves: true }], expected: { file: "a\ntheirs\n"; madeFor: "rescue"; by: "me"; isSaved: true }],
+      [args: [{ types: "too"; leaves: true }], expected: { file: "a\ntheirs\nmine\n"; madeFor: "leaving"; by: "me"; isSaved: true }],
+    ]
   >;
 
   /** A backend that is put back to one of this page's own saves is given what it lacks, though nobody types again, and though the page goes. */
   export type BackAtAnOwnSave = Table<
     typeof goBackToAnOwnSave,
     [
-      [args: [{}], expected: { file: "a\none\ntwo\n"; toolbar: "Saved, not live" }],
-      [args: [{ leaves: true }], expected: { file: "a\none\ntwo\n"; toolbar: undefined }],
-      [args: [{ leaves: true; isUntold: true }], expected: { file: "a\none\ntwo\nthree\n"; toolbar: undefined }],
+      [args: [{}], expected: { file: "a\none\ntwo\n"; toolbar: "Saved, not live"; madeFor: "typing" }],
+      [args: [{ leaves: true }], expected: { file: "a\none\ntwo\n"; toolbar: undefined; madeFor: "typing" }],
+      [args: [{ leaves: true; isUntold: true }], expected: { file: "a\none\ntwo\nthree\n"; toolbar: undefined; madeFor: "typing" }],
     ]
   >;
   /** Also while the service is there, which has all of it and doesn't know that the backend hasn't. */
@@ -664,12 +695,12 @@ declare namespace RoomStore {
     { toolbar: "Not saved"; why: "One save can carry about 12 MB that the server doesn't have yet."; sent: 0 }
   >;
 
-  /** What this machine alone has is not said to be saved, whoever looks at it. */
+  /** What this machine alone has is not said to be saved, whoever looks at it. Saved, it is their typing, from an earlier visit. */
   export type WordsOfThisMachine = Table<
     typeof openUnsavedWords,
     [
-      [args: [{}], expected: { screen: "a\nnever saved\n"; toolbar: "Not saved yet"; then: "Synced"; file: "a\nnever saved\n" }],
-      [args: [{ readonly: true }], expected: { screen: "a\nnever saved\n"; toolbar: "Not all in the file"; then: "Not all in the file"; file: "a\n" }],
+      [args: [{}], expected: { screen: "a\nnever saved\n"; toolbar: "Not saved yet"; then: "Synced"; file: "a\nnever saved\n"; madeFor: "typing" }],
+      [args: [{ readonly: true }], expected: { screen: "a\nnever saved\n"; toolbar: "Not all in the file"; then: "Not all in the file"; file: "a\n"; madeFor: undefined }],
     ]
   >;
 
@@ -679,7 +710,21 @@ declare namespace RoomStore {
     [
       [args: ["a fetch fails"], expected: { by: ["classmate"]; kept: 0 }],
       [args: ["the page goes"], expected: { by: ["classmate"]; kept: 0 }],
+      [args: ["their own is saved, and the page goes"], expected: { by: ["looks on", "classmate"]; kept: 0 }],
       [args: ["the file is closed"], expected: { by: ["classmate"]; kept: 0 }],
+    ]
+  >;
+
+  /** What a page keeps of a file that is something else now is its person's typing only if they typed there. */
+  export type KeptOfOthers = Table<
+    typeof keepWhatOthersTyped,
+    [
+      [args: ["another document"], expected: ["rescue"]],
+      [args: ["bytes"], expected: ["rescue"]],
+      [args: ["deleted"], expected: ["rescue"]],
+      [args: ["another document", { types: true }], expected: ["typing"]],
+      [args: ["bytes", { types: true }], expected: ["typing"]],
+      [args: ["deleted", { types: true }], expected: ["typing"]],
     ]
   >;
 

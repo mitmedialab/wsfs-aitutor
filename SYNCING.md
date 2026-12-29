@@ -185,11 +185,19 @@ Meanwhile, in the browser that was typed in:
    `origin` is said by whoever causes the save: `typing` for a pause, `run` and
    `question` for the save a run or a question to the tutor makes of what is in no
    version yet (`submitSnapshot` in
-   [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts)), and `leaving` as the
-   file or the page is closed. It waits in the outbox, and in what a page leaves on
+   [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts)), `leaving` as the
+   file or the page is closed, and `rescue` for a save that has nothing of this
+   person's own in it. **Whose words a save carries decides that**
+   (`RoomStore.#madeFor`): if something typed on this page isn't known to have been in
+   the file, the save is this person's `typing`, or made because they are `leaving`,
+   whatever of others' it rescues with that. What this computer alone had as the file
+   was opened counts as theirs, from an earlier visit. A run and a question say what
+   they are, whoever typed. It waits in the outbox, and in what a page leaves on
    its computer, with the save it belongs to. So a save sent after a reload still
    says why it was made. *Tests:* `SharedTextFile.SaysWhyItWasMade`
-   (`open-file.svelte.ts`) and `connect.save.BehindAnother` (`mutations.ts`).
+   (`open-file.svelte.ts`), `RoomStore.OutlivesTheService` and
+   `RoomStore.KeptOfOthers` (`room-store.ts`), and `connect.save.BehindAnother`
+   (`mutations.ts`).
 
 6. `save` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) mints the
    transaction and gives the save to `Pump.write` in
@@ -373,7 +381,7 @@ without one (`build_origin_check` in `models.py`).
 | `run` | the person ran a file | the browser: `submitSnapshot` in [`snapshot.ts`](frontend/src/lib/workspace/snapshot.ts) |
 | `question` | the person asked the tutor something | the same |
 | `leaving` | the file or the page was closed | the browser: `SharedTextFile`, `RoomStore.rescue` |
-| `rescue` | a page saved what the document had and the file lacked, typed by others or by nobody known (rule 12). The version is the saver's all the same: it is what their page showed | the browser |
+| `rescue` | a page saved what the document had and the file lacked, typed by others or by nobody known (rule 12). The version is the saver's all the same: it is what their page showed. History says "saved from the shared document" | the browser: `RoomStore.#madeFor`, for the saves that nobody asked for (`look`, `sendWhatIsLeft`, `rescue`) and for what a page that nobody typed on keeps of a file that is something else now |
 | `write` | a person wrote the whole file: an upload, a new file, a program that ran on their page | the browser. A write that doesn't say, and a create, are this. The backend, for the files somebody asks it to add (`add_files` in `main.py`) |
 | `restore` | an earlier version was brought back | the browser: `restore` in [`mutations.ts`](frontend/src/lib/wsfs/mutations.ts) |
 | `tutor` | the tutor wrote it | the backend: `FolderWriter` in `backend/llms/tutor/mounts.py` |
@@ -937,9 +945,9 @@ also breaks the backend in eight ways and checks that it notices
 - **What a page left behind is saved by somebody else only if they can see that the
   file lacks it.** A page that has it on screen, and whose own person typed none of
   it, reads the file's version first. While that can't be read (it is damaged, say, or
-  the backend is away), it saves nothing (`RoomStore.look`). When it does save, it
-  is the author, and the version says `typing`: of the origins none says "typed by
-  somebody else".
+  the backend is away), it saves nothing (`RoomStore.look`). When it does save, its
+  person is the author, since it is what their page showed, and the version says
+  `rescue`. Nobody knows whose typing it was.
 - **Somebody who may only read can be left with a line that the file lacks.** A host
   that is killed within a second of receiving something may have passed it on and
   not stored it, and a backup that is put back may lack what the reader has.
