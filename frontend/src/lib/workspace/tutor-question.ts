@@ -103,6 +103,7 @@ export const createTutorAsker = ({
     const { snapshot: current, files: named, submission } = submitSnapshot(workspace, snapshot, "question");
     // Asked now: what is typed from here on is not part of the question.
     const saved = workspace.whenAnswered(named);
+    const { focusedPath, backgroundTabPaths } = describeTabs(current.entries, focusedEntry());
     /**
      * EVERY FILE ON SCREEN, each as its editor has it, read now -- before
      * the snapshot is awaited -- so it is what was on screen as they asked.
@@ -140,7 +141,6 @@ export const createTutorAsker = ({
       new Promise((resolve) => setTimeout(resolve, SAVES_WAIT_MS)),
     ]);
     const files = await screenFiles;
-    const { focusedPath, backgroundTabPaths } = describeTabs(current.entries, focusedEntry());
     const { model, thinking } = settings();
     await conversation.ask(text, {
       filesOnScreen:
@@ -158,8 +158,8 @@ export const createTutorAsker = ({
 // ── tests ────────────────────────────────────────────────────────────────────
 // Types, run by Vitest through suede.nests (see `vite.config.ts`) and erased
 // with every other type from a build. See `tutor-question.harness.ts`.
-import type { Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
-import type { askWhile } from "./tutor-question.harness";
+import type { Expect, Invoke, Table } from "../../../suede.nests/dsl.import.meta.vitest.ts";
+import type { askWhile, lookElsewhere } from "./tutor-question.harness";
 
 declare namespace createTutorAsker {
   /**
@@ -177,4 +177,7 @@ declare namespace createTutorAsker {
       [args: [{ snapshot: "not sent"; saves: "unanswered" }], expected: [{ names: null; afterSeconds: 0 }]],
     ]
   >;
+
+  /** The file in focus is the one that was as they asked, wherever they go while the question waits. */
+  export type FocusAsTheyAsked = Expect<Invoke<typeof lookElsewhere, []>, "=", { focusedPath: "main.py" }>;
 }

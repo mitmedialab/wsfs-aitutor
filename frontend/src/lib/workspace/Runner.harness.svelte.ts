@@ -179,17 +179,26 @@ export const rustFile = (source: string, path?: string) => new StandInRustFile(s
  * each request ends at once with no output, so what is under test is which
  * run a button asks for.
  */
-export const createRecordingRunner = () => {
+export const createRecordingRunner = (arrival: Promise<void> = Promise.resolve()) => {
   const requests: { code: string; path: string; tests?: boolean }[] = [];
   const cppRunner = {
-    use: async (use: (kernel: unknown) => unknown) =>
-      use({
+    use: async (use: (kernel: unknown) => unknown) => {
+      await arrival;
+      return use({
         run: (request: { code: string; path: string; tests?: boolean }) => {
           const { code, path, tests } = request;
           requests.push({ code, path, ...(tests === undefined ? {} : { tests }) });
           return { result: Promise.resolve([]), interrupt: () => {} };
         },
-      }),
+      });
+    },
   };
   return { cppRunner: cppRunner as never, requests };
+};
+
+/** The same, whose kernel is there only once it is told to `arrive`. */
+export const createLateRunner = () => {
+  let arrive = () => {};
+  const arrival = new Promise<void>((resolve) => (arrive = resolve));
+  return { ...createRecordingRunner(arrival), arrive: () => arrive() };
 };

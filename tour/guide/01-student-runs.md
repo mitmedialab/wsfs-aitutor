@@ -93,7 +93,7 @@ cd frontend && npm test                                       # every frontend t
 
 A failure prints the expected value beside the one the helper returned. About a hundred and forty modules under `frontend/src` test themselves this way. To find them, search for `declare namespace`.
 
-As the run starts, the workspace takes a **snapshot** of the files it is about to run ([A snapshot](#snapshots) follows one). When it ends, the workspace writes the run down. That's not a file write, but a transaction of its own (`execute`), sent through the same outbox as every save. It names the snapshot, which is how the tutor can later say "your last run used a different version of stats.py than the one on screen":
+As the run starts, the workspace takes a **snapshot** of the files it is about to run ([A snapshot](#snapshots) follows one). The file's own text is read in the same moment, so what is typed while a kernel is on its way is not in that run. When it ends, the workspace writes the run down. That's not a file write, but a transaction of its own (`execute`), sent through the same outbox as every save. It names the snapshot, which is how the tutor can later say "your last run used a different version of stats.py than the one on screen":
 
 ```snippet
 file: frontend/src/lib/wsfs/snapshots.ts

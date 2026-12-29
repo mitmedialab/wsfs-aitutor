@@ -264,6 +264,12 @@
     live = [];
     isStarting = true;
     const at = new Date().toISOString();
+    /**
+     * Read with the snapshot that `onRun` takes, nothing in between: what runs is what
+     * the record says ran. A kernel can take many seconds to arrive, and what is typed
+     * until then is not part of this run.
+     */
+    const code = sharedText.source;
 
     let resolveResult: (outcome: Outcome) => void = () => {};
     const result = new Promise<Outcome>((resolve) => (resolveResult = resolve));
@@ -345,7 +351,7 @@
           },
         };
         const job = kernel.run({
-          code: sharedText.source,
+          code,
           path: sharedText.file.path,
           on,
           ...(cpp && tests ? { tests } : {}),
@@ -963,6 +969,40 @@
       ["/main.rs", undefined],
     ]);
     expect(sharedText.executions.length).toBe(2);
+  })}
+{/snippet}
+
+<!--
+  What runs is what was on screen at the press, which is what the run is
+  recorded against, however long the kernel takes to arrive.
+-->
+{#snippet runsWhatWasThereAtThePress(
+  Runner: typeof Self,
+  pocket: { panel: HTMLElement },
+  h: typeof harness,
+  test: Test,
+)}
+  {@const sharedText = h.rustFile("fn main() {}\n")}
+  {@const { cppRunner, requests, arrive } = h.createLateRunner()}
+  {@const recorded = [] as string[]}
+  {@const runs = h.createForgetfulHistory()}
+  <div bind:this={pocket.panel} style="height: 120px; width: 520px">
+    <Runner
+      kernelPool={h.kernelPool}
+      {cppRunner}
+      sharedText={sharedText as never}
+      {runs}
+      onRun={() => void recorded.push(sharedText.source)}
+    />
+  </div>
+  {test(async ({ expect, user }) => {
+    await h.frames(2);
+    await user.click(h.regionIn(pocket.panel, "run"));
+    sharedText.type("fn main() { typed_since(); }\n");
+    arrive();
+    await h.frames(2);
+    expect(requests.map(({ code }) => code)).toEqual(["fn main() {}\n"]);
+    expect(recorded).toEqual(["fn main() {}\n"]);
   })}
 {/snippet}
 
