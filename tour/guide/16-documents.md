@@ -3,7 +3,7 @@
 
 ```video
 name: student-works-on-a-board
-poster: 42
+poster: 38.5
 caption: The student works an equation on a whiteboard, and the board marks the third line wrong. The tutor asks about that line, then offers a note beside the steps. The student applies it, corrects the line, and the mark turns green.
 ```
 

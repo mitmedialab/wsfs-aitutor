@@ -68,6 +68,7 @@ try {
   );
   await me.caption("Typing is saved as it goes; the server checks each version and says when it is <b>in effect</b>", 3200);
 
+  await me.caption(null, 0);
   await me.click(page.locator('[data-panel="CourseFiles"]'), { after: 600 });
   await pick("Course", world.course.name);
   const tutorMd = page.frameLocator('[data-region="files-frame"]').getByRole("treeitem", { name: "TUTOR.md", exact: true });

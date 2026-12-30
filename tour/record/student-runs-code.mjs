@@ -36,8 +36,12 @@ try {
     .locator('[data-region="execution"]:not([data-ok="running"])')
     .last()
     .waitFor({ timeout: 240_000 });
-  await me.point(page.locator('[data-region="outputs"]').first(), { dy: -60 });
-  await me.caption("Two sections print, then a <b>ZeroDivisionError</b>: Section C has no scores yet", 3400);
+  // The panel shows the end of what was printed: scroll up to its start, and back down.
+  await me.point(page.locator('[data-region="outputs"]').first(), { dy: -20 });
+  await page.mouse.wheel(0, -2000);
+  await me.caption("Sections A and B print their averages", 2600);
+  await page.mouse.wheel(0, 2000);
+  await me.caption("Then a <b>ZeroDivisionError</b>: Section C has no scores yet", 3400);
   await me.caption("The run and its output are recorded on the server, so the tutor can read them later", 3000);
   await me.caption(null, 600);
 } finally {

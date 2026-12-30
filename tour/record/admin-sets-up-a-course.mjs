@@ -50,7 +50,7 @@ try {
   await me.click(page.getByRole("textbox", { name: "Name", exact: true }), { after: 200 });
   await me.type(course);
   await execute(`Create Course -- ${course}`);
-  await me.caption("The answer is listed on the right: the course's id, encoded (see <b>Encode/decode id</b>)", 2600);
+  await me.caption("The answer is listed on the right: the course's id, encoded (see <b>Encode or decode an id</b>)", 2600);
 
   await panel("BatchCreateEnrollUsers", "<b>Add people to a course</b>: emails, one to a line, all with one role");
   await choose(page.getByRole("combobox", { name: "Course", exact: true }), course);

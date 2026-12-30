@@ -3,7 +3,7 @@
 
 ```video
 name: student-runs-code
-poster: 28
+poster: 22.5
 caption: A new student follows the lab's link, opens main.py, and runs it. Sections A and B print; Section C, with no scores, raises ZeroDivisionError.
 ```
 

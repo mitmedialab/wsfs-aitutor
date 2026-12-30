@@ -3,7 +3,7 @@
 
 ```video
 name: student-asks-the-tutor
-poster: 35
+poster: 30
 caption: The student asks why the program crashes. The code on screen and the run's output go with the question, so the tutor reads one more file, stats.py, highlights line 3 in the browser, and answers with a hint. Asked to fix it, the tutor offers a change on a card; the student applies it and the lab runs to the end.
 ```
 
