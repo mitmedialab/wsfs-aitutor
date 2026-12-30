@@ -614,7 +614,6 @@ print("has", open("kept.txt").read().strip(), sorted(one for one in os.listdir()
     check(/typed since/.test(await program.stored()), "what she typed since is in the file", say(await program.stored()));
   },
 
-
   snapshot: async (browser, name) => {
     const all = await enter(browser, name, ["ada", "ben"]);
     const { ada, ben, data } = await programWrites(all, "busy");

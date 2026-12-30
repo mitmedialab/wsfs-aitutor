@@ -21,9 +21,10 @@ import { backendIsBack, classmates, container, docker, editorInFront, show, stor
 
 const [HOST, BACKEND] = ["hocuspocus", "backend"].map(container);
 const say = (value) => JSON.stringify(value);
+/** Each line ends in a period, after which Enter accepts no suggestion of the editor's. */
 const typeLines = async (person, count) => {
   for (let n = 0; n < count; n++) {
-    const row = `${person.name} ${person.rows.length} says so`;
+    const row = `${person.name} ${person.rows.length} says so.`;
     person.rows.push(row);
     await person.page.keyboard.type(`${row}\n`, { delay: 50 });
     await wait(Math.random() * 500);
@@ -57,14 +58,14 @@ try {
   await Promise.all([typeLines(ada, 5), typeLines(ben, 5)]);
   const elsewhere = [];
   await goTo(ben.page, "later.txt");
-  await ben.page.keyboard.type("only after the dump\n", { delay: 40 });
+  await ben.page.keyboard.type("only after the dump.\n", { delay: 40 });
   await wait(3500);
   await goTo(ben.page, "written.txt");
-  await ben.page.keyboard.type("typed after the dump\n", { delay: 40 });
+  await ben.page.keyboard.type("typed after the dump.\n", { delay: 40 });
   await wait(2500);
   await written.write((text) => `from outside\n${text}`);
   await wait(3000);
-  elsewhere.push([later, "l\nonly after the dump\n", "later.txt"], [written, "from outside\nw\ntyped after the dump\n", "written.txt"]);
+  elsewhere.push([later, "l\nonly after the dump.\n", "later.txt"], [written, "from outside\nw\ntyped after the dump.\n", "written.txt"]);
   for (const [file, text, name] of elsewhere) if ((await file.stored()) !== text) throw new Error(`${name} never said it: ${say(await file.stored())}`);
   // Ada types all through.
   let isOver = false;
@@ -102,8 +103,8 @@ try {
   await Promise.all([typeLines(ada, 3), typeLines(ben, 3)]);
   check(await until(ada.page, isIn, 40_000), "and what both type now gets there too", missing(await notes.stored(), [...ada.rows, ...ben.rows]).slice(0, 5).join(", "));
   await goTo(ben.page, "later.txt");
-  await ben.page.keyboard.type("and on\n", { delay: 40 });
-  check(await until(ben.page, async () => (await later.stored()) === "l\nonly after the dump\nand on\n", 40_000), "in the other file as well", say(await later.stored()));
+  await ben.page.keyboard.type("and on.\n", { delay: 40 });
+  check(await until(ben.page, async () => (await later.stored()) === "l\nonly after the dump.\nand on.\n", 40_000), "in the other file as well", say(await later.stored()));
   await wait(6000);
   for (const [one, name] of [[notes, "notes.txt"], [later, "later.txt"], [written, "written.txt"]]) {
     const { text, waiting } = storedDocument(one.entry);
