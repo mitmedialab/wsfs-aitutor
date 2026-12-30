@@ -65,7 +65,7 @@ blockquote{margin:20px 0;padding:14px 18px;background:var(--card);border-left:4p
 blockquote p{margin:4px 0}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:16px 0}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-@media(min-width:700px){td:first-child code{overflow-wrap:normal}}
+@media(min-width:700px){td:first-child code{overflow-wrap:normal}code.whole{white-space:nowrap}}
 th{color:var(--soft);font-weight:500}
 
 figure{margin:22px 0}
@@ -110,7 +110,8 @@ main{max-width:none;padding:0}
 section{padding:0;border:0;break-before:page}
 section>*,p,li{max-width:none}
 p,li{orphans:2;widows:2}
-h1,h2,h3,figcaption{break-after:avoid}
+/* Nor is what introduces a list or a table left at the foot of the page before. */
+h1,h2,h3,figcaption,p:has(+ul),p:has(+ol),p:has(+table){break-after:avoid}
 section h1{font-size:21pt;margin:0 0 10pt}
 h2{font-size:14.5pt;margin:18pt 0 5pt}
 h3{font-size:11.5pt;margin:13pt 0 4pt}
@@ -119,8 +120,9 @@ b code,strong code,h2 code,h3 code{font-weight:700}
 blockquote,tr{break-inside:avoid}
 blockquote{margin:10pt 0;padding:1pt 0 1pt 10pt;border-left:2.5pt solid #000;border-radius:0}
 table{font-size:9pt;margin:8pt 0}
-/* A name in the first column stays in one piece, however much there is to say beside it. */
-td:first-child code{overflow-wrap:break-word}
+/* A column is as wide as the longest name in it, however much there is to say in the others. */
+td code{overflow-wrap:break-word}
+code.whole{white-space:nowrap}
 th{font-weight:700}
 th,td{padding:4pt 6pt 4pt 0;border-bottom:.5pt solid #000}
 
@@ -145,12 +147,14 @@ figure.long{break-inside:auto}
 figure.code,figure.video{border:.75pt solid #000;border-radius:4pt;background:#fff;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 figure.code figcaption,figure.video figcaption{background:none;padding:4pt 7pt;font-size:8pt;border-bottom:.5pt solid #000}
 figure.video figcaption{border:0;border-top:.5pt solid #000;font-size:9pt}
-figure.code pre{padding:4pt 0;font-size:7.35pt;line-height:1.45;overflow:visible;background:#fff!important;font-weight:500}
-figure.code pre code{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:1em}
+figure.code pre{padding:4pt 0 0;font-size:7.35pt;line-height:1.45;overflow:visible;background:#fff!important;font-weight:500}
+figure.code pre code{min-width:0;orphans:4;widows:4;white-space:pre-wrap;overflow-wrap:anywhere;font-size:1em}
 /* A line too long for the page goes on under itself, set in. */
 figure.code .line{vertical-align:top;padding:0 2pt 0 calc(5pt + 2em);text-indent:-2em;border-left:3pt solid transparent}
-figure.snippet .line{position:relative;padding-left:calc(2.9em + 2em)}
-figure.snippet .line::before{position:absolute;left:0;width:2.3em;margin:0;text-indent:0;font-weight:400}
+/* The space under the last line is the line's own, so that it can't go to the next page without it. */
+figure.code .line:last-child{padding-bottom:4pt}
+figure.snippet .line{position:relative;padding-left:calc(3.2em + 2em)}
+figure.snippet .line::before{position:absolute;left:0;width:2.6em;margin:0;text-indent:0;font-weight:400;white-space:nowrap}
 figure.code .line.marked{background:#e8e8e8;border-left-color:#000}
 /* The highlighter's colors, as weight and slant: comments, keywords, a diff's added lines. */
 pre span{font-style:normal!important}

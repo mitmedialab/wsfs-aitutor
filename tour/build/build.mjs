@@ -116,9 +116,11 @@ const fields = (text) => {
 };
 const list = (value) => (value === undefined ? [] : [].concat(value));
 
-/** The most lines a listing has and is still kept on one printed page. */
+/** The most lines a listing has and is still kept on one printed page, a line too wide for the page counted as the lines it takes. */
 const KEPT_WHOLE = 22;
-const long = (code) => (code.trimEnd().split("\n").length > KEPT_WHOLE ? " long" : "");
+const PRINTED_WIDTH = 80;
+const long = (code) =>
+  code.trimEnd().split("\n").reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / PRINTED_WIDTH)), 0) > KEPT_WHOLE ? " long" : "";
 
 const highlight = (code, lang, marks = [], firstLine = 1) =>
   highlighter.codeToHtml(code, {
@@ -246,6 +248,11 @@ const marked = new Marked({
       if (lang === "commit-diff") return commitDiff(text);
       return `<figure class="code${long(text)}">${highlight(text, lang || "text")}</figure>`;
     },
+    /** A path may break after a slash inside it; a short name with a hyphen in it (`--nightly`) not at all. */
+    codespan({ text }) {
+      const whole = /^[\w.-]{1,24}$/.test(text) ? ` class="whole"` : "";
+      return `<code${whole}>${escape(text).replace(/(?<=[\w)}\]-])\/(?=[\w({[])/g, "/<wbr>")}</code>`;
+    },
     heading({ tokens, depth }) {
       const text = this.parser.parseInline(tokens);
       const id = text
@@ -318,7 +325,11 @@ for (const name of usedVideos.keys()) {
 for (const [name, second] of usedVideos) {
   const recording = path.join(DIST, "videos", `${name}.webm`);
   if (!fs.existsSync(recording)) continue;
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", second, "-i", recording, "-frames:v", "1", "-q:v", "4", path.join(DIST, "videos", `${name}.jpg`)]);
+  const still = path.join(DIST, "videos", `${name}.jpg`);
+  fs.rmSync(still, { force: true });
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-ss", second, "-i", recording, "-frames:v", "1", "-q:v", "4", still]);
+  // Past the end, ffmpeg writes no picture and calls that success.
+  if (!fs.existsSync(still)) throw new Error(`${name} is over before its poster's second, ${second}`);
 }
 
 const nav = chapters.map((c) => `<a href="#${c.id}">${escape(c.short)}</a>`).join("");
