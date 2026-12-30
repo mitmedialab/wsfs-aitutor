@@ -31,7 +31,8 @@
  *   log       a program holds a file open while ben saves it, reads it once more and
  *             then writes: closed on ada's page that is refused, and open there the
  *             file has both lines
- *   cold      ada presses Run before there is a kernel, and types on: what runs is
+ *   no-kernel  two programs run, which is all that a page has kernels for. Ada presses
+ *             Run in a third file and types on, and one of the two ends: what runs is
  *             what was there as she pressed, and what the run's snapshot names
  *   snapshot  such a write waits, a classmate's typing becomes the file, and ada
  *             runs something: the snapshot names what her screen says
@@ -76,10 +77,10 @@ const FAULTS = {
   rescue: ["workspace/room-store.ts", "? \"rescue\" : origin", "? origin : origin"],
   // A request that was turned away is tried again, though its program was stopped since.
   stopped: ["wsfs/mutations.ts", "isWanted: () => !isWithdrawn(request.transaction)", "isWanted: () => true"],
-  // A program's write is made on what the file says by then.
-  stale: ["wsfs/adapters/kernel.ts", "workspace.write(path, value, undefined, madeFrom)", "workspace.write(path, value)"],
+  // What a program puts in a file's place was made from what the file says by then, and not from what the program last read of it.
+  stale: ["kernels/python/worker/emscripten-fs.ts", "(isDiscarding ? lastKnown.get(node) : undefined) ?? said", "said"],
   // What runs is the text that is there once a kernel is.
-  cold: ["workspace/Runner.svelte", "path: sharedText().file.path,\n\t\t\t\ton,", "path: sharedText().file.path,\n\t\t\t\tcode: sharedText().source,\n\t\t\t\ton,"],
+  "no-kernel": ["workspace/Runner.svelte", "path: sharedText().file.path,\n\t\t\t\ton,", "path: sharedText().file.path,\n\t\t\t\tcode: sharedText().source,\n\t\t\t\ton,"],
   // What a program writes was made from what the file says by then, and not from what it read as it opened it.
   log: ["wsfs/adapters/kernel.ts", "now && isTheSame(now.contents, read)", "now"],
   // A C++ program's files are written one after another, though it was stopped.
@@ -576,40 +577,35 @@ print("has", open("kept.txt").read().strip(), sorted(one for one in os.listdir()
     }
   },
 
-  cold: async (browser, name) => {
-    // No kernel is there until her page is let have one.
-    let letCome;
-    const isLet = new Promise((resolve) => (letCome = resolve));
-    let held = 0;
-    const all = await classmates(browser, `knows-${name}`, ["ada"], {
-      height: 1400,
-      prepare: async (context) => {
-        await plant(context);
-        await context.route(/pyodide[^?]*\.wasm/, async (route) => {
-          held += 1;
-          await isLet;
-          await route.fallback().catch(() => undefined);
-        });
-      },
-    });
+  "no-kernel": async (browser, name) => {
+    const all = await enter(browser, name, ["ada"]);
     const [ada] = all.people;
-    const program = await all.create("cold.py", 'print("as it was")\n');
+    // The page has two kernels, and a run waits only while both are taken.
+    const others = ["one.py", "two.py"];
+    for (const other of others) await all.create(other, 'import time\nprint("it has begun", flush=True)\ntime.sleep(600)\n');
+    const program = await all.create("third.py", 'print("as it was")\n');
     await wait(1500);
-    await show(ada.page, "cold.py");
+    const press = (what) => ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: what, exact: true }).click({ timeout: 10_000 });
+    for (const other of others) {
+      await show(ada.page, other);
+      await wait(1500);
+      await press("Run");
+      if (!(await until(ada.page, async () => /it has begun/.test(await terminalOf(ada.page)), 60_000))) throw new Error(`${other} never began`);
+    }
+    await show(ada.page, "third.py");
     await wait(2000);
     await typeAtEnd(ada.page, 'print("typed before")\n', 20);
-    const press = ada.page.locator('[data-region="file"]:visible').getByRole("button", { name: "Run", exact: true });
     const before = new Set(ada.sent.keys());
-    await press.click();
+    await press("Run");
     const pressed = await textInFront(ada.page);
     await typeAtEnd(ada.page, 'print("typed since")\n', 60);
     await wait(3000);
-    if (held === 0) throw new Error("nothing is shown by this run: no kernel was held back");
-    check((await runsOf(ada.page)).at(-1)?.[0] === "running", "with no kernel yet the run waits, and she types on", say(await runsOf(ada.page)));
-    letCome();
-    await until(ada.page, async () => (await runsOf(ada.page)).every(([ok]) => ok !== "running"), 120_000);
-    const terminal = await terminalOf(ada.page);
-    check(/as it was typed before/.test(terminal) && !/typed since/.test(terminal), "what ran is what was there as she pressed Run", say(terminal));
+    check((await runsOf(ada.page)).at(-1)?.[0] === "running" && !/as it was/.test(await terminalOf(ada.page)), "with both kernels taken the run waits, and she types on", say(await runsOf(ada.page)));
+    await show(ada.page, "one.py");
+    await press("Stop");
+    await show(ada.page, "third.py");
+    const [ended, terminal] = await endOf(ada.page);
+    check(ended === "true" && /as it was typed before/.test(terminal) && !/typed since/.test(terminal), "what ran is what was there as she pressed Run", say([ended, terminal]));
     await wait(4000);
     const [taken] = [...ada.sent].filter(([id, { op }]) => op === "snapshot" && !before.has(id)).map(([id]) => id);
     const { entries } = await all.ask(`snapshots/${taken}`);
@@ -617,6 +613,7 @@ print("has", open("kept.txt").read().strip(), sorted(one for one in os.listdir()
     check(rebuilt.entries[0]?.content?.content === pressed, "and what the run's snapshot names", say([rebuilt.entries[0]?.content?.content, pressed]));
     check(/typed since/.test(await program.stored()), "what she typed since is in the file", say(await program.stored()));
   },
+
 
   snapshot: async (browser, name) => {
     const all = await enter(browser, name, ["ada", "ben"]);

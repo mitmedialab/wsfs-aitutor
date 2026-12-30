@@ -249,7 +249,7 @@ that a program on this page wrote and nobody has yet (`program`, and with Stop p
 as it waits, `program-stopped`, `cpp-stopped`), a program that can't read a file
 (`unreadable`), writes one that a classmate saved meanwhile (`stale`, `stale-open`, and `log` with the
 file held open), or cuts one short and replaces another (`idioms`), a run pressed before
-there is a kernel (`cold`), what a snapshot
+there is a kernel to spare (`no-kernel`), what a snapshot
 names of such a file (`snapshot`), a save refused on its second try (`refused`), and a
 write from outside in the same moment as a save (`moment`). `solo` looks for one
 student's name and "run" in History, and `together` counts how many of two people's
