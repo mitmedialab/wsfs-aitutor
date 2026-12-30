@@ -70,20 +70,21 @@ def load_script() -> dict[str, Any]:
 def question_and_round(messages: list[dict[str, Any]]) -> tuple[str, int]:
     """The student's question, and how many assistant turns came after it.
 
-    A user message made only of `tool_result` blocks is the backend handing
-    back what a tool did, not a new question."""
+    A user message with a `tool_result` block in it is the backend handing back
+    what a tool did, not a new question, even with a word of its own after the
+    result (`backend/llms/tutor/rounds.py`, `NOTHING_SAID_YET`)."""
     question_at = 0
     for index, message in enumerate(messages):
-        if message.get("role") == "user" and not _only_tool_results(message):
+        if message.get("role") == "user" and not _has_tool_results(message):
             question_at = index
     question = _text(messages[question_at]) if messages else ""
     rounds = sum(1 for m in messages[question_at + 1 :] if m.get("role") == "assistant")
     return question, rounds
 
 
-def _only_tool_results(message: dict[str, Any]) -> bool:
+def _has_tool_results(message: dict[str, Any]) -> bool:
     content = message.get("content")
-    return isinstance(content, list) and bool(content) and all(
+    return isinstance(content, list) and any(
         isinstance(block, dict) and block.get("type") == "tool_result" for block in content
     )
 

@@ -42,7 +42,7 @@ try {
   await teacher.page.goto(signInLink(TEACHER, new URL(link).pathname + new URL(link).search), { waitUntil: "domcontentloaded" });
   await treeShown(teacher.page);
   await teacher.click(treeItem(teacher.page, "main.py"), { after: 800 });
-  await teacher.caption("Same workspace: Cal's files, Cal's runs", 2000);
+  await teacher.caption("Same workspace, same files. Cal's runs are on the server, where the tutor can read them", 2000);
   await student.caption("The teacher has joined", 0);
 
   await teacher.caption("The teacher asks the tutor", 0);

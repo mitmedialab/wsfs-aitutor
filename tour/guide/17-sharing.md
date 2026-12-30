@@ -3,8 +3,8 @@
 
 ```video
 name: teacher-joins-a-student
-poster: 38
-caption: The student (left, or above on paper) runs the lab, asks the tutor to keep notes, and shares the workspace. Their teacher (right, or below) opens the link, sees the same files and runs, and asks the tutor how the student is getting on.
+poster: 33
+caption: The student (left, or above on paper) runs the lab, asks the tutor to keep notes, and shares the workspace. Their teacher (right, or below) opens the link, sees the same files, and asks the tutor how the student is getting on.
 ```
 
 Two people, side by side. Put yourself in either seat with `tour/demo.sh state student-with-notes`. It drives a headless browser through the student's half, so the run and the tutor's notes are real. Then it prints one link for the student and one for the teacher, already pointed at the student's workspace.
